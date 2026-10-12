@@ -37,6 +37,7 @@ import {
 } from "./exec-env.mjs";
 import { buildFastCompactionProvider } from "./fast-compaction-provider.mjs";
 import { runWithSessionRolloverRetry } from "./session-rollover-retry.mjs";
+import { createGatewayNodePluginToolSnapshot } from "./node-plugin-tool-sync.mjs";
 import { startSubagentCompletionRelays } from "./subagent-completion-relay.mjs";
 import { getSessionHotsetStatus } from "./session-hotset.mjs";
 import {
@@ -373,6 +374,13 @@ const plugin = {
       resolveGatewayCallerContract({agentRuntimePath:openClawAgentRuntimePath}));
     const gatewayScopeRuntimePromise = loadNativeRuntimeContract(
       resolveGatewayScopeContract({agentRuntimePath:openClawAgentRuntimePath}));
+    // Node-hosted tools exist only in this process; workers get them per run.
+    const nodePluginToolSnapshot =
+      process.env.VLAB_WORKER_NODE_PLUGIN_TOOLS === "0"
+        ? undefined
+        : createGatewayNodePluginToolSnapshot({
+            agentRuntimePath: openClawAgentRuntimePath,
+          });
     const agentHarnessTaskRuntimePromise = import(
       pathToFileURL(
         resolve(
@@ -480,6 +488,7 @@ const plugin = {
       recycleMinAgeMs,
       workerMaxOldSpaceMb: Math.trunc(workerMaxOldSpaceMb),
       workerEnv,
+      nodePluginToolSnapshot,
       async onProgress(progress, nativeLaneProgressBridge) {
         if (nativeLaneProgressBridge) {
           try {
@@ -1406,6 +1415,7 @@ const plugin = {
                 status: worker.sessionHotset,
               })),
             },
+            nodePluginToolSync: nodePluginToolSnapshot?.status() ?? { status: "disabled" },
             longRunProgressBridge: true,
             nativeCommandLaneProgress: nativeLaneProgressBridge.status(),
             upstreamAttemptTimeoutPropagation: true,

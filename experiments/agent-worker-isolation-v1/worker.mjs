@@ -13,6 +13,7 @@ import {
   WORKER_GATEWAY_EVENT_BRIDGE_SYMBOL,
 } from "./worker-gateway-events.mjs";
 import { installGatewayOwnedToolProxy } from "./gateway-owned-tool-proxy.mjs";
+import { createWorkerNodePluginToolSync } from "./node-plugin-tool-sync.mjs";
 import { buildRelayedSkillUsageEvent } from "./skill-usage-telemetry.mjs";
 import { createNativeAttemptBridge, NATIVE_ATTEMPT_BRIDGE } from "./native-attempt-bridge.mjs";
 import {
@@ -36,6 +37,9 @@ const externalTaskContextsByRunId = new Map();
 let nextStreamEventId = 1;
 let nextGatewayToolRequestId = 1;
 const nativeAttemptBridge = createNativeAttemptBridge();
+const nodePluginToolSync = createWorkerNodePluginToolSync({
+  agentRuntimePath: configuredAgentRuntimePath(),
+});
 globalThis[NATIVE_ATTEMPT_BRIDGE] = nativeAttemptBridge;
 const configuredHeartbeatMs = Number(
   process.env.VLAB_WORKER_HEARTBEAT_MS ?? 15_000,
@@ -594,6 +598,8 @@ async function runHold(durationMs, abortSignal) {
 async function runAgent(message, abortSignal) {
   const attemptStartedAt = Date.now();
   const agentRuntime = await loadAgentRuntime();
+  // Must land before agentCommand builds this run's tool list.
+  await nodePluginToolSync.apply(message.nodePluginTools);
   const startedAt = performance.now();
   const eventRuntime = await loadAgentEventRuntime();
   const requestedEventNames = new Set(
@@ -1019,6 +1025,7 @@ process.on("message", async (message) => {
       result,
       sessionHotset: getSessionHotsetStatus(),
       gatewayOwnedToolProxy: gatewayOwnedToolProxy.status(),
+      nodePluginTools: nodePluginToolSync.status(),
       skillUsageTelemetry: { ...skillUsageTelemetryStats },
     });
   } catch (error) {
@@ -1029,6 +1036,7 @@ process.on("message", async (message) => {
       error: serializeError(error),
       sessionHotset: getSessionHotsetStatus(),
       gatewayOwnedToolProxy: gatewayOwnedToolProxy.status(),
+      nodePluginTools: nodePluginToolSync.status(),
       skillUsageTelemetry: { ...skillUsageTelemetryStats },
     });
   } finally {
