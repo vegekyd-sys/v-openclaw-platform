@@ -50,6 +50,8 @@ say "Plan"
 for p in "${PATHS[@]}"; do [ -e "$p" ] || [ -L "$p" ] && echo "remove   $p"; done
 [ -n "$V_HOME" ] && echo "remove   user $V_USER and its home $V_HOME (workspace, memory, sessions, Feishu login)"
 [ "$KEEP_CONFIG" -eq 1 ] && echo "keep     /etc/v"
+# A kept vsync.env is read by the next install's Gateway: say so, so a reinstall without VSync moves it first.
+[ "$KEEP_CONFIG" -eq 1 ] && [ -f /etc/v/vsync.env ] && echo "note     /etc/v/vsync.env is kept and the next install joins VSync with it; to reinstall without VSync, move it out of /etc/v before installing"
 [ "$KEEP_BACKUPS" -eq 1 ] && echo "keep     /var/backups/v"
 if [ "$BACKUP" -eq 1 ]; then echo "backup   first, into $BACKUP_DIR"; else echo "backup   none (--no-backup): the workspace and memory are gone for good"; fi
 for u in $UNITS; do systemctl list-unit-files "$u" >/dev/null 2>&1 && systemctl is-active -q "$u" && echo "stop     $u"; done

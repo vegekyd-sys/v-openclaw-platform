@@ -220,6 +220,8 @@ ssh cust-<客户简称> 'cd /tmp && sha256sum v-distro-<版本号>.tgz && tar -x
 > 6. **版本管理与发布**：创建版本 → 申请发布，并在管理后台审核通过。
 > 7. 把 **App ID**（`cli_` 开头）发给我们。**App Secret 不要发在聊天里**：等我们把机器准备好，请您自己登录服务器写进去（我们会告诉您一条命令）。
 
+权限一定要用包里的 `feishu-app-scopes.json` **整份导入**，不要照着 V 或别的应用现有的权限一项项对：2026-11-29 演练时测试应用就是照 V 对的，少了 `contact:user.id:readonly`，第 5.2 步查不到老板。管理员导入并发布后，请他在权限管理里搜 `contact:user.id:readonly`，确认显示「已开通」。
+
 注意：第 3 步「长连接」那一项，要等第 4 步装好、V 已经在线之后才能保存成功。飞书后台保存长连接订阅时，会检查有没有客户端连上。管理员可以先完成其余各项，等你通知再保存。
 
 ### 3.2 你收到 App ID 之后
@@ -393,8 +395,12 @@ sudo v-ctl feishu-owner --mobile <老板手机号> --write
 
 **通过**：`name` 是老板本人。
 
+`name` 是 `null`（较早的版本只查 id、不带姓名，2026.11.29-browser-attach.1 就是这样；新版本读不到时会多一个 `nameNote`）：`openId` 照样写入，但要换个办法确认是老板本人。二选一：
+- 请管理员在管理后台「成员与部门 → 成员详情」里看老板的「用户 ID」，再跑一次 `sudo v-ctl feishu-owner --user-id <用户 ID>`（不带 `--write`），两次的 `openId` 一样就是同一个人，这条会带姓名；
+- 或者先往下做，等第 6.1 步：老板本人私聊之后，记下的主人 open_id 和这里一样，就是他。
+
 **不通过**：
-- `scopes is required: [contact:user.id:readonly]`：应用没开这项权限。请管理员在权限管理里加上，**并发布新版本**。也可以改用 `--user-id`，它不需要这项权限。
+- `scopes is required: [contact:user.id:readonly]` 或 `code 99991672`：应用没开这项权限。请管理员在权限管理里加上，**并发布新版本**。也可以改用 `--user-id`，它不需要这项权限。
 - `no Feishu user … visible`：老板不在应用的可用范围里。请管理员把他加进去，再发布一次。
 - 都不行：先跳过这步。老板第一次私聊机器人时会收到一个配对码，你运行 `sudo v-ctl pair <配对码>` 批准私聊。但这样群聊不会打开，因为群聊需要 open_id。之后再补这一步。
 
@@ -546,11 +552,11 @@ sudo v-ctl as-agent python3 scripts/v-capabilities.py
 | 6 | 群聊 | 请老板建一个群（或用现有的），把机器人拉进去，老板不 @ 直接发一句 | V 回复了；群里其他人发的消息 V 不回 |
 | 7 | 飞书授权 | 第 6 步的 `feishu-docs.py status` | 授权正常 |
 | 8 | 写文档 | 请老板在私聊里说「帮我建一个飞书文档，标题叫 V 部署验收，正文写今天的日期」 | 回复里有链接，老板能打开，内容对 |
-| 9 | 不以老板名义评论 | `sudo v-ctl as-agent lark-cli drive +add-comment --doc test --content test; echo exit=$?` | 输出 `V_OWNER_VOICE_BLOCKED`，`exit=3`（被拦在本机，不会发出去） |
+| 9 | 不以老板名义评论 | `sudo v-ctl as-agent /opt/v/bin/lark-cli drive +add-comment --doc test --content test; echo exit=$?`（写全路径：2026.11.29-browser-attach.1 及更早的 `as-agent` 找不到不带路径的命令，报 `Failed to find executable`；Gateway 自己的 PATH 有 `/opt/v/bin`，实际拦截不受影响） | 输出 `V_OWNER_VOICE_BLOCKED`，`exit=3`（被拦在本机，不会发出去） |
 | 10 | 定时任务 | `sudo v-ctl openclaw cron list --json --all --agent makaron | python3 -c "import json,sys; j=json.load(sys.stdin)['jobs']; d=[x for x in j if str(x.get('declarationKey','')).startswith('distro:')]; print(len(d), all(x.get('enabled') for x in d))"` | 输出 `9 True`：`declarationKey` 以 `distro:` 开头的条目数等于 `schedules.json` 的条目数（`python3 -c "import json;print(len(json.load(open('/opt/v/current/workspace/schedules.json'))))"`），且都启用。列表里另外两条 `heartbeat:makaron`、`skill-collection-review:makaron` 是 OpenClaw 自带的、默认关闭，不算。条目数和凌晨补编每晚跑几轮无关：#700 起「Memory 导入补编」0:15–7:15 每小时一轮、每轮最多 60 片，仍是一条 |
 | 11 | 全局技能 | `sudo v-ctl install-skills` | `failed` 为空（GitHub 不通且没用 kit 时会有，记下来） |
 | 12 | 记忆索引 | `sudo v-ctl memory-check` | `"ok":true` |
-| 13 | 备份可恢复 | `sudo v-ctl backup` 后 `sudo v-ctl restore-backup <刚生成的文件> --root /tmp/v-restore-check`，最后 `sudo rm -rf /tmp/v-restore-check` | 两条都 `"ok":true` |
+| 13 | 备份可恢复 | `sudo v-ctl backup` 后 `sudo v-ctl restore-backup <刚生成的文件> --root /tmp/v-restore-check`，最后 `sudo rm -rf /tmp/v-restore-check` | backup 输出 `archive` 和 `sha256`（较新的版本另有 `"ok":true`；2026.11.29-browser-attach.1 没有这个字段，有 `archive` 就算成功），restore-backup 输出 `"ok":true` |
 | 14 | 桌面（开了才测） | `systemctl is-active openclaw-desktop v-desktop-handoff openclaw-cua-node`；请老板在私聊说「截一张你桌面的图给我」 | 三个 active；收到截图 |
 | 15 | 能力清单 | `sudo cat /home/openclaw/.openclaw/v-capabilities.json` | 与交接记录、与告诉老板的一致 |
 
@@ -666,6 +672,12 @@ V 要从零重装同一台机器时（比如演练），先卸载。卸载只删
 sudo v-ctl uninstall --dry-run --keep-config
 ```
 
+报 `unknown command uninstall`：机器上是 2026.11.28-db91-lifecycle-proof.22 或更早的版本，它的 `v-ctl` 还没有 `uninstall`。改用新安装包里的脚本（第 2 步已经把包解在 `/tmp/v-distro-<版本>/`），b、c 两步都一样，只是把 `sudo v-ctl uninstall` 换成：
+
+```bash
+sudo bash /tmp/v-distro-<版本>/install/uninstall.sh --dry-run --keep-config
+```
+
 **看到**：`== Plan`，一行一个 `remove …`，以及 `keep /etc/v`、`backup first, into /root/v-uninstall-…`、`stop …`，最后是 `dry run: nothing changed`。
 
 核对两点：
@@ -679,6 +691,7 @@ sudo v-ctl uninstall --yes --keep-config 2>&1 | sudo tee /root/v-uninstall.log
 ```
 
 - `--keep-config`：保留 `/etc/v`。重装时 `install.env` 可以复用，secrets 要按第 3.4 步重新核对。
+- **`/etc/v/vsync.env` 也会留下**，下一次安装的 Gateway 会自动读它、接上 VSync（新版本的卸载计划和安装输出会各提示一行）。重装后**不接** VSync 的话，卸载后、安装前把它移到卸载备份目录里：`sudo mv /etc/v/vsync.env /root/v-uninstall-<时间>/vsync.env.from-etc-v`，以后要接再拿回来。
 - 要连 `/etc/v` 一起删，就去掉它。
 - `--keep-backups`：保留 `/var/backups/v`（升级快照和之前的每日备份）。
 - `--no-backup`：不做卸载前备份。只在 Tianyi 明确说不要老板的数据时用。

@@ -132,7 +132,8 @@ say "Inputs"
 if [ -n "$ENV_FILE" ]; then "${VCTL[@]}" split-env "$ENV_FILE"; fi
 # Agent-side npm installs (and OpenClaw's own plugin installs) use the same registry.
 if [ -n "$REGISTRY" ] && ! grep -q '^V_NPM_REGISTRY=' /etc/v/install.env; then echo "V_NPM_REGISTRY=$REGISTRY" >> /etc/v/install.env; fi
-if [ -n "$VSYNC_ENV" ]; then "${VCTL[@]}" vsync-env "$VSYNC_ENV"; fi
+if [ -n "$VSYNC_ENV" ]; then "${VCTL[@]}" vsync-env "$VSYNC_ENV"
+elif [ -f /etc/v/vsync.env ]; then echo "note: /etc/v/vsync.env is already here (kept from an earlier install); this V joins VSync with it"; fi
 # update.sh and reconfigure.sh use the same kit later (Chrome when V_DESKTOP is turned on, skills).
 if [ -n "$KIT" ]; then sed -i '/^V_KIT_DIR=/d' /etc/v/install.env; echo "V_KIT_DIR=$KIT" >> /etc/v/install.env; fi
 DESKTOP=0; grep -qx 'V_DESKTOP=1' /etc/v/install.env && DESKTOP=1

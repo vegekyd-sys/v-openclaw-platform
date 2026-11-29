@@ -712,7 +712,7 @@ async function cmdBackup(opts) {
     fs.writeFileSync(`${archive}.sha256`, `${sum}  ${path.basename(archive)}\n`, { mode: 0o600 });
     const pruned = BACKUP.prunable(outDir, Number(opts.keep || 0));
     for (const f of pruned) { fs.rmSync(path.join(outDir, f), { force: true }); fs.rmSync(path.join(outDir, `${f}.sha256`), { force: true }); }
-    out({ step: 'backup', archive, bytes: fs.statSync(archive).size, sha256: sum, files: Object.keys(image.files).length, databases: Object.keys(image.databases), pruned });
+    out({ step: 'backup', ok: true, archive, bytes: fs.statSync(archive).size, sha256: sum, files: Object.keys(image.files).length, databases: Object.keys(image.databases), pruned });
   } finally {
     fs.rmSync(stage, { recursive: true, force: true });
   }
@@ -973,6 +973,9 @@ async function cmdFeishuOwner(opts) {
     if (u.code !== 0) throw new Error(`lookup failed: code ${u.code} ${u.msg ?? ''}. The app needs the tenant scope contact:user.id:readonly (in install/feishu-app-scopes.json) and the owner inside its availability range; publish a new version after adding it.`);
     openId = u.data?.user_list?.[0]?.user_id ?? null;
     if (!openId) throw new Error('no Feishu user with that mobile/email is visible to this app (check the number, +86 prefix optional, and the app\'s availability range)');
+    // batch_get_id returns only the id: read the profile for the name the deployer checks (needs contact:user.base:readonly).
+    const p = await feishuCall(env, 'GET', `/open-apis/contact/v3/users/${encodeURIComponent(openId)}?user_id_type=open_id&department_id_type=open_department_id`, { token });
+    if (p.code === 0) name = p.data?.user?.name ?? null;
   } else {
     throw new Error('usage: v-ctl feishu-owner --mobile <phone> | --email <addr> | --user-id <id> | --union-id <on_...> [--write]');
   }
@@ -981,7 +984,7 @@ async function cmdFeishuOwner(opts) {
     const f = installEnvFile();
     fs.writeFileSync(f, setEnvLine(fs.existsSync(f) ? fs.readFileSync(f, 'utf8') : '', 'V_OWNER_FEISHU_OPEN_ID', openId));
   }
-  out({ step: 'feishu-owner', ok: true, openId, name, written: Boolean(opts.write), next: opts.write ? 'sudo v-ctl reconfigure' : `rerun with --write, or put V_OWNER_FEISHU_OPEN_ID=${openId} into /etc/v/install.env` });
+  out({ step: 'feishu-owner', ok: true, openId, name, ...(name ? {} : { nameNote: 'name not readable (contact:user.base:readonly or the availability range); confirm the owner another way, RUNBOOK 5.2' }), written: Boolean(opts.write), next: opts.write ? 'sudo v-ctl reconfigure' : `rerun with --write, or put V_OWNER_FEISHU_OPEN_ID=${openId} into /etc/v/install.env` });
 }
 
 async function cmdSeedWorkspace() {
