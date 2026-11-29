@@ -31,7 +31,8 @@ case "${1:-}" in
     # "/etc/v/lark.env (ignore_errors=yes)" -> "-/etc/v/lark.env" (optional, as in the unit)
     while IFS= read -r f; do [ -n "$f" ] && props+=(-p "EnvironmentFile=$f"); done < <(systemctl show openclaw-gateway.service -p EnvironmentFiles --value | sed -n 's#^\(/[^ ]*\) (ignore_errors=yes)$#-\1#p; s#^\(/[^ ]*\) (ignore_errors=no)$#\1#p')
     u="$(systemctl show openclaw-gateway.service -p User --value)"; h="$(getent passwd "$u" | cut -d: -f6)"
-    exec systemd-run --quiet --wait --pipe --collect --uid="$u" --gid="$u" -p WorkingDirectory="$h/.openclaw/workspace" "${props[@]}" -- "$@" ;;
+    # systemd-run looks a bare command up on its own PATH, not the Gateway's (/opt/v/bin ...): go through env.
+    exec systemd-run --quiet --wait --pipe --collect --uid="$u" --gid="$u" -p WorkingDirectory="$h/.openclaw/workspace" "${props[@]}" -- /usr/bin/env "$@" ;;
   ""|-h|--help) sed -n '2,13p' "$0" ;;
   *) exec "$NODE" "$PREFIX/current/install/lib/vctl.mjs" "$@" ;;
 esac
