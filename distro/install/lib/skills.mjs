@@ -1,7 +1,7 @@
 // Global skills V loads from outside its workspace (line B's distro/workspace/global-skills.json),
 // installed into ~/.openclaw/skills/<name>. Three kinds, all at the versions V runs:
 //   - from the skill CLIs in tools.json: a skills/<name> directory in the npm package, or the
-//     CLI's own installer (scene skill install --target);
+//     CLI's own installer when a tool declares skillCommand (none does today: Scene is not installed);
 //   - lark-*: written out from the skills embedded in the lark-cli binary (lark-cli skills list/read);
 //   - from GitHub at a pinned commit (runtime/skills.json), checked file by file against sha256s.
 // Only skills this installer wrote are ever replaced (.v-distro-skills.json); the owner's own stay.
@@ -49,6 +49,15 @@ export function larkSkillFiles(lark) {
   };
   for (const s of listed.skills ?? []) visit(safeName(s.name));
   return out;
+}
+
+export const skillTarballName = (repo, commit) => `${repo.replace('/', '_')}-${commit}.tar.gz`;
+
+/** The (repo, commit) pairs a release fetches from GitHub, for preparing an offline bundle. */
+export function skillSources(spec) {
+  const seen = new Map();
+  for (const s of spec.github ?? []) seen.set(`${s.repo}@${s.commit}`, { repo: s.repo, commit: s.commit, file: skillTarballName(s.repo, s.commit) });
+  return [...seen.values()];
 }
 
 function replaceDir(staging, target) {
@@ -151,8 +160,16 @@ export function installSkills(o) {
         if (!/^[\w.-]+\/[\w.-]+$/.test(repo) || !/^[0-9a-f]{40}$/.test(commit)) throw new Error(`bad pin ${k}`);
         fs.mkdirSync(dir);
         const tgz = `${dir}.tgz`;
-        log(`fetching ${repo}@${commit.slice(0, 12)}`);
-        o.run('curl', ['-fsSL', '--retry', '2', '--connect-timeout', '20', '-o', tgz, `https://codeload.github.com/${repo}/tar.gz/${commit}`]);
+        // Offline bundle (mainland or no GitHub): V_SKILLS_TARBALL_DIR holds what `vctl fetch-skill-sources`
+        // downloaded elsewhere. Same pinned commit, and every file is still checked below.
+        const bundled = o.tarballDir ? path.join(o.tarballDir, skillTarballName(repo, commit)) : null;
+        if (bundled && fs.existsSync(bundled)) {
+          log(`using ${bundled}`);
+          fs.copyFileSync(bundled, tgz);
+        } else {
+          log(`fetching ${repo}@${commit.slice(0, 12)}`);
+          o.run('curl', ['-fsSL', '--retry', '2', '--connect-timeout', '20', '-o', tgz, `https://codeload.github.com/${repo}/tar.gz/${commit}`]);
+        }
         o.run('tar', ['-xzf', tgz, '-C', dir, '--strip-components=1', '--no-same-owner', '--no-same-permissions']);
       } catch (e) { for (const s of skills) failed[s.name] = `download ${k}: ${String(e.message ?? e).slice(0, 200)}`; continue; }
       for (const s of skills) {
