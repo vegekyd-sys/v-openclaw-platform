@@ -1,0 +1,32 @@
+{
+  "support": [
+    "lab/candidate/restart-time.mjs",
+    "lab/candidate/v-scale-session-fixture.mjs"
+  ],
+  "databases": [
+    "state/openclaw.sqlite"
+  ],
+  "command": [
+    "/opt/vlab/node-v22.23.1-linux-x64/bin/node",
+    "lab/candidate/restart-time.mjs"
+  ],
+  "timeoutSeconds": 3600,
+  "user": "lab-db91-parity",
+  "env": {
+    "LABEL": "state-ownership-integrity-once",
+    "WORKERS": "2",
+    "WINDOW_SECONDS": "240",
+    "RUNS": "459",
+    "PLACEMENTS": "1",
+    "STATE_PAD_MB": "1200",
+    "TARGET_ROWS": "33900"
+  },
+  "files": [
+    {
+      "source": "lab/release-files/state-integrity-once/openclaw-state-db-Bh3Bq87y.js",
+      "target": "openclaw/dist/openclaw-state-db-Bh3Bq87y.js",
+      "before": "0e366560308f226295f31ff4ecbedfbd9e700a9432b2a1935febc238a4d102db",
+      "after": "4d3e34c56952d8ca8fc6d7f687fb8913f3964e1bc31c59d5573097baf9054393"
+    }
+  ]
+}
