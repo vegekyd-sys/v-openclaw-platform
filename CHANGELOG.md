@@ -10,6 +10,24 @@
 流程见 `docs/vlab-v-sync-flow.md`。
 
 ---
+## plugin-retention-20261129
+
+上线：2026-11-30 00:21 CST（23:12 装好，00:18 重启生效）  ·  tag `plugin-retention-20261129`
+
+**摘要**：重启后 ready 前后各少一段：placement 孤儿清理不再逐条读 3.2 万个会话（ready 后 41.8 s），夜班卡片和会议桥的子 agent 记录结束 24 h 后自动删掉（只删记录，会话和转录保留）。同一停机窗口里一次性清掉存量：33,392 行运行登记（384 MB）和 14,030 条 Codex 绑定（430 MB），先导出到 `backups/plugin-run-retention-20261130-0018`，可 `--restore`。实测：Started→飞书连上 56 s、→ready 77 s（上一版 76 s / 100 s）；ready 后主线程忙 83 s（上一版 115 s）；清理本身 78 s。Tianyi 原话：「合入上线，然后删」。
+
+相对上一版 `subagent-settled-20261129`：2 个文件变化。
+
+**经 VLab 发版 `plugin-retention-20261129`**（monitor-v-production-70a57a，dev `1d7b0b7e`）
+> 验收：Shared VLab release plugin-retention-20261129 (PR #707, dev 1d7b0b7e, versa 59c363e4a1a + 438dc285b59), Gateway pid 2688136->3143038 at 2026-11-29 22:54 CST, ready 22:54:18. Real turn agent:makaron:explicit:vlab-dev-plugin-retention-accept-1795964071 on deepseek-flash: sessions_spawn child (deepseek-flash) -> sessions_yield -> child completion announce woke parent, parent replied SUBAGENT_OK_1129C…
+- `core` server-worker-placement-startup-BvPREvpr.js  8e73e9eb → 72d90b4a
+- `core` subagent-registry-C24yr_PF.js  4b2d1abc → 0f684d51
+
+**这期间合入 dev 的 PR**（3 个，不一定都部署到了 V；V 上实际变化以上面的文件为准）：
+- #707 perf: 重启后 ready 后的 115 s 停顿（placement 清理）+ 夜班/会议桥记录不再永久保留
+- #708 fix(distro): 首尔演练发现的手册与安装问题
+- #706 release: capture subagent-settled-20261129 (#702)
+
 ## subagent-settled-20261129
 
 上线：2026-11-29 11:46 CST（promote-to-v 11:4x 装好文件；v-self-restart 11:44:23 提交、2 s 判定空闲，11:44:30 停机，106 s 就绪，11:47:22 settled，workers 5/5、4 条渠道流全在；同次重启按 Tianyi 授权抓了启动 CPU profile）  ·  tag `subagent-settled-20261129`

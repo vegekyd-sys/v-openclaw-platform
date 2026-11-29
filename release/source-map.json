@@ -2359,6 +2359,20 @@
       "sha256": "4b2d1abcfa0b980353b428046e308bb56e0fb2d785079a90a3e3cdc59f73f418",
       "source": "versa:9dc9d2c5592",
       "note": "subagent-activate-settled-v1 (2026-11-29): activateRestoredRuns skips runs that are ended, cleaned up and owe nothing (no requester wake, kill bookkeeping, restart recovery or pending delivery) instead of reading each child session entry; V had 33,729 such runs (~3.4 GB JSON, outcomes->ready 67 s); OPENCLAW_V_SUBAGENT_ACTIVATE_SETTLED=0 disables; versa/port-subagent-activate-settled-20261129; PR #702; on V since subagent-settled-20261129"
+    },
+    {
+      "layer": "core",
+      "path": "subagent-registry-C24yr_PF.js",
+      "sha256": "0f684d51b0ec7cb3f5d62bba2809a599d0d04448517bab24c38c39b7bc407240",
+      "source": "versa:59c363e4a1a",
+      "note": "plugin-run-retention-v1 (2026-11-29): the sweeper forgets settled plugin:* keep runs 24 h after cleanupCompletedAt (record only; child session, transcript and attachments stay), skipping rows that still owe a requester wake, kill bookkeeping, restart recovery or delivery; at most 500 rows per sweep; OPENCLAW_V_PLUGIN_RUN_RETENTION_HOURS=0 disables; built on subagent-activate-settled-v1; versa/port-plugin-run-retention-20261129; PR #707; on V since plugin-retention-20261129"
+    },
+    {
+      "layer": "core",
+      "path": "server-worker-placement-startup-BvPREvpr.js",
+      "sha256": "72d90b4aef8a9a517c7478d786301206f6f248d1652e195e068c0223a15627a7",
+      "source": "versa:438dc285b59",
+      "note": "placement-orphan-cleanup-owners-v1 (2026-11-29): recoverPendingWorkspaceResults cleanupOrphans resolves only placements whose owner has a live session worktree (one registry read) and yields every 200, instead of reading 32k session entries in one microtask (41.8 s after ready on V); falls back to the old path if the filter fails; versa/port-placement-orphan-cleanup-owners-20261129; PR #707; on V since plugin-retention-20261129"
     }
   ]
 }
