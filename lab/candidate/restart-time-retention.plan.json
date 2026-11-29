@@ -1,0 +1,29 @@
+{
+  "support": [
+    "lab/candidate/restart-time.mjs",
+    "lab/candidate/v-scale-session-fixture.mjs"
+  ],
+  "databases": [
+    "state/openclaw.sqlite"
+  ],
+  "command": [
+    "/opt/vlab/node-v22.23.1-linux-x64/bin/node",
+    "lab/candidate/restart-time.mjs"
+  ],
+  "timeoutSeconds": 3600,
+  "user": "lab-db91-parity",
+  "env": {
+    "LABEL": "plugin-run-retention",
+    "WORKERS": "2",
+    "WINDOW_SECONDS": "480",
+    "RETENTION_CHECK": "1"
+  },
+  "files": [
+    {
+      "source": "lab/release-files/plugin-run-retention/subagent-registry-C24yr_PF.js",
+      "target": "openclaw/dist/subagent-registry-C24yr_PF.js",
+      "before": "4b2d1abcfa0b980353b428046e308bb56e0fb2d785079a90a3e3cdc59f73f418",
+      "after": "0f684d51b0ec7cb3f5d62bba2809a599d0d04448517bab24c38c39b7bc407240"
+    }
+  ]
+}
