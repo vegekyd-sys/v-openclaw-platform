@@ -2352,6 +2352,13 @@
       "sha256": "c67a67568fab9b94f5f7946c464276904ebb62c68985ba23881afc0731bcd69c",
       "source": "versa:9c0bc742323",
       "note": "browser-lifecycle-unwedge-v1 (2026-11-28): every link of a browser profile's lifecycle tail settles on its own clock (a transition waits for aborted leases at most 15 s, a start owns the tail at most 120 s, cleanup and afterCleanup at most 60 s each), so one operation that ignores cancellation no longer blocks the profile until the Gateway restarts; 2026-11-27 ~17:56 the managed openclaw profile stopped answering for 8+ h (browser.request UNAVAILABLE 45 s, secret fill failed) while its Chrome answered CDP; versa/port-browser-lifecycle-unwedge-20261128; PR #684; on V since browser-attach-20261128"
+    },
+    {
+      "layer": "core",
+      "path": "subagent-registry-C24yr_PF.js",
+      "sha256": "4b2d1abcfa0b980353b428046e308bb56e0fb2d785079a90a3e3cdc59f73f418",
+      "source": "versa:9dc9d2c5592",
+      "note": "subagent-activate-settled-v1 (2026-11-29): activateRestoredRuns skips runs that are ended, cleaned up and owe nothing (no requester wake, kill bookkeeping, restart recovery or pending delivery) instead of reading each child session entry; V had 33,729 such runs (~3.4 GB JSON, outcomes->ready 67 s); OPENCLAW_V_SUBAGENT_ACTIVATE_SETTLED=0 disables; versa/port-subagent-activate-settled-20261129; PR #702; on V since subagent-settled-20261129"
     }
   ]
 }

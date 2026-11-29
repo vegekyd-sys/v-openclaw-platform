@@ -10,6 +10,46 @@
 流程见 `docs/vlab-v-sync-flow.md`。
 
 ---
+## subagent-settled-20261129
+
+上线：2026-11-29 11:46 CST（promote-to-v 11:4x 装好文件；v-self-restart 11:44:23 提交、2 s 判定空闲，11:44:30 停机，106 s 就绪，11:47:22 settled，workers 5/5、4 条渠道流全在；同次重启按 Tianyi 授权抓了启动 CPU profile）  ·  tag `subagent-settled-20261129`
+
+**摘要**：重启变慢（10/13 约 46 s 到 ready → 11/28 约 160 s）的主因之一：启动时 `activateRestoredRuns` 逐条读 3.37 万条早已结束的子 agent 会话（约 3.4 GB JSON，夜班 Workboard 卡与会议桥 run 都是 cleanup=keep 永不归档），读完什么也不做。#702 跳过这些「不会再处理」的行，其余照旧；`OPENCLAW_V_SUBAGENT_ACTIVATE_SETTLED=0` 可关。源码 versa `9dc9d2c5592`。
+
+V 验收（重启后，profile 目录 `/srv/openclaw-data/disk1/restart-profiles/20261129-114416/`）：
+- 启动阶段（相对 preflight）：config 31.8 s、listening 64.6 s、飞书长连接 76.4 s、outcomes 99.9 s、**ready 100.0 s**；outcomes→ready **67 s → 0.1 s**；v-self-restart ready 161 s → 106 s，stop→settled 约 4.9 min → 2.9 min。
+- ready 后主线程仍连续忙约 115 s（profile busy5，GC 15.9 s），liveness 只报 7.1 s、6.6 s（上一版 46/54 s）。Tianyi 11:45:50 的私聊到 11:48:28 才有第一条回复，体感仍慢；ready 后这段在继续查（session「V 重启变慢」）。
+- 子 agent 正常：VLab 真实回合 spawn→yield→子 agent 完成唤醒父会话通过。
+
+相对上一版 `browser-attach-20261128`：1 个文件变化。
+
+**经 VLab 发版 `subagent-settled-20261129`**（monitor-v-production-70a57a，dev `fb1cca79`）
+> 验收：Shared VLab release subagent-settled-20261129 (PR #702, dev fb1cca79, versa 9dc9d2c5592), Gateway pid 2325732->2688136 at 2026-11-29 11:32 CST. Real turn agent:makaron:explicit:vlab-dev-subagent-settled-accept-1795923214533 on deepseek-flash: sessions_spawn child (model deepseek-flash) -> sessions_yield -> child completion woke parent, parent replied SUBAGENT_OK_1129B + PARENT_DONE. Startup speedu…
+- `core` subagent-registry-C24yr_PF.js  52b3b571 → 4b2d1abc
+
+**这期间合入 dev 的 PR**（21 个，不一定都部署到了 V；V 上实际变化以上面的文件为准）：
+- #702 perf(gateway): 重启时不再逐条读取 3.4 万个已结束子 agent 的会话（ready 前 67 s）
+- #705 distro: 发行包改用 V 的 browser-attach-20261128
+- #704 distro: 观察期待办：默认禁用 terminal；升级前等任务跑完
+- #703 distro: 把 #698 #699 #700 合进 dev
+- #681 distro(workspace): 工作区升级清单、AGENTS/TOOLS 系统段标记、不许改系统文件
+- #695 发行包：给 Makaron 飞书卡片 runner 提供运行路径（distro A 线）
+- #691 发行包：lark-cli 不以主人名义发言（distro A 线）
+- #687 发行包：Skill Workshop 配置对齐 V；VSync 身份文件说明（distro A 线）
+- #686 发行包：v-ctl backup 和 restore-backup（distro A 线）
+- #683 发行包：configure 不再清掉主人的飞书登录（distro A 线）
+- #680 发行包：工作区随 update/rollback 升级（三方比较）（distro A 线）
+- #678 发行包：默认禁用 portal 工具（distro A 线）
+- #676 发行包：embedding 提供方变化时自动重建记忆索引（distro A 线）
+- #675 发行包：看图默认用 DeepSeek Flash；Apify key 两个名字都给（distro A 线）
+- #674 distro(workspace): 不带 Scene，带上夜班（通用版），标出需要 Vercel/Cloudflare 的功能
+- #673 发行包：去掉 Scene；夜班插件和 Cloudflare 隧道做成可选；v-ctl reconfigure（distro A 线）
+- #671 distro(workspace): 带上 task room 技能，盘点协作能力
+- #670 发行包：客户建飞书应用的步骤和可直接导入的权限清单（distro A 线）
+- #669 distro(workspace): 上手时一次申请全部飞书用户权限，和 V 对齐
+- #664 distro(workspace): 全局技能钉到 V 实际用的上游版本
+- #701 release: capture browser-attach-20261128 (#684, #697)
+
 ## browser-attach-20261128
 
 上线：2026-11-28 23:46 CST（promote-to-v 23:3x 装好文件；v-self-restart 23:41:36 提交、按 Tianyi 要求跳过空闲等待，23:41:42 停机，161 s 就绪，workers 5/5、4 条渠道流全在）  ·  tag `browser-attach-20261128`
