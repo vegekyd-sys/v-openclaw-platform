@@ -46,6 +46,12 @@ const CODEX = process.env.CODEX === "1";
 const BINDINGS = Number(process.env.BINDINGS ?? 15171);
 const BINDING_BYTES = Number(process.env.BINDING_BYTES ?? 31000);
 const CRON = process.env.CRON === "1";
+// RETENTION_CHECK=1 counts subagent_runs while the measured Gateway runs and again after it stops
+// (plugin-run-retention: the sweeper forgets settled plugin keep runs, 500 a tick).
+const RETENTION_CHECK = process.env.RETENTION_CHECK === "1";
+// PLACEMENTS=1 adds a state=local worker placement for every child session (V 2026-11-29: 32,281
+// such rows, one live session worktree): the startup orphan workspace-result cleanup resolves each.
+const PLACEMENTS = process.env.PLACEMENTS === "1";
 const sleep = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
 const redact = (s) => String(s).replace(/(token|api.?key|authorization|secret|bearer)([=: ]+)[^\s"]+/giu, "$1$2[redacted]");
 const stripAnsi = (s) => s.replace(/\x1b\[[0-9;]*m/gu, "");
@@ -158,6 +164,24 @@ function seedCodexBindings() {
   return { before, rows: after.n, mb: Math.round(after.b / 1048576) };
 }
 
+function seedPlacements() {
+  const agentDb = new DatabaseSync(agentDbPath, { readOnly: true });
+  const sessions = agentDb.prepare("SELECT session_key, current_session_id FROM session_nodes WHERE session_key LIKE 'agent:makaron:%' AND entry_valid = 1").all();
+  agentDb.close();
+  const db = new DatabaseSync(stateDbPath);
+  db.exec("PRAGMA busy_timeout = 30000");
+  const before = db.prepare("SELECT count(*) n FROM worker_session_placements").get().n;
+  const ins = db.prepare("INSERT OR IGNORE INTO worker_session_placements (session_id, agent_id, session_key, state, transition_generation, created_at_ms, updated_at_ms, state_changed_at_ms) VALUES (?, 'makaron', ?, 'local', 0, ?, ?, ?)");
+  const now = Date.now();
+  db.exec("BEGIN");
+  for (const row of sessions) ins.run(row.current_session_id, row.session_key, now - 86400e3, now - 3600e3, now - 86400e3);
+  db.exec("COMMIT");
+  const after = db.prepare("SELECT count(*) n FROM worker_session_placements").get().n;
+  db.exec("PRAGMA wal_checkpoint(TRUNCATE)");
+  db.close();
+  return { before, rows: after };
+}
+
 // ---- private Gateway, profiled from boot ----
 const inspectPort = await freePort();
 const env = { ...process.env, OPENCLAW_GATEWAY_PORT: String(port), OPENCLAW_FIRSTTEXT_WORKER_PHASES: "1" };
@@ -251,6 +275,7 @@ process.on("uncaughtException", (error) => console.error(`[restart-time] uncaugh
 const fixture = { sessions: buildVScaleSessionDatabase({ runtime, srcPath: path.join(sharedState, dbRel), dstPath: agentDbPath, targetRows: TARGET_ROWS, targetEntryBytes: TARGET_ENTRY_BYTES, orphanWindows: 0 }) };
 fixture.runs = seedSubagentRuns();
 if (CODEX) fixture.codexBindings = seedCodexBindings();
+if (PLACEMENTS) fixture.placements = seedPlacements();
 console.error(`[restart-time] ${LABEL} fixture ${JSON.stringify(fixture)}`);
 
 // warm-up boot: migrations and first-start work happen once on V too; measure a restart
@@ -270,6 +295,8 @@ console.error(`[restart-time] ${LABEL} fixture ${JSON.stringify(fixture)}`);
   lines.length = 0;
 }
 
+const runCounts = [];
+const countRuns = (label) => { try { const db = new DatabaseSync(stateDbPath, { readOnly: true }); const n = db.prepare("SELECT count(*) n FROM subagent_runs").get().n; db.close(); runCounts.push({ label, atS: marks.spawn ? Math.round((Date.now() - marks.spawn) / 1000) : null, rows: n }); } catch (error) { runCounts.push({ label, error: String(error?.message ?? error) }); } };
 const samples = [];
 const pings = [];
 let summary;
@@ -287,7 +314,11 @@ try {
     const sent = Date.now();
     client.request("voicewake.get", {}).then(() => pings.push({ sent, ms: Date.now() - sent }), () => pings.push({ sent, ms: Date.now() - sent, error: true })).finally(() => { inFlight = false; });
   }, 1000);
-  while (Date.now() < end && gateway.exitCode === null) await sleep(1000);
+  let nextCount = Date.now();
+  while (Date.now() < end && gateway.exitCode === null) {
+    if (RETENTION_CHECK && Date.now() >= nextCount) { countRuns("running"); nextCount = Date.now() + 30_000; }
+    await sleep(1000);
+  }
   clearInterval(pingTimer); clearInterval(rssTimer);
   const crashed = gateway.exitCode !== null;
   const profile = crashed || !prof ? null : await prof.stop();
@@ -339,10 +370,21 @@ try {
     pings: pings.length, pingMaxMs: Math.max(0, ...pings.map((p) => p.ms)),
     peakRssMb: Math.max(0, ...samples.map((x) => x.rssMb ?? 0)),
     windows: profiled,
+    runCounts: RETENTION_CHECK ? runCounts : undefined,
     gatewayLog: logs.slice(0, 60),
     lastLines: crashed ? lines.slice(-40).map((l) => redact(l.line).slice(0, 300)) : undefined,
   };
-  console.log(JSON.stringify(summary, null, 1));
 } finally {
   await stopGateway();
 }
+if (RETENTION_CHECK) {
+  countRuns("after-stop");
+  // a second start must not bring forgotten rows back
+  startGateway({ inspect: false });
+  await connectClient();
+  for (let i = 0; i < 600 && !marks.ready; i += 1) await sleep(500);
+  await stopGateway();
+  countRuns("after-second-start");
+  summary.runCounts = runCounts;
+}
+console.log(JSON.stringify(summary, null, 1));
