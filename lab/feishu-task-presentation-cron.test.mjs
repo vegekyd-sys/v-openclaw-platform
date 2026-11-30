@@ -92,3 +92,23 @@ test('two continuations and a human turn retain independent card ownership',asyn
  await b.finish(null,'job execution timed out');assert.equal(b.record.phase,'failed');
  assert.equal(f.calls.filter(c=>c[0]==='finish').length,2);
 });
+// V 2026-11-30: every presented cron result logged "delivery failed (required): payload.mediaUrls is not
+// iterable" after it was sent (176 times since 11-19): the core transcript mirror iterates payload.mediaUrls
+// of what onPayload received, and the presented path handed it raw reply payloads.
+function coreCronMirror(){
+ const src=fs.readFileSync('lab/release-files/feishu-continuation-progress/run-delivery.runtime-falxHVAy.js','utf8');
+ const pick=name=>{const i=src.indexOf('function '+name+'(');assert(i>=0,name);let d=0,j=src.indexOf('{',i);for(;j<src.length;j++){if(src[j]==='{')d++;else if(src[j]==='}'&&--d===0)break;}return src.slice(i,j+1);};
+ const body=['pickDirectCronMirrorPayloadText','isTtsAudioMirrorOnly','projectDeliveredDirectCronPayloadsForMirror'].map(pick).join('\n');
+ return new Function('normalizeOptionalString','isAudioFileName',body+'\nreturn projectDeliveredDirectCronPayloadsForMirror;')(v=>typeof v==='string'&&v.trim()?v.trim():undefined,u=>/\.(mp3|ogg|opus|wav|m4a)$/i.test(String(u)));
+}
+test('presented cron delivery hands the core mirror normalized payloads',async t=>{
+ const project=coreCronMirror();
+ assert.throws(()=>project([{text:'发现新的发布失败/卡住：'}]),/mediaUrls is not iterable/);
+ const f=fixture(t);await openCronPresentation(f.context);const seen=[];
+ const batch={...f.context.resolvedDelivery,payloads:[{text:'发现新的发布失败/卡住：'},{mediaUrl:'https://example.test/a.png'},{text:'图',mediaUrls:['https://example.test/b.png'],mediaUrl:'https://example.test/b.png'}],onPayload:p=>seen.push(p),onDeliveryResult:async()=>{}};
+ const result=await deliverCronPresentation({sessionId:'run-1'},batch,()=>({status:'sent',results:[]}));
+ assert.equal(result.status,'sent');assert.equal(seen.length,3);
+ assert.deepEqual(seen.map(p=>p.mediaUrls),[[],['https://example.test/a.png'],['https://example.test/b.png']]);
+ assert.deepEqual(project(seen),{text:'发现新的发布失败/卡住：\n图',mediaUrls:['https://example.test/a.png','https://example.test/b.png']});
+ assert.equal(batch.payloads[0].mediaUrls,undefined);
+});
