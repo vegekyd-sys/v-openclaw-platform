@@ -18,6 +18,7 @@
 #   --vsync-env FILE      the VSync identity file the Portal issued for this machine (NEXUS_VSYNC_*)
 #
 # Optional parts are switched on in the env file: V_DESKTOP=1 (desktop takeover and computer use),
+# V_BROWSER=1 (the owner's own Chrome through the V Browser extension; needs V_PUBLIC_ORIGIN to reach it),
 # VOLCENGINE_API_KEY (voice-message transcription), CLOUDFLARE_TUNNEL_TOKEN (public links),
 # V_NIGHTSHIFT_URL (Night Shift). See install/v.env.example; added later: sudo v-ctl reconfigure.
 #
@@ -138,6 +139,12 @@ elif [ -f /etc/v/vsync.env ]; then echo "note: /etc/v/vsync.env is already here 
 if [ -n "$KIT" ]; then sed -i '/^V_KIT_DIR=/d' /etc/v/install.env; echo "V_KIT_DIR=$KIT" >> /etc/v/install.env; fi
 DESKTOP=0; grep -qx 'V_DESKTOP=1' /etc/v/install.env && DESKTOP=1
 TUNNEL=0; grep -q '^CLOUDFLARE_TUNNEL_TOKEN=.' /etc/v/secrets.env && TUNNEL=1
+VBROWSER=0; grep -qx 'V_BROWSER=1' /etc/v/install.env && VBROWSER=1
+if [ "$VBROWSER" -eq 1 ] && [ "$SKIP_APT" -eq 0 ]; then
+  say "V Browser package (nginx for its CDP facade)"
+  . "$PKG_DIR/install/lib/vbrowser-packages.sh"
+  v_vbrowser_packages
+fi
 if [ "$TUNNEL" -eq 1 ]; then
   say "cloudflared (Cloudflare tunnel)"
   . "$PKG_DIR/install/lib/cloudflared-package.sh"
@@ -157,6 +164,10 @@ args=(install-release "$PKG_DIR")
 "${VCTL[@]}" switch "$VERSION"
 VCTL=("$NODE" "$PREFIX/current/install/lib/vctl.mjs")
 ln -sfn "$PREFIX/current/install/v-ctl" /usr/local/bin/v-ctl
+if [ "$VBROWSER" -eq 1 ]; then
+  say "V Browser (its own Gateway, Broker and plugin; npm ci of a second openclaw)"
+  "${VCTL[@]}" install-vbrowser
+fi
 
 say "Configure"
 "${VCTL[@]}" configure
@@ -185,6 +196,10 @@ if [ "$DESKTOP" -eq 1 ]; then
   "${VCTL[@]}" desktop-services
 fi
 if [ "$TUNNEL" -eq 1 ]; then systemctl enable -q v-cloudflared.service; systemctl restart v-cloudflared.service; fi
+if [ "$VBROWSER" -eq 1 ]; then
+  say "V Browser: Gateway, CDP facade, Broker"
+  "${VCTL[@]}" vbrowser-services
+fi
 say "Global skills (lark-*, makaron, pinned GitHub skills)"
 # Needs GitHub and npm reachable; a skill that cannot be fetched is reported, not fatal.
 "${VCTL[@]}" install-skills || echo "warning: global skills were not all installed; rerun: v-ctl install-skills" >&2

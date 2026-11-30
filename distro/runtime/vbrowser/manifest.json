@@ -1,0 +1,198 @@
+{
+ "schema": "v-distro-vbrowser/1",
+ "note": "V Browser as production V runs it (read-only copy from V, 2026-11-30). Everything here equals vegekyd-sys/v-browser at the commits named per file, except the extension zip, which V serves as a built file (the zip holds extension/ of b6d68b4 byte for byte). V keeps openclaw-plugin/core/identity.js from ef0d9646, which still has the DM-only identity fallback that aa391c56 dropped; it is kept as V runs it. Not on V: tests, .bak files. The Browser Gateway bytes are in gateway/ (an overlay over openclaw@2026.9.1, capture format).",
+ "capturedAt": "2026-11-30T06:40:00Z",
+ "capturedFrom": {
+  "host": "v",
+  "units": [
+   "v-browser-broker.service",
+   "openclaw-vlab-browser.service",
+   "v-browser-cdp-proxy.service"
+  ]
+ },
+ "source": {
+  "repo": "vegekyd-sys/v-browser",
+  "commit": "b6d68b4a8e110281def7155c79686dc547250d7f",
+  "identityJsCommit": "ef0d9646db44a46246a5d899ce6385e293e9e2cb"
+ },
+ "versions": {
+  "plugin": "0.4.7 (V dir 0.4.7-wake-lease-20261006)",
+  "broker": "native-browser91-20260905 (app package.json 0.4.5)",
+  "extension": "0.2.6",
+  "gatewayUpstream": "openclaw@2026.9.1"
+ },
+ "extension": {
+  "file": "extension/v-browser-extension-0.2.6.zip",
+  "version": "0.2.6"
+ },
+ "files": [
+  {
+   "path": "app/broker/core/device-credentials.js",
+   "sha256": "6d4ede5cfabf9b6e965b75a1daae9f37591119587b672db2a51d6416829fc49f",
+   "bytes": 1865,
+   "onV": "/srv/vlab-browser/releases/native-browser91-20260905/app/broker/core/device-credentials.js",
+   "git": "b6d68b4a8e11:broker/core/device-credentials.js"
+  },
+  {
+   "path": "app/broker/core/device-registry.js",
+   "sha256": "ffd41208fe81194c35a650cb1a27824e4ac7007d864ecd83d84181fc367c9508",
+   "bytes": 15339,
+   "onV": "/srv/vlab-browser/releases/native-browser91-20260905/app/broker/core/device-registry.js",
+   "git": "b6d68b4a8e11:broker/core/device-registry.js"
+  },
+  {
+   "path": "app/broker/core/pairing-registry.js",
+   "sha256": "7b5ede639e92c8d61e99bc84b3f75f6182ab27babd623cbf67bd0d97e61ed953",
+   "bytes": 1723,
+   "onV": "/srv/vlab-browser/releases/native-browser91-20260905/app/broker/core/pairing-registry.js",
+   "git": "b6d68b4a8e11:broker/core/pairing-registry.js"
+  },
+  {
+   "path": "app/broker/core/state-store.js",
+   "sha256": "c4299b8c2bd2758949c8417c6d913d95c565161fffb6188325a4c9737d87b7de",
+   "bytes": 1019,
+   "onV": "/srv/vlab-browser/releases/native-browser91-20260905/app/broker/core/state-store.js",
+   "git": "b6d68b4a8e11:broker/core/state-store.js"
+  },
+  {
+   "path": "app/broker/main.mjs",
+   "sha256": "96be990f5e53dd225a4bca4f0c453fe0bbeb7def8b4525ed74e13c20aed30297",
+   "bytes": 2432,
+   "onV": "/srv/vlab-browser/releases/native-browser91-20260905/app/broker/main.mjs",
+   "git": "b6d68b4a8e11:broker/main.mjs"
+  },
+  {
+   "path": "app/broker/openclaw-relay-auth.js",
+   "sha256": "1a25b307a97f31ced5d236c85c86304babc3b39e73867fa3e7687ef9eed99768",
+   "bytes": 2644,
+   "onV": "/srv/vlab-browser/releases/native-browser91-20260905/app/broker/openclaw-relay-auth.js",
+   "git": "b6d68b4a8e11:broker/openclaw-relay-auth.js"
+  },
+  {
+   "path": "app/broker/public/cdp-fixture.js",
+   "sha256": "989f35aa491dc71c78d652d60c0b64f7435e215df469c7ee2cc1061b79992379",
+   "bytes": 4276,
+   "onV": "/srv/vlab-browser/releases/native-browser91-20260905/app/broker/public/cdp-fixture.js",
+   "git": "b6d68b4a8e11:broker/public/cdp-fixture.js"
+  },
+  {
+   "path": "app/broker/public/landing.js",
+   "sha256": "832b3d100ef2f0b4745e3cee6880ff5f2f4d51f8806134e8e42bf70a2b3934e5",
+   "bytes": 8644,
+   "onV": "/srv/vlab-browser/releases/native-browser91-20260905/app/broker/public/landing.js",
+   "git": "b6d68b4a8e11:broker/public/landing.js"
+  },
+  {
+   "path": "app/broker/public/privacy.js",
+   "sha256": "94cec831f0301a3449122678c40556b8f25f024546a6fa64d55e6f7bd6d9e604",
+   "bytes": 2511,
+   "onV": "/srv/vlab-browser/releases/native-browser91-20260905/app/broker/public/privacy.js",
+   "git": "b6d68b4a8e11:broker/public/privacy.js"
+  },
+  {
+   "path": "app/broker/server.js",
+   "sha256": "01dc68dc266b1e83dd2566c97acd30fa8e54a1db1be334182be5c78bfafd559e",
+   "bytes": 58767,
+   "onV": "/srv/vlab-browser/releases/native-browser91-20260905/app/broker/server.js",
+   "git": "b6d68b4a8e11:broker/server.js"
+  },
+  {
+   "path": "app/package-lock.json",
+   "sha256": "af8f6249b02f730c67bde1c4bbbaa9f10e1babb517221cc00279652813232c7b",
+   "bytes": 860,
+   "onV": "/srv/vlab-browser/releases/native-browser91-20260905/app/package-lock.json",
+   "git": "b6d68b4a8e11:package-lock.json"
+  },
+  {
+   "path": "app/package.json",
+   "sha256": "35cf273e1b704e2883bac9a5b3623a5cc2c8382ea951a4d32f47ea124dc76f6e",
+   "bytes": 427,
+   "onV": "/srv/vlab-browser/releases/native-browser91-20260905/app/package.json",
+   "git": "b6d68b4a8e11:package.json"
+  },
+  {
+   "path": "assets/v-avatar.jpg",
+   "sha256": "8b8ef422a6fde88e642ac5eb9e51d25af9fd22c40859aa426965c622cd819ab4",
+   "bytes": 16498,
+   "onV": "/srv/vlab-browser/app/assets/v-avatar.jpg",
+   "git": "b6d68b4a8e11:assets/v-avatar.jpg"
+  },
+  {
+   "path": "assets/v-browser-preview.png",
+   "sha256": "d86c589a5ccfa5da10f04dd783c4bd8141bf8c88fc8a025f8679ab5122c9d77d",
+   "bytes": 176733,
+   "onV": "/srv/vlab-browser/app/assets/v-browser-preview.png",
+   "git": "b6d68b4a8e11:assets/v-browser-preview.png"
+  },
+  {
+   "path": "extension/v-browser-extension-0.2.6.zip",
+   "sha256": "c9852c44ffb2cb885303cf73c68cc9e2ef0efca6f5284ec910b402430126b070",
+   "bytes": 20926,
+   "onV": "/srv/vlab-browser/app/dist/v-browser-extension-0.2.6.zip",
+   "git": null
+  },
+  {
+   "path": "plugin/core/broker-client.js",
+   "sha256": "bf96cc41c28711a2e2e2c6ecc8592081e23e602bbd14421212cb79aef0367527",
+   "bytes": 2702,
+   "onV": "/opt/v-browser/releases/0.4.7-wake-lease-20261006/openclaw-plugin/core/broker-client.js",
+   "git": "b6d68b4a8e11:openclaw-plugin/core/broker-client.js"
+  },
+  {
+   "path": "plugin/core/identity.js",
+   "sha256": "1cae4059c610106242a419ad42b280782f36de05a0580e4a3dc0344005be36b7",
+   "bytes": 5098,
+   "onV": "/opt/v-browser/releases/0.4.7-wake-lease-20261006/openclaw-plugin/core/identity.js",
+   "git": "ef0d9646db44:openclaw-plugin/core/identity.js"
+  },
+  {
+   "path": "plugin/core/registration-runtime.js",
+   "sha256": "82f89811055088604d85a95709b8d4a33ee88299d84d6f8d0a7b57d0d2578756",
+   "bytes": 2033,
+   "onV": "/opt/v-browser/releases/0.4.7-wake-lease-20261006/openclaw-plugin/core/registration-runtime.js",
+   "git": "b6d68b4a8e11:openclaw-plugin/core/registration-runtime.js"
+  },
+  {
+   "path": "plugin/core/session-actor-memory.js",
+   "sha256": "a69ba07c5d03ed15f1b6fe3b3f60dc57358ea0301aa4be4066aba5e786f3d3d6",
+   "bytes": 1928,
+   "onV": "/opt/v-browser/releases/0.4.7-wake-lease-20261006/openclaw-plugin/core/session-actor-memory.js",
+   "git": "b6d68b4a8e11:openclaw-plugin/core/session-actor-memory.js"
+  },
+  {
+   "path": "plugin/core/session-lease-manager.js",
+   "sha256": "c92e69745c767bcd594f07ab3e4a50ce0a726953f2900c78c6c6cbe44e100ebd",
+   "bytes": 6653,
+   "onV": "/opt/v-browser/releases/0.4.7-wake-lease-20261006/openclaw-plugin/core/session-lease-manager.js",
+   "git": "b6d68b4a8e11:openclaw-plugin/core/session-lease-manager.js"
+  },
+  {
+   "path": "plugin/index.js",
+   "sha256": "b24b21c5eba4c3dd9825c0889b930bfdc7401c34e128c8c6924c318de1acba37",
+   "bytes": 9482,
+   "onV": "/opt/v-browser/releases/0.4.7-wake-lease-20261006/openclaw-plugin/index.js",
+   "git": "b6d68b4a8e11:openclaw-plugin/index.js"
+  },
+  {
+   "path": "plugin/openclaw.plugin.json",
+   "sha256": "aa40f6115546321b9dc3b7a53af19f44f5392e09d3a98d99d554cdd19cee2d63",
+   "bytes": 1260,
+   "onV": "/opt/v-browser/releases/0.4.7-wake-lease-20261006/openclaw-plugin/openclaw.plugin.json",
+   "git": "b6d68b4a8e11:openclaw-plugin/openclaw.plugin.json"
+  },
+  {
+   "path": "plugin/package-lock.json",
+   "sha256": "30a4e1290a522b68fa45a2481deb9366eb1e940b6cd2b2e1e6ada51d95b121cc",
+   "bytes": 640,
+   "onV": "/opt/v-browser/releases/0.4.7-wake-lease-20261006/openclaw-plugin/package-lock.json",
+   "git": "b6d68b4a8e11:openclaw-plugin/package-lock.json"
+  },
+  {
+   "path": "plugin/package.json",
+   "sha256": "43e202071bed8a083af5681aafb688801183a88775c8cbb82adf40032cf39fc3",
+   "bytes": 547,
+   "onV": "/opt/v-browser/releases/0.4.7-wake-lease-20261006/openclaw-plugin/package.json",
+   "git": "b6d68b4a8e11:openclaw-plugin/package.json"
+  }
+ ]
+}

@@ -1,0 +1,35 @@
+{
+  "id": "v-browser-device",
+  "name": "V Browser Device",
+  "description": "Session-bound routing for user-authorized remote Chrome devices.",
+  "activation": {
+    "onStartup": true
+  },
+  "contracts": {
+    "tools": ["v_browser_pair", "v_browser_devices", "v_browser_tabs", "v_browser_acquire", "v_browser_release"]
+  },
+  "configSchema": {
+    "type": "object",
+    "additionalProperties": false,
+    "required": ["adminTokenFile"],
+    "properties": {
+      "brokerUrl": { "type": "string" },
+      "adminTokenFile": { "type": "string" },
+      "profilePrefix": { "type": "string" },
+      "autoAcquireSingleDevice": { "type": "boolean" },
+      "traceLifecycle": { "type": "boolean" },
+      "leaseTtlMs": { "type": "integer", "minimum": 1000, "maximum": 900000 },
+      "pairingTtlMs": { "type": "integer", "minimum": 60000, "maximum": 900000 },
+      "installUrl": { "type": "string" },
+      "cliActorUserId": { "type": "string" },
+      "sessionKeyActorFallback": {
+        "type": "boolean",
+        "description": "Test-only: derive the actor from a direct Session key when the run carries no sender identity."
+      },
+      "principalAliases": {
+        "type": "object",
+        "additionalProperties": { "type": "string" }
+      }
+    }
+  }
+}

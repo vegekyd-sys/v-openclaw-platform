@@ -1,0 +1,100 @@
+// V Browser's installer helpers: the Browser Gateway's config, the CDP facade, local secrets,
+// links.json, and the capability the owner is told about.
+
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import fs from 'node:fs';
+import os from 'node:os';
+import path from 'node:path';
+import { VB, gatewayConfig, cdpProxyNginxConf, brokerEnvText, ensureSecrets, mergeLinks, paths, cdpHostResolves, slotNames } from './vbrowser.mjs';
+import { capabilities } from './vctl.mjs';
+
+test('Browser Gateway config: V\'s extension profiles on 23901-23916, loopback, token by reference, nothing else runs', () => {
+  const c = gatewayConfig({ workspace: '/var/lib/v-browser/gateway/workspace' });
+  assert.deepEqual(c.gateway, { port: 23793, mode: 'local', bind: 'loopback', auth: { mode: 'token', token: '${OPENCLAW_GATEWAY_TOKEN}' } });
+  assert.deepEqual(c.plugins, { allow: ['browser'] });
+  assert.deepEqual(c.cron, { enabled: false });
+  assert.deepEqual(c.channels, {});
+  assert.deepEqual(c.browser.profiles.chrome, { driver: 'extension' });
+  assert.deepEqual(c.browser.profiles['vbrowser-01'], { driver: 'extension', cdpPort: 23901 });
+  assert.deepEqual(c.browser.profiles['vbrowser-16'], { driver: 'extension', cdpPort: 23916 });
+  assert.equal(Object.keys(c.browser.profiles).length, 17);
+});
+
+test('CDP facade: one server per slot on loopback (v4 and v6), Host and discovery URL rewritten as on V', () => {
+  const conf = cdpProxyNginxConf();
+  assert.equal((conf.match(/server \{/g) ?? []).length, 16);
+  assert.match(conf, /listen 127\.0\.0\.1:24901;\n\s+listen \[::1\]:24901;/);
+  assert.match(conf, /proxy_pass http:\/\/127\.0\.0\.1:23916;/);
+  assert.match(conf, /proxy_set_header Host 127\.0\.0\.1:23901;/);
+  assert.match(conf, /sub_filter 'ws:\/\/127\.0\.0\.1:23901\/cdp' 'ws:\/\/v-browser-cdp\.localhost:24901\/cdp';/);
+  assert.match(conf, /pid \/run\/v-browser-cdp-proxy\/nginx\.pid;/);
+  assert.doesNotMatch(conf, /include /, 'never the system nginx config');
+});
+
+test('Broker settings: the public WebSocket URL, the Gateway relay, V\'s slots; no secrets', () => {
+  const text = brokerEnvText({ wsUrl: 'wss://v.example.com/v-browser' });
+  assert.match(text, /^V_BROWSER_PUBLIC_WS_URL=wss:\/\/v\.example\.com\/v-browser$/m);
+  assert.match(text, /^V_BROWSER_UPSTREAM_BASE_URL=ws:\/\/127\.0\.0\.1:23793\/browser\/extension$/m);
+  assert.match(text, new RegExp(`^V_BROWSER_PROFILE_SLOTS=${slotNames().join(',')}$`, 'm'));
+  assert.doesNotMatch(text, /TOKEN=/);
+});
+
+test('local secrets: generated once, one 0600 copy per reader, kept on the next configure, never returned', () => {
+  const etc = fs.mkdtempSync(path.join(os.tmpdir(), 'vb-etc-'));
+  const home = fs.mkdtempSync(path.join(os.tmpdir(), 'vb-home-'));
+  const owners = new Map();
+  const chown = (f, uid) => owners.set(f, uid);
+  const p = paths(etc, home);
+  const ids = { vbrowser: { uid: 990, gid: 990 }, openclaw: { uid: 991, gid: 991 } };
+  const res = ensureSecrets({ etc, home, ids, chown });
+  assert.deepEqual(Object.values(res), ['written', 'written', 'written', 'written', 'written', 'written']);
+  const relay = fs.readFileSync(p.gatewayRelaySecret, 'utf8').trim();
+  assert.match(relay, /^[0-9a-f]{64}$/);
+  assert.equal(fs.readFileSync(p.brokerRelayToken, 'utf8').trim(), relay);
+  assert.ok(fs.readFileSync(p.relayEnv, 'utf8').split('\n').includes(`V_BROWSER_RELAY_TOKEN=${relay}`));
+  assert.equal(fs.readFileSync(p.adminToken, 'utf8'), fs.readFileSync(p.brokerAdminToken, 'utf8'));
+  assert.match(fs.readFileSync(p.gatewayEnv, 'utf8'), /^OPENCLAW_GATEWAY_TOKEN=[0-9a-f]{64}$/m);
+  for (const f of [p.relayEnv, p.adminToken, p.gatewayEnv, p.gatewayRelaySecret, p.brokerRelayToken, p.brokerAdminToken]) assert.equal(fs.statSync(f).mode & 0o777, 0o600, f);
+  // Owners: the plugin (openclaw) reads the admin token; the Broker and the Browser Gateway (vbrowser) their copies; root the env files.
+  assert.equal(owners.get(p.adminToken), 991);
+  for (const f of [p.brokerAdminToken, p.brokerRelayToken, p.gatewayRelaySecret]) assert.equal(owners.get(f), 990, f);
+  for (const f of [p.relayEnv, p.gatewayEnv]) assert.equal(owners.get(f), 0, f);
+  assert.ok(!JSON.stringify(res).includes(relay));
+  assert.deepEqual(Object.values(ensureSecrets({ etc, home, ids, chown })), ['kept', 'kept', 'kept', 'kept', 'kept', 'kept']);
+  assert.equal(fs.readFileSync(p.gatewayRelaySecret, 'utf8').trim(), relay);
+  // A copy that drifted is put back from the canonical value.
+  fs.writeFileSync(p.brokerRelayToken, 'other\n');
+  assert.equal(ensureSecrets({ etc, home, ids, chown }).brokerRelayToken, 'written');
+  assert.equal(fs.readFileSync(p.brokerRelayToken, 'utf8').trim(), relay);
+  fs.writeFileSync(p.relayEnv, 'V_BROWSER_RELAY_TOKEN=short\n');
+  assert.throws(() => ensureSecrets({ etc, home, ids, chown }), /64 hex/);
+});
+
+test('links.json: only public.vbrowser is set or dropped; the owner\'s other keys stay', () => {
+  const before = JSON.stringify({ memory: 'https://m.example.com', public: { report: 'https://r.example.com' } });
+  const set = JSON.parse(mergeLinks(before, 'https://v.example.com/v-browser'));
+  assert.deepEqual(set, { memory: 'https://m.example.com', public: { report: 'https://r.example.com', vbrowser: 'https://v.example.com/v-browser' } });
+  const dropped = JSON.parse(mergeLinks(JSON.stringify(set), null));
+  assert.deepEqual(dropped, JSON.parse(before));
+  assert.deepEqual(JSON.parse(mergeLinks('', 'https://v.example.com/v-browser')), { public: { vbrowser: 'https://v.example.com/v-browser' } });
+  assert.deepEqual(JSON.parse(mergeLinks(JSON.stringify({ public: { vbrowser: 'x' } }), null)), {});
+  assert.throws(() => mergeLinks('{oops', null), /not JSON/);
+});
+
+test('the facade name resolves only when every answer is loopback', async () => {
+  assert.equal(await cdpHostResolves(async () => [{ address: '::1' }, { address: '127.0.0.1' }]), true);
+  assert.equal(await cdpHostResolves(async () => [{ address: '10.0.0.8' }]), false);
+  assert.equal(await cdpHostResolves(async () => { throw new Error('ENOTFOUND'); }), false);
+});
+
+test('capability vBrowser: on only with V_BROWSER=1 and a public origin; local-only says so, never claims the owner\'s Chrome', () => {
+  assert.equal(capabilities({}).vBrowser.on, false);
+  assert.match(capabilities({}).vBrowser.reason, /V_BROWSER is off/);
+  assert.match(capabilities({}).vBrowser.howTo, /\/v-browser -> http:\/\/127\.0\.0\.1:23890/);
+  const local = capabilities({ V_BROWSER: '1' }).vBrowser;
+  assert.equal(local.on, false);
+  assert.equal(local.localOnly, true);
+  assert.match(local.reason, /no V_PUBLIC_ORIGIN/);
+  assert.deepEqual(capabilities({ V_BROWSER: '1', V_PUBLIC_ORIGIN: 'https://v.example.com' }).vBrowser, { on: true, installUrl: 'https://v.example.com/v-browser/' });
+});

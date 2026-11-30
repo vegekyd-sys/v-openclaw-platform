@@ -1,0 +1,231 @@
+{
+  "release": "vbrowser-gateway-native-browser91-20260905",
+  "capturedAt": "2026-11-30T06:35:54.134Z",
+  "capturedFrom": {
+    "host": "v",
+    "runtimeDir": "/srv/vlab-browser/releases/native-browser91-20260905/runtime/openclaw/dist",
+    "baseDir": "npm:openclaw@2026.9.1"
+  },
+  "upstream": "2026.9.1",
+  "platformCommit": null,
+  "note": "The Browser Gateway (openclaw-vlab-browser.service on V): openclaw@2026.9.1 from npm plus these 12 files, read-only capture 2026-11-30 (scripts/capture-production-runtime.mjs --base npm:openclaw@2026.9.1). relay-server-CUTMohH9.js is V Browser's extension-relay patch (2026-10-06); the other 11 are VLab agent-side patches this runtime was copied with (2026-09-05). This Gateway runs no agent, channel or cron, so they stay dormant; they are kept so the bytes equal V's. Residue (.bak files on V) is listed, not captured.",
+  "counts": {
+    "runtimeFiles": 8590,
+    "baseFiles": 8574,
+    "modified": 12,
+    "added": 0,
+    "removedFromBase": 0,
+    "alreadyInRepo": 0,
+    "capturedOnly": 12,
+    "residue": 16
+  },
+  "removedFromBase": [],
+  "files": [
+    {
+      "path": "./agent-runner.runtime-CAdsMsQt.js",
+      "sha256": "9b85f780d8a5ece533efc7166e0e56d6a0e0f7a6f3c737e496f07d5d0b98a7fd",
+      "kind": "modified",
+      "baseSha256": "02b7183a45a9f467bbc2afd548c4e01b04437ea4fa2f1b6707941515c1a087a0",
+      "bytes": 360951,
+      "hostMtime": "2026-09-05T06:32:59.000Z",
+      "alsoInRepo": null
+    },
+    {
+      "path": "./bash-tools-DiAfkLAC.js",
+      "sha256": "8bda4a91e8e742308d2aecbd8914996b4ddd0f1af0cfc1018064f4a7a3cd8d28",
+      "kind": "modified",
+      "baseSha256": "9a040020b9de4dfe8aa37b29f2eafbf331ae476a4b08055dc759592cda4c1cf8",
+      "bytes": 210095,
+      "hostMtime": "2026-09-05T06:32:59.000Z",
+      "alsoInRepo": null
+    },
+    {
+      "path": "./builtin-openclaw-zQV8Wwjr.js",
+      "sha256": "f4337af601cabbf7a47fabf9a321a693bb0b4383715ba5ddba82f7bd5b9fcb97",
+      "kind": "modified",
+      "baseSha256": "62599de51a360163f8020d3f2c9ffbf7481a2424b850363d77308a99056a5303",
+      "bytes": 858040,
+      "hostMtime": "2026-09-05T06:32:59.000Z",
+      "alsoInRepo": null
+    },
+    {
+      "path": "./gateway-DVu5Urba.js",
+      "sha256": "2beb3a88a1a0609e46b3f331473a73a63b1c8f10454359a5a3ed6c9582a68344",
+      "kind": "modified",
+      "baseSha256": "5f8fcd95d473b7284a41e5ea66dbfdf2fc970f48f0ec52b3771aa6ed76bd932f",
+      "bytes": 20348,
+      "hostMtime": "2026-09-05T06:32:59.000Z",
+      "alsoInRepo": null
+    },
+    {
+      "path": "./host-capability-Dq3cEEWF.js",
+      "sha256": "2f469e47f7a7ef6c7b8db0434360445c296fcfae4ff9c4491ab4a141510721c3",
+      "kind": "modified",
+      "baseSha256": "2b3ef96244cd4065d1141899179aa1b9b8a0ecdaedd93f80e9e851a385c8653c",
+      "bytes": 24491,
+      "hostMtime": "2026-09-05T06:32:59.000Z",
+      "alsoInRepo": null
+    },
+    {
+      "path": "./loader-UHuBXZwI.js",
+      "sha256": "d06e737e98437a7e1d595af5c7b22c15ed23d53e268949fdcaf4d7219e2a54d2",
+      "kind": "modified",
+      "baseSha256": "5b9a0239eb83d755aab9e6793cc3dd82749877ab86ef04a8698979593a56f56a",
+      "bytes": 231467,
+      "hostMtime": "2026-09-05T06:32:59.000Z",
+      "alsoInRepo": null
+    },
+    {
+      "path": "./openclaw-tools-BODVdJQD.js",
+      "sha256": "bf54224a8e3a7f7017d067ba6cc4af10902acf3898243554f1e4e0b6daac1d18",
+      "kind": "modified",
+      "baseSha256": "37238a5c31e6f21568ce9d7b398d4395c81ea36fea02c699eeacfcff8a22dd38",
+      "bytes": 773213,
+      "hostMtime": "2026-09-05T06:32:59.000Z",
+      "alsoInRepo": null
+    },
+    {
+      "path": "./relay-server-CUTMohH9.js",
+      "sha256": "07c2673820871a89bcf2d5b5ef682e3cc30126b085eed1e05d49b1303a699c85",
+      "kind": "modified",
+      "baseSha256": "e968613873eccfb15e95b95d2bd5f6f31d9d934c7d17a90d92ac80efafc88235",
+      "bytes": 102739,
+      "hostMtime": "2026-10-06T13:04:43.000Z",
+      "alsoInRepo": null
+    },
+    {
+      "path": "./reply-prefix-Ddn3qL_7.js",
+      "sha256": "e38b7e02843c2de2eed3c063d0c1c628229275b3308da9fc69deae8625a5a9e1",
+      "kind": "modified",
+      "baseSha256": "9432da24d2064a063a1f3126c3144ef73c32009310e2a8cead02b13b11be00aa",
+      "bytes": 1620,
+      "hostMtime": "2026-09-05T06:32:59.000Z",
+      "alsoInRepo": null
+    },
+    {
+      "path": "./runtime-api-1CCazqtv.js",
+      "sha256": "6e4bfe8509e71dd79a5adce1838a1ecbe1e1e62e68bd7ead22e9d7d76cacf1c6",
+      "kind": "modified",
+      "baseSha256": "ccf2e6825ce3092e852d38bb4101db0f9e8de74a9f78d5c0af5e58dc8a2ae39c",
+      "bytes": 193681,
+      "hostMtime": "2026-09-05T06:32:59.000Z",
+      "alsoInRepo": null
+    },
+    {
+      "path": "./sessions-spawn-tool-1FQMTkIo.js",
+      "sha256": "30dd4e987276fc0b13e18a716a46e81cd9044a4362a8e8881642c783a4c6f9c3",
+      "kind": "modified",
+      "baseSha256": "a21770222831b6574680621577da6bb0727903117210f20968afdb59a83975b8",
+      "bytes": 169509,
+      "hostMtime": "2026-09-05T06:32:59.000Z",
+      "alsoInRepo": null
+    },
+    {
+      "path": "./sqlite-store-CH-caj1l.js",
+      "sha256": "3b091bc3da622e68ae5502e863ed71eea1c63bb73720f555542728cd78009e66",
+      "kind": "modified",
+      "baseSha256": "e0b0833f752cfca3ecdf71672653d031e5d919afed37b525255a6bf14013b55b",
+      "bytes": 48188,
+      "hostMtime": "2026-09-05T06:32:59.000Z",
+      "alsoInRepo": null
+    }
+  ],
+  "residue": [
+    {
+      "path": "./agent-runner.runtime-CAdsMsQt.js.vlab91-runtime-footer-v1.bak",
+      "sha256": "02b7183a45a9f467bbc2afd548c4e01b04437ea4fa2f1b6707941515c1a087a0",
+      "alsoInBase": false,
+      "hostMtime": "2026-09-05T06:32:59.000Z"
+    },
+    {
+      "path": "./bash-tools-DiAfkLAC.js.pre-worker-exec-config-domain-openclaw81-v1",
+      "sha256": "9a040020b9de4dfe8aa37b29f2eafbf331ae476a4b08055dc759592cda4c1cf8",
+      "alsoInBase": false,
+      "hostMtime": "2026-09-05T06:32:59.000Z"
+    },
+    {
+      "path": "./builtin-openclaw-zQV8Wwjr.js.vlab91-native-attempt-bridge-v1.bak",
+      "sha256": "62599de51a360163f8020d3f2c9ffbf7481a2424b850363d77308a99056a5303",
+      "alsoInBase": false,
+      "hostMtime": "2026-09-05T06:32:59.000Z"
+    },
+    {
+      "path": "./gateway-DVu5Urba.js.vlab91-native-attempt-bridge-v1.bak",
+      "sha256": "5f8fcd95d473b7284a41e5ea66dbfdf2fc970f48f0ec52b3771aa6ed76bd932f",
+      "alsoInBase": false,
+      "hostMtime": "2026-09-05T06:32:59.000Z"
+    },
+    {
+      "path": "./host-capability-Dq3cEEWF.js.vlab91-native-attempt-bridge-v1.bak",
+      "sha256": "2b3ef96244cd4065d1141899179aa1b9b8a0ecdaedd93f80e9e851a385c8653c",
+      "alsoInBase": false,
+      "hostMtime": "2026-09-05T06:32:59.000Z"
+    },
+    {
+      "path": "./loader-UHuBXZwI.js.vlab91-native-attempt-bridge-v1.bak",
+      "sha256": "5b9a0239eb83d755aab9e6793cc3dd82749877ab86ef04a8698979593a56f56a",
+      "alsoInBase": false,
+      "hostMtime": "2026-09-05T06:32:59.000Z"
+    },
+    {
+      "path": "./openclaw-tools-BODVdJQD.js.v-worker-sessions-yield-v0.2.8-v3.bak",
+      "sha256": "37238a5c31e6f21568ce9d7b398d4395c81ea36fea02c699eeacfcff8a22dd38",
+      "alsoInBase": false,
+      "hostMtime": "2026-09-05T06:32:59.000Z"
+    },
+    {
+      "path": "./openclaw-tools-BODVdJQD.js.v-worker-tool-proxy-v0.2.8-agent-owner.bak",
+      "sha256": "bd1a5fd5fd562a69b5341a1b4eb85a6ddd5621199264889d017a9e134ca96790",
+      "alsoInBase": false,
+      "hostMtime": "2026-09-05T06:32:59.000Z"
+    },
+    {
+      "path": "./openclaw-tools-BODVdJQD.js.vlab91-native-attempt-bridge-v1.bak",
+      "sha256": "35c873c5b372f687ca6adb6a62d9a5f2efec817153f0a35e58d9eef4694031b1",
+      "alsoInBase": false,
+      "hostMtime": "2026-09-05T06:32:59.000Z"
+    },
+    {
+      "path": "./relay-server-CUTMohH9.js.bak-20261006184953",
+      "sha256": "e968613873eccfb15e95b95d2bd5f6f31d9d934c7d17a90d92ac80efafc88235",
+      "alsoInBase": false,
+      "hostMtime": "2026-09-05T06:32:59.000Z"
+    },
+    {
+      "path": "./relay-server-CUTMohH9.js.bak-20261006191724",
+      "sha256": "c3bcda888a204dba21c456383c55a428d02268048975144ce299b49d41804e05",
+      "alsoInBase": false,
+      "hostMtime": "2026-10-06T10:49:53.000Z"
+    },
+    {
+      "path": "./relay-server-CUTMohH9.js.bak-20261006200408",
+      "sha256": "96519058a797e3d58dc53af7e1c76ca16ccdc2fca8e0693442b58d66748c23ef",
+      "alsoInBase": false,
+      "hostMtime": "2026-10-06T11:17:24.000Z"
+    },
+    {
+      "path": "./relay-server-CUTMohH9.js.bak-diag-20261006205752",
+      "sha256": "1551af634e433b83f4f0cc3c72eacb7825d3bf6d4396c499910a1c253f40a72e",
+      "alsoInBase": false,
+      "hostMtime": "2026-10-06T12:04:08.000Z"
+    },
+    {
+      "path": "./reply-prefix-Ddn3qL_7.js.vlab91-runtime-footer-v1.bak",
+      "sha256": "9432da24d2064a063a1f3126c3144ef73c32009310e2a8cead02b13b11be00aa",
+      "alsoInBase": false,
+      "hostMtime": "2026-09-05T06:32:59.000Z"
+    },
+    {
+      "path": "./sessions-spawn-tool-1FQMTkIo.js.v-worker-sessions-spawn-v0.2.8-v4.bak",
+      "sha256": "a21770222831b6574680621577da6bb0727903117210f20968afdb59a83975b8",
+      "alsoInBase": false,
+      "hostMtime": "2026-09-05T06:32:59.000Z"
+    },
+    {
+      "path": "./sessions-spawn-tool-1FQMTkIo.js.v-worker-sessions-spawn-v0.2.9-v1.bak",
+      "sha256": "7c68921b2f04cf5f626156a7ddd7f164c43cebf13a197f8c9f0e66d2e5b97c1b",
+      "alsoInBase": false,
+      "hostMtime": "2026-09-05T06:32:59.000Z"
+    }
+  ]
+}

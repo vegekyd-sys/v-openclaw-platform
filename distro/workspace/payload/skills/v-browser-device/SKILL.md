@@ -9,11 +9,15 @@ Bind an authorized Chrome tab to the current OpenClaw Session with the V Browser
 
 > Version note (2026-10-06, Broker per-tab leases, extension 0.2.6): a lease is per **tab**, not per device. Several Sessions can drive one Chrome at once, each on its own tab and its own `vbrowser-NN` profile (03, 04, 05…). Always pass the `profile`/`target` from *this* Session's `browserParams`; never assume a device's profile. The 2026-10-01 rule "never pass a `vbrowser-*` profile" is obsolete.
 
+## Is it available here
+
+First run `python3 @@WORKSPACE@@/scripts/v-capabilities.py`. Only when `vBrowser` is in `on` can the owner's own Chrome connect. If it is in `off` (also with `localOnly`: only a Chrome on this server could connect), say plainly that operating their computer's browser is not available yet and needs the deployer to turn it on; never offer pairing or claim it works.
+
 ## Help a user connect
 
 When a user asks to connect or pair their Chrome:
 
-1. Share this instance's V Browser install page and ask them to install the extension: read it with `cat @@WORKSPACE@@/links.json` (key `public.vbrowser`, add a trailing `/`). The page offers the extension zip; the user loads it in `chrome://extensions` with Developer mode on ("Load unpacked" after unzipping).
+1. Share this instance's V Browser install page and ask them to install the extension: read it with `cat @@WORKSPACE@@/links.json` (key `public.vbrowser`, add a trailing `/`; `v_browser_pair` also returns it as `installUrl`). The page offers the extension zip; the user loads it in `chrome://extensions` with Developer mode on ("Load unpacked" after unzipping).
 2. Pairing strings are secrets. This instance has a single owner: pair only when the owner asks; in a group chat, ask the owner to message you privately first.
 3. Call `v_browser_pair` only after the owner explicitly asks for a pairing string.
 4. Send the returned pairing string only in the current direct conversation. Never copy it into Memory, files, logs, another chat, or a subagent task.

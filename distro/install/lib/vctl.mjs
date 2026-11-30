@@ -25,14 +25,18 @@
 //   vctl.mjs fetch-skill-sources --out DIR                 download the pinned GitHub skill sources (offline bundle)
 //   vctl.mjs install-skills                                 global skills (runtime/skills.json, skill CLIs) -> ~/.openclaw/skills
 //   vctl.mjs vsync-env <issued.env>                         -> /etc/v/vsync.env (the Portal-issued VSync identity)
+//   vctl.mjs install-vbrowser [--release <version>] [--force]  V Browser's Gateway, Broker and plugin into that release (V_BROWSER=1)
+//   vctl.mjs vbrowser-services                              (re)start V Browser on the current release, or remove its units when off
 
 import fs from 'node:fs';
 import path from 'node:path';
 import os from 'node:os';
 import crypto from 'node:crypto';
+import net from 'node:net';
 import { spawnSync } from 'node:child_process';
 import { fileURLToPath, pathToFileURL } from 'node:url';
 import { verifyPackage, installRelease, installTools, installLibs, readJson, copyTree, overlayStatePlugins } from './release.mjs';
+import * as vbrowser from './vbrowser.mjs';
 
 export const PATHS = {
   prefix: process.env.V_PREFIX || '/opt/v',
@@ -298,6 +302,14 @@ function placeVPlugins(dest) {
     const target = path.join(dest, 'plugins', name);
     fs.rmSync(target, { recursive: true, force: true });
     copyTree(path.join(root, name), target);
+    // typebox from the runtime it runs in, as V links it for v-browser-fill (like the desktop plugin).
+    const pkgFile = path.join(target, 'package.json');
+    if (fs.existsSync(pkgFile) && readJson(pkgFile).dependencies?.typebox) {
+      const typebox = path.join(dest, 'core', 'node_modules', 'typebox');
+      if (!fs.existsSync(typebox)) throw new Error(`vplugin ${name}: ${typebox} missing in the runtime`);
+      fs.mkdirSync(path.join(target, 'node_modules'), { recursive: true });
+      fs.symlinkSync(typebox, path.join(target, 'node_modules', 'typebox'));
+    }
   }
 }
 
@@ -419,6 +431,56 @@ function configureDesktop(env) {
   fs.writeFileSync('/etc/tmpfiles.d/v-x11-unix.conf', 'd /tmp/.X11-unix 1777 root root 10d\n');
   if (!process.env.V_NO_SYSTEMCTL) run('systemd-tmpfiles', ['--create', '/etc/tmpfiles.d/v-x11-unix.conf']);
   return true;
+}
+
+const idsOf = (user) => ({ uid: Number(run('id', ['-u', user]).trim()), gid: Number(run('id', ['-g', user]).trim()) });
+
+/**
+ * V Browser's machine state (V_BROWSER=1): its service user, state directories, the three local
+ * secrets (0600, one copy per reader, never printed), the Browser Gateway's config, the Broker's
+ * settings, the CDP facade's nginx config, and public.vbrowser in the workspace's links.json.
+ * Off: nothing is removed (paired devices and secrets stay for the next time it is turned on).
+ */
+async function configureVBrowser(env, vbrowserLinks) {
+  if (!vbrowser.vbrowserEnabled(env)) return false;
+  if (!vbrowser.vbrowserShipped(P.current)) throw new Error('V_BROWSER=1, but this release has no optional/vbrowser');
+  const links = vbrowserLinks(env);
+  const VB = vbrowser.VB;
+  const p = vbrowser.paths(P.etc);
+  if (spawnSync('id', ['-u', VB.user], { stdio: 'ignore' }).status !== 0) {
+    run('useradd', ['--system', '--home-dir', VB.home, '--no-create-home', '--shell', '/usr/sbin/nologin', VB.user]);
+  }
+  const ids = { vbrowser: idsOf(VB.user), openclaw: idsOf(P.user) };
+  for (const d of [VB.home, p.brokerDir, p.gatewayHome, p.gatewayState, path.dirname(p.gatewayRelaySecret), path.join(p.gatewayHome, 'workspace'), path.join(p.gatewayHome, 'cache'), path.join(p.gatewayHome, 'tmp')]) {
+    fs.mkdirSync(d, { recursive: true });
+    fs.chownSync(d, ids.vbrowser.uid, ids.vbrowser.gid);
+    fs.chmodSync(d, 0o700);
+  }
+  fs.mkdirSync(path.dirname(p.nginxConf), { recursive: true, mode: 0o755 });
+  const secrets = vbrowser.ensureSecrets({ etc: P.etc, ids });
+  const gwCfg = `${JSON.stringify(vbrowser.gatewayConfig({ workspace: path.join(p.gatewayHome, 'workspace') }), null, 2)}\n`;
+  vbrowser.writeSecretFile(p.gatewayConfig, gwCfg, { ...ids.vbrowser });
+  fs.writeFileSync(p.brokerEnv, vbrowser.brokerEnvText(links), { mode: 0o644 });
+  fs.writeFileSync(p.nginxConf, vbrowser.cdpProxyNginxConf(), { mode: 0o644 });
+  // The facade's name must resolve to loopback (systemd-resolved answers *.localhost); else pin it in /etc/hosts.
+  let hosts = 'resolved';
+  if (!(await vbrowser.cdpHostResolves())) {
+    const text = fs.existsSync('/etc/hosts') ? fs.readFileSync('/etc/hosts', 'utf8') : '';
+    if (!text.includes(vbrowser.HOSTS_LINE)) fs.appendFileSync('/etc/hosts', `${text.endsWith('\n') || !text ? '' : '\n'}${vbrowser.HOSTS_LINE}\n`);
+    hosts = 'etc-hosts';
+    if (!(await vbrowser.cdpHostResolves())) throw new Error(`${VB.cdpHost} does not resolve to loopback even with /etc/hosts; check /etc/nsswitch.conf`);
+  }
+  // The skill reads the install page from links.json (public.vbrowser); only a public page is useful to the owner.
+  const linksFile = path.join(P.workspace, 'links.json');
+  if (fs.existsSync(linksFile) || links.public) {
+    const next = vbrowser.mergeLinks(fs.existsSync(linksFile) ? fs.readFileSync(linksFile, 'utf8') : '', links.public ? links.installUrl.replace(/\/$/, '') : null);
+    if (!fs.existsSync(linksFile) || fs.readFileSync(linksFile, 'utf8') !== next) {
+      fs.mkdirSync(P.workspace, { recursive: true });
+      fs.writeFileSync(linksFile, next, { mode: 0o644 });
+      run('chown', [`${P.user}:${P.user}`, linksFile]);
+    }
+  }
+  return { public: links.public, installUrl: links.installUrl, secrets, hosts };
 }
 
 // The OpenClaw CLI as the service user with the service environment (same path as `v-ctl openclaw`).
@@ -690,6 +752,8 @@ function backupTrees() {
     { from: path.join(P.home, '.local', 'share', 'lark-cli'), to: rel(path.join(P.home, '.local', 'share', 'lark-cli')) },
     { from: P.etc, to: rel(P.etc) },
     { from: VAR_LIB(), to: rel(VAR_LIB()), exclude: ['restore-*'] },
+    // V Browser (when it was ever on): paired devices (Broker state) and the Browser Gateway's state.
+    ...(fs.existsSync(vbrowser.VB.home) ? [{ from: vbrowser.VB.home, to: rel(vbrowser.VB.home), exclude: ['gateway/cache', 'gateway/tmp'] }] : []),
   ];
 }
 let BACKUP;
@@ -803,6 +867,8 @@ async function cmdConfigure(opts) {
   run('chown', ['-R', `${P.user}:${P.user}`, path.join(P.home, '.npm-global')]);
   const lark = configureLarkCli(env, tools['lark-cli']);
   const desktop = configureDesktop(env);
+  const { vbrowserLinks } = await import(path.join(fs.realpathSync(releaseDir), 'config/openclaw-config.mjs'));
+  const vbrowserState = await configureVBrowser(env, vbrowserLinks);
   const tunnel = configureCloudflare(env);
   const aliases = configureAliases(env);
   const runtime = configureRuntimeEnv();
@@ -812,13 +878,14 @@ async function cmdConfigure(opts) {
   fs.writeFileSync(capsFile, `${JSON.stringify({ at: new Date().toISOString(), ...caps }, null, 2)}\n`);
   run('chown', [`${P.user}:${P.user}`, capsFile]);
   const off = Object.entries(caps).filter(([k, v]) => k !== 'unreachable' && !v.on).map(([k]) => k);
-  out({ step: 'configure', capabilitiesOff: off, profile, file, agentId, plugins: cfg.plugins.allow, feishu: !!cfg.channels?.feishu, larkCli: lark, desktop, tunnel, aliases, runtimeEnv: runtime, audio: !!cfg.tools.media, nightshift: !!cfg.plugins.entries['nightshift-feishu'], primary: cfg.agents.defaults.model.primary });
+  out({ step: 'configure', capabilitiesOff: off, profile, file, agentId, plugins: cfg.plugins.allow, feishu: !!cfg.channels?.feishu, larkCli: lark, desktop, vbrowser: vbrowserState, tunnel, aliases, runtimeEnv: runtime, audio: !!cfg.tools.media, nightshift: !!cfg.plugins.entries['nightshift-feishu'], primary: cfg.agents.defaults.model.primary });
 }
 
 /**
  * What this install can and cannot do, and why: written to ~/.openclaw/v-capabilities.json on every
  * configure, so the onboarding can tell the owner what is off (and what would turn it on).
  */
+export const VBROWSER_HOWTO = 'V_BROWSER=1 in install.env and a public origin: CLOUDFLARE_TUNNEL_TOKEN in secrets.env, V_PUBLIC_ORIGIN=https://<domain> in install.env, and in the Cloudflare tunnel a route <domain>/v-browser -> http://127.0.0.1:23890; then v-ctl reconfigure (RUNBOOK: V Browser)';
 export function capabilities(env, { unreachable = new Set() } = {}) {
   const has = (k) => typeof env[k] === 'string' && env[k].length > 0;
   const cap = (on, offReason, howTo) => (on ? { on: true } : { on: false, reason: offReason, howTo });
@@ -838,6 +905,12 @@ export function capabilities(env, { unreachable = new Set() } = {}) {
     groupChats: cap(has('V_OWNER_FEISHU_OPEN_ID'), 'owner open_id not set', 'v-ctl feishu-owner --mobile <phone> --write, then v-ctl reconfigure'),
     desktop: cap(env.V_DESKTOP === '1', 'V_DESKTOP is off', 'V_DESKTOP=1 in install.env (amd64, about 1 GB more memory), then v-ctl reconfigure'),
     publicLinks: cap(has('V_PUBLIC_ORIGIN'), 'no V_PUBLIC_ORIGIN', 'a tunnel or reverse proxy (CLOUDFLARE_TUNNEL_TOKEN + V_PUBLIC_ORIGIN); takeover links open only on this machine until then'),
+    // The owner's own Chrome needs both: the parts (V_BROWSER=1) and a public origin its extension can reach.
+    vBrowser: env.V_BROWSER !== '1'
+      ? cap(false, 'V_BROWSER is off', VBROWSER_HOWTO)
+      : !has('V_PUBLIC_ORIGIN')
+        ? { on: false, localOnly: true, reason: 'no V_PUBLIC_ORIGIN: V Browser runs, but only a Chrome on this machine can reach it; the extension on the owner\'s computer cannot', howTo: VBROWSER_HOWTO }
+        : { on: true, installUrl: `${env.V_PUBLIC_ORIGIN}/v-browser/` },
     nightshift: cap(has('V_NIGHTSHIFT_URL'), 'no Night Shift service', 'V_NIGHTSHIFT_URL in install.env'),
     unreachable: [...unreachable].sort(),
   };
@@ -1081,8 +1154,87 @@ function cmdUnits() {
     if (!process.env.V_NO_SYSTEMCTL) spawnSync('systemctl', ['disable', '--now', 'v-cloudflared.service'], { stdio: 'ignore' });
     fs.rmSync(path.join(P.units, 'v-cloudflared.service'), { force: true });
   }
+  // V Browser's three units and the Gateway's relay-token drop-in exist only while V_BROWSER=1.
+  const vbOn = vbrowser.vbrowserEnabled(allEnv()) && vbrowser.vbrowserShipped(P.current) && fs.existsSync(path.join(tpl, 'vbrowser'));
+  const vbDropIn = path.join(P.units, 'openclaw-gateway.service.d', vbrowser.VB.gatewayDropIn);
+  if (vbOn) {
+    for (const name of vbrowser.VB.units) {
+      let text = fs.readFileSync(path.join(tpl, 'vbrowser', name), 'utf8');
+      for (const [k, v] of Object.entries(vars)) text = text.split(k).join(v);
+      if (/@[A-Z_]+@/.test(text)) throw new Error(`unfilled placeholder in ${name}`);
+      fs.writeFileSync(path.join(P.units, name), text, { mode: 0o644 });
+      written.push(name);
+    }
+    let dropText = fs.readFileSync(path.join(tpl, 'vbrowser', 'gateway-vbrowser.conf'), 'utf8');
+    for (const [k, v] of Object.entries(vars)) dropText = dropText.split(k).join(v);
+    fs.mkdirSync(path.dirname(vbDropIn), { recursive: true });
+    fs.writeFileSync(vbDropIn, dropText, { mode: 0o644 });
+    written.push(`openclaw-gateway.service.d/${vbrowser.VB.gatewayDropIn}`);
+  } else removeVBrowserUnits();
   if (!process.env.V_NO_SYSTEMCTL) run('systemctl', ['daemon-reload']);
-  out({ step: 'units', written, desktop, tunnel, heapMb: vars['@HEAP_MB@'] });
+  out({ step: 'units', written, desktop, vbrowser: vbOn, tunnel, heapMb: vars['@HEAP_MB@'] });
+}
+
+/** Stop and remove V Browser's units and the Gateway's drop-in (V_BROWSER off, or a release without it). State stays. */
+function removeVBrowserUnits() {
+  const present = vbrowser.VB.units.filter((u) => fs.existsSync(path.join(P.units, u)));
+  if (present.length && !process.env.V_NO_SYSTEMCTL) spawnSync('systemctl', ['disable', '--now', ...present], { stdio: 'ignore' });
+  for (const u of present) fs.rmSync(path.join(P.units, u), { force: true });
+  fs.rmSync(path.join(P.units, 'openclaw-gateway.service.d', vbrowser.VB.gatewayDropIn), { force: true });
+  return present;
+}
+
+// V Browser's code goes into a release only when it is turned on: the Browser Gateway is a second
+// openclaw@<upstream> install (about 500 MB). Idempotent.
+function cmdInstallVBrowser(opts) {
+  const env = allEnv();
+  const dir = opts.release ? path.join(P.releases, opts.release) : fs.realpathSync(P.current);
+  if (!vbrowser.vbrowserEnabled(env) && !opts.force) { out({ step: 'install-vbrowser', skipped: 'V_BROWSER is not 1' }); return; }
+  if (!vbrowser.vbrowserShipped(dir)) { out({ step: 'install-vbrowser', skipped: `${path.basename(dir)} has no optional/vbrowser` }); return; }
+  process.env.PATH = `${path.dirname(process.execPath)}:${process.env.PATH}`;
+  const rec = vbrowser.installVBrowser(dir, { npm: npmPath(), registry: opts.registry || env.V_NPM_REGISTRY, log, force: !!opts.force });
+  run('chmod', ['-R', 'go-w', path.join(dir, 'vbrowser'), path.join(dir, 'plugins', 'v-browser-device')]);
+  out({ step: 'install-vbrowser', release: path.basename(dir), reverified: !!rec.reverified, gateway: rec.gateway, source: rec.source?.commit ?? null });
+}
+
+async function waitFor(probe, deadlineMs, what) {
+  const until = Date.now() + deadlineMs;
+  for (;;) {
+    try { if (await probe()) return; } catch { /* not yet */ }
+    if (Date.now() > until) throw new Error(`${what} not ready after ${Math.round(deadlineMs / 1000)} s`);
+    await new Promise((r) => setTimeout(r, 1000));
+  }
+}
+const tcpOpen = (port, host = '127.0.0.1') => new Promise((resolve) => {
+  const sock = net.connect({ port, host });
+  sock.setTimeout(2000);
+  sock.once('connect', () => { sock.destroy(); resolve(true); });
+  sock.once('error', () => resolve(false));
+  sock.once('timeout', () => { sock.destroy(); resolve(false); });
+});
+
+// After a switch, configure or rollback: V Browser's services run the current release's code, or
+// are removed when it is off or the current release does not ship it (a rollback to an older one).
+async function cmdVBrowserServices(opts) {
+  const env = allEnv();
+  if (!vbrowser.vbrowserEnabled(env) || !vbrowser.vbrowserShipped(P.current)) {
+    const removed = removeVBrowserUnits();
+    if (removed.length && !process.env.V_NO_SYSTEMCTL) run('systemctl', ['daemon-reload']);
+    out({ step: 'vbrowser-services', skipped: !vbrowser.vbrowserEnabled(env) ? 'V_BROWSER is not 1' : 'the current release has no optional/vbrowser', removed });
+    return;
+  }
+  cmdInstallVBrowser({ ...opts, release: undefined });
+  const VB = vbrowser.VB;
+  run('systemctl', ['enable', ...VB.units]);
+  run('systemctl', ['restart', 'v-browser-gateway.service']);
+  // The Broker connects devices to the relays, so they come first.
+  const deadline = Number(opts['deadline-ms'] || 180000);
+  await waitFor(async () => (await Promise.all(Array.from({ length: VB.slots }, (_, i) => tcpOpen(VB.relayPortBase + i + 1)))).every(Boolean), deadline, `V Browser Gateway relays 127.0.0.1:${VB.relayPortBase + 1}-${VB.relayPortBase + VB.slots}`);
+  run('systemctl', ['restart', 'v-browser-cdp-proxy.service', 'v-browser-broker.service']);
+  await waitFor(async () => (await fetch(`http://127.0.0.1:${VB.brokerPort}${VB.pathPrefix}/health`, { signal: AbortSignal.timeout(3000) })).ok, 60000, 'V Browser Broker');
+  await waitFor(async () => tcpOpen(VB.facadePortBase + 1), 30000, 'V Browser CDP facade');
+  const links = (await import(path.join(fs.realpathSync(P.current), 'config/openclaw-config.mjs'))).vbrowserLinks(env);
+  out({ step: 'vbrowser-services', ok: true, units: VB.units, public: links.public, installUrl: links.installUrl });
 }
 
 function gatewayOpts() {
@@ -1258,7 +1410,9 @@ function cmdStatus() {
   const rel = (l) => (readLink(l) ? path.basename(readLink(l)) : null);
   const cur = rel(P.current);
   const info = cur ? readJson(path.join(P.releases, cur, '.installed.json')) : null;
-  out({ step: 'status', current: cur, previous: rel(P.previous), release: info?.release ?? null, upstream: info?.upstream ?? null, installed: fs.existsSync(P.releases) ? fs.readdirSync(P.releases) : [] });
+  const vb = vbrowser.VB.units.filter((u) => fs.existsSync(path.join(P.units, u)))
+    .map((u) => [u, spawnSync('systemctl', ['is-active', u], { encoding: 'utf8' }).stdout.trim() || 'unknown']);
+  out({ step: 'status', current: cur, previous: rel(P.previous), release: info?.release ?? null, upstream: info?.upstream ?? null, installed: fs.existsSync(P.releases) ? fs.readdirSync(P.releases) : [], ...(vb.length ? { vbrowser: Object.fromEntries(vb) } : {}) });
 }
 
 /** Can rollback swap code alone? Only when both releases use the same OpenClaw schema. */
@@ -1320,6 +1474,8 @@ async function main() {
     case 'backup': await cmdBackup(opts); break;
     case 'restore-backup': await cmdRestoreBackup(opts._[0], opts); break;
     case 'desktop-services': await cmdDesktopServices(opts); break;
+    case 'install-vbrowser': cmdInstallVBrowser(opts); break;
+    case 'vbrowser-services': await cmdVBrowserServices(opts); break;
     default: throw new Error(`unknown command ${cmd ?? ''}; see the header of ${path.relative(process.cwd(), fileURLToPath(import.meta.url))}`);
   }
 }

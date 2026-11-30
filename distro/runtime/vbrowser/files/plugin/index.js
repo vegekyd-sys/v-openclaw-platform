@@ -1,0 +1,229 @@
+import { Type } from "typebox";
+import { createHash } from "node:crypto";
+import { definePluginEntry } from "openclaw/plugin-sdk/plugin-entry";
+import { createPluginRuntimeStore } from "openclaw/plugin-sdk/runtime-store";
+
+import { isTrustedDirectSession, resolveTrustedActor } from "./core/identity.js";
+import { getRegistrationRuntime } from "./core/registration-runtime.js";
+import { SessionActorMemory, turnHasSender } from "./core/session-actor-memory.js";
+
+function textResult(value) {
+  return { content: [{ type: "text", text: JSON.stringify(value, null, 2) }] };
+}
+
+function publicDevice(device) {
+  return {
+    deviceId: device.deviceId,
+    label: device.label,
+    online: device.online,
+    consentScope: device.consentScope,
+    access: device.access,
+    lastSeenAt: device.lastSeenAt,
+  };
+}
+
+function publicTab(tab) {
+  return {
+    tabId: tab.tabId,
+    title: tab.title,
+    url: tab.url,
+    active: tab.active,
+  };
+}
+
+export default definePluginEntry({
+  id: "v-browser-device",
+  name: "V Browser Device",
+  description: "Binds user-authorized remote Chrome devices to trusted OpenClaw Sessions.",
+  register(api) {
+    const config = api.pluginConfig ?? {};
+    const runtime = getRegistrationRuntime(
+      { config, logger: api.logger }, createPluginRuntimeStore,
+    );
+    const { broker, manager, key } = runtime;
+    runtime.sessionActors ??= new SessionActorMemory({ ttlMs: config.sessionActorTtlMs ?? 30 * 60_000 });
+    const sessionActors = runtime.sessionActors;
+    const trace = (phase, context = {}) => {
+      if (process.env.V_BROWSER_TRACE !== "1" && config.traceLifecycle !== true) return;
+      api.logger.info(JSON.stringify({vBrowserTrace:phase,pid:process.pid,
+        registrationMode:api.registrationMode,domain:key?.slice(0,12),
+        session:context.sessionKey ? createHash('sha256').update(context.sessionKey).digest('hex').slice(0,12) : null,
+        hasLease:!!manager.get(context.sessionKey)}));
+    };
+    trace('register');
+    const pairingTtlMs = config.pairingTtlMs ?? 600_000;
+    const installUrl = config.installUrl ?? "https://openclaw.tianyi.live/v-browser/";
+
+    /** The turn's own actor, else (sender-less turn only) the actor this Session last acquired with. */
+    const actorFor = (context, deviceId) => {
+      const own = resolveTrustedActor(context, config);
+      if (own || turnHasSender(context)) {
+        return { actorUserId: own, remembered: false };
+      }
+      const recalled = sessionActors.recall(context.sessionKey, deviceId);
+      if (recalled) {
+        api.logger.info?.(`V Browser: sender-less turn reuses the actor this Session last acquired with (device ${deviceId ?? "any"})`);
+      }
+      return { actorUserId: recalled, remembered: Boolean(recalled) };
+    };
+
+    const trusted = (context, deviceId) => {
+      const { actorUserId, remembered } = actorFor(context, deviceId);
+      if (!actorUserId) {
+        throw new Error("V Browser denied: no trusted Channel sender identity is available");
+      }
+      if (!context.sessionKey) {
+        throw new Error("V Browser denied: no trusted Session identity is available");
+      }
+      return { actorUserId, remembered, sessionKey: context.sessionKey };
+    };
+
+    api.registerTool(
+      (context) => ({
+        name: "v_browser_pair",
+        label: "V Browser Pair",
+        description:
+          "Issue a one-time V Browser pairing string for the current trusted user. This tool works only in a direct/private Session and only after the user asks to pair a browser.",
+        parameters: Type.Object({}),
+        async execute(_toolCallId, _params, signal) {
+          const { actorUserId, remembered } = trusted(context);
+          if (remembered) {
+            throw new Error("V Browser pairing needs the user's own message in this turn.");
+          }
+          if (!isTrustedDirectSession(context)) {
+            throw new Error(
+              "V Browser pairing is available only in a direct/private conversation. Ask the user to message V privately.",
+            );
+          }
+          const pairing = await broker.issuePairing({
+            ownerUserId: actorUserId,
+            expiresInMs: pairingTtlMs,
+            signal,
+          });
+          return textResult({
+            pairingString: pairing.pairingString,
+            expiresAt: pairing.expiresAt,
+            installUrl,
+            instruction:
+              "Send the pairing string only in this private conversation. It is single-use and must not be stored in Memory or logs.",
+          });
+        },
+      }),
+      { name: "v_browser_pair" },
+    );
+
+    api.registerTool(
+      (context) => ({
+        name: "v_browser_devices",
+        label: "V Browser Devices",
+        description:
+          "List remote Chrome devices that the current trusted user owns or has been granted. Use before v_browser_acquire.",
+        parameters: Type.Object({}),
+        async execute(_toolCallId, _params, signal) {
+          const { actorUserId } = trusted(context);
+          const result = await broker.listDevices(actorUserId, signal);
+          return textResult({ devices: result.devices.map(publicDevice) });
+        },
+      }),
+      { name: "v_browser_devices" },
+    );
+
+    api.registerTool(
+      (context) => ({
+        name: "v_browser_tabs",
+        label: "V Browser Tabs",
+        description:
+          "List the ordinary Chrome tabs currently authorized on one V Browser device. Use this to select a specific tab before v_browser_acquire.",
+        parameters: Type.Object({
+          deviceId: Type.String({ description: "Device ID returned by v_browser_devices" }),
+        }),
+        async execute(_toolCallId, params, signal) {
+          const { actorUserId } = trusted(context, params.deviceId);
+          const result = await broker.listTabs({ actorUserId, deviceId: params.deviceId, signal });
+          return textResult({ deviceId: result.deviceId, tabs: result.tabs.map(publicTab) });
+        },
+      }),
+      { name: "v_browser_tabs" },
+    );
+
+    api.registerTool(
+      (context) => ({
+        name: "v_browser_acquire",
+        label: "V Browser Acquire",
+        description:
+          "Acquire exclusive control of one authorized remote Chrome tab for this Session. Omit tabId to use the active authorized tab, or choose one returned by v_browser_tabs. The result returns browserParams: pass them (profile and target) on every browser call until v_browser_release. Start with browser action=tabs and use its suggestedTargetId (preferred) or targetId for snapshot/actions. The extension tabId is not a Browser targetId.",
+        parameters: Type.Object({
+          deviceId: Type.String({ description: "Device ID returned by v_browser_devices" }),
+          tabId: Type.Optional(Type.Integer({ description: "Tab ID returned by v_browser_tabs" })),
+          task: Type.Optional(Type.String({
+            maxLength: 40,
+            description: "Short name of the user's task (e.g. 买巴黎水, 订机票). Tabs V opens go into a Chrome tab group titled 'V · <task>' so the user sees what V is doing.",
+          })),
+        }),
+        async execute(_toolCallId, params, signal) {
+          const { actorUserId, remembered, sessionKey } = trusted(context, params.deviceId);
+          const lease = await manager.acquire({
+            actorUserId,
+            sessionKey,
+            deviceId: params.deviceId,
+            tabId: params.tabId,
+            task: params.task,
+            ttlMs: config.leaseTtlMs ?? 300_000,
+            signal,
+          });
+          if (!remembered) sessionActors.remember(sessionKey, actorUserId, lease.deviceId);
+          trace('acquired',context);
+          return textResult({
+            acquired: true,
+            deviceId: lease.deviceId,
+            tabId: lease.tabId,
+            expiresAt: lease.expiresAt,
+            browserParams: { profile: lease.profile, target: "host" },
+            instruction: `Pass profile "${lease.profile}" and target "host" on every browser call until v_browser_release. Start with browser action=tabs, then use its suggestedTargetId (preferred, e.g. t1) or targetId for snapshot/actions. This extension tabId is not a Browser targetId.`,
+          });
+        },
+      }),
+      { name: "v_browser_acquire" },
+    );
+
+    api.registerTool(
+      (context) => ({
+        name: "v_browser_release",
+        label: "V Browser Release",
+        description: "Release this Session's remote Chrome device immediately.",
+        parameters: Type.Object({}),
+        async execute() {
+          const { sessionKey } = trusted(context);
+          return textResult({ released: await manager.releaseSession(sessionKey) });
+        },
+      }),
+      { name: "v_browser_release" },
+    );
+
+    api.on(
+      "before_tool_call",
+      (event, context) => {
+        if(event.toolName === 'browser') trace('before-browser',context);
+        return manager.beforeToolCall(event, {
+          ...context,
+          trustedActorUserId: actorFor(context).actorUserId,
+        });
+      },
+      {
+        priority: 100,
+        timeoutMs: 10_000,
+      },
+    );
+    api.on("agent_end", async (_event, context) => {
+      if (context.sessionKey) {
+        await manager.releaseSession(context.sessionKey);
+      }
+    });
+    api.on("session_end", async (_event, context) => {
+      if (context.sessionKey) {
+        await manager.releaseSession(context.sessionKey);
+      }
+    });
+    api.on("gateway_stop", () => manager.releaseAll());
+  },
+});

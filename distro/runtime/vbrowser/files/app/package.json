@@ -1,0 +1,14 @@
+{
+  "name": "@versa/v-browser-assist",
+  "version": "0.4.5",
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "package:extension": "bash scripts/package-extension.sh",
+    "start:broker": "node broker/main.mjs",
+    "test": "npm run package:extension && node --test extension/tests/*.test.mjs broker/tests/*.test.mjs openclaw-plugin/tests/*.test.mjs tests/*.test.mjs"
+  },
+  "dependencies": {
+    "ws": "8.21.2"
+  }
+}

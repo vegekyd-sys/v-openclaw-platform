@@ -1,0 +1,48 @@
+# v-distro (V_BROWSER=1): V Browser's own OpenClaw Gateway, which runs the extension relays
+# (127.0.0.1:23901-23916) the Broker connects devices to. Same settings as V's
+# openclaw-vlab-browser.service with its zz-native-browser91 drop-in (2026-11-30); bound to
+# loopback here (V binds its tailnet address). No agent, channel or cron runs in it.
+[Unit]
+Description=V Browser Gateway (extension relays, v-distro)
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+Type=simple
+User=vbrowser
+Group=vbrowser
+WorkingDirectory=/var/lib/v-browser/gateway/workspace
+Environment=HOME=/var/lib/v-browser/gateway
+Environment=OPENCLAW_HOME=/var/lib/v-browser/gateway
+Environment=OPENCLAW_STATE_DIR=/var/lib/v-browser/gateway/state
+Environment=OPENCLAW_CONFIG_PATH=/var/lib/v-browser/gateway/state/openclaw.json
+Environment=OPENCLAW_WORKSPACE_DIR=/var/lib/v-browser/gateway/workspace
+Environment=OPENCLAW_GATEWAY_PORT=23793
+Environment=XDG_CACHE_HOME=/var/lib/v-browser/gateway/cache
+Environment=TMPDIR=/var/lib/v-browser/gateway/tmp
+Environment=PATH=@PREFIX@/node/current/bin:/usr/local/bin:/usr/bin:/bin
+Environment=OPENCLAW_PERSISTENT_CDP_CONNECT_TIMEOUT_MS=60000
+Environment=OPENCLAW_EXTENSION_COMMAND_TIMEOUT_MS=180000
+EnvironmentFile=@ETC@/vbrowser/gateway.env
+ExecStart=@PREFIX@/node/current/bin/node --max-old-space-size=1536 @PREFIX@/current/vbrowser/gateway/dist/index.js gateway --port 23793
+Restart=always
+RestartSec=3
+RestartPreventExitStatus=78
+TimeoutStartSec=30
+TimeoutStopSec=30
+KillMode=control-group
+UMask=0077
+NoNewPrivileges=true
+PrivateTmp=true
+ProtectSystem=strict
+ProtectHome=true
+ReadWritePaths=/var/lib/v-browser/gateway
+RestrictSUIDSGID=true
+RestrictRealtime=true
+LockPersonality=true
+MemoryHigh=2G
+MemoryMax=3G
+TasksMax=512
+
+[Install]
+WantedBy=multi-user.target

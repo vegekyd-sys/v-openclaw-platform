@@ -39,7 +39,8 @@ export function verifyPackage(pkgDir) {
   };
   walk(pkgDir, '');
   // Installed parts live next to the package files in a release directory.
-  const installedRoots = ['core/', 'plugins/', 'npm/', '.installed.json', '.release.env', '.tools.json'];
+  // vbrowser/: V Browser's Gateway and Broker, installed only when V_BROWSER=1 (vbrowser.mjs).
+  const installedRoots = ['core/', 'plugins/', 'npm/', 'vbrowser/', '.installed.json', '.release.env', '.tools.json'];
   const unexpected = extra.filter((rel) => !installedRoots.some((r) => rel === r || rel.startsWith(r)));
   if (unexpected.length) throw new Error(`files not in the package manifest: ${unexpected.slice(0, 5).join(', ')}`);
   return manifest;

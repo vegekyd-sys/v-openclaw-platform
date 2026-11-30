@@ -204,3 +204,35 @@ test('V_UNREACHABLE: a key for a service preflight could not reach is left unuse
   assert.ok(!off.models.providers.xai);
   assert.ok(!JSON.stringify(off).includes('GOOGLE_API_KEY'));
 });
+
+test('V Browser only with V_BROWSER=1 (standalone): V\'s two plugins, 16 attach-only profiles through the facade, install page from V_PUBLIC_ORIGIN', async () => {
+  const off = make({ FEISHU_APP_ID: 'cli_x', V_OWNER_FEISHU_OPEN_ID: 'ou_abc' });
+  assert.ok(!off.plugins.allow.includes('v-browser-device'));
+  assert.equal(off.plugins.entries['v-browser-device'], undefined);
+  const on = make({ FEISHU_APP_ID: 'cli_x', V_OWNER_FEISHU_OPEN_ID: 'ou_abc', V_BROWSER: '1', V_PUBLIC_ORIGIN: 'https://v.example.com' });
+  for (const id of ['v-browser-device', 'v-browser-fill', 'browser']) assert.ok(on.plugins.allow.includes(id), id);
+  for (const p of ['/opt/v/current/plugins/v-browser-device', '/opt/v/current/plugins/v-browser-fill']) assert.ok(on.plugins.load.paths.includes(p), p);
+  const d = on.plugins.entries['v-browser-device'];
+  assert.deepEqual(d.hooks, { allowConversationAccess: true });
+  assert.deepEqual(d.config, { brokerUrl: 'http://127.0.0.1:23891', adminTokenFile: '/etc/v/vbrowser/broker-admin-token', profilePrefix: 'vbrowser-', leaseTtlMs: 300000, pairingTtlMs: 600000, installUrl: 'https://v.example.com/v-browser/', autoAcquireSingleDevice: false });
+  assert.equal(Object.keys(on.browser.profiles).length, 16);
+  assert.deepEqual(on.browser.profiles['vbrowser-01'], { cdpUrl: 'http://vbrowser:${V_BROWSER_RELAY_TOKEN}@v-browser-cdp.localhost:24901', attachOnly: true });
+  assert.deepEqual(on.browser.profiles['vbrowser-16'].cdpUrl, 'http://vbrowser:${V_BROWSER_RELAY_TOKEN}@v-browser-cdp.localhost:24916');
+  assert.deepEqual(on.browser.ssrfPolicy.allowedHostnames, ['v-browser-cdp.localhost']);
+  assert.equal(on.browser.defaultProfile, undefined, 'without the desktop the default profile stays OpenClaw\'s');
+  // With the desktop: its headed Chrome stays the default, the facade name joins its allow-list.
+  const both = make({ V_BROWSER: '1', V_DESKTOP: '1' });
+  assert.equal(both.browser.defaultProfile, 'openclaw');
+  assert.deepEqual(both.browser.ssrfPolicy.allowedHostnames, ['localhost', '127.0.0.1', 'v-browser-cdp.localhost']);
+  assert.equal(both.plugins.entries['v-browser-device'].config.installUrl, 'http://127.0.0.1:23890/v-browser/', 'no public origin: this machine only');
+  // A sandbox has no trusted channel sender, so no V Browser there.
+  const sandbox = make({ V_BROWSER: '1' }, { profile: 'sandbox' });
+  assert.ok(!sandbox.plugins.allow.includes('v-browser-device'));
+  const { vbrowserLinks, VBROWSER } = await import('./openclaw-config.mjs');
+  assert.deepEqual(vbrowserLinks({ V_PUBLIC_ORIGIN: 'https://v.example.com' }), { public: true, installUrl: 'https://v.example.com/v-browser/', wsUrl: 'wss://v.example.com/v-browser' });
+  assert.deepEqual(vbrowserLinks({}), { public: false, installUrl: 'http://127.0.0.1:23890/v-browser/', wsUrl: 'ws://127.0.0.1:23890/v-browser' });
+  assert.throws(() => vbrowserLinks({ V_PUBLIC_ORIGIN: 'https://v.example.com/x' }), /no path/);
+  // The installer's layout (lib/vbrowser.mjs) uses the same numbers.
+  const { VB } = await import('../lib/vbrowser.mjs');
+  for (const k of ['slots', 'cdpHost', 'facadePortBase', 'brokerPort', 'adminPort', 'pathPrefix']) assert.equal(VBROWSER[k], VB[k], k);
+});

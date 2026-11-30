@@ -318,7 +318,53 @@ export function createConfig(o) {
     };
     cfg.tools.alsoAllow = ['computer'];
   }
+
+  // V Browser (V_BROWSER=1): the owner's own Chrome through the V Browser extension, the same plugins
+  // and profiles as V's openclaw.json (the Worker config is derived from this one). Standalone only:
+  // it needs a trusted channel sender, which a sandbox does not have.
+  if (standalone && env.V_BROWSER === '1') {
+    const links = vbrowserLinks(env);
+    cfg.browser = cfg.browser ?? {};
+    const allowed = new Set(cfg.browser.ssrfPolicy?.allowedHostnames ?? []);
+    allowed.add(VBROWSER.cdpHost);
+    cfg.browser.ssrfPolicy = { ...(cfg.browser.ssrfPolicy ?? {}), allowedHostnames: [...allowed] };
+    cfg.browser.profiles = { ...(cfg.browser.profiles ?? {}), ...vbrowserProfiles() };
+    pluginAllow.push('v-browser-device', 'v-browser-fill');
+    loadPaths.push(plugin('plugins/v-browser-device'), plugin('plugins/v-browser-fill'));
+    cfg.plugins.entries['v-browser-device'] = {
+      enabled: true, hooks: { allowConversationAccess: true },
+      config: {
+        brokerUrl: `http://127.0.0.1:${VBROWSER.adminPort}`,
+        adminTokenFile: path.join(o.etcDir ?? '/etc/v', 'vbrowser', 'broker-admin-token'),
+        profilePrefix: 'vbrowser-', leaseTtlMs: 300000, pairingTtlMs: 600000,
+        // Always set: the plugin's own default is V's install page.
+        installUrl: links.installUrl,
+        autoAcquireSingleDevice: false,
+      },
+    };
+    cfg.plugins.entries['v-browser-fill'] = { enabled: true };
+  }
   return cfg;
+}
+
+/** V Browser's fixed layout (the installer's distro/install/lib/vbrowser.mjs uses the same numbers; a test keeps them equal). */
+export const VBROWSER = Object.freeze({ slots: 16, cdpHost: 'v-browser-cdp.localhost', facadePortBase: 24900, brokerPort: 23890, adminPort: 23891, pathPrefix: '/v-browser' });
+
+export function vbrowserLinks(env) {
+  const origin = env?.V_PUBLIC_ORIGIN || '';
+  if (origin) {
+    if (!/^https?:\/\/[^\s/]+$/.test(origin)) throw new Error('V_PUBLIC_ORIGIN must be an origin like https://v.example.com (no path)');
+    const u = new URL(origin);
+    return { public: true, installUrl: `${origin}${VBROWSER.pathPrefix}/`, wsUrl: `${u.protocol === 'https:' ? 'wss:' : 'ws:'}//${u.host}${VBROWSER.pathPrefix}` };
+  }
+  return { public: false, installUrl: `http://127.0.0.1:${VBROWSER.brokerPort}${VBROWSER.pathPrefix}/`, wsUrl: `ws://127.0.0.1:${VBROWSER.brokerPort}${VBROWSER.pathPrefix}` };
+}
+
+export function vbrowserProfiles() {
+  return Object.fromEntries(Array.from({ length: VBROWSER.slots }, (_, i) => [
+    `vbrowser-${String(i + 1).padStart(2, '0')}`,
+    { cdpUrl: `http://vbrowser:\${V_BROWSER_RELAY_TOKEN}@${VBROWSER.cdpHost}:${VBROWSER.facadePortBase + i + 1}`, attachOnly: true },
+  ]));
 }
 
 /** Codex's own config for the /vds harness (V's codex-home/config.toml, minus V's projects and plugins). */
