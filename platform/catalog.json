@@ -552,7 +552,8 @@
         "lab/browser-lifecycle-unwedge.test.mjs",
         "lab/subagent-activate-settled.test.mjs",
         "lab/plugin-run-retention.test.mjs",
-        "lab/placement-orphan-cleanup-owners.test.mjs"
+        "lab/placement-orphan-cleanup-owners.test.mjs",
+        "lab/sessions-list-snapshot.test.mjs"
       ]
     },
     {

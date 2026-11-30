@@ -1,0 +1,23 @@
+{
+  "support": [
+    "lab/candidate/sessions-list-search-ab.mjs",
+    "lab/candidate/v-scale-session-fixture.mjs",
+    "lab/sessions-list-snapshot.plan.json",
+    "lab/release-files/sessions-list-snapshot/combined-store-gateway-BwDhjbIt.js",
+    "lab/release-files/sessions-list-snapshot/sessions-read-C6mAMxyQ.js"
+  ],
+  "databases": [
+    "state/openclaw.sqlite"
+  ],
+  "command": [
+    "/opt/vlab/node-v22.23.1-linux-x64/bin/node",
+    "lab/candidate/sessions-list-search-ab.mjs"
+  ],
+  "timeoutSeconds": 0,
+  "user": "lab-db91-parity",
+  "env": {
+    "MODE": "order",
+    "TARGET_ROWS": "32700",
+    "ENTRY_BYTES": "20000"
+  }
+}
