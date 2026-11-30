@@ -10,17 +10,17 @@
   </head>
   <body>
     <main>
-      <header class="hero">
-        <div class="mast">
-          <div class="wordmark"><b>V</b><span>Platform</span></div>
-          <button id="refresh">刷新</button>
-        </div>
-        <div class="mast-title">
-          <h1>用量总览</h1>
-          <p id="status" role="status">正在载入数据…</p>
-        </div>
-      </header>
-      <div id="content" hidden>
+      <div class="usage-overview">
+        <header class="hero">
+          <div class="mast">
+            <div class="wordmark"><b>V</b><span>Platform</span></div>
+            <button id="refresh">刷新</button>
+          </div>
+          <div class="mast-title">
+            <h1>用量总览</h1>
+            <p id="status" role="status">正在载入数据…</p>
+          </div>
+        </header>
         <section class="activity" id="activity" aria-labelledby="activity-title" hidden>
           <div class="activity-head">
             <div><h2 id="activity-title">Token 活动</h2><span id="activity-range"></span></div>
@@ -30,11 +30,14 @@
               <button type="button" data-mode="total" aria-pressed="false">累计总量</button>
             </div>
           </div>
-          <div class="activity-scroll">
-            <div class="activity-calendar">
-              <div class="activity-weekdays" aria-hidden="true"><span>一</span><span>二</span><span>三</span><span>四</span><span>五</span><span>六</span><span>日</span></div>
-              <div id="activity-grid" aria-label="Token 活动日历"></div>
-              <div id="activity-months" aria-hidden="true"></div>
+          <div class="activity-body">
+            <div class="activity-sum" hidden><span>已记录用量</span><strong></strong></div>
+            <div class="activity-scroll">
+              <div class="activity-calendar">
+                <div class="activity-weekdays" aria-hidden="true"><span>一</span><span>二</span><span>三</span><span>四</span><span>五</span><span>六</span><span>日</span></div>
+                <div id="activity-grid" aria-label="Token 活动日历"></div>
+                <div id="activity-months" aria-hidden="true"></div>
+              </div>
             </div>
           </div>
           <div class="activity-foot">
@@ -42,6 +45,8 @@
             <span class="activity-scale" aria-hidden="true"><span class="activity-missing-key">未采集</span> 少 <i></i><i></i><i></i><i></i> 多</span>
           </div>
         </section>
+      </div>
+      <div id="content" hidden>
         <nav id="views" aria-label="用量视图">
           <button data-view="people" aria-pressed="true">用户用量</button>
           <button data-view="night" aria-pressed="false">夜班模式</button>
