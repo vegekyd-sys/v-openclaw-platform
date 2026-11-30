@@ -554,7 +554,8 @@
         "lab/plugin-run-retention.test.mjs",
         "lab/placement-orphan-cleanup-owners.test.mjs",
         "lab/state-startup-admission.test.mjs",
-        "lab/sessions-list-snapshot.test.mjs"
+        "lab/sessions-list-snapshot.test.mjs",
+        "lab/sqlite-in-chunks.test.mjs"
       ]
     },
     {

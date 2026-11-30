@@ -1,0 +1,11 @@
+{
+  "baseRelease": "sessions-list-20261201",
+  "files": [
+    {
+      "source": "lab/release-files/sqlite-in-chunks/session-accessor.sqlite-transcript-state-Cz9g7S9v.js",
+      "target": "openclaw/dist/session-accessor.sqlite-transcript-state-Cz9g7S9v.js",
+      "before": "42478a61582fa3749538dfd64fb16f3c1888ec95661467559398a37d0b28dbff",
+      "after": "0436dce6d665484df4cb98118bcefd69ae1e17b83588f1f6507372aa1c0e7f5a"
+    }
+  ]
+}
