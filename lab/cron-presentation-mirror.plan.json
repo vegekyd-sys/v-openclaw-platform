@@ -1,0 +1,10 @@
+{
+  "baseRelease": "plugin-retention-20261129",
+  "files": [
+    {
+      "source": "lab/release-files/feishu-continuation-progress/v-feishu-task-presentation-cron.mjs",
+      "target": "openclaw/dist/v-feishu-task-presentation-cron.mjs",
+      "before": "80071002e00f987b87d29f237d5450cd98af5afdfce34f33f62b0b8e325c05ee"
+    }
+  ]
+}
