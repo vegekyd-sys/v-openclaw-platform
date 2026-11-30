@@ -10,6 +10,38 @@
 流程见 `docs/vlab-v-sync-flow.md`。
 
 ---
+## sessions-list-20261201
+
+上线：2026-12-01 01:59 CST（与 state-cron-20261130 同一次重启）  ·  tag `sessions-list-20261201`
+
+**摘要**：#714 普通 sessions.list 的整表读挪到快照 worker（11-30 16:06 一次 `sessions_list` 搜索冻住 V 108 s）。上线后发现这条 worker（含 #614 的 Workboard 巡检）在 V 上自 11-30 16:51 起一直报 `too many SQL variables`（会话 33,665 行超过 SQLite 参数上限 32,766）并回退主线程，所以 V 上暂未生效；修复另开 PR。
+
+相对上一版 `state-cron-20261130`：2 个文件变化。
+
+**经 VLab 发版 `sessions-list-20261201`**（monitor-v-production-70a57a，dev `f2d6793c`）
+> 验收：Shared VLab release sessions-list-20261201 (PR #714 sessions.list snapshot worker, versa 2a8b2869974), dev f2d6793c, on top of state-cron-20261130 (#710/#711). Gateway pid 498850->562381, Started 01:36:21.7, Feishu WS +27.6 s, ready 01:37:26.6 (+65 s), no other candidate running. Real turn agent:makaron:explicit:vlab-dev-sessions-list-accept on deepseek-flash: sessions_list {search:康浩源,limit:8,act…
+- `core` combined-store-gateway-BwDhjbIt.js  a2c37612 → f229061c
+- `core` sessions-read-C6mAMxyQ.js  153342c9 → 25d353a3
+
+## state-cron-20261130
+
+上线：2026-12-01 01:59 CST（11-30 23:3x 装好；和 sessions-list-20261201 同一次重启生效，按 Tianyi 要求不等空闲）  ·  tag `state-cron-20261130`
+
+**摘要**：#710 启动时 state 库不再整库复制、完整性检查每进程只做一次（boot profile：listening 相对 preflight 64.6→38.8 s）；#711 定时任务结果发出后不再报 `payload.mediaUrls is not iterable`（11-19 起 176 次，消息其实已送达，但被记成投递出错、原会话没有镜像）。V 实测（从 Started 算）：飞书 WS +52 s、ready +76 s（上一次 +56/+77）；ready 后主线程又忙 121 s，大头是孤儿转录标记扫描 49 s 和夜班全量快照 30 s。
+
+相对上一版 `plugin-retention-20261129`：2 个文件变化。
+
+**经 VLab 发版 `state-cron-20261130`**（monitor-v-production-70a57a，dev `193d6cc7`）
+> 验收：Shared VLab release state-cron-20261130 (PR #710 state startup admission, versa 2d337e75514; PR #711 cron presentation mirror payloads, platform lab/feishu-task-presentation-cron.mjs), dev 193d6cc7, Gateway pid 3143038->498850 at 2026-11-30 23:26 CST, ready 23:29:02 (VLab was running two unrelated candidate A/B jobs at the same time, so restart timing here is not representative; #710 timing eviden…
+- `core` openclaw-state-db-Bh3Bq87y.js  0e366560 → 4d3e34c5
+- `core` v-feishu-task-presentation-cron.mjs  80071002 → 80c409a0
+
+**这期间合入 dev 的 PR**（4 个，不一定都部署到了 V；V 上实际变化以上面的文件为准）：
+- #714 perf(gateway): 普通 sessions.list 的整表读挪到 worker 线程（sessions_list 搜索冻住 V 108 秒）
+- #711 fix(feishu): 定时任务结果发出后不再报 payload.mediaUrls is not iterable
+- #710 perf(gateway): 启动时 state 库不再整库复制，完整性检查只做一次（listening 41→18 s）
+- #709 release: capture plugin-retention-20261129 (#707)
+
 ## plugin-retention-20261129
 
 上线：2026-11-30 00:21 CST（23:12 装好，00:18 重启生效）  ·  tag `plugin-retention-20261129`
