@@ -23,7 +23,7 @@
       <div id="content" hidden>
         <section class="activity" id="activity" aria-labelledby="activity-title" hidden>
           <div class="activity-head">
-            <div><h2 id="activity-title">Token 活动</h2><span>全平台 · 近 12 个月</span></div>
+            <div><h2 id="activity-title">Token 活动</h2><span id="activity-range"></span></div>
             <div class="activity-modes" role="group" aria-label="Token 活动显示方式">
               <button type="button" data-mode="day" aria-pressed="true">每天</button>
               <button type="button" data-mode="week" aria-pressed="false">每周</button>
@@ -32,6 +32,7 @@
           </div>
           <div class="activity-scroll">
             <div class="activity-calendar">
+              <div class="activity-weekdays" aria-hidden="true"><span>一</span><span>二</span><span>三</span><span>四</span><span>五</span><span>六</span><span>日</span></div>
               <div id="activity-grid" aria-label="Token 活动日历"></div>
               <div id="activity-months" aria-hidden="true"></div>
             </div>
