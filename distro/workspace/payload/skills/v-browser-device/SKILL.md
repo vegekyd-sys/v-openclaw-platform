@@ -11,7 +11,7 @@ Bind an authorized Chrome tab to the current OpenClaw Session with the V Browser
 
 ## Is it available here
 
-First run `python3 @@WORKSPACE@@/scripts/v-capabilities.py`. Only when `vBrowser` is in `on` can the owner's own Chrome connect. If it is in `off` (also with `localOnly`: only a Chrome on this server could connect), say plainly that operating their computer's browser is not available yet and needs the deployer to turn it on; never offer pairing or claim it works.
+First run `python3 @@WORKSPACE@@/scripts/v-capabilities.py`. Only when `vBrowser` is in `on` can the owner's own Chrome (on their computer) connect. When it is in `off`, say plainly that operating the browser on their computer is not available yet and needs the deployer to turn it on; never offer pairing for their computer or claim it works. `localOnly: true` on its `forDeployer` entry means V Browser runs but only a Chrome on this server can reach it: the deployer may use that for an acceptance test on this server's own desktop when they say so; it still does not reach the owner's computer.
 
 ## Help a user connect
 

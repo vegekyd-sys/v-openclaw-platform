@@ -64,7 +64,8 @@ def main() -> None:
     print(json.dumps({
         "ok": True, "file": str(path), "at": data.get("at"), "on": on, "off": off, "unreachable": unreachable,
         "tellOwner": tell,
-        "forDeployer": [{"capability": k, "reason": caps[k].get("reason"), "howTo": caps[k].get("howTo")} for k in off],
+        "forDeployer": [{"capability": k, "reason": caps[k].get("reason"), "howTo": caps[k].get("howTo"),
+                         **({"localOnly": True} if caps[k].get("localOnly") else {})} for k in off],
     }, ensure_ascii=False))
 
 
