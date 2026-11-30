@@ -8,7 +8,8 @@
 
 ## 结论
 
-**建议现在只做一步：`minWorkers` 5→2、`warmSpareWorkers` 1→0，`maxWorkers` 保持 24 不动。**
+**建议现在只做一步：`minWorkers` 5→2、`warmSpareWorkers` 1→0，`maxWorkers` 保持 24 不动；
+同一次把心跳模型从 `deepseek-v4-pro` 改成 /vds（Tianyi 12/01 定）。**
 这是一次 `v-self-restart --set`，不改代码。全关要先改夜班、定时任务、回退链和插件拆分，
 放到下一次 OpenClaw 升级（升级计划本来就是去 worker）里一起做，不在 9.1 上单独做。
 
@@ -134,29 +135,46 @@ V 上每多一个 worker，pool-ready 大约晚 1.4–2.2 s。按此估计 V 上
 
 ## 4. 建议与步骤
 
-### 现在：降到 2（不改代码）
+### 现在：降到 2 + 心跳改 /vds（不改代码）
 
-1. VLab 验证（可选，本次没有跑；配置级改动，代码路径已在生产跑着）：candidate 用同一份 V 字节，
-   `minWorkers=2, warmSpareWorkers=0` 跑一轮 worker 模型回合（deepseek-flash）+ 3 个并发回合，
-   确认第 3 个打包进已有进程、不 fork 新 worker。
-2. 生产（由生产监控会话按流程执行，Tianyi 批准后）：
+Tianyi 12/01 定：不做 candidate 功能验证（目的只是去掉不用的常驻内存）；心跳模型同时改成 /vds。
+
+1. 生产（由生产监控会话按流程执行，Tianyi 批准后）：
 
    ```bash
    sudo v-self-restart --check \
-     --reason "worker 池 5→2：/vds 成为默认后只剩内部流量" \
+     --reason "worker 池 5→2、心跳改 /vds：/vds 成为默认后 worker 只剩内部流量" \
      --requested-by "<Tianyi 批准的原话和时间>" \
      --set 'plugins.entries.vlab-agent-worker-isolation.config.minWorkers=2' \
-     --set 'plugins.entries.vlab-agent-worker-isolation.config.warmSpareWorkers=0'
+     --set 'plugins.entries.vlab-agent-worker-isolation.config.warmSpareWorkers=0' \
+     --set 'agents.defaults.heartbeat.model="deepseek/vds-deepseek-flash"'
    # --check 通过后去掉 --check 再跑一次
    ```
 
    必须走 v-self-restart（停机期间写配置）：`plugins.*` 写在运行中的 Gateway 上会触发热重载，
    9/20 就是热重载把 worker 池关掉、停摆 161 分钟。
-3. 验收：`vlab.workers.status` 显示 `minWorkers=2`、`maxWorkers=24`、2 个 ready；夜班探针
+2. 验收：`vlab.workers.status` 显示 `minWorkers=2`、`maxWorkers=24`、2 个 ready；夜班探针
    `workerHeadroom` 仍是 21；下一个整点 `companion-01-hourly-heartbeat-lite`（grok）和 00:00
-   的 deepseek-flash 定时任务正常完成；`journalctl` 里没有 `worker pool is closing`。
-4. 回滚：同一条 v-self-restart 把两个值改回 `5`、`1`；或用它留下的
+   的 deepseek-flash 定时任务正常完成；`journalctl` 里没有 `worker pool is closing`；下一次
+   `agent:makaron:main:heartbeat` 的 `session_windows.agent_harness_id=codex`、回复 `NO_REPLY`、
+   没有报错。
+3. 回滚：同一条 v-self-restart 把三个值改回 `5`、`1`、`"deepseek/deepseek-v4-pro"`；或用它留下的
    `openclaw.json.bak-self-restart-<ID>`。
+
+### 心跳在做什么
+
+`agents.defaults.heartbeat` 的定时间隔是 `every: "0m"`，每次启动都打 `[heartbeat] disabled`，
+不会按时跑。72 小时里的 44 次全是 **exec-event 唤醒**：一个后台命令（本机 `exec` 后台进程或
+节点上的 exec）结束且有输出时，core 往发起它的会话（这里路由到 `agent:makaron:main`）塞一条
+「Exec completed … :: 输出」系统事件，再用 `source: "exec-event"` 叫醒心跳
+（`bash-tools.exec-runtime` / `server-node-events`）。心跳配置是 `isolatedSession: true`、
+`target: "none"`，所以 core 给模型的提示是「异步命令完成，但这次不投递给用户，内部处理并只回
+NO_REPLY，不要复述输出」（`heartbeat-events-filter` 的 `buildExecEventPrompt`）。
+
+抽查 11/28–11/30 最近 40 次：37 次零工具调用、直接回 `NO_REPLY`，3 次在 worker 里因
+`Session transcript projection is rebuilding` 失败。也就是说每次都是用 v4-pro（thinking high）
+做一次只回 `NO_REPLY` 的模型调用，命令输出被消化掉、不会回到原对话。改成 /vds 后同样只回
+`NO_REPLY`，每次多一个新 Codex 线程（主线程约 1 s，每天十几到二十几次），模型换成更便宜的 flash。
 
 ### 以后：全关（跟下一次 OpenClaw 升级一起）
 
@@ -166,7 +184,7 @@ V 上每多一个 worker，pool-ready 大约晚 1.4–2.2 s。按此估计 V 上
    不反映夜班占用；改成 `vlab.workers.status` 不存在时 `workerPool=null`（容量不设上限），只靠
    延迟、主机压力和 agent 库写锁三个信号。按 v-nightshift 的 `docs/change-flow.md` 发。
 2. **定时任务和心跳换模型。** 19 个 `deepseek/deepseek-flash` → `deepseek/vds-deepseek-flash`；
-   心跳 `deepseek-v4-pro`、每小时的 grok、02:30 的 luna 各自定去向（Codex 能不能跑 xAI 没验证过）。
+   每小时的 grok、02:30 的 luna 各自定去向（心跳已在第一步改成 /vds）（Codex 能不能跑 xAI 没验证过）。
    这是改任务行为，要 Tianyi 拍板。
 3. **luna 回退换落点。** 要么回退目标仍是非 Codex runtime（那就在 Gateway 主进程跑，先在
    candidate 用 V 规模大会话量主线程停顿），要么换成 Codex 新线程 + 摘要接续。
