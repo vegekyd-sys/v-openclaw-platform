@@ -10,6 +10,22 @@
 流程见 `docs/vlab-v-sync-flow.md`。
 
 ---
+## sqlite-chunks-20261201
+
+上线：2026-12-01 03:14 CST（v-self-restart 03:10 提交，等 cron「F44实发链接与逐片数据回收」2 分钟后照常重启；同一次停机写入 #716 建议的 minWorkers 5→2、warmSpareWorkers 0、心跳模型 deepseek/vds-deepseek-flash）  ·  tag `sqlite-chunks-20261201`
+
+**摘要**：#717 修复 11-30 16:51 起 V 会话超过 SQLite 32,766 参数上限后所有整表读会话都报 `too many SQL variables`（Workboard 生命周期同步 459 次全失败、普通 sessions.list 5 次 UNAVAILABLE、#714 worker 也失效）；上线后 0 次。worker 池降到 2 个（每个约 0.5 GB），心跳改走 /vds。本次重启飞书 WS +89 s、ready +105 s，比上次（+52/+76）慢：密钥解析到起 HTTP 之间主线程空闲等待 64 s（上次 30 s），原因待查；ready 后主线程忙 101 s（上次 145 s），孤儿转录标记扫描不再出现，夜班全量快照仍约 39 s（v-nightshift#45）。
+
+相对上一版 `sessions-list-20261201`：1 个文件变化。
+
+**经 VLab 发版 `sqlite-chunks-20261201`**（monitor-v-production-70a57a，dev `c6d157c9`）
+> 验收：Shared VLab release sqlite-chunks-20261201 (PR #717, versa 994c05ea3c5: participantRecordsBySessionKey and readSessionEntriesByStatus bind at most 500 keys per statement), dev c6d157c9, on top of sessions-list-20261201. Gateway pid 562381->599082. Real turn on deepseek-flash: sessions_list limit 5 -> 5 rows, exec hostname ok, reply OK_CHUNKS_1201 VM-0-4-ubuntu; 0 "snapshot worker failed"/"too many…
+- `core` session-accessor.sqlite-transcript-state-Cz9g7S9v.js  42478a61 → 0436dce6
+
+**这期间合入 dev 的 PR**（2 个，不一定都部署到了 V；V 上实际变化以上面的文件为准）：
+- #717 fix(sessions): 会话超过 32,766 个后整表读全部报 too many SQL variables（Workboard 同步、sessions.list、两个快照 worker）
+- #715 release: capture state-cron-20261130 (#710 #711) + sessions-list-20261201 (#714)
+
 ## sessions-list-20261201
 
 上线：2026-12-01 01:59 CST（与 state-cron-20261130 同一次重启）  ·  tag `sessions-list-20261201`
