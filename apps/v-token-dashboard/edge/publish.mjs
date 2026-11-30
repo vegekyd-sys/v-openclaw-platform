@@ -29,6 +29,7 @@ export function partition(data, version) {
     start: data.start,
     end: data.end,
     stats: data.stats,
+    dailyActivity: data.dailyActivity,
     names: data.names,
     sessions: entries("sessions"),
     workloads: entries("workloads"),
@@ -53,6 +54,7 @@ export function partition(data, version) {
     start: data.start,
     end: data.end,
     stats: data.stats,
+    dailyActivity: data.dailyActivity,
     names: data.names,
     sessions: data.sessions,
     version,
@@ -105,6 +107,7 @@ export function publicUsage(data, salt) {
     start: data.start,
     end: data.end,
     stats: data.stats,
+    dailyActivity: data.dailyActivity,
     names,
     sessions: labels,
     workloads,
@@ -142,7 +145,7 @@ function readSalt(state) {
 function assets(state) {
   const dir = join(here, "public");
   mkdirSync(dir, { recursive: true });
-  for (const name of ["ui.js", "public.js", "style.css"])
+  for (const name of ["ui.js", "activity.js", "public.js", "style.css"])
     copyFileSync(join(app, name), join(dir, name));
   copyFileSync(join(state, "v-brand.webp"), join(dir, "v-brand.webp"));
   const html = readFileSync(join(app, "index.html"), "utf8")

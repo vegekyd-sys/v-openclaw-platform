@@ -16,8 +16,30 @@ from remote_snapshot import capture
 HERE = Path(__file__).resolve().parent
 BEIJING = dt.timezone(dt.timedelta(hours=8))
 FILES = {"/": ("index.html", "text/html; charset=utf-8"),
+         "/activity.js": ("activity.js", "text/javascript; charset=utf-8"),
          "/ui.js": ("ui.js", "text/javascript; charset=utf-8"),
          "/style.css": ("style.css", "text/css; charset=utf-8")}
+
+
+def daily_activity(snapshot):
+    first = dt.datetime.fromtimestamp(snapshot["start"], BEIJING).date()
+    last = dt.datetime.fromtimestamp(snapshot["end"] - 1, BEIJING).date()
+    totals = {(first + dt.timedelta(days=i)).isoformat(): 0 for i in range((last - first).days + 1)}
+    for row in snapshot["rows"]:
+        totals[row[0]] += row[10]
+    return totals
+
+
+def activity_history(current, previous):
+    # Recollection can correct a past day. Replace whole days, never add snapshots.
+    history = {}
+    if previous:
+        history.update(previous["dailyActivity"] if "dailyActivity" in previous else daily_activity(previous))
+    history.update(daily_activity(current))
+    last = dt.datetime.fromtimestamp(current["end"] - 1, BEIJING).date()
+    first = dt.date(last.year - (last.month != 12), last.month % 12 + 1, 1)
+    start, end = first.isoformat(), last.isoformat()
+    return {date: value for date, value in history.items() if start <= date <= end}
 
 
 class Snapshot:
@@ -43,6 +65,7 @@ class Snapshot:
             first_day = today - dt.timedelta(days=self.days - 1)
             start = int(dt.datetime.combine(first_day, dt.time(), BEIJING).timestamp())
             data = capture(start, end, self.file.parent)
+            previous = None
             if self.file.exists():
                 previous = json.loads(gzip.decompress(self.file.read_bytes()))
                 for identity in {row[2] for row in data["rows"]}:
@@ -50,6 +73,7 @@ class Snapshot:
                     if source in ("飞书通讯录", "飞书群成员") and identity not in data["names"]:
                         data["names"][identity] = previous["names"][identity]
                         data["nameSources"][identity] = source
+            data["dailyActivity"] = activity_history(data, previous)
             with tempfile.NamedTemporaryFile(dir=self.file.parent, delete=False) as out:
                 out.write(gzip.compress(json.dumps(data, ensure_ascii=False).encode()))
             os.replace(out.name, self.file)

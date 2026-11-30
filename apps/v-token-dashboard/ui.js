@@ -431,6 +431,7 @@ function trend(items, from, to, platform) {
 function render() {
   if (!snapshot) return;
   const waiting = Boolean(snapshot.peopleOnly);
+  el("activity").hidden = nightView || Boolean(user) || !tokenActivity.ready;
   el("metrics").hidden = waiting && nightView;
   el("dashboard-body").hidden = waiting && nightView;
   el("supplement").hidden = !waiting || !nightView;
@@ -604,6 +605,7 @@ function render() {
 }
 function install(data) {
   snapshot = data;
+  tokenActivity.install(data);
   rows = data.rows.map(
     ([date, channel, user, session, provider, model, ...counts]) => ({
       date,

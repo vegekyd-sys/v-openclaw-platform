@@ -849,3 +849,47 @@ button.item:hover {
   border-color: #766182;
   font-size: 20px;
 }
+
+.activity {
+  margin: 18px 0 6px;
+  padding: 18px 22px 12px;
+  border: 1px solid var(--line);
+  border-radius: 16px;
+  background: white;
+}
+.activity-head, .activity-foot, .activity-head > div, .activity-scale {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+}
+.activity-head, .activity-foot { justify-content: space-between; }
+.activity-head h2 { font-size: 16px; letter-spacing: -.025em; }
+.activity-head span, .activity-foot, #activity-months { color: var(--muted); font-size: 11px; }
+.activity-head .activity-modes { gap: 3px; }
+.activity-modes button { border: 0; border-radius: 6px; padding: 4px 8px; font-size: 12px; color: var(--muted); }
+.activity-modes [aria-pressed="true"] { color: #1559a5; background: #e8f2ff; font-weight: 600; }
+.activity-scroll { overflow-x: auto; margin: 10px -3px 0; padding: 3px; scrollbar-width: thin; }
+.activity-calendar { min-width: 630px; }
+#activity-grid, #activity-months { display: grid; grid-template-columns: repeat(var(--weeks), minmax(0, 1fr)); gap: 3px; }
+#activity-grid button {
+  padding: 0; height: clamp(10px, 1.18vw, 15px); border: 0; border-radius: 4px;
+  background: #e4e8ed; min-width: 0;
+}
+#activity-grid button:hover, #activity-grid button:focus-visible { outline: 2px solid #164d83; outline-offset: 0; }
+#activity-grid [data-level="missing"] { background: #f3f4f6; }
+#activity-grid [data-level="1"], .activity-scale i:nth-child(1) { background: #cce5ff; }
+#activity-grid [data-level="2"], .activity-scale i:nth-child(2) { background: #83bfff; }
+#activity-grid [data-level="3"], .activity-scale i:nth-child(3) { background: #278af0; }
+#activity-grid [data-level="4"], .activity-scale i:nth-child(4) { background: #0959a8; }
+#activity-months { margin-top: 6px; white-space: nowrap; }
+.activity-foot { margin-top: 6px; gap: 12px; min-height: 18px; }
+.activity-scale { gap: 3px; flex: none; }
+.activity-missing-key { display: inline-flex; align-items: center; gap: 4px; margin-right: 6px; }
+.activity-missing-key::before { content: ""; width: 9px; height: 9px; border-radius: 2px; background: #f3f4f6; }
+.activity-scale i { width: 9px; height: 9px; border-radius: 2px; }
+@media (max-width: 600px) {
+  .activity { padding: 13px 12px 9px; }
+  .activity-head > div:first-child { align-items: flex-start; flex-direction: column; gap: 1px; }
+  .activity-head span { font-size: 10px; }
+  .activity-modes button { padding: 5px 6px; }
+}

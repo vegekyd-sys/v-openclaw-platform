@@ -60,6 +60,7 @@ test("public feed preserves user totals and distinct sessions and display labels
       ["d", "feishu", user, session, "p", "m", 1, 2, 3, 4, 10, 1],
       ["d", "内部任务", "未归属", session, "p", "m", 1, 2, 3, 4, 10, 1],
     ],
+    dailyActivity: { "2026-11-30": 20 },
     names: { [user]: "小王" },
     sessions: { [session]: { kind: "group", title: "保密项目" } },
     workloads: { [session]: "子代理" },
@@ -77,6 +78,7 @@ test("public feed preserves user totals and distinct sessions and display labels
   assert.equal(wire.home.rows[0][10], 10);
   assert.equal(wire.full.rows.length, 2);
   for (const part of [wire.home, wire.full]) {
+    assert.deepEqual(part.dailyActivity, raw.dailyActivity);
     assert.deepEqual(part.sessions[sid], raw.sessions[session]);
     assert.equal(part.names[homeId], raw.names[user]);
   }

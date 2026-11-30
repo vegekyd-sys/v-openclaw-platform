@@ -2,6 +2,7 @@ const assetPaths = new Set([
   "/",
   "/index.html",
   "/ui.js",
+  "/activity.js",
   "/public.js",
   "/style.css",
   "/v-brand.webp",
