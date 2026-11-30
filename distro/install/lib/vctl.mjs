@@ -1227,9 +1227,10 @@ async function cmdVBrowserServices(opts) {
   const VB = vbrowser.VB;
   run('systemctl', ['enable', ...VB.units]);
   run('systemctl', ['restart', 'v-browser-gateway.service']);
-  // The Broker connects devices to the relays, so they come first.
+  // The Broker connects devices through the Gateway, so it comes first. Its extension relays
+  // (23901-23916) start with its browser control service, on the first device connection.
   const deadline = Number(opts['deadline-ms'] || 180000);
-  await waitFor(async () => (await Promise.all(Array.from({ length: VB.slots }, (_, i) => tcpOpen(VB.relayPortBase + i + 1)))).every(Boolean), deadline, `V Browser Gateway relays 127.0.0.1:${VB.relayPortBase + 1}-${VB.relayPortBase + VB.slots}`);
+  await waitFor(async () => (await fetch(`http://127.0.0.1:${VB.gatewayPort}/health`, { signal: AbortSignal.timeout(3000) })).ok, deadline, `V Browser Gateway 127.0.0.1:${VB.gatewayPort}`);
   run('systemctl', ['restart', 'v-browser-cdp-proxy.service', 'v-browser-broker.service']);
   await waitFor(async () => (await fetch(`http://127.0.0.1:${VB.brokerPort}${VB.pathPrefix}/health`, { signal: AbortSignal.timeout(3000) })).ok, 60000, 'V Browser Broker');
   await waitFor(async () => tcpOpen(VB.facadePortBase + 1), 30000, 'V Browser CDP facade');
