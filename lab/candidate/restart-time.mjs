@@ -18,7 +18,7 @@
 // CPU-profiled from boot; a cheap RPC every second measures the event loop from outside, /proc
 // gives RSS, and the profile is aggregated per startup segment and per stall.
 import assert from "node:assert/strict";
-import { randomUUID } from "node:crypto";
+import crypto, { randomUUID } from "node:crypto";
 import { spawn } from "node:child_process";
 import fs from "node:fs";
 import net from "node:net";
@@ -52,6 +52,9 @@ const RETENTION_CHECK = process.env.RETENTION_CHECK === "1";
 // PLACEMENTS=1 adds a state=local worker placement for every child session (V 2026-11-29: 32,281
 // such rows, one live session worktree): the startup orphan workspace-result cleanup resolves each.
 const PLACEMENTS = process.env.PLACEMENTS === "1";
+// STATE_PAD_MB grows the state database file by that many MB of pages, then frees them (V after the
+// 2026-11-30 cleanup: openclaw.sqlite 1.5 GB, 269,943 of 366,711 pages on the freelist).
+const STATE_PAD_MB = Number(process.env.STATE_PAD_MB ?? 0);
 const sleep = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
 const redact = (s) => String(s).replace(/(token|api.?key|authorization|secret|bearer)([=: ]+)[^\s"]+/giu, "$1$2[redacted]");
 const stripAnsi = (s) => s.replace(/\x1b\[[0-9;]*m/gu, "");
@@ -182,6 +185,22 @@ function seedPlacements() {
   return { before, rows: after };
 }
 
+function padStateDatabase() {
+  const db = new DatabaseSync(stateDbPath);
+  db.exec("PRAGMA busy_timeout = 30000");
+  const chunk = crypto.randomBytes(1 << 20);
+  db.exec("CREATE TABLE IF NOT EXISTS zz_restart_time_pad (b BLOB NOT NULL)");
+  const ins = db.prepare("INSERT INTO zz_restart_time_pad (b) VALUES (?)");
+  db.exec("BEGIN");
+  for (let i = 0; i < STATE_PAD_MB; i += 1) ins.run(chunk);
+  db.exec("COMMIT");
+  db.exec("DROP TABLE zz_restart_time_pad");
+  db.exec("PRAGMA wal_checkpoint(TRUNCATE)");
+  const stats = Object.fromEntries(["page_size", "page_count", "freelist_count", "auto_vacuum"].map((k) => [k, db.prepare(`PRAGMA ${k}`).get()[k]]));
+  db.close();
+  return { ...stats, fileMb: Math.round(fs.statSync(stateDbPath).size / 1048576) };
+}
+
 // ---- private Gateway, profiled from boot ----
 const inspectPort = await freePort();
 const env = { ...process.env, OPENCLAW_GATEWAY_PORT: String(port), OPENCLAW_FIRSTTEXT_WORKER_PHASES: "1" };
@@ -276,6 +295,7 @@ const fixture = { sessions: buildVScaleSessionDatabase({ runtime, srcPath: path.
 fixture.runs = seedSubagentRuns();
 if (CODEX) fixture.codexBindings = seedCodexBindings();
 if (PLACEMENTS) fixture.placements = seedPlacements();
+if (STATE_PAD_MB > 0) fixture.statePad = padStateDatabase();
 console.error(`[restart-time] ${LABEL} fixture ${JSON.stringify(fixture)}`);
 
 // warm-up boot: migrations and first-start work happen once on V too; measure a restart

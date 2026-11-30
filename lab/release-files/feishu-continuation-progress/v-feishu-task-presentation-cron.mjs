@@ -18,12 +18,18 @@ export function startCronPresentation(handle,info){
  // Start is emitted by the executor, not by a future schedule or a queued job.
  if(handle)void handle.start(info).catch(()=>{});
 }
+// onPayload feeds the cron transcript mirror and awareness, which iterate payload.mediaUrls like the
+// normalized payloads sendDurableMessageBatchCore hands them. batch.payloads are raw reply payloads (a
+// text-only one has no mediaUrls), so give each one the normalized media list: mediaUrls, then mediaUrl.
+// Without it every presented cron result threw "payload.mediaUrls is not iterable" after it was sent.
+const mirrorMediaUrls=p=>[...new Set([...(Array.isArray(p?.mediaUrls)?p.mediaUrls:[]),...(p?.mediaUrl?[p.mediaUrl]:[])].filter(u=>typeof u==='string'&&u.length>0))];
+export function payloadForMirror(payload){return {...payload,mediaUrls:mirrorMediaUrls(payload)};}
 export async function deliverCronPresentation(params,batch,fallback){
  const m=globalThis[KEY],h=m?.runs.get(params.sessionId)??[...m?.tasks.values()??[]].find(h=>h.record.runIds.includes(params.sessionId));
  if(!h||h.record.source!=='cron-continuation')return fallback(batch);
  const result=await deliverPresentedBatch({runId:params.sessionId},batch,fallback);
  if(result.status==='sent'){
-  for(const payload of batch.payloads)batch.onPayload?.(payload);
+  for(const payload of batch.payloads)batch.onPayload?.(payloadForMirror(payload));
   await batch.onDeliveryResult?.();
  }
  return result;
