@@ -22,7 +22,10 @@ v-distro-<version>.tgz              解开后是一个目录 v-distro-<version>/
   workspace/                        B 线 distro/workspace/payload/** 的内容（只有 payload，B 的工具和测试不进包；没有时为空目录，manifest 里 workspace=null）
   runtime/workspace-render.mjs      B 线的 distro/workspace/render.mjs：首次种工作区时填 @@WORKSPACE@@ 等占位符
   config/openclaw-config.mjs        openclaw.json 生成器，profile=standalone | sandbox
-  optional/optional.json            可选组件（desktop、vbrowser、voice）；v0 只登记，不带字节
+  optional/optional.json            可选组件（desktop、vbrowser、voice）
+  optional/desktop/                 apps/v-desktop-handoff（V_DESKTOP=1）
+  optional/vbrowser/                V Browser（V_BROWSER=1）：manifest.json（逐文件 sha256 与 v-browser 来源提交）、app/（Broker）、
+                                    plugin/（v-browser-device）、extension/（0.2.6 zip）、assets/、gateway/{manifest.json,dist/}（Browser Gateway 在 openclaw@<upstream> 上的覆盖层）
   install/install.sh update.sh rollback.sh v-ctl v.env.example lib/ systemd/
   runtime/ops/                      V 的记忆实时索引器与 Codex 孤儿登记清理（scripts/ 里与 V 同字节的文件）
 ```
@@ -151,6 +154,7 @@ node_modules，换完逐文件核对），然后重启一次。版本不是捕�
 | `V_DESKTOP` | 否 | `1`：桌面接管与 computer use（TigerVNC + XFCE 的 :99、Google 官方源的 Chrome、接管链接、cua node、`computer` 工具），只支持 amd64 |
 | `CLOUDFLARE_TUNNEL_TOKEN` | 否 | Cloudflare Zero Trust tunnel 的 token：装 cloudflared（V 的版本，按 sha256 校验）并起 `v-cloudflared.service`；路由在 Cloudflare 后台配 |
 | `V_NIGHTSHIFT_URL` | 否 | 在跑的夜班服务地址：打开 core 自带的 workboard 和 V 的 nightshift-feishu 插件（`vplugins/nightshift-feishu`，0.1.4，与 V 同字节） |
+| `V_BROWSER` | 否 | `1`：V Browser（主人自己的 Chrome）：插件 `v-browser-device`、`v-browser-fill`，profile `vbrowser-01..16`（`http://vbrowser:${V_BROWSER_RELAY_TOKEN}@v-browser-cdp.localhost:249NN`，attachOnly），`installUrl` 取 `V_PUBLIC_ORIGIN`；只在 standalone |
 | `V_PUBLIC_ORIGIN` | 否 | 接管链接的对外地址。不设时为 `http://127.0.0.1:23950`，只能在本机打开；需要反向代理或隧道把 `/desktop-handoff` 转到 127.0.0.1:23950 |
 
 默认模型和 V 相同：`deepseek` 预设，主模型 `deepseek/vds-deepseek-flash`（Codex harness），回落到 Worker 的 `deepseek/deepseek-flash`，直连 DeepSeek 官方 API；
@@ -187,3 +191,5 @@ Gateway 只绑回环，其余（模型、Worker、记忆、harness）与 standal
 - 2026-11-27 23:10 `/opt/v/bin` 加 `openclaw` CLI 和 lark-cli 的环境变量映射（B 线工作区要求）。
 - 2026-11-27 23:50 加可选组件（`V_DESKTOP`、`VOLCENGINE_API_KEY`、`--vsync-env`）；lark-cli 改为用自己的配置文件独立运行，B 线读的 `LARKSUITE_CLI_*` 由 `/etc/v/lark.env` 提供；V 的压缩设置；显示名 `V_AGENT_NAME`（内部 id 仍是 makaron）。
 - 2026-11-28 01:20 去掉 Scene（Tianyi 定）；加可选的夜班插件（`V_NIGHTSHIFT_URL`）和 Cloudflare 隧道（`CLOUDFLARE_TUNNEL_TOKEN`）；`vplugins` 列表移到 components.json，可以钉到本仓库的旧提交并带逐文件 sha256；`v-ctl reconfigure` 用来应用安装后补上的配置。
+- 2026-11-30 加 V Browser（`V_BROWSER=1`）：`optional/vbrowser/`（与 V 同字节，来源 `distro/runtime/vbrowser/`），安装后 `<release>/vbrowser/`（Browser Gateway、Broker）和 `plugins/v-browser-device`；
+  `vplugins/v-browser-fill`；新命令 `vctl install-vbrowser`、`vctl vbrowser-services`；能力清单加 `vBrowser`（有 `localOnly`）；`/etc/v/vbrowser/`、`/var/lib/v-browser/`。

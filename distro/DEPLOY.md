@@ -30,8 +30,10 @@
 | 4 | 安装 | `install.sh --probe` 通过；能力清单 `v-capabilities.json` | 10–25 分钟 |
 | 5 | 接飞书和主人 | `feishu-check` 通过；老板的 open_id 已配置；`ws client ready`；老板私聊有回复 | 10 分钟 |
 | 6 | 老板上手 | 按 [OWNER-ONBOARDING.md](workspace/OWNER-ONBOARDING.md)：老板完成授权和上手引导，知道哪些能力没开 | 15–30 分钟 |
-| 7 | 验收 | 15 项当场验收清单 | 20 分钟 |
+| 7 | 验收 | 16 项当场验收清单（第 16 项 V Browser 开了才测） | 20 分钟 |
 | 8 | 收尾 | 每日备份、清理、交接记录、远程支持方式；之后换成客户自己的 key | 10 分钟 |
+
+V Browser（V 操作老板自己电脑上的 Chrome，和生产 V 一样）要客户的公网域名和 Cloudflare 隧道：客户给了以后按 RUNBOOK「V Browser」一节打开，老板在自己的 Chrome 装扩展、在私聊里配对。没有公网时能力清单如实写「关」。
 
 装完、飞书接通（第 5 步）之后，老板上手的部分看 B 线的 [OWNER-ONBOARDING.md](workspace/OWNER-ONBOARDING.md)：主人 open_id、授权链接、上手引导每一步看到什么、交付后头几天的预期。
 
