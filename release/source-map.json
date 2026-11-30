@@ -2373,6 +2373,34 @@
       "sha256": "72d90b4aef8a9a517c7478d786301206f6f248d1652e195e068c0223a15627a7",
       "source": "versa:438dc285b59",
       "note": "placement-orphan-cleanup-owners-v1 (2026-11-29): recoverPendingWorkspaceResults cleanupOrphans resolves only placements whose owner has a live session worktree (one registry read) and yields every 200, instead of reading 32k session entries in one microtask (41.8 s after ready on V); falls back to the old path if the filter fails; versa/port-placement-orphan-cleanup-owners-20261129; PR #707; on V since plugin-retention-20261129"
+    },
+    {
+      "layer": "core",
+      "path": "openclaw-state-db-Bh3Bq87y.js",
+      "sha256": "4d3e34c56952d8ca8fc6d7f687fb8913f3964e1bc31c59d5573097baf9054393",
+      "source": "versa:2d337e75514",
+      "note": "state-startup-admission (2026-11-30): ownership checks read the live state database instead of cloning it into a temp directory (only legacy crash residue still clones), and the full integrity_check runs once per process per file; listening 41->18 s in candidate; PR #710; on V since state-cron-20261130"
+    },
+    {
+      "layer": "core",
+      "path": "v-feishu-task-presentation-cron.mjs",
+      "sha256": "80c409a035142f563f9b96528df016e9e2672e79193a8f302b2ed449498bdd51",
+      "source": "platform:lab/feishu-task-presentation-cron.mjs",
+      "note": "cron-presentation-mirror (2026-11-30): deliverCronPresentation hands onPayload normalized payloads (mediaUrls list) so the direct-cron transcript mirror no longer throws 'payload.mediaUrls is not iterable' after a presented cron result was sent; PR #711; on V since state-cron-20261130"
+    },
+    {
+      "layer": "core",
+      "path": "combined-store-gateway-BwDhjbIt.js",
+      "sha256": "f229061cc8867982dc0ae9b24847b9bf85780ae7857107ce2e29fe8ceeacce36",
+      "source": "versa:2a8b2869974",
+      "note": "sessions-list-snapshot-worker (2026-11-30): readDurableLifecycleSnapshot allFields + per-call timeout so an ordinary sessions.list can read its durable stores on the one-shot snapshot worker; PR #714; on V since sessions-list-20261201"
+    },
+    {
+      "layer": "core",
+      "path": "sessions-read-C6mAMxyQ.js",
+      "sha256": "25d353a318419bc69d3b81a8065c0070c6cf7063a7a1d6faef00461d7cf0174d",
+      "source": "versa:2a8b2869974",
+      "note": "sessions-list-snapshot-worker (2026-11-30): an ordinary sessions.list (list projection, no lifecycle/visibility/excludedKeys) reads on the snapshot worker, one per (agentId, configuredAgentsOnly), 5 min timeout, falls back to the main thread on any failure; OPENCLAW_V_SESSIONS_LIST_SNAPSHOT_WORKER=0 disables; PR #714; on V since sessions-list-20261201"
     }
   ]
 }
