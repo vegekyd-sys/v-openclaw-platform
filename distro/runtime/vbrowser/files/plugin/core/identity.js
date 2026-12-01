@@ -93,3 +93,55 @@ export function isTrustedDirectSession(context = {}) {
     typeof context.sessionKey === "string" ? context.sessionKey.trim().toLowerCase() : "";
   return sessionKey.includes(":direct:") || sessionKey.includes(":dm:");
 }
+
+const ID_LIKE_LABEL = /^(?:[a-z][a-z0-9_-]*:)*(?:ou|on|oc|uid|u)_[a-z0-9_-]+$/iu;
+
+function usableName(value, senderId) {
+  if (typeof value !== "string") return null;
+  const name = value.trim();
+  if (!name || name.length > 120) return null;
+  // A channel id is not a name ("feishu:ou_…", "user:ou_…").
+  if (ID_LIKE_LABEL.test(name)) return null;
+  if (senderId && name.toLowerCase().includes(senderId.toLowerCase())) return null;
+  return name;
+}
+
+/**
+ * The display name of the person asking, for "paired for <name>" only — never
+ * for authorization (that is resolveTrustedActor). OpenClaw 2026.9.x gives
+ * plugin tools `requesterSenderId` but no sender name on any harness (embedded,
+ * Codex, claude-cli), so after any name the context does carry, read the direct
+ * Session's own origin label: for a direct chat OpenClaw sets it to the
+ * channel's SenderName (falling back to the sender id, which is rejected here).
+ * Every failure returns null; the Broker may still resolve a name itself.
+ */
+export function resolveRequesterDisplayName(context = {}, { getSessionEntry } = {}) {
+  const senderId =
+    typeof context.requesterSenderId === "string" && context.requesterSenderId.trim()
+      ? context.requesterSenderId.trim()
+      : null;
+  for (const value of [context.requesterSenderName, context.requesterSenderUsername]) {
+    const name = usableName(value, senderId);
+    if (name) return name;
+  }
+  if (typeof getSessionEntry !== "function" || typeof context.sessionKey !== "string" || !isTrustedDirectSession(context)) {
+    return null;
+  }
+  let entry;
+  try {
+    entry = getSessionEntry({
+      sessionKey: context.sessionKey,
+      ...(typeof context.agentId === "string" && context.agentId ? { agentId: context.agentId } : {}),
+    });
+  } catch {
+    return null;
+  }
+  for (const origin of [entry?.delivery?.origin, entry?.origin]) {
+    if (!origin || typeof origin !== "object") continue;
+    if (origin.chatType && origin.chatType !== "direct") continue;
+    if (typeof origin.from === "string" && origin.label === origin.from) continue;
+    const name = usableName(origin.label, senderId);
+    if (name) return name;
+  }
+  return null;
+}

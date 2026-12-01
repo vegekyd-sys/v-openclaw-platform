@@ -1,6 +1,6 @@
 import fs from "node:fs";
 
-import { createBrokerServer } from "./server.js";
+import { createBrokerServer, createPersonLabelResolver } from "./server.js";
 
 // The product's central pairing page (config/product.json). Set
 // V_BROWSER_PAIR_PAGE_URL to another https page, or to empty to send bare codes.
@@ -65,6 +65,13 @@ const broker = createBrokerServer({
   },
   // One-click pairing links point here; an empty value keeps bare pairing codes.
   pairPageUrl: process.env.V_BROWSER_PAIR_PAGE_URL ?? DEFAULT_PAIR_PAGE_URL,
+  // Optional directory lookup for "paired for <name>" when the channel gave no
+  // name: a local read-only command or URL. Failures fall back silently.
+  resolvePersonLabel: createPersonLabelResolver({
+    command: process.env.V_BROWSER_PERSON_LABEL_COMMAND ?? null,
+    url: process.env.V_BROWSER_PERSON_LABEL_URL ?? null,
+    timeoutMs: Number(process.env.V_BROWSER_PERSON_LABEL_TIMEOUT_MS ?? 3_000),
+  }),
   // Fair sharing of the profile slots between the people on this deployment.
   ...(process.env.V_BROWSER_MAX_DEVICES_PER_OWNER
     ? { maxDevicesPerOwner: Number(process.env.V_BROWSER_MAX_DEVICES_PER_OWNER) }

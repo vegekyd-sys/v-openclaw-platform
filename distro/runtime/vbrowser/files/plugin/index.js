@@ -4,16 +4,9 @@ import { definePluginEntry } from "openclaw/plugin-sdk/plugin-entry";
 import { createPluginRuntimeStore } from "openclaw/plugin-sdk/runtime-store";
 
 import { buildPairingLink } from "./core/broker-client.js";
-import { isTrustedDirectSession, resolveTrustedActor } from "./core/identity.js";
+import { isTrustedDirectSession, resolveRequesterDisplayName, resolveTrustedActor } from "./core/identity.js";
 import { getRegistrationRuntime } from "./core/registration-runtime.js";
 import { SessionActorMemory, turnHasSender } from "./core/session-actor-memory.js";
-
-function requesterDisplayName(context) {
-  for (const value of [context.requesterSenderName, context.requesterSenderUsername]) {
-    if (typeof value === "string" && value.trim()) return value.trim().slice(0, 80);
-  }
-  return null;
-}
 
 function textResult(value) {
   return { content: [{ type: "text", text: JSON.stringify(value, null, 2) }] };
@@ -109,7 +102,11 @@ export default definePluginEntry({
             // The channel's display name for the person asking: the extension's
             // confirm view says "paired for <name>" so a forwarded link reads as
             // someone else's. Display only; ownership is actorUserId.
-            requesterLabel: requesterDisplayName(context),
+            requesterLabel: resolveRequesterDisplayName(context, {
+              getSessionEntry: typeof api.runtime?.agent?.session?.getSessionEntry === "function"
+                ? (params) => api.runtime.agent.session.getSessionEntry(params)
+                : undefined,
+            }),
             signal,
           });
           // A configured pairing page wins; else the Broker's own; else the bare code.

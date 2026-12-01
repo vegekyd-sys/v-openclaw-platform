@@ -118,6 +118,16 @@ export class DeviceRegistry {
     return publicDevice(device, "owner");
   }
 
+  /** Records a display name for a device paired before one was known. */
+  setOwnerLabel(deviceId, ownerUserId, ownerLabel) {
+    const device = this.devices.get(deviceId);
+    if (!device || device.ownerUserId !== ownerUserId || device.ownerLabel || typeof ownerLabel !== "string" || !ownerLabel) {
+      return false;
+    }
+    device.ownerLabel = ownerLabel.slice(0, 40);
+    return true;
+  }
+
   /** The display name recorded when the device was paired (for `ready.pairedFor`). */
   ownerLabelFor(deviceId) {
     return this.devices.get(deviceId)?.ownerLabel ?? null;

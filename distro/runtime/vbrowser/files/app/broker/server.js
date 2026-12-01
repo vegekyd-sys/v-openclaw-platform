@@ -1,3 +1,4 @@
+import { execFile } from "node:child_process";
 import crypto from "node:crypto";
 import fs from "node:fs";
 import http from "node:http";
@@ -72,6 +73,70 @@ export function normalizeServerIdentity({ agentName, orgLabel, avatarUrl } = {})
 /** A person's display name as the channel reported it, for "paired for <name>". */
 export function cleanPersonLabel(value) {
   return cleanLabel(value, 40);
+}
+
+const PERSON_ID = /^[A-Za-z0-9][A-Za-z0-9_.:@/-]{0,159}$/;
+
+/**
+ * Optional, operator-configured directory lookup: owner ID (e.g.
+ * `feishu:ou_…`) -> display name, for "paired for <name>" when the channel did
+ * not hand the plugin a name. Either a local read-only command (argv[1] is the
+ * owner ID; first stdout line is the name; no shell) or an http(s) URL (GET
+ * `?user=<owner id>`; JSON `{name}` or plain text). Bounded by `timeoutMs`,
+ * cached, and every failure resolves to null: it never blocks or fails pairing.
+ */
+export function createPersonLabelResolver({ command = null, url = null, timeoutMs = 3_000, cacheMs = 10 * 60_000, now = Date.now } = {}) {
+  const commandPath = typeof command === "string" && command.trim() ? command.trim() : null;
+  let lookupUrl = null;
+  if (typeof url === "string" && url.trim()) {
+    const parsed = new URL(url.trim());
+    if (parsed.protocol !== "http:" && parsed.protocol !== "https:") {
+      throw new TypeError("person label URL must be http(s)");
+    }
+    lookupUrl = parsed;
+  }
+  if (commandPath && !commandPath.startsWith("/")) {
+    throw new TypeError("person label command must be an absolute path");
+  }
+  if (!commandPath && !lookupUrl) {
+    return null;
+  }
+  const cache = new Map();
+  const viaCommand = (ownerUserId) =>
+    new Promise((resolve) => {
+      execFile(
+        commandPath,
+        [ownerUserId],
+        { timeout: timeoutMs, maxBuffer: 16 * 1024, env: { PATH: process.env.PATH ?? "/usr/bin:/bin", HOME: process.env.HOME ?? "/" } },
+        (error, stdout) => resolve(error ? null : String(stdout).split(/\r?\n/, 1)[0]),
+      );
+    });
+  const viaUrl = async (ownerUserId) => {
+    const request = new URL(lookupUrl);
+    request.searchParams.set("user", ownerUserId);
+    const response = await fetch(request, { signal: AbortSignal.timeout(timeoutMs), redirect: "error" });
+    if (!response.ok) return null;
+    const text = (await response.text()).slice(0, 16 * 1024);
+    try {
+      const body = JSON.parse(text);
+      return typeof body === "string" ? body : typeof body?.name === "string" ? body.name : null;
+    } catch {
+      return text.split(/\r?\n/, 1)[0];
+    }
+  };
+  return async (ownerUserId) => {
+    if (typeof ownerUserId !== "string" || !PERSON_ID.test(ownerUserId)) return null;
+    const cached = cache.get(ownerUserId);
+    if (cached && cached.expiresAt > now()) return cached.label;
+    let label = null;
+    try {
+      label = cleanPersonLabel(commandPath ? await viaCommand(ownerUserId) : await viaUrl(ownerUserId));
+    } catch {
+      label = null;
+    }
+    if (label) cache.set(ownerUserId, { label, expiresAt: now() + cacheMs });
+    return label;
+  };
 }
 
 /** The one-click link: a fixed static page that hands the code to the extension. */
@@ -375,6 +440,8 @@ export function createBrokerServer({
   pairPageUrl = null,
   maxDevicesPerOwner = undefined,
   maxLeasesPerActor = undefined,
+  // Optional async owner ID -> display name (createPersonLabelResolver).
+  resolvePersonLabel = null,
   onTransportDiagnostic = null,
   logger = console,
 } = {}) {
@@ -954,11 +1021,25 @@ export function createBrokerServer({
       }
       if (request.method === "POST" && url.pathname === "/v1/pairings") {
         const body = await readJson(request);
+        const requesterLabel = cleanPersonLabel(body.requesterLabel);
         const issued = pairingRegistry.issue({
           ownerUserId: body.ownerUserId,
           expiresInMs: body.expiresInMs,
-          requesterLabel: cleanPersonLabel(body.requesterLabel),
+          requesterLabel,
         });
+        if (!requesterLabel && typeof resolvePersonLabel === "function") {
+          // Never in the pairing's path: the code is returned now and the name,
+          // if the directory has one, lands before the user opens the link.
+          void Promise.resolve()
+            .then(() => resolvePersonLabel(body.ownerUserId))
+            .then((label) => {
+              if (pairingRegistry.setRequesterLabel(issued.token, cleanPersonLabel(label))) {
+                return persist();
+              }
+              return undefined;
+            })
+            .catch(() => {});
+        }
         recordAudit("pairing_issued", { ownerUserId: body.ownerUserId, expiresAt: issued.expiresAt });
         await persist();
         const base = publicBaseUrl ?? boundAddress?.wsUrl;
@@ -1571,6 +1652,17 @@ export function createBrokerServer({
         }
       }, extensionHeartbeatIntervalMs);
       heartbeatTimer.unref?.();
+      if (!deviceRegistry.ownerLabelFor(deviceId) && typeof resolvePersonLabel === "function") {
+        // Devices paired before a name was known pick one up for next time.
+        const ownerForLabel = credential.ownerUserId;
+        void Promise.resolve()
+          .then(() => resolvePersonLabel(ownerForLabel))
+          .then((label) => {
+            if (deviceRegistry.setOwnerLabel(deviceId, ownerForLabel, cleanPersonLabel(label))) return persist();
+            return undefined;
+          })
+          .catch(() => {});
+      }
       recordAudit("device_connected", {
         ownerUserId: credential.ownerUserId,
         deviceId,

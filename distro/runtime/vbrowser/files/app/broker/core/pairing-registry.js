@@ -46,6 +46,16 @@ export class PairingRegistry {
     return { ownerUserId: record.ownerUserId, requesterLabel: record.requesterLabel ?? null };
   }
 
+  /** Fill in the requester's display name later (e.g. from a directory lookup). */
+  setRequesterLabel(token, requesterLabel) {
+    const record = this.records.get(hashToken(token));
+    if (!record || typeof requesterLabel !== "string" || !requesterLabel || record.requesterLabel) {
+      return false;
+    }
+    record.requesterLabel = requesterLabel;
+    return true;
+  }
+
   /**
    * Read-only lookup by the code's SHA-256 (what the extension sends before the
    * user confirms). Consumes nothing; the hash cannot be used to pair.
