@@ -93,7 +93,7 @@ def units(args, ids):
         f"{args.name}-publish.service": render("publish.service", values),
         f"{args.name}.timer": render("timer", values),
     }
-    if publish:
+    if publish and not getattr(args, "no_deploy", False):
         files[f"{args.name}-deploy.service"] = render("deploy.service", values)
     return files
 
@@ -196,7 +196,9 @@ def cmd_install(args):
         fail("--feishu-domain feishu|lark")
     publish = not args.no_publish
     brand_image = None
-    if publish:
+    if publish and args.no_deploy and not args.bucket:
+        fail("publishing needs --bucket")
+    if publish and not args.no_deploy:
         if not args.domain or not args.bucket or not args.worker or not args.brand_name:
             fail("publishing needs --domain, --worker, --bucket and --brand-name (or --no-publish)")
         if not args.node:
@@ -207,7 +209,7 @@ def cmd_install(args):
         args.wrangler = args.wrangler or "/WRANGLER"
         for name, text in units(args, ids).items():
             print(f"### {name}\n{text}")
-        if publish:
+        if publish and not args.no_deploy:
             print("### deploy.json\n" + json.dumps(deploy_config(args, args.brand_image), ensure_ascii=False, indent=1))
         return
     if os.geteuid() != 0:
@@ -230,7 +232,7 @@ def cmd_install(args):
         # As flock(1) in the SSH collector would create it: the OpenClaw user's.
         Path(args.global_lock).touch(mode=0o644)
         os.chown(args.global_lock, user.pw_uid, user.pw_gid)
-    if publish:
+    if publish and not args.no_deploy:
         if args.brand_image:
             source = Path(args.brand_image)
             suffix = source.suffix.lower()
@@ -372,6 +374,8 @@ def main(argv=None):
     p.add_argument("--brand-image", help="the agent's picture (webp, png or jpg)")
     p.add_argument("--global-lock", help="also hold this lock file while collecting (V: /tmp/v-dashboard-global.lock, "
                    "shared with the SSH collector during a switch-over)")
+    p.add_argument("--no-deploy", action="store_true", help="publish data only: the page is deployed elsewhere "
+                   "(V: from the collection Mac), so no deploy unit that could replace it")
     p.add_argument("--no-start", action="store_true")
     p.add_argument("--dry-run", action="store_true", help="print the units and deploy.json only")
     p.set_defaults(func=cmd_install)

@@ -55,6 +55,11 @@ class UnitsTest(unittest.TestCase):
         self.assertIn("PrivateTmp=no", collect)
         self.assertIn("PrivateTmp=yes", install.units(options(), IDS)["v-usage-collect.service"])
 
+    def test_data_only_publisher_has_no_deploy_unit(self):
+        files = install.units(options(no_deploy=True), IDS)
+        self.assertNotIn("v-usage-deploy.service", files)
+        self.assertIn("EnvironmentFile=/etc/v/usage-cloudflare.env", files["v-usage-publish.service"])
+
     def test_collect_only_has_no_cloudflare_at_all(self):
         files = install.units(options(no_publish=True, feishu_env=None, feishu_domain=None), IDS)
         self.assertNotIn("v-usage-deploy.service", files)
