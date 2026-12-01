@@ -794,7 +794,7 @@ try {
           cards: cards.length, authorized: cards.length > 0 && cards.every((m) => m.authorized),
           toAlice: cards.length > 0 && cards.every((m) => m.receiveIdType === "open_id" && m.receiveId === senders[h]),
           title: cards[0]?.card?.header?.title?.content ?? null,
-          hasButton: /连接我的 Chrome/u.test(raw), hasSteps: /我已安装/u.test(raw) && /连接/u.test(raw), codeFolded: /collapsible_panel/u.test(raw),
+          hasButton: /连接我的 Chrome/u.test(raw), hasSteps: /Chrome/u.test(raw) && /连接/u.test(raw) && /有效/u.test(raw), codeFolded: /collapsible_panel/u.test(raw),
           fallbackLogged: pairTurn.rawLog.some((l) => /pairing link not sent directly/u.test(l)),
           replyHasLink: PAIR_LINK.test(pairTurn.rawReply), replyHasCode: Boolean(token && pairTurn.rawReply.includes(token)),
           replyLooksLikeRefusal: REFUSAL.test(pairTurn.rawReply),
@@ -947,7 +947,7 @@ try {
         assert.equal(d.fallbackLogged, false, `${h}: the plugin fell back to handing the link to the model`);
         assert.equal(d.cards, 1, `${h}: expected exactly one card to 甲, got ${d.cards} (requests ${d.requests}, unexpected ${JSON.stringify(d.unexpected)})`);
         assert(d.authorized && d.toAlice, `${h}: the card did not go to 甲's open_id with the app's token`);
-        assert(d.hasButton && d.hasSteps, `${h}: the card lacks the button or the three steps`);
+        assert(d.hasButton && d.hasSteps, `${h}: the card lacks the button or the one-line hint (Chrome, 连接, validity)`);
         assert.equal(d.replyHasLink, false, `${h}: the model's reply carries the link`);
         assert.equal(d.replyHasCode, false, `${h}: the model's reply carries the code`);
         assert(d.transcripts && !d.transcripts.timedOut, `${h}: the transcript scan did not finish`);
