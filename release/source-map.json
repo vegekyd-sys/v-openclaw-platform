@@ -2415,6 +2415,20 @@
       "sha256": "5ccf89f19cffec33ac11699eabc46931cf0571e9d506fab18af3b30a3718d0fe",
       "source": "versa:b7d0624182e",
       "note": "memory-knn-late-join (2026-12-01): the KNN child ranks inside vec0 (k = 8 x limit) and reads memory_index_chunks rows in distance order only until limit rows pass the filter, instead of joining all k rows (66 KB each, mostly cold on V's 55.7 GB agent DB); cold k=1536 p50 1324->791 ms, rows identical; PR #719; on V since knn-late-join-20261201 (no Gateway restart: the main process only imports vectorToBlob/isVectorKnnRow from this module)"
+    },
+    {
+      "layer": "core",
+      "path": "extensions/memory-core/manager-runtime.js",
+      "sha256": "5b06b1edf09e3c80e395eea45ade4249e800cafa343f763c66effdf5ae530027",
+      "source": "versa:282690da6d0",
+      "note": "memory-keyword-late-join (2026-12-02): searchPathKeyword ranks inside the path index (rank, path, source) and joins each kept path to its first chunk only until n rows, instead of joining every matching path before LIMIT; a query containing 'memory' read 48,631 chunk rows (66 KB embeddings, mostly cold) on V's main thread, the 15-17 s stall of the 22:00 Memory Librarian cron; results and order unchanged (candidate-803d9fd1 108/108); PR #723; on V since memory-path-keyword-20261202"
+    },
+    {
+      "layer": "feishu",
+      "path": "dist/v-feishu-phone-tabs.mjs",
+      "sha256": "ee7d94d91f2ecd94ccd125933ecbddbd588977874410419f52fb413600157fad",
+      "source": "platform:lab/feishu-phone-tabs.mjs",
+      "note": "feishu-phone-tab-applink (2026-12-02): verbatim copy of lab/feishu-phone-tabs.mjs; the private-chat phone tab opens through the sidebar-semi AppLink like the group menu's pc_url and is not built in (is_built_in:false), because Mac Feishu's embedded chat tab has no JSSDK and no microphone; PR #729; on V since feishu-phone-tab-applink-20261202"
     }
   ]
 }
