@@ -286,3 +286,13 @@ Gateway 仍是 `/opt/v/node/v22.23.1`、进程环境无 nvm；4 个 `@openclaw/a
 - `rollback.sh` 回到 browser-attach.1：健康、探针、指纹通过，V Browser 单元撤掉；再 `update.sh --probe` 回到候选。
 
 没验证：真实公网（Cloudflare 路由 + wss）与主人 Mac 上的 Chrome；Worker、vcodex、vcc 三种 harness（只测了 vds）；从零 `install.sh`（测的是升级路径）；机器上没有 nginx 时的安装（测试机已有 nginx）。
+
+### V Browser 0.3.0 / Broker 0.5.0（2026-12-01，候选 `2026.12.01-v-browser.1`，v-browser PR #13 头 a84ece59）
+
+首尔测试机按 RUNBOOK「V Browser」走已交付客户机的路径（无公网地址，本机验收，**公网未验证**）：
+
+- B.1 从 `2026.11.29-browser-attach.1` `update.sh --probe` 升级（V Browser 不开）：通过，948 个文件指纹不变，V Browser 没装、没有单元。
+- B.3 写 `V_BROWSER=1` 后 `v-ctl reconfigure`：装 V Browser、生成 6 份本机密钥（0600）、三个服务起来；Broker `/health` 报 `brokerVersion 0.5.0`、协议 v1；安装页只提供 0.3.0（29,344 字节）。
+- B.5 0.3.0 扩展走真实 popup：粘贴 → 「确认服务器」页显示 `127.0.0.1:23890`、「本机连接」、无未加密警告 → 确认 → 已连接，显示 `Protocol v1 · server 0.5.0`。配对码由 Agent 在飞书私聊发出（它还提醒核对服务器）。
+- B.6 飞书私聊：打开 https://example.com → 标题 `Example Domain`、`vbrowser-01`、已 release；Broker 审计 `lease_acquired 1 / lease_released 1`，设备协议 `version 1, legacy false, extensionVersion 0.3.0`。
+- B.7 `rollback.sh` 回到 browser-attach.1：指纹不变，三个单元撤掉。
