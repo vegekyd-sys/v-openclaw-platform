@@ -1,0 +1,39 @@
+# @NAME@-collect: read OpenClaw's usage on this host (apps/v-token-dashboard/local_snapshot.py).
+# Runs as the OpenClaw user with its home mounted read-only: SQLite in mode=ro, nothing under
+# @OPENCLAW_HOME@ is written and the Gateway is not touched. Output: @STAGE@ only.
+# Written by apps/v-token-dashboard/systemd/install.py; change it there, not here.
+[Unit]
+Description=Token usage: read-only collection (@NAME@)
+After=network-online.target
+
+[Service]
+Type=oneshot
+User=@OPENCLAW_USER@
+Group=@OPENCLAW_GROUP@
+UMask=0027
+Environment=PYTHONDONTWRITEBYTECODE=1 PYTHONUNBUFFERED=1 HOME=@OPENCLAW_HOME@
+@FEISHU@
+ExecStart=@PYTHON@ -B @APP@/local_snapshot.py --root @OPENCLAW_ROOT@ --out @STAGE@ --full-hour @FULL_HOUR@@GLOBAL_LOCK@
+# 75: another collection still runs (its lock); not a failure.
+SuccessExitStatus=75
+TimeoutStartSec=40min
+Nice=15
+CPUSchedulingPolicy=batch
+IOSchedulingClass=idle
+CPUWeight=20
+IOWeight=10
+OOMScoreAdjust=500
+ProtectSystem=strict
+ProtectHome=read-only
+ReadOnlyPaths=@OPENCLAW_HOME@
+ReadWritePaths=@STAGE@
+@PRIVATE_TMP@
+PrivateDevices=yes
+NoNewPrivileges=yes
+CapabilityBoundingSet=
+RestrictSUIDSGID=yes
+ProtectKernelTunables=yes
+ProtectKernelModules=yes
+ProtectControlGroups=yes
+LockPersonality=yes
+RestrictAddressFamilies=AF_UNIX AF_INET AF_INET6

@@ -1,0 +1,33 @@
+# @NAME@-publish: take the newest collection from @STAGE@ and publish it (sync.py --stage).
+# @CREDENTIAL_NOTE@
+# Written by apps/v-token-dashboard/systemd/install.py.
+[Unit]
+Description=Token usage: publish (@NAME@)
+Wants=@NAME@-collect.service
+After=@NAME@-collect.service network-online.target
+
+[Service]
+Type=oneshot
+User=@PUBLISHER@
+Group=@PUBLISHER@
+UMask=0077
+Environment=PYTHONDONTWRITEBYTECODE=1 PYTHONUNBUFFERED=1 @HOME_ENV@
+Environment=PATH=@NODE_DIR@:/usr/local/bin:/usr/bin:/bin WRANGLER=@WRANGLER@ WRANGLER_SEND_METRICS=false
+Environment=V_USAGE_BUCKET=@BUCKET@ V_USAGE_WORKDIR=@STATE@
+@CLOUDFLARE@
+ExecStart=@PYTHON@ -B @APP@/sync.py --data @STATE@ --stage @STAGE@@NO_PUBLISH@
+TimeoutStartSec=10min
+Nice=10
+ProtectSystem=strict
+ProtectHome=read-only
+ReadWritePaths=@PUBLISH_RW@
+PrivateTmp=yes
+PrivateDevices=yes
+NoNewPrivileges=yes
+CapabilityBoundingSet=
+RestrictSUIDSGID=yes
+ProtectKernelTunables=yes
+ProtectKernelModules=yes
+ProtectControlGroups=yes
+LockPersonality=yes
+RestrictAddressFamilies=AF_UNIX AF_INET AF_INET6
