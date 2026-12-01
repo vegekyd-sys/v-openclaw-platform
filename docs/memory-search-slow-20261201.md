@@ -63,9 +63,9 @@ KNN 子进程 `runVectorKnnQuery` 向 sqlite-vec 要 k = 8 × limit 个邻居，
 - 锁页从 516 MB（10/22）涨到 1,029 MB，约每天 +15 MB。`MAX_PIN_MB` 是 1,536，按这个速度大约 5 周后会超限。超限后锁页服务会跳过锁定（`vector-pin-skipped`），搜索会回到 10/20 那种 20 s 以上的冷读。
 - VLab 实测：同一查询在 55% 存活的表上 0.54 s，重建后 0.39 s。
 
-### 2.3 每晚 22:00 的 10–22 s（不是 memory_search 本身）
+### 2.3 每晚 22:00 的 10–22 s（关键词检索在主线程上冷读，见 #723）
 
-最慢的那些调用几乎都来自每晚 22:00 的「Memory 整理 质检」cron，而且都触发了 vector-timeout 或 embedding-timeout。同一时刻 Gateway 的日志里有 `event loop stalled 16s`、`liveness heartbeat delayed`、`slow SQLite transaction hold`，另外 22:03 有大批 skills 发现的日志。也就是说，主线程被别的工作卡住了，8 s 的预算计时器也没法按时触发。主线程停顿只能解释 ≥4 s 慢调用中的 19%（9/48），其余都和停顿无关。
+最慢的那些调用几乎都来自每晚 22:00 的「Memory 整理 质检」cron，日志显示 vector-timeout 或 embedding-timeout，同一时刻 Gateway 有 `event loop stalled 16s`。本文初稿把这解读成「主线程被别的工作卡住」，因果反了。PR #723（`docs/gateway-2200-stall-20261201.md`）查明：停顿就是这次 memory_search 自己造成的。关键词检索是同步 SQLite，跑在 Gateway 主线程上；cron 的查询含 "memory" 一词，而 V 上 2,413 个记忆文件里 2,412 个路径含 "memory"，路径检索在截取前 N 条之前给每个命中路径都读第一个 chunk（66 KB 大行），等于把 chunk 表冷读一遍。主线程被占住，8 s 向量预算计时器无法按时触发，所以 "vector-timeout" 正好落在停顿结束时。这类调用占 ≥4 s 慢调用的 19%（9/48），由 #723 修（同样是「先排序、只回表留下的」）；其余慢调用与停顿无关，由本 PR 处理。
 
 ### 2.4 其他
 
@@ -104,7 +104,7 @@ KNN 子进程 `runVectorKnnQuery` 向 sqlite-vec 要 k = 8 × limit 个邻居，
 1. 本 PR：只换 `core/dist/manager-search-knn-NiSMMJUM.js` 一个文件。不需要重启 Gateway：Gateway 主进程从这个模块只取了 `vectorToBlob` 和 `isVectorKnnRow`，这两个没改；`runVectorKnnQuery` 跑在 KNN 子进程里，每次搜索都是新进程。唯一的例外是那个预先起好的备用子进程，它还拿着旧代码，会再服务一次搜索。走 merge → VLab → promote-to-v。验收：上线后用 `lab/memory-search-transcript-scan.py` 再统计一次，对比 searchWindow ≥ 9 的 p50/p90。
 2. 停机窗口（建议在锁页超过 1.5 GB 之前，也就是 2027-01 上旬之前）：向量表去空槽重建。用 V 上 `/opt/v-maintenance/20261021/v-memory-vec-rebuild-order.mjs`，10/21 实跑过（#449 合入前要换成这一版）。重建期间要停 Gateway（它要持写锁写约 1 GB）。只备份向量表（约 1 GB）：根盘只剩 30 GB，55.7 GB 的整库没地方备份，doctor compact 也做不了，因为 VACUUM 峰值要约 2 倍库大小。预期：锁页 1,029 → 约 570 MB，每次 KNN 约 −0.15 s。
    - 如果窗口排不上，临时办法是把 `v-memory-vector-pin` 的 `MAX_PIN_MB` 提到 2048，同时把 `LimitMEMLOCK` 提到 4200M。只需要重启这个 unit，不动 Gateway。
-3. 22:00 的主线程停顿：另开一条线查 22:00 那批 cron 起会话时在主线程做了什么（skills 发现等）。不在本 PR 范围。
+3. 22:00 的主线程停顿：由 PR #723 处理（关键词路径检索延迟回表，需重启 Gateway）。两个 PR 改的是不同文件，可分别上线。
 
 ## 5. 后续（未做）
 
