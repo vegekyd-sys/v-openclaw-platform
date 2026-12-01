@@ -35,7 +35,6 @@ import crypto from 'node:crypto';
 import { spawnSync } from 'node:child_process';
 import { fileURLToPath, pathToFileURL } from 'node:url';
 import { verifyPackage, installRelease, installTools, installLibs, readJson, copyTree, overlayStatePlugins } from './release.mjs';
-import { relinkPeers, trimEvidence } from './peer-links.mjs';
 
 export const PATHS = {
   prefix: process.env.V_PREFIX || '/opt/v',
@@ -1199,14 +1198,16 @@ function cmdRestore(src) {
  * must link node_modules/openclaw to the core of the release now current, else the Codex harness is
  * unavailable (peer-links.mjs). Exit 1 when a link is still wrong (with --dry-run: when one is wrong).
  */
-function cmdPeerLinks(opts) {
+async function cmdPeerLinks(opts) {
+  const { relinkPeers } = await import('./peer-links.mjs');
   const st = fs.existsSync(P.state) ? fs.statSync(P.state) : null;
   const r = relinkPeers({ stateDir: P.state, hostRoot: path.join(P.current, 'core'), owner: st ? { uid: st.uid, gid: st.gid } : null, dryRun: !!opts['dry-run'] });
   out({ step: 'peer-links', ok: r.problems.length === 0, dryRun: !!opts['dry-run'], host: r.host, packages: r.packages, relinked: r.relinked.length, problems: r.problems });
   if (r.problems.length) process.exitCode = 1;
 }
 
-function cmdEvidenceTrim(snapshotDir) {
+async function cmdEvidenceTrim(snapshotDir) {
+  const { trimEvidence } = await import('./peer-links.mjs');
   if (!snapshotDir || !fs.existsSync(path.join(snapshotDir, 'state.tar'))) throw new Error(`${snapshotDir} is not a snapshot`);
   out({ step: 'evidence-trim', ...trimEvidence({ evidenceDir: P.evidence, snapshotDir }) });
 }
@@ -1325,8 +1326,8 @@ async function main() {
     case 'wait-idle': await cmdWaitIdle(opts); break;
     case 'snapshot': cmdSnapshot(opts._[0]); break;
     case 'restore': cmdRestore(opts._[0]); break;
-    case 'peer-links': cmdPeerLinks(opts); break;
-    case 'evidence-trim': cmdEvidenceTrim(opts._[0]); break;
+    case 'peer-links': await cmdPeerLinks(opts); break;
+    case 'evidence-trim': await cmdEvidenceTrim(opts._[0]); break;
     case 'status': cmdStatus(); break;
     case 'overlay-plugins': await cmdOverlayPlugins(opts); break;
     case 'fingerprint': cmdFingerprint(opts._[0], opts); break;
