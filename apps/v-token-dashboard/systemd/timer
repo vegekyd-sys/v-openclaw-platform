@@ -4,7 +4,7 @@
 Description=Token usage: every @INTERVAL@ minutes (@NAME@)
 
 [Timer]
-OnActiveSec=1min
+# Enabled after boot+5min, the first round starts right away; at boot, 5 minutes after it.
 OnBootSec=5min
 OnUnitInactiveSec=@INTERVAL@min
 AccuracySec=30s
