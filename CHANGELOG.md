@@ -10,6 +10,22 @@
 流程见 `docs/vlab-v-sync-flow.md`。
 
 ---
+## knn-late-join-20261201
+
+上线：2026-12-01 11:30 CST（promote-to-v 只换一个文件，未重启 Gateway：主进程只从该模块取 vectorToBlob/isVectorKnnRow，KNN 在每次搜索新起的子进程里跑）  ·  tag `knn-late-join-20261201`
+
+**摘要**：#719 让 memory_search 的 KNN 子进程只回表真正保留的候选。原来按 k = 8 × limit（最多 1,600）把候选整行（每行约 66 KB，在 55.7 GB 的库里大多是冷页）读出来再丢掉 7/8；/vds 一次要 8–20 条，是长尾的主要来源。VLab candidate（同字节）冷态 k=1536 p50 1324 → 791 ms，热态不变，16 个查询结果逐行一致。共享 VLab 的 Gemini key 无效（原有），真实回合走不到 KNN，所以 V 上用 `lab/memory-search-transcript-scan.py` 被动对比上线前后。
+
+相对上一版 `sqlite-chunks-20261201`：1 个文件变化。
+
+**经 VLab 发版 `knn-late-join-20261201`**（monitor-v-production-70a57a，dev `e764ee09`）
+> 验收：Shared VLab release knn-late-join-20261201 (PR #719, versa b7d0624182e: KNN child ranks inside vec0 and reads chunk rows in distance order until limit), dev e764ee09, on top of sqlite-chunks-20261201. Gateway pid 599082->881957, statePreserved. Real turn on deepseek-flash completed and called memory_search; shared VLab gemini key is invalid (pre-existing), so the KNN path is not reachable there. K…
+- `core` manager-search-knn-NiSMMJUM.js  a9bd4092 → 5ccf89f1
+
+**这期间合入 dev 的 PR**（1 个，不一定都部署到了 V；V 上实际变化以上面的文件为准）：
+- #719 perf(memory): memory_search 的 KNN 只回表保留的候选（冷态大窗口 −40%）+ 变慢调查
+
+---
 ## sqlite-chunks-20261201
 
 上线：2026-12-01 03:14 CST（v-self-restart 03:10 提交，等 cron「F44实发链接与逐片数据回收」2 分钟后照常重启；同一次停机写入 #716 建议的 minWorkers 5→2、warmSpareWorkers 0、心跳模型 deepseek/vds-deepseek-flash）  ·  tag `sqlite-chunks-20261201`
