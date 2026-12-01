@@ -69,6 +69,8 @@ def units(args, ids):
     """The unit files for these options: {file name: text}."""
     state, stage = f"{args.dir}/state", f"{args.dir}/stage"
     publish = not args.no_publish
+    login = getattr(args, "wrangler_login", None)  # the publisher's home, holding its `wrangler login`
+    account = getattr(args, "account_id", None)
     values = {
         "NAME": args.name, "APP": args.app, "PYTHON": args.python, "STAGE": stage, "STATE": state,
         "OPENCLAW_USER": ids["openclaw"], "OPENCLAW_GROUP": ids["openclaw_group"],
@@ -81,7 +83,17 @@ def units(args, ids):
         "NODE": args.node or "/usr/bin/node", "NODE_DIR": str(Path(args.node).parent) if args.node else "/usr/bin",
         "WRANGLER": args.wrangler or "/nonexistent", "BUCKET": args.bucket,
         "CLOUDFLARE_ENV": args.cloudflare_env,
-        "CLOUDFLARE": f"EnvironmentFile={args.cloudflare_env}" if publish else "# --no-publish: no Cloudflare",
+        "CLOUDFLARE": ("# --no-publish: no Cloudflare" if not publish else
+                       f"# Wrangler's own login in {login}/.config/.wrangler (--wrangler-login)" if login else
+                       f"EnvironmentFile={args.cloudflare_env}")
+                      + (f"\nEnvironment=CLOUDFLARE_ACCOUNT_ID={account}" if publish and account else ""),
+        # Wrangler refreshes its OAuth login in place, so with --wrangler-login it runs in that home.
+        "HOME_ENV": f"HOME={login}" if login else f"HOME={state} XDG_CONFIG_HOME={state}/.config",
+        "PUBLISH_RW": f"{state} {login}/.config/.wrangler" if login else state,
+        "CREDENTIAL_NOTE": (f"Uses {args.publisher}'s existing `wrangler login` (not isolated from that user or an agent "
+                            "running as it)." if login else
+                            f"Its own user, so the Cloudflare token ({args.cloudflare_env}, read by systemd) never "
+                            "reaches the OpenClaw user or its agent."),
         "NO_PUBLISH": "" if publish else " --no-publish",
         "DEPLOY_CONFIG": f"{args.dir}/deploy.json",
         "GLOBAL_LOCK": f" --global-lock {args.global_lock}" if args.global_lock else "",
@@ -196,6 +208,19 @@ def cmd_install(args):
         fail("--feishu-domain feishu|lark")
     publish = not args.no_publish
     brand_image = None
+    if args.account_id and not re.fullmatch(r"[0-9a-f]{32}", args.account_id):
+        fail("--account-id: 32 hex characters")
+    if args.wrangler_login:
+        if not publish:
+            fail("--wrangler-login is for publishing")
+        try:
+            home = pwd.getpwnam(args.publisher).pw_dir
+        except KeyError:
+            fail(f"--wrangler-login: no user {args.publisher} (it must already be logged in with wrangler)")
+        args.wrangler_login = safe_path(home, "publisher home")
+        if not Path(home, ".config/.wrangler/config/default.toml").is_file():
+            print(f"note: {home}/.config/.wrangler/config/default.toml is missing; run `wrangler login` as "
+                  f"{args.publisher} first", file=sys.stderr)
     if publish and args.no_deploy and not args.bucket:
         fail("publishing needs --bucket")
     if publish and not args.no_deploy:
@@ -246,7 +271,7 @@ def cmd_install(args):
         config.write_text(json.dumps(deploy_config(args, brand_image), ensure_ascii=False, indent=1) + "\n")
         os.chown(config, 0, publisher.pw_gid)
         os.chmod(config, 0o640)
-        if not Path(args.cloudflare_env).is_file():
+        if not args.wrangler_login and not Path(args.cloudflare_env).is_file():
             print(f"note: {args.cloudflare_env} is missing; put the token there (install.py put-token) "
                   "before the first deploy and publication", file=sys.stderr)
     written = units(args, ids)
@@ -374,6 +399,11 @@ def main(argv=None):
     p.add_argument("--brand-image", help="the agent's picture (webp, png or jpg)")
     p.add_argument("--global-lock", help="also hold this lock file while collecting (V: /tmp/v-dashboard-global.lock, "
                    "shared with the SSH collector during a switch-over)")
+    p.add_argument("--wrangler-login", action="store_true",
+                   help="publish with the --publisher user's existing `wrangler login` (OAuth in its home) instead of "
+                        "a token file. The login is used in place, never copied (its refresh token rotates). Not "
+                        "isolated: anything running as that user, its agent included, already has it")
+    p.add_argument("--account-id", help="CLOUDFLARE_ACCOUNT_ID for Wrangler (not secret)")
     p.add_argument("--no-deploy", action="store_true", help="publish data only: the page is deployed elsewhere "
                    "(V: from the collection Mac), so no deploy unit that could replace it")
     p.add_argument("--no-start", action="store_true")

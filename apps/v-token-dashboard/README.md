@@ -62,6 +62,7 @@ python3 sync.py --data "$STATE"
 
 - `<name>-collect.service`：以 OpenClaw 服务用户运行 `local_snapshot.py`。单元以只读方式挂载该用户主目录（`ProtectHome=read-only`、`ReadOnlyPaths`、`ProtectSystem=strict`），SQLite 以 `mode=ro` 打开，只有输出目录 `/var/lib/<name>/stage` 可写。采集不写 OpenClaw 状态，也不重启网关。进程以 `nice 15`、空闲 IO 优先级、低 CPU 权重运行，单次最长 40 分钟，同一时刻只运行一轮；锁被占用时本轮跳过。
 - `<name>-publish.service`：以独立系统用户运行 `sync.py --stage`，采用比现有快照更新的采集结果，合并上次的飞书姓名后发布到 R2。Cloudflare 令牌由 systemd 从 root 专属文件读入，只有该用户可见，OpenClaw 用户和 Agent 读不到。发布失败时保留上一版，下一轮重试。`--no-publish` 只采集，不需要 Cloudflare。
+- `--wrangler-login`（V 使用此方式）：发布单元以 `--publisher` 指定的已有用户运行，直接使用该用户 home 里现成的 `wrangler login`（OAuth），不需要令牌文件。登录配置原地使用，不复制，因为 refresh token 会轮换，副本会失效，还可能弄坏原登录。单元只放开 `~/.config/.wrangler` 和 state 目录为可写。**这种方式不隔离令牌**：以该用户运行的程序（包括 Agent）本来就能使用这个登录。V 上 openclaw 用户早已登录了 wrangler，所以没有新增暴露。
 - `<name>.timer`：上一轮结束后间隔固定分钟数（默认 15）再运行发布单元，发布单元会先拉起采集。
 - `<name>-deploy.service`：需要手动启动。`edge/deploy.mjs` 在运营方自己的 Cloudflare 账号中创建或更新 Worker、私有 R2 桶和自定义域名。访问方式默认 `public`，与 V 相同（noindex）；可选 `access`，此时由 Cloudflare Access 应用按邮箱或 `@域名` 放行，Worker 再校验一次 Access 令牌。Access 未配置好时页面保持关闭。页面标题、字标和头图使用 `--brand-name`、`--brand-image`，安装版不出现 V 的名字和头像。
 - Wrangler 版本钉在 `edge/package.json` / `package-lock.json`（4.163.0，即采集 Mac 当前使用的版本）。`--install-wrangler` 用 `npm ci` 按锁文件安装，安装时核对版本号，不使用临时 `npx`。
@@ -115,10 +116,10 @@ V 共有 8 个 Agent 库、约 24,400 个会话和 20,200 个 rollout。
 1. 在 V 上以 root 放置已合并的应用，例如 `/opt/v-usage/app-<commit>`，并建立软链接 `/opt/v-usage/app`。目录须为 root 所有，其他用户不可写。
 2. 先只采集：`install.py install --app /opt/v-usage/app --no-publish --no-start --global-lock /tmp/v-dashboard-global.lock`（与 Mac 的 SSH 采集共用全局锁，两边不会同时扫描），然后执行 `systemctl start v-usage-collect.service`，用 `install.py status` 查看耗时和内存。V 的 `openclaw.json` 含明文飞书应用配置，不需要 `--feishu-env`。
 3. 并行核对：Mac 继续按原方式发布。把 V 的 `stage/snapshot.gz` 和 Mac 的 `snapshot.json.gz` 拷到同一处，运行 `python3 compare.py <Mac 快照> <V 快照>`。脚本只输出各天的 Token 总量、用户数和会话数，不输出姓名。除最后一天外，各完整日应一致。
-4. 由用户用管道放入令牌和稳定代号密钥，命令不打印内容：
-   - `ssh v 'sudo python3 /opt/v-usage/app/systemd/install.py put-token --file /etc/v-usage/cloudflare.env' < token.env`。只发布数据时，令牌只需要该账号的 Workers R2 Storage: Edit 权限，`token.env` 写入 `CLOUDFLARE_API_TOKEN` 和 `CLOUDFLARE_ACCOUNT_ID`。页面仍按原方式从 Mac 部署。
-   - `public-ids.key` 必须沿用 Mac 上的那份，否则公开代号全部改变：`ssh v 'sudo install -D -o v-usage -g v-usage -m 0600 /dev/stdin /var/lib/v-usage/state/public-ids.key' < ~/.local/state/v-token-dashboard/production/public-ids.key`（v-usage 用户和目录已在第 2 步创建）。
-5. 开启发布：`install.py install --app /opt/v-usage/app --node <node> --install-wrangler /opt/v-usage/tools --cloudflare-env /etc/v-usage/cloudflare.env --domain v-usage.tianyi.live --worker v-token-usage --bucket v-token-usage-private --brand-name V --global-lock /tmp/v-dashboard-global.lock --no-deploy --no-start`（`--no-deploy`：V 的页面仍从 Mac 部署，V 上不生成会替换页面的部署单元），放入 `public-ids.key`，执行 `systemctl start v-usage-publish.service`。确认 https://v-usage.tianyi.live/ 的「数据截至」已更新，再执行 `systemctl enable --now v-usage.timer`。V 不需要运行 deploy 单元。
+4. 凭据与稳定代号密钥：
+   - V 上 openclaw 用户已经用 wrangler 登录过，可写 `v-token-usage-private`，因此使用 `--wrangler-login --publisher openclaw`，不需要新建令牌。在其他机器上，可以由用户用管道写入令牌：`install.py put-token --file /etc/v-usage/cloudflare.env`，只需该账号的 Workers R2 Storage: Edit 权限。页面仍按原方式从 Mac 部署。
+   - `public-ids.key` 必须沿用 Mac 上的那份，否则公开代号全部改变。用管道放到 `/var/lib/v-usage/state/public-ids.key`（0600，属主为发布用户），不打印内容，再核对两边 sha256 一致。同时把 Mac 的 `snapshot.json.gz` 放进同一目录作为初始快照，这样只能从旧快照沿用的飞书群成员姓名不会丢失。
+5. 开启发布：`install.py install --app /opt/v-usage/app --publisher openclaw --wrangler-login --account-id <账号> --node /usr/local/bin/node --install-wrangler /opt/v-usage/tools --bucket v-token-usage-private --global-lock /tmp/v-dashboard-global.lock --no-deploy --no-start`（`--no-deploy`：V 的页面仍从 Mac 部署，V 上不生成会替换页面的部署单元），然后 `systemctl start v-usage-publish.service`。确认 https://v-usage.tianyi.live/ 的「数据截至」已更新，再执行 `systemctl enable --now v-usage.timer`。
 6. 停止 Mac：`launchctl bootout gui/$(id -u)/com.versa.v-token-usage.sync`，保留 plist 以便回退。
 7. 回退：V 上执行 `install.py remove`（数据保留），Mac 上执行 `launchctl bootstrap gui/$(id -u) ~/Library/LaunchAgents/com.versa.v-token-usage.sync.plist`。两边使用同一个 R2 桶和同一份 `public-ids.key`，回退后线上数据连续。
 

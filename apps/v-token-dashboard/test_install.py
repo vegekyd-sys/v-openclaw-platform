@@ -19,7 +19,8 @@ def options(**changes):
                   feishu_env="/etc/v/lark.env", feishu_domain="lark", node="/opt/v/node/current/bin/node",
                   wrangler="/opt/v/tools/wrangler-4.163.0/node_modules/.bin/wrangler", bucket="agent-usage-private",
                   cloudflare_env="/etc/v/usage-cloudflare.env", no_publish=False, domain="usage.example.com",
-                  worker="agent-usage", access="public", access_emails=None, brand_name="小顾", global_lock=None)
+                  worker="agent-usage", access="public", access_emails=None, brand_name="小顾", global_lock=None,
+                  wrangler_login=None, account_id=None)
     values.update(changes)
     return argparse.Namespace(**values)
 
@@ -59,6 +60,18 @@ class UnitsTest(unittest.TestCase):
         files = install.units(options(no_deploy=True), IDS)
         self.assertNotIn("v-usage-deploy.service", files)
         self.assertIn("EnvironmentFile=/etc/v/usage-cloudflare.env", files["v-usage-publish.service"])
+
+    def test_publisher_with_its_own_wrangler_login(self):
+        args = options(no_deploy=True, publisher="openclaw", wrangler_login="/home/openclaw",
+                       account_id="83bc48856cd8ab6d436b3ed49d825c6f")
+        publish = install.units(args, IDS)["v-usage-publish.service"]
+        self.assertIn("User=openclaw", publish)
+        self.assertIn("HOME=/home/openclaw\n", publish)
+        self.assertNotIn("XDG_CONFIG_HOME", publish)
+        self.assertNotIn("EnvironmentFile", publish)
+        self.assertIn("ReadWritePaths=/var/lib/v-usage/state /home/openclaw/.config/.wrangler", publish)
+        self.assertIn("Environment=CLOUDFLARE_ACCOUNT_ID=83bc48856cd8ab6d436b3ed49d825c6f", publish)
+        self.assertIn("not isolated", publish)
 
     def test_collect_only_has_no_cloudflare_at_all(self):
         files = install.units(options(no_publish=True, feishu_env=None, feishu_domain=None), IDS)

@@ -1,6 +1,6 @@
 # @NAME@-publish: take the newest collection from @STAGE@ and publish it (sync.py --stage).
-# Its own user, so the Cloudflare token (@CLOUDFLARE_ENV@, read by systemd) never reaches the
-# OpenClaw user or its agent. Written by apps/v-token-dashboard/systemd/install.py.
+# @CREDENTIAL_NOTE@
+# Written by apps/v-token-dashboard/systemd/install.py.
 [Unit]
 Description=Token usage: publish (@NAME@)
 Wants=@NAME@-collect.service
@@ -11,7 +11,7 @@ Type=oneshot
 User=@PUBLISHER@
 Group=@PUBLISHER@
 UMask=0077
-Environment=PYTHONDONTWRITEBYTECODE=1 PYTHONUNBUFFERED=1 HOME=@STATE@ XDG_CONFIG_HOME=@STATE@/.config
+Environment=PYTHONDONTWRITEBYTECODE=1 PYTHONUNBUFFERED=1 @HOME_ENV@
 Environment=PATH=@NODE_DIR@:/usr/local/bin:/usr/bin:/bin WRANGLER=@WRANGLER@ WRANGLER_SEND_METRICS=false
 Environment=V_USAGE_BUCKET=@BUCKET@ V_USAGE_WORKDIR=@STATE@
 @CLOUDFLARE@
@@ -20,7 +20,7 @@ TimeoutStartSec=10min
 Nice=10
 ProtectSystem=strict
 ProtectHome=read-only
-ReadWritePaths=@STATE@
+ReadWritePaths=@PUBLISH_RW@
 PrivateTmp=yes
 PrivateDevices=yes
 NoNewPrivileges=yes

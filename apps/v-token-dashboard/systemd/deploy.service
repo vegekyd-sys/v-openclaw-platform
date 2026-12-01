@@ -11,14 +11,14 @@ Type=oneshot
 User=@PUBLISHER@
 Group=@PUBLISHER@
 UMask=0077
-Environment=HOME=@STATE@ XDG_CONFIG_HOME=@STATE@/.config PATH=@NODE_DIR@:/usr/local/bin:/usr/bin:/bin
+Environment=@HOME_ENV@ PATH=@NODE_DIR@:/usr/local/bin:/usr/bin:/bin
 Environment=WRANGLER=@WRANGLER@ WRANGLER_SEND_METRICS=false
 @CLOUDFLARE@
 ExecStart=@NODE@ @APP@/edge/deploy.mjs @DEPLOY_CONFIG@
 TimeoutStartSec=10min
 ProtectSystem=strict
 ProtectHome=read-only
-ReadWritePaths=@STATE@
+ReadWritePaths=@PUBLISH_RW@
 PrivateTmp=yes
 NoNewPrivileges=yes
 CapabilityBoundingSet=
