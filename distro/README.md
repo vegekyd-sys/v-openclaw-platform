@@ -195,7 +195,7 @@ sudo v-ctl restore-backup /var/backups/v/archives/v-backup-….tar.gz --root /tm
 ## 测试
 
 ```bash
-node --test distro/build/build.test.mjs distro/install/lib/release.test.mjs distro/install/config/openclaw-config.test.mjs
+node --test distro/build/build.test.mjs distro/install/lib/*.test.mjs distro/install/config/openclaw-config.test.mjs
 ```
 
 在 `pnpm test` 里登记为 `v-distro` 套件（`platform/catalog.json`）。全部离线：临时 git 仓库 + 假捕获。

@@ -88,14 +88,20 @@ export function relinkPeers({ stateDir, hostRoot, owner = null, dryRun = false }
   return report;
 }
 
-/** Probe records started at or after the snapshot move to <evidence>/after-snapshot/<snapshot name>/. */
-export function trimEvidence({ evidenceDir, snapshotDir, dryRun = false }) {
-  let takenAt = null;
-  try { takenAt = Date.parse(JSON.parse(fs.readFileSync(path.join(snapshotDir, 'snapshot.json'), 'utf8')).takenAt); } catch { /* older snapshot */ }
-  if (!Number.isFinite(takenAt)) takenAt = fs.statSync(path.join(snapshotDir, 'state.tar')).mtimeMs;
+/**
+ * Probe records started at or after the snapshot move to <evidence>/after-snapshot/<snapshot name>/.
+ * A backup archive (restore-backup --live) passes its own time and a label instead of a snapshot dir.
+ */
+export function trimEvidence({ evidenceDir, snapshotDir, takenAt: since, label, dryRun = false }) {
+  let takenAt = since ? Date.parse(since) : null;
+  if (!since) {
+    try { takenAt = Date.parse(JSON.parse(fs.readFileSync(path.join(snapshotDir, 'snapshot.json'), 'utf8')).takenAt); } catch { /* older snapshot */ }
+    if (!Number.isFinite(takenAt)) takenAt = fs.statSync(path.join(snapshotDir, 'state.tar')).mtimeMs;
+  }
+  if (!Number.isFinite(takenAt)) throw new Error(`no usable time to trim probe evidence at: ${since}`);
   const moved = [];
   if (!fs.existsSync(evidenceDir)) return { takenAt: new Date(takenAt).toISOString(), moved };
-  const aside = path.join(evidenceDir, 'after-snapshot', path.basename(snapshotDir));
+  const aside = path.join(evidenceDir, 'after-snapshot', label ?? path.basename(snapshotDir));
   for (const f of fs.readdirSync(evidenceDir).filter((x) => x.endsWith('.json')).sort()) {
     let rec;
     try { rec = JSON.parse(fs.readFileSync(path.join(evidenceDir, f), 'utf8')); } catch { continue; }

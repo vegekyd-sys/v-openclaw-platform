@@ -115,6 +115,8 @@ VCTL=("$NODE" "$PREFIX/current/install/lib/vctl.mjs")
 ln -sfn "$PREFIX/current/install/v-ctl" /usr/local/bin/v-ctl
 "${VCTL[@]}" configure || fail "configure failed"
 "${VCTL[@]}" units || fail "units failed"
+# The npm plugins (feishu, codex, providers) in the state dir still link the old release's core.
+"${VCTL[@]}" peer-links || fail "plugins could not be linked to $NEW"
 
 say "Start"
 systemctl start openclaw-gateway.service || fail "start failed"

@@ -15,7 +15,7 @@
 //   vctl.mjs snapshot <dir> | restore <dir>                 state copy (Gateway must be stopped)
 //   vctl.mjs peer-links [--dry-run]                         npm plugins' node_modules/openclaw -> this release's core (after a switch or restore)
 //   vctl.mjs evidence-trim <snapshotDir>                    probe records newer than a restored snapshot move aside
-//   vctl.mjs overlay-plugins [--restart]                  V's bytes over OpenClaw-installed official plugins
+//   vctl.mjs overlay-plugins [--restart]                  peer-links, then V's bytes over OpenClaw-installed official plugins
 //   vctl.mjs status
 //   vctl.mjs fingerprint <out.json> | fingerprint --compare <before.json>   workspace + databases kept?
 //   vctl.mjs desktop-pair [--deadline-ms N]                 approve the host cua node (V_DESKTOP=1)
@@ -747,10 +747,15 @@ async function cmdRestoreBackup(archive, opts) {
     run('cp', ['-a', `${src}/.`, `${t.from}/`]);
   }
   for (const x of ['npm', 'cache']) if (fs.existsSync(path.join(aside, x)) && !fs.existsSync(path.join(P.state, x))) fs.renameSync(path.join(aside, x), path.join(P.state, x));
+  // Probe records newer than the backup were merged back over it; their sessions are not in it.
+  const { trimEvidence } = await import('./peer-links.mjs');
+  const evidence = Number.isFinite(Date.parse(manifest.takenAt ?? ''))
+    ? trimEvidence({ evidenceDir: P.evidence, takenAt: manifest.takenAt, label: `backup-${manifest.takenAt.replace(/[:.]/g, '-')}` })
+    : { moved: [] };
   for (const d of [P.state, path.join(P.home, '.lark-cli'), path.join(P.home, '.local')]) if (fs.existsSync(d)) run('chown', ['-R', `${P.user}:${P.user}`, d]);
   if (fs.existsSync(secretsEnvFile())) fs.chmodSync(secretsEnvFile(), 0o600);
   fs.rmSync(root, { recursive: true, force: true });
-  out({ step: 'restore-backup', live: true, version: manifest.version, takenAt: manifest.takenAt, replacedStateKeptAt: aside, next: 'v-ctl reconfigure' });
+  out({ step: 'restore-backup', live: true, version: manifest.version, takenAt: manifest.takenAt, replacedStateKeptAt: aside, probesMovedAside: evidence.moved.length, next: 'v-ctl reconfigure' });
 }
 
 function readLink(link) {
@@ -1262,9 +1267,12 @@ function cmdFingerprint(file, opts) {
  * lay V's bytes over them; restart and wait for health again when anything changed.
  */
 async function cmdOverlayPlugins(opts) {
+  // install.sh / reconfigure.sh / update.sh all pass here: the npm plugins' openclaw links follow the current release too.
+  const { relinkPeers } = await import('./peer-links.mjs');
+  const links = relinkPeers({ stateDir: P.state, hostRoot: path.join(P.current, 'core') });
   const results = overlayStatePlugins(fs.realpathSync(P.current), P.state);
   chownState(path.join(P.state, 'npm'));
-  const changed = results.some((r) => r.written || r.removed);
+  const changed = links.relinked.length > 0 || results.some((r) => r.written || r.removed);
   let restarted = false;
   if (changed && opts.restart) {
     run('systemctl', ['restart', 'openclaw-gateway.service']);
@@ -1272,7 +1280,7 @@ async function cmdOverlayPlugins(opts) {
     await waitHealthy(gatewayOpts(), { deadlineMs: 600000, log });
     restarted = true;
   }
-  out({ step: 'overlay-plugins', results, changed, restarted });
+  out({ step: 'overlay-plugins', results, relinked: links.relinked.length, linkProblems: links.problems, changed, restarted });
 }
 
 function cmdStatus() {

@@ -129,3 +129,29 @@ test('rollback.sh: --latest-snapshot skips archives/; a restore trims evidence a
   assert.ok(fn.indexOf('restore "$SNAP"') < fn.indexOf('evidence-trim "$SNAP"'));
   assert.ok(fn.indexOf('NEW_VCTL[@]}" peer-links') < fn.indexOf('systemctl start openclaw-gateway'));
 });
+
+test('evidence: a backup restore trims by the archive\'s own time, under its label', (t) => {
+  const root = tmp(t);
+  const ev = path.join(root, 'probes');
+  const rec = (name, startedAt) => write(path.join(ev, name), JSON.stringify({ key: name, startedAt, passed: true }));
+  rec('a.json', '2026-12-01T03:00:00.000Z');
+  rec('b.json', '2026-12-01T04:00:00.000Z');
+  const r = trimEvidence({ evidenceDir: ev, takenAt: '2026-12-01T03:30:00.000Z', label: 'backup-x' });
+  assert.deepEqual(r.moved, ['b.json']);
+  assert.ok(fs.existsSync(path.join(ev, 'after-snapshot', 'backup-x', 'b.json')));
+  assert.throws(() => trimEvidence({ evidenceDir: ev, takenAt: 'not a time', label: 'y' }), /no usable time/);
+});
+
+test('every path that starts a Gateway on another release relinks first: update, its own rollback, and overlay-plugins (install, reconfigure)', () => {
+  const u = fs.readFileSync(path.join(HERE, '..', 'update.sh'), 'utf8');
+  const main = u.slice(u.indexOf('say "Switch to $NEW"'));
+  assert.ok(main.indexOf('"${VCTL[@]}" peer-links') > main.indexOf('units || fail'));
+  assert.ok(main.indexOf('"${VCTL[@]}" peer-links') < main.indexOf('systemctl start openclaw-gateway'));
+  const v = fs.readFileSync(path.join(HERE, 'vctl.mjs'), 'utf8');
+  const overlay = v.slice(v.indexOf('async function cmdOverlayPlugins'), v.indexOf('function cmdStatus'));
+  assert.ok(overlay.indexOf('relinkPeers(') > 0 && overlay.indexOf('relinkPeers(') < overlay.indexOf('overlayStatePlugins('));
+  assert.match(overlay, /links\.relinked\.length > 0 \|\|/, 'a relink counts as a change, so --restart restarts');
+  for (const f of ['install.sh', 'reconfigure.sh']) assert.match(fs.readFileSync(path.join(HERE, '..', f), 'utf8'), /overlay-plugins --restart/);
+  const restoreBackup = v.slice(v.indexOf('async function cmdRestoreBackup'), v.indexOf('function readLink'));
+  assert.match(restoreBackup, /trimEvidence\(\{ evidenceDir: P\.evidence, takenAt: manifest\.takenAt/);
+});
