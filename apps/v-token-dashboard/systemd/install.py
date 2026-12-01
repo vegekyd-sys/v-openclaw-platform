@@ -160,8 +160,11 @@ def ensure_user(name, home):
 
 
 def directory(path, uid, gid, mode):
+    """The directory and everything in it (a restored backup comes back root-owned)."""
     path.mkdir(parents=True, exist_ok=True)
-    os.chown(path, uid, gid)
+    for item in [path, *path.rglob("*")]:
+        if not item.is_symlink():
+            os.chown(item, uid, gid)
     os.chmod(path, mode)
 
 
