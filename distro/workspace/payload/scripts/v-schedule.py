@@ -9,7 +9,8 @@ may write to V too (V_ACCESS=open), so only that id can be recorded.
   owner                       print the recorded owner (exit 1 when none)
   owner --set ou_...          record the owner (refuses to replace another one, or anyone but
                               the installer's V_OWNER_FEISHU_OPEN_ID when that is set)
-  owner --is ou_...           exit 0 when that sender is the owner, 4 when not (1: no owner known)
+  owner --is ou_...           exit 0 when that sender is the owner (the recorded one and the installer's,
+                              when both are known, must both be them), 4 when not (1: no owner known)
   install [--dry-run] [--base OLD]
                               register every job in schedules.json that is not registered yet; with
                               --base (the schedules.json before an update) also update or remove the
@@ -87,10 +88,11 @@ def configured_owner() -> str | None:
 def cmd_owner(a) -> None:
     cur = read_owner()
     if a.is_:
-        known = (cur or {}).get("open_id") or configured_owner()
+        # Every known source must agree: the installer's owner wins over a stale onboarding record.
+        known = {x for x in ((cur or {}).get("open_id"), configured_owner()) if x}
         if not known:
             fail("no owner recorded yet", 1)
-        same = a.is_ == known
+        same = known == {a.is_}
         print(json.dumps({"ok": True, "owner": same}, ensure_ascii=False))
         sys.exit(0 if same else 4)
     if not a.set:

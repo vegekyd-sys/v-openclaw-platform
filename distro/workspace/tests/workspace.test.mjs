@@ -363,6 +363,8 @@ test("v-schedule owner: with the installer's owner set (V_ACCESS=open), nobody e
   const other = py(ws, "v-schedule.py", ["owner", "--is", "ou_cccccccccccccccc"]);
   assert.equal(other.status, 4);
   assert.deepEqual(JSON.parse(other.stdout), { ok: true, owner: false });
+  // The installer's owner was changed after the onboarding: nobody passes until they agree (RUNBOOK 6.1).
+  assert.equal(py(ws, "v-schedule.py", ["owner", "--is", "ou_aaaaaaaaaaaaaaaa"], { V_OWNER_FEISHU_OPEN_ID: "ou_dddddddddddddddd" }).status, 4);
 });
 
 test("update policy: every payload file is system, sectioned or the owner's; the system ones stay managed; sections are well formed", () => {
