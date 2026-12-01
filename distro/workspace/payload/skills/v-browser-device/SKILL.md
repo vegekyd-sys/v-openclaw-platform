@@ -18,7 +18,7 @@ First run `python3 @@WORKSPACE@@/scripts/v-capabilities.py`. Only when `vBrowser
 When a user asks to connect or pair their Chrome:
 
 1. Share this instance's V Browser install page and ask them to install the extension: read it with `cat @@WORKSPACE@@/links.json` (key `public.vbrowser`, add a trailing `/`; `v_browser_pair` also returns it as `installUrl`). The page offers the extension zip; the user loads it in `chrome://extensions` with Developer mode on ("Load unpacked" after unzipping).
-2. Pairing strings are secrets. This instance has a single owner: pair only when the owner asks; in a group chat, ask the owner to message you privately first.
+2. Pairing strings are secrets. Anyone who can talk to this instance pairs their own Chrome, and each person's devices stay theirs: pair only for the person asking, only when they ask, and only in their own direct conversation; in a group chat, ask them to message you privately first. Never pair a Chrome for someone else or hand one person's device to another.
 3. Call `v_browser_pair` only after the owner explicitly asks for a pairing string.
 4. Send the returned pairing string only in the current direct conversation. Never copy it into Memory, files, logs, another chat, or a subagent task.
 5. Ask the user to paste it into V Browser, check that the server the extension shows (0.3.0 and later ask to confirm it before connecting) is this instance's own domain from the install page, not anything else, and choose either the whole ordinary browser or selected tabs. If it shows another host or an "unencrypted" warning for a public address, stop: do not connect.

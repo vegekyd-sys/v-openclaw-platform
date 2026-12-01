@@ -232,6 +232,12 @@ test('V Browser only with V_BROWSER=1 (standalone): V\'s two plugins, 16 attach-
   assert.deepEqual(vbrowserLinks({ V_PUBLIC_ORIGIN: 'https://v.example.com' }), { public: true, installUrl: 'https://v.example.com/v-browser/', wsUrl: 'wss://v.example.com/v-browser' });
   assert.deepEqual(vbrowserLinks({}), { public: false, installUrl: 'http://127.0.0.1:23890/v-browser/', wsUrl: 'ws://127.0.0.1:23890/v-browser' });
   assert.throws(() => vbrowserLinks({ V_PUBLIC_ORIGIN: 'https://v.example.com/x' }), /no path/);
+  // Every sender is their own principal; aliases (any number of people) only when given.
+  assert.equal(on.plugins.entries['v-browser-device'].config.principalAliases, undefined);
+  const aliased = make({ V_BROWSER: '1', V_BROWSER_PRINCIPAL_ALIASES: JSON.stringify({ 'feishu:ou_a': 'feishu:ou_b', 'feishu:ou_c': 'feishu:ou_d' }) });
+  assert.deepEqual(aliased.plugins.entries['v-browser-device'].config.principalAliases, { 'feishu:ou_a': 'feishu:ou_b', 'feishu:ou_c': 'feishu:ou_d' });
+  assert.throws(() => make({ V_BROWSER: '1', V_BROWSER_PRINCIPAL_ALIASES: '["x"]' }), /JSON object/);
+  assert.throws(() => make({ V_BROWSER: '1', V_BROWSER_PRINCIPAL_ALIASES: '{"ou_a":"feishu:ou_b"}' }), /<channel>:<id>/);
   // The installer's layout (lib/vbrowser.mjs) uses the same numbers.
   const { VB } = await import('../lib/vbrowser.mjs');
   for (const k of ['slots', 'cdpHost', 'facadePortBase', 'brokerPort', 'adminPort', 'pathPrefix']) assert.equal(VBROWSER[k], VB[k], k);

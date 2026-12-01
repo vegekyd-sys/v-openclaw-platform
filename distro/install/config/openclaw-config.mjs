@@ -340,6 +340,9 @@ export function createConfig(o) {
         // Always set: the plugin's own default is V's install page.
         installUrl: links.installUrl,
         autoAcquireSingleDevice: false,
+        // Each channel sender is its own principal (feishu:<open_id>): everyone who can talk to this
+        // instance pairs their own Chrome. Aliases only join several identities of one person.
+        ...(vbrowserAliases(env) ? { principalAliases: vbrowserAliases(env) } : {}),
       },
     };
     cfg.plugins.entries['v-browser-fill'] = { enabled: true };
@@ -358,6 +361,19 @@ export function vbrowserLinks(env) {
     return { public: true, installUrl: `${origin}${VBROWSER.pathPrefix}/`, wsUrl: `${u.protocol === 'https:' ? 'wss:' : 'ws:'}//${u.host}${VBROWSER.pathPrefix}` };
   }
   return { public: false, installUrl: `http://127.0.0.1:${VBROWSER.brokerPort}${VBROWSER.pathPrefix}/`, wsUrl: `ws://127.0.0.1:${VBROWSER.brokerPort}${VBROWSER.pathPrefix}` };
+}
+
+/** V_BROWSER_PRINCIPAL_ALIASES (install.env, optional): JSON {"<channel>:<id>": "<channel>:<id>", ...} for any number of people. */
+export function vbrowserAliases(env) {
+  const raw = env?.V_BROWSER_PRINCIPAL_ALIASES;
+  if (!raw) return null;
+  let map;
+  try { map = JSON.parse(raw); } catch { throw new Error('V_BROWSER_PRINCIPAL_ALIASES must be a JSON object'); }
+  if (!map || typeof map !== 'object' || Array.isArray(map)) throw new Error('V_BROWSER_PRINCIPAL_ALIASES must be a JSON object');
+  for (const [k, v] of Object.entries(map)) {
+    if (!/^[a-z0-9_-]+:[A-Za-z0-9_.@-]+$/.test(k) || typeof v !== 'string' || !/^[a-z0-9_-]+:[A-Za-z0-9_.@-]+$/.test(v)) throw new Error(`V_BROWSER_PRINCIPAL_ALIASES: "${k}" -> "${v}" must both look like <channel>:<id>`);
+  }
+  return Object.keys(map).length ? map : null;
 }
 
 export function vbrowserProfiles() {

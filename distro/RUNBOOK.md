@@ -663,6 +663,8 @@ sudo /opt/v/current/install/rollback.sh
 
 客户机上多三个服务：V Browser 自己的 Gateway（扩展中继）、Broker（设备、配对、租约）、CDP 门面（nginx）。约多占 400 MB 内存、1 GB 磁盘。版本：Broker 0.5.0、扩展 0.3.0（v-browser PR #13）、插件 `v-browser-device` 0.4.7（与 V 同字节）。
 
+**谁能用**：同一个部署里每个人（老板、员工、同事）各自在自己的 Chrome 装扩展、在自己和 Agent 的私聊里配对，设备只归配对的人，互不影响；16 个槽位就是同时最多 16 个会话各开一个标签页。**员工要用 V Browser，前提是 Agent 对员工开放**：现在客户版飞书只放行主人（私聊白名单和群里的发送人都只有主人），员工发的消息进不来，也就配不了对。这个放行策略本手册不改，要开放请先问 Tianyi。下文按老板写，员工的步骤相同。
+
 没有公网地址时，老板电脑上的扩展连不到客户机：能力清单 `vBrowser` 是 `on:false`、`localOnly:true`，Agent 会如实说「还操作不了你电脑上的浏览器」。Vercel 账号与 V Browser 无关。
 
 ### B.0 要客户提供的

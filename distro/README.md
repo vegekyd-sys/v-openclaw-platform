@@ -119,7 +119,7 @@ V 上依赖 Cloudflare 或 Vercel、但不在客户版里的：
 | 主配置与 Worker 配置 | 两个 openclaw.json：两个插件、`vbrowser-01..16` profile（`attachOnly`，cdpUrl 带 `${V_BROWSER_RELAY_TOKEN}`）、ssrf 允许门面地址 | 生成器写同样的键；Worker 配置由 Worker 插件从主配置派生 |
 | 本机密钥 | admin token、relay token（各一份副本给不同读者）、Browser Gateway 的 token | `configure` 生成，每个读者一份 0600：`/etc/v/vbrowser/{relay.env,gateway.env,broker-admin-token}`、`/var/lib/v-browser/broker/{admin-token,upstream-relay-token}`、Browser Gateway 的 `credentials/browser-extension-relay.secret` |
 
-没带的 V 专属项：`principalAliases`（V 把 Tianyi 的另一个身份映射过去）、V 的 tailnet 地址、V 的安装页域名（插件里写死的默认值，发行包总是覆盖 `installUrl`）。
+每个发消息的人是独立的身份（`feishu:<open_id>`），各自配对自己的 Chrome、互不影响；16 个槽位照 V 保留。V 的 `principalAliases`（把同一个人的另一个身份映射过去）不带，需要时用 `V_BROWSER_PRINCIPAL_ALIASES` 写任意多人的映射。员工要用，前提是 Agent 对员工开放（客户版飞书目前只放行主人，这个 PR 不改）。没带的 V 专属项：V 的 tailnet 地址、V 的安装页域名（插件里写死的默认值，发行包总是覆盖 `installUrl`）。
 
 PR #13 合并后要把 `manifest.json` 的提交换成合并后的 main 提交并重新核对 sha256。客户给的是 Cloudflare API token（不是 tunnel token）时，`v-ctl cloudflare-tunnel` 建隧道、路由和 DNS（RUNBOOK B.2）。
 
