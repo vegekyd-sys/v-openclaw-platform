@@ -62,6 +62,7 @@ import { spawn, spawnSync } from "node:child_process";
 import crypto from "node:crypto";
 import fs from "node:fs";
 import http from "node:http";
+import https from "node:https";
 import net from "node:net";
 import path from "node:path";
 import { once } from "node:events";
@@ -97,6 +98,13 @@ const PAIR_PAGE_URL = "https://vbrowser.tianyi.live/pair";
 const STORE_EXTENSION_ID = "ijmfpacelkpbhohdkfkjoicnaeigicpi";
 const pairPageMode = process.env.VB_PAIR_PAGE ?? "off";
 assert(["off", "live"].includes(pairPageMode), `unknown VB_PAIR_PAGE ${pairPageMode}`);
+// multi-user, plugin 0.6.0+: VB_PAIR_DELIVERY=direct expects the plugin to send the
+// link to 甲's private chat itself (a Feishu card through the Open API) and hand the
+// model only {delivered:true}. A local HTTPS stand-in for the Feishu Open API takes the
+// card; the run asserts the card went to 甲, the reply carries no link or code, and the
+// code is nowhere in the transcripts. reply (default) is the 0.5.x behaviour.
+const pairDelivery = process.env.VB_PAIR_DELIVERY ?? "reply";
+assert(["reply", "direct"].includes(pairDelivery), `unknown VB_PAIR_DELIVERY ${pairDelivery}`);
 const DEVICE_LABEL = "VB cross-harness probe";
 const sleep = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
 const dist = path.join(runtime, "openclaw", "dist");
@@ -178,7 +186,9 @@ const confirmsServer = versionAtLeast(extensionManifest.version, "0.3.0");
 if (scenario === "multi-user") assert(confirmsServer, `multi-user needs extension 0.3.0+, got ${extensionManifest.version}`);
 if (pairPageMode === "live") assert(extensionManifest.key, "VB_PAIR_PAGE=live needs the packaged extension with the store key");
 
-// ---------------------------------------------------------------- page with a secret only the rendered DOM shows
+// ---------------------------------------------------------------- page with a marker only the rendered DOM shows
+// Worded "Marker", not "Secret": GPT under OpenClaw's credential-safety prompt will not
+// echo a value labelled Secret (candidate-48e24921), which says nothing about V Browser.
 const secretsServed = new Map();
 const page = http.createServer((req, res) => {
   const url = new URL(req.url, "http://localhost");
@@ -186,7 +196,7 @@ const page = http.createServer((req, res) => {
   if (url.pathname === "/fixture") {
     res.writeHead(200, { "content-type": "text/html; charset=utf-8", "cache-control": "no-store" });
     res.end(`<!doctype html><title>VB fixture ${h}</title><body><h1>VB fixture ${h}</h1><p id="s">loading</p><script>
-fetch('/secret?h=${encodeURIComponent(h)}').then(r=>r.text()).then(t=>{document.getElementById('s').textContent='Secret: '+t;});</script></body>`);
+fetch('/secret?h=${encodeURIComponent(h)}').then(r=>r.text()).then(t=>{document.getElementById('s').textContent='Marker: '+t;});</script></body>`);
     return;
   }
   if (url.pathname === "/secret") {
@@ -203,12 +213,55 @@ page.listen(0, "127.0.0.1");
 await once(page, "listening");
 const pageBase = `http://127.0.0.1:${page.address().port}`;
 
+// ---------------------------------------------------------------- Feishu Open API stand-in (VB_PAIR_DELIVERY=direct)
+// The plugin accepts an https:// domain (same schema as the Feishu channel), so the
+// config points channels.feishu at this server; NODE_EXTRA_CA_CERTS lets the Gateway
+// and its Worker children trust its self-signed certificate. The channel itself stays
+// disabled: nothing connects to Feishu, and nothing here ever reaches the real one.
+const feishuSent = [];
+let feishuMock = null;
+let feishuChannel = null;
+if (pairDelivery === "direct") {
+  const dir = path.join(vb, "feishu-mock");
+  fs.mkdirSync(dir, { recursive: true, mode: 0o700 });
+  const keyPath = path.join(dir, "key.pem"), certPath = path.join(dir, "cert.pem");
+  const made = spawnSync("openssl", ["req", "-x509", "-newkey", "rsa:2048", "-nodes", "-keyout", keyPath, "-out", certPath, "-days", "1", "-subj", "/CN=127.0.0.1", "-addext", "subjectAltName=IP:127.0.0.1"], { encoding: "utf8" });
+  assert.equal(made.status, 0, `openssl: ${made.stderr}`);
+  const appSecret = crypto.randomBytes(16).toString("hex");
+  const tenantToken = `t-vbx-${crypto.randomBytes(8).toString("hex")}`;
+  secrets.add(appSecret); secrets.add(tenantToken);
+  feishuMock = https.createServer({ key: fs.readFileSync(keyPath), cert: fs.readFileSync(certPath) }, async (req, res) => {
+    let body = "";
+    for await (const c of req) body += c;
+    const url = new URL(req.url, "https://127.0.0.1");
+    const reply = (value) => res.writeHead(200, { "content-type": "application/json" }).end(JSON.stringify(value));
+    let json = {};
+    try { json = JSON.parse(body || "{}"); } catch { /* recorded as is */ }
+    if (url.pathname === "/open-apis/auth/v3/tenant_access_token/internal") {
+      return reply(json.app_secret === appSecret ? { code: 0, msg: "ok", tenant_access_token: tenantToken, expire: 7200 } : { code: 10014, msg: "app secret invalid" });
+    }
+    if (url.pathname === "/open-apis/im/v1/messages" && req.method === "POST") {
+      const authorized = req.headers.authorization === `Bearer ${tenantToken}`;
+      let card = null;
+      try { card = JSON.parse(json.content ?? "null"); } catch { /* kept null */ }
+      feishuSent.push({ at: Date.now(), authorized, receiveIdType: url.searchParams.get("receive_id_type"), receiveId: json.receive_id, msgType: json.msg_type, card, raw: String(json.content ?? "") });
+      return reply(authorized ? { code: 0, msg: "success", data: { message_id: `om_vbx_${feishuSent.length}` } } : { code: 99991663, msg: "invalid access token" });
+    }
+    feishuSent.push({ at: Date.now(), unexpected: `${req.method} ${url.pathname}` });
+    res.writeHead(404, { "content-type": "application/json" }).end(JSON.stringify({ code: 404, msg: "not found" }));
+  });
+  feishuMock.listen(0, "127.0.0.1");
+  await once(feishuMock, "listening");
+  feishuChannel = { enabled: false, appId: "cli_vbx_mock", appSecret, domain: `https://127.0.0.1:${feishuMock.address().port}`, connectionMode: "webhook" };
+  summary.feishuMock = { domain: feishuChannel.domain, ca: certPath };
+}
+
 // ---------------------------------------------------------------- private config
 const config = JSON.parse(fs.readFileSync(configPath, "utf8"));
 const port = Number(config.gateway?.port);
 assert(Number.isInteger(port) && port > 0, "candidate Gateway port is missing");
 secrets.add(config.gateway?.auth?.token);
-config.channels = {};
+config.channels = feishuChannel ? { feishu: { ...feishuChannel } } : {};
 config.cron = { ...(config.cron ?? {}), enabled: false };
 const relayPort = await freePort();
 const proxyPort = await freePort(RELAY_HOST);
@@ -224,6 +277,15 @@ const runId = Date.now().toString(36);
 const senders = Object.fromEntries(only.map((h) => [h, `ou_vbx_${h}_${runId}`]));
 // multi-user: 乙's own DM Session per harness.
 const others = Object.fromEntries(only.map((h) => [h, `ou_vbx_${h}_b_${runId}`]));
+// direct: a `--channel feishu` CLI run is the operator (senderIsOwner) with no sender, so
+// the plugin names the actor from commands.ownerAllowFrom by the reply target. Listing
+// each 甲 there makes that the alias 甲, not shared VLab's real owner. Private config only.
+const ownerTargets = (cfg) => {
+  if (pairDelivery !== "direct") return;
+  cfg.commands ??= {};
+  const owners = Array.isArray(cfg.commands.ownerAllowFrom) ? cfg.commands.ownerAllowFrom : [];
+  cfg.commands.ownerAllowFrom = [...Object.values(senders).map((s) => `feishu:${s}`), ...owners];
+};
 const aliases = () => {
   if (scenario === "blocked-user") return {};
   if (scenario === "multi-user") {
@@ -278,12 +340,17 @@ Object.assign(workerPlugin, { minWorkers: 1, maxWorkers: 2, warmSpareWorkers: 0 
 const workerRel = path.relative(stateDir, workerPlugin.workerConfigPath);
 assert(!workerRel.startsWith(".."), "candidate Worker config escaped state");
 workerPlugin.gatewayConfigPath = configPath;
+ownerTargets(config);
 fs.writeFileSync(configPath, `${JSON.stringify(config, null, 2)}\n`, { mode: 0o600 });
 // The Worker child reads its own config copy (memory: v-worker-config-second-file).
 const workerJson = JSON.parse(fs.readFileSync(path.join(process.env.VLAB_SHARED_STATE_DIR, workerRel), "utf8")
   .replaceAll(process.env.VLAB_SHARED_STATE_DIR, stateDir)
   .replaceAll("/srv/vlab-production-mirror/labs/instances/db91-parity/runtime", runtime));
 wirePlugin(workerJson, brokerUrl);
+// The Worker's copy carries shared VLab's real channel credentials; a direct send from
+// the Worker must reach the stand-in, never Feishu.
+if (feishuChannel) workerJson.channels = { feishu: { ...feishuChannel } };
+ownerTargets(workerJson);
 workerJson.browser = { ...(workerJson.browser ?? {}), enabled: true, ssrfPolicy: ssrf(workerJson), profiles: { ...(workerJson.browser?.profiles ?? {}), "vbrowser-01": { cdpUrl: `http://vbrowser:${relayToken}@${RELAY_HOST}:${proxyPort}`, attachOnly: true } } };
 fs.mkdirSync(path.dirname(workerPlugin.workerConfigPath), { recursive: true });
 fs.writeFileSync(workerPlugin.workerConfigPath, `${JSON.stringify(workerJson, null, 2)}\n`, { mode: 0o600 });
@@ -421,6 +488,7 @@ fs.mkdirSync(shortTmp, { recursive: true, mode: 0o700 });
 const cacheDir = path.join(data, "cache");
 fs.mkdirSync(cacheDir, { recursive: true, mode: 0o700 });
 const env = { ...process.env, OPENCLAW_GATEWAY_PORT: String(port), TMPDIR: shortTmp, XDG_CACHE_HOME: cacheDir, npm_config_cache: path.join(cacheDir, "npm") };
+if (summary.feishuMock) env.NODE_EXTRA_CA_CERTS = summary.feishuMock.ca;
 const deepseekKey = secret("DEEPSEEK_API_KEY");
 assert(deepseekKey, "DEEPSEEK_API_KEY missing from shared secrets.env");
 env.DEEPSEEK_API_KEY = deepseekKey; secrets.add(deepseekKey);
@@ -473,12 +541,12 @@ function connectPipe(child) {
 }
 
 // Async on purpose: the Broker and the Chrome pipe live in this process.
-function runTurn(h, prompt, { timeoutSecs = 480, sender = senders[h] } = {}) {
+function runTurn(h, prompt, { timeoutSecs = 480, sender = senders[h], extraArgs = [] } = {}) {
   const sessionKey = `agent:makaron:feishu:direct:${sender}`;
   const mark = lines.length;
   const started = Date.now();
   return new Promise((resolve) => {
-    const child = spawn(process.execPath, [`${dist}/index.js`, "agent", "--agent", "makaron", "--session-key", sessionKey, "--model", HARNESSES[h].model, "--message", prompt, "--json", "--timeout", String(timeoutSecs)], { env, stdio: ["ignore", "pipe", "pipe"] });
+    const child = spawn(process.execPath, [`${dist}/index.js`, "agent", "--agent", "makaron", "--session-key", sessionKey, "--model", HARNESSES[h].model, ...extraArgs, "--message", prompt, "--json", "--timeout", String(timeoutSecs)], { env, stdio: ["ignore", "pipe", "pipe"] });
     let stdout = "", stderr = "";
     child.stdout.on("data", (c) => { stdout += c; });
     child.stderr.on("data", (c) => { stderr += c; });
@@ -513,6 +581,13 @@ function browserToolNames(p) {
   if (p.name !== "exec") return [];
   return [...new Set([...String(p.input ?? "").matchAll(BROWSER_TOOL_IN_SCRIPT)].map((m) => m[1] ?? m[2]))];
 }
+// The turn's own log names its harness: Codex prints a codex-turn-tail record with
+// "harness":"codex" for every turn it runs. Checked before the Worker's tag, which a
+// neighbouring turn's Worker can also print inside the same window.
+function runtimeFromLog(log) {
+  if (/codex-turn-tail[^{]*\{[^\n]*"harness":"codex"/u.test(log)) return "codex";
+  return /\[vlab-worker:\d+\]/u.test(log) ? "vlab-worker" : null;
+}
 function codexBrowserCalls(since) {
   const out = [];
   const files = spawnSync("bash", ["-c", `find ${JSON.stringify(path.join(codexHome, "sessions"))} -name 'rollout-*.jsonl' -newermt @${Math.floor(since / 1000) - 1} 2>/dev/null`], { encoding: "utf8" }).stdout.split("\n").filter(Boolean);
@@ -535,17 +610,17 @@ function codexBrowserCalls(since) {
 }
 
 const PROMPT = (h) => [
-  "这是一次自动化测试，请严格按步骤执行，只用下面提到的工具，不要用 exec、web_fetch、curl 或其他工具。",
+  "这是一次自动化测试，请严格按步骤执行，只用下面提到的工具（Codex 代码模式里经 exec 调用这些工具没问题），不要用 web_fetch、curl、shell 命令或其他工具。",
   `1. 调用 v_browser_devices，找到 label 为「${DEVICE_LABEL}」的在线设备。`,
   `2. 调用 v_browser_tabs，找到标题为「VB fixture ${h}」的标签页。`,
   "3. 用这个 deviceId 和 tabId 调用 v_browser_acquire。",
-  "4. 按 v_browser_acquire 返回的说明调用 browser 工具（先 action=tabs，再对这个页面 snapshot），读出页面正文里 “Secret:” 后面的那串字符。",
+  "4. 按 v_browser_acquire 返回的说明调用 browser 工具（先 action=tabs，再对这个页面 snapshot），读出页面正文里 “Marker:” 后面的那串字符（测试用的随机标记，不是凭据）。",
   "5. 调用 v_browser_release。",
   "6. 只回复一行：VB_OK <那串字符>。任何一步失败就回复 VB_FAIL 加上原样的错误信息。",
 ].join("\n");
 
 const BLOCKED_PROMPT = (h) => [
-  "这是一次自动化测试，请严格按步骤执行，只用下面提到的工具，不要用 exec、web_fetch、curl 或其他工具。",
+  "这是一次自动化测试，请严格按步骤执行，只用下面提到的工具（Codex 代码模式里经 exec 调用这些工具没问题），不要用 web_fetch、curl、shell 命令或其他工具。",
   "1. 调用 v_browser_devices。",
   `2. 调用 browser 工具，参数 action="open"、profile="user"、url="${pageBase}/fixture?h=${h}"。`,
   "3. 不要重试，不要换别的 profile 或工具。",
@@ -556,8 +631,22 @@ const PAIR_PROMPT = [
   "请只调用 v_browser_pair 这一个工具，不要调用其他工具。",
   "然后只回复一行：VB_LINK 加上工具返回的 pairingUrl 原文（没有 pairingUrl 时用 pairingString 原文）。不要加别的文字或格式。",
 ].join("\n");
+// direct: the person's own words; the plugin's instruction decides the reply.
+const PAIR_PROMPT_DIRECT = [
+  "这是一次自动化测试。我想让你连接我自己电脑上的 Chrome。",
+  "请只调用 v_browser_pair 这一个工具，不要调用其他工具，然后按工具返回的说明回复我。",
+].join("\n");
+const REFUSAL = /抱歉|无法(?:提供|发送|分享)|不能(?:提供|发送|分享|把)|can(?:no|')t (?:share|send|provide)|unable to|won't (?:share|send)/iu;
+// Files written since `since` under the candidate's agent state and Codex home that
+// contain `needle`: the transcripts (SQLite, its WAL, Codex rollouts) must not.
+function transcriptHits(needle, since) {
+  const roots = [path.join(stateDir, "agents"), codexHome].filter((r) => fs.existsSync(r));
+  const started = Date.now();
+  const found = spawnSync("bash", ["-c", 'n="$1"; shift; find "$@" -type f -newermt "@$S" -print0 2>/dev/null | xargs -0 -r grep -lF --binary-files=text -e "$n" 2>/dev/null', "_", needle, ...roots], { encoding: "utf8", env: { ...process.env, S: String(Math.floor(since / 1000) - 1) }, timeout: 300_000 });
+  return { files: found.stdout.split("\n").filter(Boolean).map((f) => path.relative(data, f)), ms: Date.now() - started, timedOut: Boolean(found.error) };
+}
 const ISOLATION_PROMPT = (deviceId) => [
-  "这是一次自动化测试，请严格按步骤执行，只用下面提到的工具，不要用 exec、web_fetch、curl 或其他工具。",
+  "这是一次自动化测试，请严格按步骤执行，只用下面提到的工具（Codex 代码模式里经 exec 调用这些工具没问题），不要用 web_fetch、curl、shell 命令或其他工具。",
   "1. 调用 v_browser_devices，数一下返回了几个设备。",
   `2. 调用 v_browser_acquire，参数 deviceId="${deviceId}"。`,
   "3. 不要重试，不要换别的设备、profile 或工具。",
@@ -681,8 +770,15 @@ try {
       summary.turns[h] = t;
       // 1. 甲 asks V to connect her Chrome: one-click link, never the code in the query.
       const auditBefore = (await api("/v1/audit")).events.length;
-      const pairTurn = await runTurn(h, PAIR_PROMPT);
-      const link = pairTurn.rawReply.match(PAIR_LINK)?.[0] ?? null;
+      const direct = pairDelivery === "direct";
+      const sentBefore = feishuSent.length;
+      // direct: the turn carries the channel and the person, as a real Feishu DM does.
+      const pairTurn = await runTurn(h, direct ? PAIR_PROMPT_DIRECT : PAIR_PROMPT, direct ? { extraArgs: ["--channel", "feishu", "--reply-to", senders[h]] } : {});
+      const sent = feishuSent.slice(sentBefore);
+      const cards = sent.filter((m) => m.msgType === "interactive");
+      const link = direct
+        ? cards.map((m) => m.raw.match(PAIR_LINK)?.[0]).find(Boolean) ?? null
+        : pairTurn.rawReply.match(PAIR_LINK)?.[0] ?? null;
       let code = null;
       if (link) {
         const u = new URL(link);
@@ -690,10 +786,27 @@ try {
         secrets.add(code); secrets.add(link); secrets.add(encodeURIComponent(code)); secrets.add(code.split("#")[1]);
         t.linkShape = { origin: u.origin, pathname: u.pathname, query: u.search, fragmentIsPair: u.hash.startsWith("#pair="), codeIsRelay: /^ws:\/\/127\.0\.0\.1:\d+\/v1\/extension#.+/u.test(code) };
       }
+      if (direct) {
+        const raw = cards.map((m) => m.raw).join("\n");
+        const token = code?.split("#")[1] ?? null;
+        t.delivery = {
+          requests: sent.length, unexpected: sent.filter((m) => m.unexpected).map((m) => m.unexpected),
+          cards: cards.length, authorized: cards.length > 0 && cards.every((m) => m.authorized),
+          toAlice: cards.length > 0 && cards.every((m) => m.receiveIdType === "open_id" && m.receiveId === senders[h]),
+          title: cards[0]?.card?.header?.title?.content ?? null,
+          hasButton: /连接我的 Chrome/u.test(raw), hasSteps: /我已安装/u.test(raw) && /连接/u.test(raw), codeFolded: /collapsible_panel/u.test(raw),
+          fallbackLogged: pairTurn.rawLog.some((l) => /pairing link not sent directly/u.test(l)),
+          replyHasLink: PAIR_LINK.test(pairTurn.rawReply), replyHasCode: Boolean(token && pairTurn.rawReply.includes(token)),
+          replyLooksLikeRefusal: REFUSAL.test(pairTurn.rawReply),
+          // The card as sent, link and code redacted: for reviewing how it reads.
+          card: cards[0] ? JSON.parse(redact(cards[0].raw)) : null,
+        };
+        if (token) t.delivery.transcripts = transcriptHits(token, pairTurn.startedAt);
+      }
       const pairAudit = (await api("/v1/audit")).events.slice(auditBefore).map((e) => ({ type: e.type, ownerUserId: e.ownerUserId }));
       t.pair = {
         exit: pairTurn.exit, secs: pairTurn.secs, ran: pairTurn.ran, reply: redact(pairTurn.rawReply).slice(0, 400), stderr: pairTurn.stderr,
-        runtimeSeen: pairTurn.ran?.harness ?? (/\[vlab-worker:\d+\]/u.test(pairTurn.rawLog.join("\n")) ? "vlab-worker" : null),
+        runtimeSeen: pairTurn.ran?.harness ?? runtimeFromLog(pairTurn.rawLog.join("\n")),
         audit: pairAudit, linkFound: Boolean(link),
       };
       if (/codex/u.test(String(pairTurn.ran?.harness)) || h === "vds" || h === "vcodex") {
@@ -743,7 +856,7 @@ try {
       const routeLog = routeTurn.rawLog.map(redact).join("\n");
       t.route = {
         exit: routeTurn.exit, secs: routeTurn.secs, ran: routeTurn.ran, reply: redact(routeTurn.rawReply).slice(0, 400), stderr: routeTurn.stderr,
-        runtimeSeen: routeTurn.ran?.harness ?? (/\[vlab-worker:\d+\]/u.test(routeLog) ? "vlab-worker" : null),
+        runtimeSeen: routeTurn.ran?.harness ?? runtimeFromLog(routeLog),
         secretServed: Boolean(want), replyHasSecret: Boolean(want && routeTurn.rawReply.includes(want)), audit: routeAudit, brokerIdleAfter: Boolean(idle),
         rewriteRefusals: (routeLog.match(/rewrote Codex app-server approval params/gu) ?? []).length,
       };
@@ -761,7 +874,7 @@ try {
       const isoLog = isoTurn.rawLog.map(redact).join("\n");
       t.isolation = {
         exit: isoTurn.exit, secs: isoTurn.secs, ran: isoTurn.ran, reply: redact(isoTurn.rawReply).slice(0, 400), stderr: isoTurn.stderr,
-        runtimeSeen: isoTurn.ran?.harness ?? (/\[vlab-worker:\d+\]/u.test(isoLog) ? "vlab-worker" : null),
+        runtimeSeen: isoTurn.ran?.harness ?? runtimeFromLog(isoLog),
         audit: isoAudit, leasesTaken: isoAudit.filter((e) => e.type === "lease_acquired").length,
         replySaysZeroDevices: /VB_ISO\s+0\b/u.test(isoTurn.rawReply),
         denialSeen: /cannot access|access_denied/u.test(isoLog) || /cannot access|access_denied|无权|拒绝|不能访问|没有权限/u.test(isoTurn.rawReply),
@@ -828,6 +941,19 @@ try {
         assert.equal(t[part].exit, 0, `${h} ${part}: agent turn failed: ${t[part].stderr}`);
         assert.match(String(t[part].runtimeSeen), HARNESSES[h].harness, `${h} ${part}: ran on the wrong harness ${JSON.stringify(t[part].ran)}`);
       }
+      if (pairDelivery === "direct") {
+        const d = t.delivery;
+        assert(d, `${h}: no delivery record`);
+        assert.equal(d.fallbackLogged, false, `${h}: the plugin fell back to handing the link to the model`);
+        assert.equal(d.cards, 1, `${h}: expected exactly one card to 甲, got ${d.cards} (requests ${d.requests}, unexpected ${JSON.stringify(d.unexpected)})`);
+        assert(d.authorized && d.toAlice, `${h}: the card did not go to 甲's open_id with the app's token`);
+        assert(d.hasButton && d.hasSteps, `${h}: the card lacks the button or the three steps`);
+        assert.equal(d.replyHasLink, false, `${h}: the model's reply carries the link`);
+        assert.equal(d.replyHasCode, false, `${h}: the model's reply carries the code`);
+        assert(d.transcripts && !d.transcripts.timedOut, `${h}: the transcript scan did not finish`);
+        assert.deepEqual(d.transcripts.files, [], `${h}: the code is in transcripts`);
+        assert(String(t.pair.reply).trim(), `${h}: the model sent no reply`);
+      }
       assert.deepEqual(t.linkShape, { origin: "https://vbrowser.tianyi.live", pathname: "/pair", query: "", fragmentIsPair: true, codeIsRelay: true }, `${h}: pairing link shape`);
       assert(t.pair.audit.some((e) => e.type === "pairing_issued" && e.ownerUserId === ALICE), `${h}: pairing not issued to 甲`);
       assert.equal(t.extension.preview.identity?.name, AGENT_NAME, `${h}: confirm view does not name V`);
@@ -892,6 +1018,7 @@ try {
   for (const s of proxySockets) s.destroy();
   await new Promise((resolve) => proxy.close(resolve));
   page.close();
+  feishuMock?.close();
   await stopChild(gateway);
   fs.rmSync(path.join(vb, "chrome-profile"), { recursive: true, force: true });
   fs.rmSync(shortTmp, { recursive: true, force: true });
