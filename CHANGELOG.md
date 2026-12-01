@@ -9,6 +9,40 @@
 
 流程见 `docs/vlab-v-sync-flow.md`。
 
+## feishu-phone-tab-applink-20261202
+
+上线：2026-12-02 01:34 CST（promote-to-v 01:31 装入；v-self-restart 01:31:56 提交，V 空闲 2 s 后 01:32:34 停、01:34:20 就绪、01:34:40 稳定，Gateway pid 1098187 → 1125741；密钥解析到起 HTTP 57 s）  ·  tag `feishu-phone-tab-applink-20261202`
+
+**摘要**：#729 让飞书私聊里的「📞 打给 V」标签和群菜单一样，经 sidebar-semi AppLink 从右侧打开、不再内嵌（`is_built_in:false`）：Mac 飞书的内嵌会话标签没有 JSSDK、拿不到麦克风。Tianyi 12-01 在 Mac 和 iPhone 飞书真机验收。已有私聊标签在用户下次进入私聊或发消息时就地迁移（保留 tab_id），没有跑全量迁移脚本。同期 #730 修复 #723 合入后 dev CI 的目录计数（442 → 443）。
+
+相对上一版 `memory-path-keyword-20261202`：1 个文件变化。
+
+**经 VLab 发版 `feishu-phone-tab-applink-20261202`**（monitor-v-production-70a57a，dev `54018c47`）
+> 验收：Shared VLab: Feishu v-feishu-phone-tabs.mjs sha256 ee7d94d9… loaded after deploy, Gateway ready (01:23:52), no Feishu/import errors. Deployed module exercised in place (ensurePhoneTab, fake Feishu API, new p2p tab): status verified, created, tab_config.is_built_in=false, url = applink sidebar-semi. PR #729: feishu-phone-tabs 20/20, private-conversations 4/4; Tianyi real-device acceptance 2026-12-0…
+- `feishu` dist/v-feishu-phone-tabs.mjs  9544191e → ee7d94d9
+
+**这期间合入 dev 的 PR**（2 个）：
+- #729 fix(feishu): private-chat phone tab opens like the group menu
+- #730 test(platform): 目录测试文件数改为 443（#723 合入后 dev CI 变红）
+
+---
+## memory-path-keyword-20261202
+
+上线：2026-12-02 01:17 CST（promote-to-v 01:10 装入；v-self-restart 01:10 提交，空闲门等 cron「F44实发链接与逐片数据回收」和 1 条群消息 211 s，01:14:54 停、01:17:09 就绪、01:17:34 稳定，Gateway pid 1697086 → 1098187；同一次停机把 plugins.load.paths 里的 v-voice-gpt-live 改指语音发布 `gpt-live-ef406fdd…`）  ·  tag `memory-path-keyword-20261202`
+
+**摘要**：#723 修每晚 22:00「Memory 整理」cron 造成的 Gateway 主线程 15–17 s 停顿：memory-core 的路径关键词检索原来先把每个命中路径 join 到第一个 chunk 再 LIMIT，查询含 `memory` 时把 4.8 万行（每行约 66 KB embedding）整表冷读；改为先在路径索引里排序，再按序取 chunk，凑满即停，结果和顺序不变（candidate-803d9fd1 108/108 一致，含 memory 的冷态查询 10.9–11.7 s → 2.6–3.5 s）。同一次重启上线 GPT Live 1.1 直接向 Gateway 取 ChatGPT 登录（`voice.product.gpt-live-auth`），语音服务改 `VOICE_GPT_LIVE_AUTH=gateway`、去掉拷贝的登录文件，两通合成电话无 401；委派任务提示词带上 `VOICE_MEDIA_ACCOUNT_POLICY`（语音生成的媒体走当前会话的 Makaron 账号）。启动阶段密钥解析到起 HTTP 空等 83 s（上次 64 s），原因未查。
+
+相对上一版 `knn-late-join-20261201`：1 个文件变化。
+
+**经 VLab 发版 `memory-path-keyword-20261202`**（monitor-v-production-70a57a，dev `998afb11`）
+> 验收：Shared VLab: manager-runtime.js sha256 5b06b1ed… loaded after deploy, Gateway ready, no new errors. Functional: candidate-803d9fd1 (same bytes, shared VLab index 32,174 chunks) 108/108 runs identical ids+scores, cold memory-keyword queries 10.9-11.7 s -> 2.6-3.5 s, plain queries unchanged. Shared-Gateway memory_search tool turn (vlab-dev-1796144384924) could not reach the keyword path: shared VLab…
+- `core` extensions/memory-core/manager-runtime.js  97812535 → 5b06b1ed
+
+**这期间合入 dev 的 PR**（3 个，不一定都部署到了 V；V 上实际变化以上面的文件为准）：
+- #723 perf(memory): 22:00 Gateway 停顿——路径关键词检索只回表保留的路径
+- #726 V Browser 0.5.0 上 V：发布记录（含 12:43 Broker 主机直改补记）、多人隔离 candidate、VLab release 模式（勿合并，待批准）
+- #720 v-token-dashboard: 本机采集 + 增量（近实时）+ systemd 定时，V 与安装版共用
+
 ---
 ## knn-late-join-20261201
 
