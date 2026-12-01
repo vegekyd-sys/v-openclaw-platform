@@ -6,6 +6,7 @@
   "scripts": {
     "package:extension": "bash scripts/package-extension.sh",
     "start:broker": "node broker/main.mjs",
+    "build:site": "node scripts/build-site.mjs",
     "test": "npm run package:extension && node --test extension/tests/*.test.mjs broker/tests/*.test.mjs openclaw-plugin/tests/*.test.mjs tests/*.test.mjs"
   },
   "dependencies": {

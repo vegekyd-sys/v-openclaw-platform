@@ -328,7 +328,7 @@ export function createConfig(o) {
     const allowed = new Set(cfg.browser.ssrfPolicy?.allowedHostnames ?? []);
     allowed.add(VBROWSER.cdpHost);
     cfg.browser.ssrfPolicy = { ...(cfg.browser.ssrfPolicy ?? {}), allowedHostnames: [...allowed] };
-    cfg.browser.profiles = { ...(cfg.browser.profiles ?? {}), ...vbrowserProfiles() };
+    cfg.browser.profiles = { ...(cfg.browser.profiles ?? {}), ...vbrowserProfiles(vbrowserSlots(env)) };
     pluginAllow.push('v-browser-device', 'v-browser-fill');
     loadPaths.push(plugin('plugins/v-browser-device'), plugin('plugins/v-browser-fill'));
     cfg.plugins.entries['v-browser-device'] = {
@@ -343,6 +343,8 @@ export function createConfig(o) {
         // Each channel sender is its own principal (feishu:<open_id>): everyone who can talk to this
         // instance pairs their own Chrome. Aliases only join several identities of one person.
         ...(vbrowserAliases(env) ? { principalAliases: vbrowserAliases(env) } : {}),
+        // One-click pairing links only once the central page is live (else bare codes).
+        ...(env.V_BROWSER_PAIR_PAGE_URL ? { pairPageUrl: env.V_BROWSER_PAIR_PAGE_URL } : {}),
       },
     };
     cfg.plugins.entries['v-browser-fill'] = { enabled: true };
@@ -376,8 +378,17 @@ export function vbrowserAliases(env) {
   return Object.keys(map).length ? map : null;
 }
 
-export function vbrowserProfiles() {
-  return Object.fromEntries(Array.from({ length: VBROWSER.slots }, (_, i) => [
+/** V_BROWSER_SLOTS (default 16, 1-48): devices the whole deployment can have connected. */
+export function vbrowserSlots(env) {
+  const raw = env?.V_BROWSER_SLOTS;
+  if (raw === undefined || raw === '') return VBROWSER.slots;
+  const n = Number(raw);
+  if (!Number.isInteger(n) || n < 1 || n > 48) throw new Error('V_BROWSER_SLOTS must be a whole number from 1 to 48');
+  return n;
+}
+
+export function vbrowserProfiles(slots = VBROWSER.slots) {
+  return Object.fromEntries(Array.from({ length: slots }, (_, i) => [
     `vbrowser-${String(i + 1).padStart(2, '0')}`,
     { cdpUrl: `http://vbrowser:\${V_BROWSER_RELAY_TOKEN}@${VBROWSER.cdpHost}:${VBROWSER.facadePortBase + i + 1}`, attachOnly: true },
   ]));

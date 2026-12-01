@@ -45,6 +45,46 @@ function readBrokerVersion() {
 
 export const BROKER_VERSION = readBrokerVersion();
 
+// Who the extension is about to connect to, as this Broker's operator states
+// it: the Agent's display name, an avatar, and the owner or company. It is
+// self-reported (anyone running a Broker can claim any name); the trust comes
+// from the channel that delivered the pairing link. See the architecture
+// contract, "Pairing identity".
+function cleanLabel(value, maxLength) {
+  if (typeof value !== "string") return null;
+  const cleaned = value.replace(/[\u0000-\u001f\u007f-\u009f\u200b-\u200f\u202a-\u202e\u2066-\u2069]/g, "").trim();
+  return cleaned ? cleaned.slice(0, maxLength) : null;
+}
+
+export function normalizeServerIdentity({ agentName, orgLabel, avatarUrl } = {}) {
+  const name = cleanLabel(agentName, 40);
+  let avatar = null;
+  if (typeof avatarUrl === "string" && avatarUrl.trim()) {
+    const raw = avatarUrl.trim();
+    // Absolute https, or a path on this Broker's own origin.
+    if (/^https:\/\//i.test(raw) || (raw.startsWith("/") && !raw.startsWith("//"))) {
+      avatar = raw.slice(0, 500);
+    }
+  }
+  return name ? { name, orgLabel: cleanLabel(orgLabel, 60), avatarUrl: avatar } : null;
+}
+
+/** A person's display name as the channel reported it, for "paired for <name>". */
+export function cleanPersonLabel(value) {
+  return cleanLabel(value, 40);
+}
+
+/** The one-click link: a fixed static page that hands the code to the extension. */
+export function buildPairingLink(pairPageUrl, pairingString) {
+  if (typeof pairPageUrl !== "string" || !/^https:\/\//i.test(pairPageUrl.trim())) {
+    return null;
+  }
+  const page = new URL(pairPageUrl.trim());
+  // The code rides in the fragment only: browsers never send it to the page's host.
+  page.hash = `pair=${encodeURIComponent(pairingString)}`;
+  return page.href;
+}
+
 function parseToken(request) {
   const protocols = String(request.headers["sec-websocket-protocol"] ?? "")
     .split(",")
@@ -165,6 +205,9 @@ function statusForError(error) {
     case "capacity_exhausted":
     case "route_unavailable":
       return 503;
+    case "owner_device_limit":
+    case "actor_lease_limit":
+      return 429;
     case "request_too_large":
       return 413;
     case "invalid_json":
@@ -328,6 +371,10 @@ export function createBrokerServer({
   extensionHeartbeatIntervalMs = DEFAULT_EXTENSION_HEARTBEAT_INTERVAL_MS,
   // Overridable only so tests can stand in for a future Broker.
   deviceProtocol = BROKER_PROTOCOL,
+  identity = null,
+  pairPageUrl = null,
+  maxDevicesPerOwner = undefined,
+  maxLeasesPerActor = undefined,
   onTransportDiagnostic = null,
   logger = console,
 } = {}) {
@@ -345,7 +392,11 @@ export function createBrokerServer({
 
   const pairingRegistry = new PairingRegistry();
   const credentialRegistry = new DeviceCredentialRegistry();
-  const deviceRegistry = new DeviceRegistry({ slots });
+  const deviceRegistry = new DeviceRegistry({
+    slots,
+    ...(maxDevicesPerOwner !== undefined ? { maxDevicesPerOwner } : {}),
+    ...(maxLeasesPerActor !== undefined ? { maxLeasesPerActor } : {}),
+  });
   const stateStore = statePath ? new JsonStateStore(statePath) : null;
   const extensionWss = new WebSocketServer({
     noServer: true,
@@ -394,6 +445,8 @@ export function createBrokerServer({
   const avatarPaths = new Set(["/assets/v-avatar.jpg", `${pathPrefix}/assets/v-avatar.jpg`]);
   const previewImagePaths = new Set(["/assets/v-browser-hero-v2.png", `${pathPrefix}/assets/v-browser-hero-v2.png`]);
   const extensionPaths = new Set(["/v1/extension", `${pathPrefix}/v1/extension`]);
+  const identityPaths = new Set(["/v1/identity", `${pathPrefix}/v1/identity`]);
+  const serverIdentity = normalizeServerIdentity(identity ?? {});
 
   let boundAddress = null;
   let persistChain = Promise.resolve();
@@ -901,15 +954,22 @@ export function createBrokerServer({
       }
       if (request.method === "POST" && url.pathname === "/v1/pairings") {
         const body = await readJson(request);
-        const issued = pairingRegistry.issue({ ownerUserId: body.ownerUserId, expiresInMs: body.expiresInMs });
+        const issued = pairingRegistry.issue({
+          ownerUserId: body.ownerUserId,
+          expiresInMs: body.expiresInMs,
+          requesterLabel: cleanPersonLabel(body.requesterLabel),
+        });
         recordAudit("pairing_issued", { ownerUserId: body.ownerUserId, expiresAt: issued.expiresAt });
         await persist();
         const base = publicBaseUrl ?? boundAddress?.wsUrl;
         if (!base) {
           throw new Error("broker is not listening");
         }
+        const pairingString = `${base.replace(/\/$/, "")}/v1/extension#${issued.token}`;
+        const pairingUrl = buildPairingLink(pairPageUrl, pairingString);
         json(response, 201, {
-          pairingString: `${base.replace(/\/$/, "")}/v1/extension#${issued.token}`,
+          pairingString,
+          ...(pairingUrl ? { pairingUrl } : {}),
           expiresAt: issued.expiresAt,
         });
         return;
@@ -1107,6 +1167,28 @@ export function createBrokerServer({
       json(response, 200, { ok: true, status: "live" });
       return;
     }
+    if ((request.method === "GET" || request.method === "OPTIONS") && identityPaths.has(url.pathname)) {
+      // Public and read-only: no token, consumes nothing, readable by the
+      // extension (CORS) before the user confirms a pairing. `?pairing=` takes
+      // the SHA-256 of a pairing code (never the code) and answers whom that
+      // code was issued to, so a forwarded link reads as someone else's.
+      const pending = pairingRegistry.peek(url.searchParams.get("pairing") ?? "");
+      const body = JSON.stringify({
+        identity: serverIdentity,
+        pairing: pending ? { issuedTo: pending.requesterLabel, expiresAt: pending.expiresAt } : null,
+        protocol: { name: deviceProtocol.name, version: deviceProtocol.version, minVersion: deviceProtocol.minVersion },
+      });
+      response.writeHead(request.method === "OPTIONS" ? 204 : 200, {
+        "content-type": "application/json; charset=utf-8",
+        ...(request.method === "OPTIONS" ? {} : { "content-length": Buffer.byteLength(body) }),
+        "cache-control": "no-store",
+        "access-control-allow-origin": "*",
+        "access-control-allow-methods": "GET",
+        "x-content-type-options": "nosniff",
+      });
+      response.end(request.method === "OPTIONS" ? undefined : body);
+      return;
+    }
     if (request.method === "GET" && privacyPaths.has(url.pathname)) {
       html(response, 200, V_BROWSER_PRIVACY_HTML);
       return;
@@ -1206,7 +1288,9 @@ export function createBrokerServer({
                 ? "owner_mismatch"
                 : reason === "no browser profile slot is available"
                   ? "capacity_exhausted"
-                  : "invalid_hello",
+                  : reason === "device limit reached for this person"
+                    ? "owner_device_limit"
+                    : "invalid_hello",
         });
         void persist().catch((error) => {
           logger.error?.("V Browser Broker state persistence failed", { message: error.message });
@@ -1403,7 +1487,7 @@ export function createBrokerServer({
         });
       }
       const credential = enrollment
-        ? { ownerUserId: enrollment.ownerUserId, firstConnection: true }
+        ? { ownerUserId: enrollment.ownerUserId, ownerLabel: enrollment.requesterLabel, firstConnection: true }
         : credentialRegistry.authenticate({ token: presentedToken, deviceId });
       if (!credential) {
         closeWithPolicyError("invalid or expired device credential");
@@ -1418,10 +1502,16 @@ export function createBrokerServer({
           deviceLinks.delete(deviceId);
           prior.extension.close(4003, "device ownership transferred");
         }
-        const transfer = deviceRegistry.transferDeviceOwnership({
-          deviceId,
-          ownerUserId: credential.ownerUserId,
-        });
+        let transfer;
+        try {
+          transfer = deviceRegistry.transferDeviceOwnership({
+            deviceId,
+            ownerUserId: credential.ownerUserId,
+          });
+        } catch (error) {
+          closeWithPolicyError(error instanceof Error ? error.message : String(error));
+          return;
+        }
         if (transfer.transferred) {
           recordAudit("device_reassigned", {
             deviceId,
@@ -1439,6 +1529,7 @@ export function createBrokerServer({
           connectionId,
           label: hello.deviceLabel,
           consentScope: hello.consentScope,
+          ownerLabel: credential.ownerLabel ?? null,
         });
       } catch (error) {
         closeWithPolicyError(error instanceof Error ? error.message : String(error));
@@ -1498,6 +1589,9 @@ export function createBrokerServer({
         type: "ready",
         protocol: readyProtocol(deviceProtocol),
         broker: { version: BROKER_VERSION },
+        ...(serverIdentity ? { identity: serverIdentity } : {}),
+        // Whose requests this browser answers ("paired for"), as recorded at pairing.
+        ...(deviceRegistry.ownerLabelFor(deviceId) ? { pairedFor: deviceRegistry.ownerLabelFor(deviceId) } : {}),
       }));
       void persist().catch((error) => {
         logger.error?.("V Browser Broker state persistence failed", { message: error.message });

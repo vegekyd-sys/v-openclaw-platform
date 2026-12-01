@@ -40,23 +40,46 @@ test('Broker settings: the public WebSocket URL, the Gateway relay, V\'s slots; 
   assert.doesNotMatch(text, /TOKEN=/);
 });
 
-test('pairing identity comes from the install: Agent name, owner, avatar route, optional central page', async () => {
+test('pairing identity comes from the install (Agent name, organisation, avatar route); bare codes until the pairing page is live', async () => {
   const { brokerIdentity } = await import('./vbrowser.mjs');
   const links = { installUrl: 'https://agent.example.com/v-browser/', wsUrl: 'wss://agent.example.com/v-browser' };
-  const id = brokerIdentity({ V_AGENT_NAME: '小顾', V_OWNER_NAME: '王总' }, links);
-  assert.deepEqual(id, { agentName: '小顾', ownerLabel: '王总', avatarUrl: 'https://agent.example.com/v-browser/assets/v-avatar.jpg', pairingPageUrl: '' });
+  const id = brokerIdentity({ V_AGENT_NAME: '小顾', V_ORG_NAME: '车脉', V_OWNER_NAME: '王总' }, links);
+  assert.deepEqual(id, { agentName: '小顾', orgLabel: '车脉', avatarUrl: 'https://agent.example.com/v-browser/assets/v-avatar.jpg' });
   const text = brokerEnvText(links, id);
   assert.match(text, /^V_BROWSER_AGENT_NAME="小顾"$/m);
-  assert.match(text, /^V_BROWSER_OWNER_LABEL="王总"$/m);
+  assert.match(text, /^V_BROWSER_ORG_LABEL="车脉"$/m);
   assert.match(text, /^V_BROWSER_AGENT_AVATAR_URL=https:\/\/agent\.example\.com\/v-browser\/assets\/v-avatar\.jpg$/m);
-  assert.doesNotMatch(text, /PAIRING_PAGE_URL|AVATAR_PATH/);
+  // The Broker's own default is the product site, which is not live: the distro always writes it empty.
+  assert.match(text, /^V_BROWSER_PAIR_PAGE_URL=$/m);
+  assert.doesNotMatch(text, /OWNER_LABEL|AVATAR_PATH|MAX_/);
   assert.equal(brokerIdentity({}, links).agentName, 'V');
-  const withPage = brokerEnvText(links, brokerIdentity({ V_BROWSER_PAIRING_PAGE_URL: 'https://pair.example.org/' }, links), { avatarPath: '/var/lib/v-browser/broker/agent-avatar' });
-  assert.match(withPage, /^V_BROWSER_PAIRING_PAGE_URL=https:\/\/pair\.example\.org\/$/m);
-  assert.match(withPage, /^V_BROWSER_AVATAR_PATH=\/var\/lib\/v-browser\/broker\/agent-avatar$/m);
-  assert.throws(() => brokerEnvText(links, brokerIdentity({ V_BROWSER_PAIRING_PAGE_URL: 'http://x' }, links)), /https/);
+  assert.equal(brokerIdentity({}, links).orgLabel, '');
+  const more = brokerEnvText(links, id, { avatarPath: '/var/lib/v-browser/broker/agent-avatar', slots: 24, env: { V_BROWSER_PAIR_PAGE_URL: 'https://pair.example.org/pair', V_BROWSER_MAX_DEVICES_PER_OWNER: '2', V_BROWSER_MAX_LEASES_PER_ACTOR: '6' } });
+  assert.match(more, /^V_BROWSER_PAIR_PAGE_URL=https:\/\/pair\.example\.org\/pair$/m);
+  assert.match(more, /^V_BROWSER_MAX_DEVICES_PER_OWNER=2$/m);
+  assert.match(more, /^V_BROWSER_MAX_LEASES_PER_ACTOR=6$/m);
+  assert.match(more, /^V_BROWSER_AVATAR_PATH=\/var\/lib\/v-browser\/broker\/agent-avatar$/m);
+  assert.match(more, /V_BROWSER_PROFILE_SLOTS=vbrowser-01,.*,vbrowser-24$/m);
+  assert.throws(() => brokerEnvText(links, id, { env: { V_BROWSER_PAIR_PAGE_URL: 'http://x' } }), /https/);
+  assert.throws(() => brokerEnvText(links, id, { env: { V_BROWSER_MAX_DEVICES_PER_OWNER: '0' } }), /1 to 99/);
   // A name cannot break out of its line or the quotes.
   assert.equal(brokerEnvText(links, brokerIdentity({ V_AGENT_NAME: 'a\nB=1 "q" $x' }, links)).split('\n').find((l) => l.startsWith('V_BROWSER_AGENT_NAME=')), 'V_BROWSER_AGENT_NAME="a B=1 \\"q\\" \\$x"');
+});
+
+test('slot count is an install setting: profiles, relay ports and facade ports follow it', async () => {
+  const { slotCount, MAX_SLOTS } = await import('./vbrowser.mjs');
+  assert.equal(slotCount({}), 16);
+  assert.equal(slotCount({ V_BROWSER_SLOTS: '32' }), 32);
+  assert.throws(() => slotCount({ V_BROWSER_SLOTS: '49' }), /1 to 48/);
+  assert.throws(() => slotCount({ V_BROWSER_SLOTS: 'x' }), /1 to 48/);
+  assert.equal(MAX_SLOTS, 48);
+  const c = gatewayConfig({ workspace: '/w', slots: 32 });
+  assert.equal(Object.keys(c.browser.profiles).length, 33);
+  assert.deepEqual(c.browser.profiles['vbrowser-32'], { driver: 'extension', cdpPort: 23932 });
+  const conf = cdpProxyNginxConf(32);
+  assert.equal((conf.match(/server \{/g) ?? []).length, 32);
+  assert.match(conf, /listen 127\.0\.0\.1:24932;/);
+  assert.match(conf, /proxy_pass http:\/\/127\.0\.0\.1:23932;/);
 });
 
 test('local secrets: generated once, one 0600 copy per reader, kept on the next configure, never returned', () => {

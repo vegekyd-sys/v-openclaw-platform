@@ -193,4 +193,5 @@ Gateway 只绑回环，其余（模型、Worker、记忆、harness）与 standal
 - 2026-11-28 01:20 去掉 Scene（Tianyi 定）；加可选的夜班插件（`V_NIGHTSHIFT_URL`）和 Cloudflare 隧道（`CLOUDFLARE_TUNNEL_TOKEN`）；`vplugins` 列表移到 components.json，可以钉到本仓库的旧提交并带逐文件 sha256；`v-ctl reconfigure` 用来应用安装后补上的配置。
 - 2026-11-30 加 V Browser（`V_BROWSER=1`）：`optional/vbrowser/`（与 V 同字节，来源 `distro/runtime/vbrowser/`），安装后 `<release>/vbrowser/`（Browser Gateway、Broker）和 `plugins/v-browser-device`；
   `vplugins/v-browser-fill`；新命令 `vctl install-vbrowser`、`vctl vbrowser-services`；能力清单加 `vBrowser`（有 `localOnly`）；`/etc/v/vbrowser/`、`/var/lib/v-browser/`。
-- 2026-12-01 Broker 0.5.0 与扩展 0.3.0 换成 v-browser PR #13；Broker 设置加配对确认页的身份（`V_AGENT_NAME`、`V_OWNER_NAME` 派生，可选 `V_AGENT_AVATAR`、`V_BROWSER_PAIRING_PAGE_URL`，变量名随 #13 定稿）；`vctl cloudflare-tunnel`（客户给 API token 时建隧道、路由、DNS）。
+- 2026-12-01 Broker 0.5.0 与扩展 0.3.0 换成 v-browser PR #13；Broker 设置加配对确认页的身份（`V_AGENT_NAME`、`V_ORG_NAME` 派生，可选 `V_AGENT_AVATAR`）；`vctl cloudflare-tunnel`（客户给 API token 时建隧道、路由、DNS）。
+- 2026-12-01 下午 同步 v-browser PR #13 头 e0138247：插件 `v-browser-device` 0.5.0、扩展 0.3.0 商店包；`V_BROWSER_PAIR_PAGE_URL` 默认置空（中心配对页未上线）；`V_BROWSER_SLOTS`（默认 16，最多 48）、`V_BROWSER_MAX_DEVICES_PER_OWNER`、`V_BROWSER_MAX_LEASES_PER_ACTOR`、`V_BROWSER_PRINCIPAL_ALIASES`、`V_ORG_NAME`。

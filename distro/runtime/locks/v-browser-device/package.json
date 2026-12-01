@@ -2,7 +2,7 @@
   "name": "v-distro-v-browser-device-deps",
   "version": "0.4.7",
   "private": true,
-  "description": "Dependencies of V's v-browser-device plugin 0.4.7 (V: /opt/v-browser/releases/0.4.7-wake-lease-20261006/openclaw-plugin/node_modules). The plugin's own package.json also names openclaw as a peer, which its lock does not carry; the installer puts these into the plugin's node_modules.",
+  "description": "Dependencies of the v-browser-device plugin 0.5.0 (v-browser PR #13; same typebox 1.1.39 as V's 0.4.7). The plugin's own package.json also names openclaw as a peer, which its lock does not carry; the installer puts these into the plugin's node_modules.",
   "dependencies": {
     "typebox": "1.1.39"
   }

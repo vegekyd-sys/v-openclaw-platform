@@ -238,6 +238,13 @@ test('V Browser only with V_BROWSER=1 (standalone): V\'s two plugins, 16 attach-
   assert.deepEqual(aliased.plugins.entries['v-browser-device'].config.principalAliases, { 'feishu:ou_a': 'feishu:ou_b', 'feishu:ou_c': 'feishu:ou_d' });
   assert.throws(() => make({ V_BROWSER: '1', V_BROWSER_PRINCIPAL_ALIASES: '["x"]' }), /JSON object/);
   assert.throws(() => make({ V_BROWSER: '1', V_BROWSER_PRINCIPAL_ALIASES: '{"ou_a":"feishu:ou_b"}' }), /<channel>:<id>/);
+  // More slots for a bigger company; the central pairing page only when it is set.
+  const big = make({ V_BROWSER: '1', V_BROWSER_SLOTS: '32' });
+  assert.equal(Object.keys(big.browser.profiles).length, 32);
+  assert.equal(big.browser.profiles['vbrowser-32'].cdpUrl, 'http://vbrowser:${V_BROWSER_RELAY_TOKEN}@v-browser-cdp.localhost:24932');
+  assert.throws(() => make({ V_BROWSER: '1', V_BROWSER_SLOTS: '64' }), /1 to 48/);
+  assert.equal(on.plugins.entries['v-browser-device'].config.pairPageUrl, undefined);
+  assert.equal(make({ V_BROWSER: '1', V_BROWSER_PAIR_PAGE_URL: 'https://pair.example.org/pair' }).plugins.entries['v-browser-device'].config.pairPageUrl, 'https://pair.example.org/pair');
   // The installer's layout (lib/vbrowser.mjs) uses the same numbers.
   const { VB } = await import('../lib/vbrowser.mjs');
   for (const k of ['slots', 'cdpHost', 'facadePortBase', 'brokerPort', 'adminPort', 'pathPrefix']) assert.equal(VBROWSER[k], VB[k], k);

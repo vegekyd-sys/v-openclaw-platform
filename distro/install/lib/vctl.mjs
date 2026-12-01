@@ -459,7 +459,8 @@ async function configureVBrowser(env, vbrowserLinks) {
   }
   fs.mkdirSync(path.dirname(p.nginxConf), { recursive: true, mode: 0o755 });
   const secrets = vbrowser.ensureSecrets({ etc: P.etc, ids });
-  const gwCfg = `${JSON.stringify(vbrowser.gatewayConfig({ workspace: path.join(p.gatewayHome, 'workspace') }), null, 2)}\n`;
+  const slots = vbrowser.slotCount(env);
+  const gwCfg = `${JSON.stringify(vbrowser.gatewayConfig({ workspace: path.join(p.gatewayHome, 'workspace'), slots }), null, 2)}\n`;
   vbrowser.writeSecretFile(p.gatewayConfig, gwCfg, { ...ids.vbrowser });
   // The pairing confirmation shows the Agent's name, avatar and the owner (from what the install
   // already has). V_AGENT_AVATAR: an image file of the customer's Agent; without it, the image the
@@ -472,8 +473,8 @@ async function configureVBrowser(env, vbrowserLinks) {
     fs.chmodSync(avatarPath, 0o644);
     fs.chownSync(avatarPath, ids.vbrowser.uid, ids.vbrowser.gid);
   }
-  fs.writeFileSync(p.brokerEnv, vbrowser.brokerEnvText(links, vbrowser.brokerIdentity(env, links), { avatarPath }), { mode: 0o644 });
-  fs.writeFileSync(p.nginxConf, vbrowser.cdpProxyNginxConf(), { mode: 0o644 });
+  fs.writeFileSync(p.brokerEnv, vbrowser.brokerEnvText(links, vbrowser.brokerIdentity(env, links), { avatarPath, slots, env }), { mode: 0o644 });
+  fs.writeFileSync(p.nginxConf, vbrowser.cdpProxyNginxConf(slots), { mode: 0o644 });
   // The facade's name must resolve to loopback (systemd-resolved answers *.localhost); else pin it in /etc/hosts.
   let hosts = 'resolved';
   if (!(await vbrowser.cdpHostResolves())) {
@@ -492,7 +493,7 @@ async function configureVBrowser(env, vbrowserLinks) {
       run('chown', [`${P.user}:${P.user}`, linksFile]);
     }
   }
-  return { public: links.public, installUrl: links.installUrl, agentName: env.V_AGENT_NAME || 'V', customAvatar: !!avatarPath, pairingPage: env.V_BROWSER_PAIRING_PAGE_URL || null, secrets, hosts };
+  return { public: links.public, installUrl: links.installUrl, slots, agentName: env.V_AGENT_NAME || 'V', org: env.V_ORG_NAME || null, customAvatar: !!avatarPath, pairPage: vbrowser.pairPageUrl(env) || null, secrets, hosts };
 }
 
 // The OpenClaw CLI as the service user with the service environment (same path as `v-ctl openclaw`).

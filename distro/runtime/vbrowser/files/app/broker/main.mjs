@@ -2,6 +2,10 @@ import fs from "node:fs";
 
 import { createBrokerServer } from "./server.js";
 
+// The product's central pairing page (config/product.json). Set
+// V_BROWSER_PAIR_PAGE_URL to another https page, or to empty to send bare codes.
+const DEFAULT_PAIR_PAGE_URL = "https://vbrowser.tianyi.live/pair";
+
 function required(name) {
   const value = process.env[name];
   if (!value) {
@@ -53,6 +57,21 @@ const broker = createBrokerServer({
   previewImagePath: process.env.V_BROWSER_PREVIEW_IMAGE_PATH ?? null,
   statePath: process.env.V_BROWSER_BROKER_STATE_PATH ?? "/srv/vlab-browser/state/broker.json",
   routeAttachTimeoutMs: Number(process.env.V_BROWSER_ROUTE_ATTACH_TIMEOUT_MS ?? 30_000),
+  // Shown to the user before pairing ("Connect to <name> (<owner>)?").
+  identity: {
+    agentName: process.env.V_BROWSER_AGENT_NAME ?? null,
+    orgLabel: process.env.V_BROWSER_ORG_LABEL ?? null,
+    avatarUrl: process.env.V_BROWSER_AGENT_AVATAR_URL ?? null,
+  },
+  // One-click pairing links point here; an empty value keeps bare pairing codes.
+  pairPageUrl: process.env.V_BROWSER_PAIR_PAGE_URL ?? DEFAULT_PAIR_PAGE_URL,
+  // Fair sharing of the profile slots between the people on this deployment.
+  ...(process.env.V_BROWSER_MAX_DEVICES_PER_OWNER
+    ? { maxDevicesPerOwner: Number(process.env.V_BROWSER_MAX_DEVICES_PER_OWNER) }
+    : {}),
+  ...(process.env.V_BROWSER_MAX_LEASES_PER_ACTOR
+    ? { maxLeasesPerActor: Number(process.env.V_BROWSER_MAX_LEASES_PER_ACTOR) }
+    : {}),
   ...(slots.length > 0 ? { slots } : {}),
 });
 

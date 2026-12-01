@@ -30,14 +30,6 @@ export function resolveTrustedActor(context = {}, config = {}) {
         : {};
     return aliases[owner] ?? owner;
   }
-  const keyOwner = resolveSessionKeyOwnerActor(context, config);
-  if (keyOwner) {
-    const aliases =
-      config.principalAliases && typeof config.principalAliases === "object"
-        ? config.principalAliases
-        : {};
-    return aliases[keyOwner] ?? keyOwner;
-  }
   // Test-only: `openclaw agent --session-key agent:<a>:<channel>:direct:<sender>` runs carry no
   // sender identity into the tool context; derive it from the key when explicitly enabled.
   if (config.sessionKeyActorFallback === true && typeof context.sessionKey === "string") {
@@ -91,29 +83,6 @@ export function resolveOwnerActor(context = {}) {
     }
   }
   return owners.length === 1 ? owners[0] : null;
-}
-
-/**
- * A wake/continuation turn carries no inbound sender: the Gateway starts it
- * itself (for example the desktop-handoff plugin resuming V after the user
- * pressed 「交还给 V」 on the takeover page). For a direct conversation the
- * Session key still names the peer, so accept that peer as the actor — but only
- * when this exact `channel:peer` is a configured owner of the channel. Nothing
- * is derived for a group: its key does not name the sender, and guessing there
- * could hand owner rights to a channel-initiated run.
- */
-export function resolveSessionKeyOwnerActor(context = {}, config = {}) {
-  const sessionKey = typeof context.sessionKey === "string" ? context.sessionKey.trim() : "";
-  const match = sessionKey.match(/^agent:[^:]+:([^:]+):(?:direct|dm):([^:]+)$/iu);
-  if (!match) {
-    return null;
-  }
-  const channel = match[1].toLowerCase();
-  const peer = match[2].toLowerCase();
-  const cfg = config && typeof config === "object" ? config : context.runtimeConfig;
-  const raw = cfg?.commands?.ownerAllowFrom;
-  const owners = Array.isArray(raw) ? raw : [];
-  return owners.find((id) => typeof id === "string" && id.toLowerCase() === `${channel}:${peer}`) ?? null;
 }
 
 export function isTrustedDirectSession(context = {}) {

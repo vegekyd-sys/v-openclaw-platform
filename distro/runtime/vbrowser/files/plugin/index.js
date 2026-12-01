@@ -3,9 +3,17 @@ import { createHash } from "node:crypto";
 import { definePluginEntry } from "openclaw/plugin-sdk/plugin-entry";
 import { createPluginRuntimeStore } from "openclaw/plugin-sdk/runtime-store";
 
+import { buildPairingLink } from "./core/broker-client.js";
 import { isTrustedDirectSession, resolveTrustedActor } from "./core/identity.js";
 import { getRegistrationRuntime } from "./core/registration-runtime.js";
 import { SessionActorMemory, turnHasSender } from "./core/session-actor-memory.js";
+
+function requesterDisplayName(context) {
+  for (const value of [context.requesterSenderName, context.requesterSenderUsername]) {
+    if (typeof value === "string" && value.trim()) return value.trim().slice(0, 80);
+  }
+  return null;
+}
 
 function textResult(value) {
   return { content: [{ type: "text", text: JSON.stringify(value, null, 2) }] };
@@ -83,7 +91,7 @@ export default definePluginEntry({
         name: "v_browser_pair",
         label: "V Browser Pair",
         description:
-          "Issue a one-time V Browser pairing string for the current trusted user. This tool works only in a direct/private Session and only after the user asks to pair a browser.",
+          "Issue a one-time V Browser pairing link (or pairing string) for the current trusted user. This tool works only in a direct/private Session and only after the user asks to pair a browser.",
         parameters: Type.Object({}),
         async execute(_toolCallId, _params, signal) {
           const { actorUserId, remembered } = trusted(context);
@@ -98,8 +106,24 @@ export default definePluginEntry({
           const pairing = await broker.issuePairing({
             ownerUserId: actorUserId,
             expiresInMs: pairingTtlMs,
+            // The channel's display name for the person asking: the extension's
+            // confirm view says "paired for <name>" so a forwarded link reads as
+            // someone else's. Display only; ownership is actorUserId.
+            requesterLabel: requesterDisplayName(context),
             signal,
           });
+          // A configured pairing page wins; else the Broker's own; else the bare code.
+          const pairingUrl =
+            buildPairingLink(config.pairPageUrl, pairing.pairingString) ?? pairing.pairingUrl ?? null;
+          if (pairingUrl) {
+            return textResult({
+              pairingUrl,
+              expiresAt: pairing.expiresAt,
+              manualPairingString: pairing.pairingString,
+              instruction:
+                "Send the user pairingUrl only, in this private conversation, and tell them to open it in Chrome on their computer: it installs or opens V Browser, which then asks them to confirm connecting to you. Send manualPairingString only if they say the link does not work. Both are single-use secrets: never store them in Memory or logs, never post them in a group.",
+            });
+          }
           return textResult({
             pairingString: pairing.pairingString,
             expiresAt: pairing.expiresAt,

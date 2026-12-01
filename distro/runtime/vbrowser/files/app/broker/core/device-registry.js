@@ -4,6 +4,10 @@ const DEFAULT_LEASE_TTL_MS = 5 * 60_000;
 const MAX_LEASE_TTL_MS = 15 * 60_000;
 const MAX_ID_LENGTH = 160;
 const MAX_LABEL_LENGTH = 120;
+// Several people share one deployment's browser profile slots (16 by default).
+// These per-person limits keep one person from taking every slot.
+export const DEFAULT_MAX_DEVICES_PER_OWNER = 4;
+export const DEFAULT_MAX_LEASES_PER_ACTOR = 4;
 
 function isIdentifier(value) {
   return (
@@ -46,10 +50,23 @@ function publicDevice(device, access) {
 }
 
 export class DeviceRegistry {
-  constructor({ slots, now = Date.now, id = defaultId } = {}) {
+  constructor({
+    slots,
+    now = Date.now,
+    id = defaultId,
+    maxDevicesPerOwner = DEFAULT_MAX_DEVICES_PER_OWNER,
+    maxLeasesPerActor = DEFAULT_MAX_LEASES_PER_ACTOR,
+  } = {}) {
     if (!Array.isArray(slots) || slots.length === 0) {
       throw new TypeError("at least one browser profile slot is required");
     }
+    for (const [name, value] of [["maxDevicesPerOwner", maxDevicesPerOwner], ["maxLeasesPerActor", maxLeasesPerActor]]) {
+      if (!Number.isInteger(value) || value < 1) {
+        throw new TypeError(`${name} must be a positive integer`);
+      }
+    }
+    this.maxDevicesPerOwner = maxDevicesPerOwner;
+    this.maxLeasesPerActor = maxLeasesPerActor;
     this.slots = [...new Set(slots)];
     this.now = now;
     this.id = id;
@@ -59,13 +76,19 @@ export class DeviceRegistry {
     this.fencingTokens = new Map();
   }
 
-  connectDevice({ ownerUserId, deviceId, connectionId, label, consentScope }) {
+  connectDevice({ ownerUserId, deviceId, connectionId, label, consentScope, ownerLabel }) {
     if (![ownerUserId, deviceId, connectionId].every(isIdentifier)) {
       throw new RegistryError("invalid_device", "ownerUserId, deviceId, and connectionId are required");
     }
     const existing = this.devices.get(deviceId);
     if (existing && existing.ownerUserId !== ownerUserId) {
       throw new RegistryError("device_owner_mismatch", "device is registered to another owner");
+    }
+    if (!existing) {
+      const owned = [...this.devices.values()].filter((candidate) => candidate.ownerUserId === ownerUserId).length;
+      if (owned >= this.maxDevicesPerOwner) {
+        throw new RegistryError("owner_device_limit", "device limit reached for this person");
+      }
     }
     const usedProfiles = new Set(
       [...this.devices.values()]
@@ -88,9 +111,16 @@ export class DeviceRegistry {
       profile,
       online: true,
       lastSeenAt: this.now(),
+      ownerLabel:
+        typeof ownerLabel === "string" && ownerLabel ? ownerLabel.slice(0, 40) : existing?.ownerLabel ?? null,
     };
     this.devices.set(deviceId, device);
     return publicDevice(device, "owner");
+  }
+
+  /** The display name recorded when the device was paired (for `ready.pairedFor`). */
+  ownerLabelFor(deviceId) {
+    return this.devices.get(deviceId)?.ownerLabel ?? null;
   }
 
   disconnectDevice({ deviceId, connectionId }) {
@@ -174,6 +204,10 @@ export class DeviceRegistry {
         previousOwnerUserId: device?.ownerUserId ?? null,
       };
     }
+    const owned = [...this.devices.values()].filter((candidate) => candidate.ownerUserId === ownerUserId).length;
+    if (owned >= this.maxDevicesPerOwner) {
+      throw new RegistryError("owner_device_limit", "device limit reached for this person");
+    }
     const previousOwnerUserId = device.ownerUserId;
     for (const [grantId, grant] of this.grants) {
       if (grant.deviceId === deviceId) {
@@ -185,6 +219,7 @@ export class DeviceRegistry {
     }
     this.fencingTokens.delete(deviceId);
     device.ownerUserId = ownerUserId;
+    device.ownerLabel = null;
     device.connectionId = null;
     device.online = false;
     device.lastSeenAt = this.now();
@@ -256,6 +291,19 @@ export class DeviceRegistry {
     const leases = this.activeLeasesForDevice(deviceId);
     if (Number.isInteger(tabId) && leases.some((lease) => lease.tabId === tabId)) {
       throw new RegistryError("tab_busy", "this browser tab is already controlled by another Session");
+    }
+    // Fair share: one person's Sessions may hold at most maxLeasesPerActor tabs
+    // at once across every device they can reach, so spare slots stay
+    // available to other people. Each device's own first lease always has the
+    // device's own slot.
+    const actorLeases = [...this.leases.values()].filter(
+      (lease) => lease.actorUserId === actorUserId && lease.expiresAt > this.now(),
+    ).length;
+    if (actorLeases >= this.maxLeasesPerActor) {
+      throw new RegistryError(
+        "actor_lease_limit",
+        `this person already controls ${actorLeases} browser tabs; release one before taking another`,
+      );
     }
     const profile = this.leaseProfileFor(device);
     if (!profile) {
@@ -395,6 +443,7 @@ export class DeviceRegistry {
         consentScope: device.consentScope,
         profile: device.profile,
         lastSeenAt: device.lastSeenAt,
+        ...(device.ownerLabel ? { ownerLabel: device.ownerLabel } : {}),
       })),
       grants: [...this.grants.values()].map((grant) => ({ ...grant })),
       fencingTokens: [...this.fencingTokens.entries()],
@@ -427,6 +476,7 @@ export class DeviceRegistry {
         profile: device.profile,
         online: false,
         lastSeenAt: Number.isFinite(device.lastSeenAt) ? device.lastSeenAt : this.now(),
+        ownerLabel: typeof device.ownerLabel === "string" && device.ownerLabel ? device.ownerLabel.slice(0, 40) : null,
       });
     }
     for (const grant of state?.grants ?? []) {

@@ -21,6 +21,10 @@
       "leaseTtlMs": { "type": "integer", "minimum": 1000, "maximum": 900000 },
       "pairingTtlMs": { "type": "integer", "minimum": 60000, "maximum": 900000 },
       "installUrl": { "type": "string" },
+      "pairPageUrl": {
+        "type": "string",
+        "description": "The product's central pairing page (https). v_browser_pair then sends <pairPageUrl>#pair=<code> instead of the bare code. Overrides the Broker's V_BROWSER_PAIR_PAGE_URL."
+      },
       "cliActorUserId": { "type": "string" },
       "sessionKeyActorFallback": {
         "type": "boolean",

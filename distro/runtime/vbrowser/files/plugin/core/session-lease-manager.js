@@ -132,6 +132,16 @@ export class SessionLeaseManager {
       }
     }
 
+    // A group Session is shared by everyone in the chat. A lease belongs to the
+    // person whose request acquired it: another sender's turn never drives it.
+    if (lease && context.trustedActorUserId && lease.actorUserId !== context.trustedActorUserId) {
+      return {
+        block: true,
+        blockReason:
+          "This Session's V Browser tab belongs to another person's request. Use v_browser_devices and v_browser_acquire for the current sender's own browser.",
+      };
+    }
+
     if (!lease) {
       if (requestedProfile?.startsWith(this.profilePrefix)) {
         return {

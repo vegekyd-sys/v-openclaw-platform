@@ -11,7 +11,10 @@ export class PairingRegistry {
     this.records = new Map();
   }
 
-  issue({ ownerUserId, expiresInMs = 10 * 60_000 }) {
+  // `requesterLabel` is the display name of the person who asked for the code
+  // (already cleaned by the caller). The confirm view shows "paired for <label>"
+  // so a forwarded link reads as someone else's.
+  issue({ ownerUserId, expiresInMs = 10 * 60_000, requesterLabel = null }) {
     if (typeof ownerUserId !== "string" || !ownerUserId.trim()) {
       throw new TypeError("ownerUserId is required");
     }
@@ -23,6 +26,7 @@ export class PairingRegistry {
     this.records.set(tokenHash, {
       tokenHash,
       ownerUserId: ownerUserId.trim(),
+      ...(typeof requesterLabel === "string" && requesterLabel ? { requesterLabel } : {}),
       expiresAt: this.now() + expiresInMs,
       createdAt: this.now(),
     });
@@ -39,7 +43,22 @@ export class PairingRegistry {
     if (record.expiresAt <= this.now()) {
       return null;
     }
-    return { ownerUserId: record.ownerUserId };
+    return { ownerUserId: record.ownerUserId, requesterLabel: record.requesterLabel ?? null };
+  }
+
+  /**
+   * Read-only lookup by the code's SHA-256 (what the extension sends before the
+   * user confirms). Consumes nothing; the hash cannot be used to pair.
+   */
+  peek(tokenHash) {
+    if (typeof tokenHash !== "string" || !/^[0-9a-f]{64}$/.test(tokenHash)) {
+      return null;
+    }
+    const record = this.records.get(tokenHash);
+    if (!record || record.expiresAt <= this.now()) {
+      return null;
+    }
+    return { requesterLabel: record.requesterLabel ?? null, expiresAt: record.expiresAt };
   }
 
   exportRecords() {

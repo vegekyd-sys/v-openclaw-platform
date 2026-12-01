@@ -1,5 +1,19 @@
 import fs from "node:fs";
 
+/**
+ * The one-click pairing link: the product's fixed static pairing page with the
+ * code in the URL fragment (browsers never send a fragment to the page's host).
+ * Returns null unless the page is https.
+ */
+export function buildPairingLink(pairPageUrl, pairingString) {
+  if (typeof pairPageUrl !== "string" || !/^https:\/\//i.test(pairPageUrl.trim()) || !pairingString) {
+    return null;
+  }
+  const page = new URL(pairPageUrl.trim());
+  page.hash = `pair=${encodeURIComponent(pairingString)}`;
+  return page.href;
+}
+
 export class BrokerClient {
   constructor({ baseUrl, adminTokenFile }) {
     this.baseUrl = String(baseUrl ?? "http://127.0.0.1:23891").replace(/\/$/, "");
@@ -49,11 +63,11 @@ export class BrokerClient {
     );
   }
 
-  issuePairing({ ownerUserId, expiresInMs, signal }) {
+  issuePairing({ ownerUserId, expiresInMs, requesterLabel, signal }) {
     return this.request("/v1/pairings", {
       method: "POST",
       signal,
-      body: { ownerUserId, expiresInMs },
+      body: { ownerUserId, expiresInMs, ...(requesterLabel ? { requesterLabel } : {}) },
     });
   }
 

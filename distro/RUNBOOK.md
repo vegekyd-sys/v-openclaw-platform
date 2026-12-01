@@ -661,9 +661,9 @@ sudo /opt/v/current/install/rollback.sh
 
 和生产 V 一样：老板在自己电脑的 Chrome 里装 V Browser 扩展、配对一次，之后客户的 Agent 能在他的 Chrome 里打开网页、读页面、点和填（用他已经登录的网站）。下文「Agent」指客户的 Agent，它在飞书里显示的名字是 `/etc/v/install.env` 的 `V_AGENT_NAME`（没写时是 V；比如车脉的是小顾）。跟老板说话时用这个名字，不要说「V」。
 
-客户机上多三个服务：V Browser 自己的 Gateway（扩展中继）、Broker（设备、配对、租约）、CDP 门面（nginx）。约多占 400 MB 内存、1 GB 磁盘。版本：Broker 0.5.0、扩展 0.3.0（v-browser PR #13）、插件 `v-browser-device` 0.4.7（与 V 同字节）。
+客户机上多三个服务：V Browser 自己的 Gateway（扩展中继）、Broker（设备、配对、租约）、CDP 门面（nginx）。约多占 400 MB 内存、1 GB 磁盘。版本：Broker 0.5.0、插件 `v-browser-device` 0.5.0、扩展 0.3.0，都来自 v-browser PR #13；Browser Gateway 与 V 同字节。
 
-**谁能用**：同一个部署里每个人（老板、员工、同事）各自在自己的 Chrome 装扩展、在自己和 Agent 的私聊里配对，设备只归配对的人，互不影响；16 个槽位就是同时最多 16 个会话各开一个标签页。**员工要用 V Browser，前提是 Agent 对员工开放**：现在客户版飞书只放行主人（私聊白名单和群里的发送人都只有主人），员工发的消息进不来，也就配不了对。这个放行策略本手册不改，要开放请先问 Tianyi。下文按老板写，员工的步骤相同。
+**谁能用**：同一个部署里每个人（老板、员工、同事）各自在自己的 Chrome 装扩展、在自己和 Agent 的私聊里配对，设备只归配对的人，互不影响。每台连上的 Chrome 占一个槽位，默认 16 个，也就是整个部署最多 16 台设备；人多时按 B.8 加。**员工要用 V Browser，前提是 Agent 对员工开放**：现在客户版飞书只放行主人（私聊白名单和群里的发送人都只有主人），员工发的消息进不来，也就配不了对。这个放行策略本手册不改，要开放请先问 Tianyi。下文按老板写，员工的步骤相同。
 
 没有公网地址时，老板电脑上的扩展连不到客户机：能力清单 `vBrowser` 是 `on:false`、`localOnly:true`，Agent 会如实说「还操作不了你电脑上的浏览器」。Vercel 账号与 V Browser 无关。
 
@@ -674,7 +674,8 @@ sudo /opt/v/current/install/rollback.sh
 | 一个子域名 | 例如 `agent.<客户域名>`。所在的域名要在客户的 Cloudflare 账号里（DNS 托管在 Cloudflare）。这个名字不能已经被网站或别的服务用着 |
 | Cloudflare 凭据，三选一（推荐 A1 或 A2） | **A1 隧道 token**：客户管理员自己在 Zero Trust 建 tunnel、加路由（B.2 给他一张表），只把 tunnel token 给我们，我们不需要 Cloudflare 账号权限。**A2 API token**：客户在 My Profile → API Tokens 建一个自定义 token，只给这些权限：Account › **Cloudflare Tunnel › Edit**（本账号）、Zone › **DNS › Edit**（只限这个域名所在的 zone），外加 **Account ID**（控制台右下角，不是密钥）；建好隧道后客户可以撤销这个 token。**B DNS + 代理**：只在客户不允许隧道、且客户机有公网 IP、安全组能放行 443 时用：客户自己加一条橙云代理的 A 记录指向客户机，SSL/TLS 模式设 Full (strict)，在 SSL/TLS → Origin Server 生成一张 Origin 证书（证书和私钥两个 PEM 文件）交给我们 |
 | 老板的电脑 | Chrome 125 或更新，能打开上面的域名 |
-| Agent 头像（可选） | 一张图片（jpg/png）。配对确认页显示它；没有时用包里自带的图。放到客户机后在 `install.env` 写 `V_AGENT_AVATAR=<文件路径>`。Agent 名和老板称呼不用再给：用安装时的 `V_AGENT_NAME`、`V_OWNER_NAME` |
+| 组织名（可选） | 客户公司的名字，比如「车脉」。配对确认页显示「连接到 <Agent 名>（<组织名>）」。写在 `install.env` 的 `V_ORG_NAME` |
+| Agent 头像（可选） | 一张图片（jpg/png）。配对确认页显示它；没有时用包里自带的图。放到客户机后在 `install.env` 写 `V_AGENT_AVATAR=<文件路径>`。Agent 名不用再给：用安装时的 `V_AGENT_NAME` |
 
 凭据都是密钥：只走管道或客户自己粘贴，进客户机的 `/etc/v/` 下 0600 文件，不进聊天、交接记录和屏幕输出。
 
@@ -707,6 +708,8 @@ sudo sed -i '/^V_PUBLIC_ORIGIN=/d' /etc/v/install.env && echo 'V_PUBLIC_ORIGIN=h
 | --- | --- | --- |
 | `<子域名>` | `^/v-browser(?:/.*)?$` | `http://127.0.0.1:23890` |
 | `<子域名>`（开了桌面才加） | `^/desktop-handoff(?:/.*)?$` | `http://127.0.0.1:23950` |
+
+`/v-browser` 下面的路径都要转过去：扩展连的是 `/v-browser/v1/extension`（WebSocket），配对确认页读的是 `/v-browser/v1/identity`。上面的 Path 已经包括它们，不要改成只转其中一个。
 
 token 由客户自己写（8.6 的方法：他登录客户机运行 `sudo v-ctl put-secrets`，粘贴一行 `CLOUDFLARE_TUNNEL_TOKEN=<token>`，Ctrl+D）；客户把 token 发到了 Tianyi 那里时，从那里管道写，不落盘、不显示：
 
@@ -752,6 +755,7 @@ server {
         proxy_read_timeout 3600s;
         proxy_send_timeout 3600s;
     }
+    # /v-browser/v1/extension (WebSocket) and /v-browser/v1/identity both go to the Broker
     location / { return 404; }
 }
 EOF
@@ -767,8 +771,8 @@ nginx 还没装时先做 B.3（它会装 nginx），再回来做这一段。客�
 
 ```bash
 sudo sed -i '/^V_BROWSER=/d' /etc/v/install.env && echo 'V_BROWSER=1' | sudo tee -a /etc/v/install.env
-grep -E '^(V_AGENT_NAME|V_OWNER_NAME)=' /etc/v/install.env      # 配对确认页显示的名字；V_AGENT_NAME 没有时显示 V
-# 中心配对页（还没定域名）定了以后再加：echo 'V_BROWSER_PAIRING_PAGE_URL=https://<中心配对页>' | sudo tee -a /etc/v/install.env
+grep -E '^(V_AGENT_NAME|V_ORG_NAME)=' /etc/v/install.env        # 配对确认页显示的名字；V_AGENT_NAME 没有时显示 V
+# 客户给了组织名、还没写时：echo 'V_ORG_NAME=<客户公司名>' | sudo tee -a /etc/v/install.env
 sudo v-ctl reconfigure 2>&1 | sudo tee /root/v-vbrowser-<日期>.log
 ```
 
@@ -784,17 +788,20 @@ sudo v-ctl reconfigure 2>&1 | sudo tee /root/v-vbrowser-<日期>.log
 
 （B 方案时 `tunnel` 是 `false`。`source` 是包里 `optional/vbrowser/manifest.json` 记的 v-browser 提交，以实际为准。）
 
+**一键配对链接先不开。** 产品站的中心配对页（`https://vbrowser.tianyi.live/pair`）还没上线，发行包默认把它置空（`/etc/v/vbrowser/broker.env` 里 `V_BROWSER_PAIR_PAGE_URL=` 后面是空的），Agent 给的是要粘贴的配对码。站点上线、Tianyi 确认后，再在 `install.env` 写 `V_BROWSER_PAIR_PAGE_URL=https://vbrowser.tianyi.live/pair` 并 `sudo v-ctl reconfigure`，之后 Agent 发的是点一下就能配对的链接。
+
 **核对**：
 
 ```bash
 systemctl is-active v-browser-gateway v-browser-broker v-browser-cdp-proxy openclaw-gateway
 systemctl is-active v-cloudflared                              # A1/A2
 curl -s https://<子域名>/v-browser/health                       # 在你自己的电脑上跑
+curl -s https://<子域名>/v-browser/v1/identity                  # 同上：Agent 名、组织名
 sudo python3 -c "import json;print(json.load(open('/home/openclaw/.openclaw/v-capabilities.json'))['vBrowser'])"
 sudo ls -l /etc/v/vbrowser /var/lib/v-browser/broker            # 只看权限，不 cat
 ```
 
-**通过**：服务都是 active；health 返回 `{"ok":true,"status":"live"}`；`vBrowser` 是 `{'on': True, 'installUrl': 'https://<子域名>/v-browser/'}`；`broker-admin-token`、`gateway.env`、`relay.env`、`admin-token`、`upstream-relay-token` 都是 `-rw-------`。在浏览器里打开 `https://<子域名>/v-browser/`，能看到 V Browser 的安装页，下载的是 0.3.0。
+**通过**：服务都是 active；health 返回 `{"ok":true,"status":"live"}`；identity 返回的名字是 `V_AGENT_NAME` 和 `V_ORG_NAME`；`vBrowser` 是 `{'on': True, 'installUrl': 'https://<子域名>/v-browser/'}`；`broker-admin-token`、`gateway.env`、`relay.env`、`admin-token`、`upstream-relay-token` 都是 `-rw-------`。在浏览器里打开 `https://<子域名>/v-browser/`，能看到 V Browser 的安装页，下载的是 0.3.0。
 
 **不通过**：
 
@@ -820,9 +827,9 @@ sudo ls -l /etc/v/vbrowser /var/lib/v-browser/broker            # 只看权限�
 
 1. 老板在**私聊**里对 Agent 说「给我 V Browser 配对码」。配对码只在私聊里给，一次性，10 分钟内有效，是一把钥匙：老板直接复制，不转发、不截图发群。
 2. 老板点 Agent 发来的配对链接，或点工具栏的 V Browser 图标粘贴配对码，进入确认页。
-3. **核对确认页显示的是这位客户的 Agent 和老板**：Agent 名（`V_AGENT_NAME`，比如「小顾」）、它的头像、老板的称呼（`V_OWNER_NAME`）。这三项由安装时已有的配置自动带上（B.3 的 `configure` 输出里 `agentName`），不用另外填。确认页只显示服务器地址的版本（0.3.0 的早期构建）上，核对地址就是 `<子域名>`。不对、或者有红色的「未加密」警告，就点取消，告诉 Tianyi。
+3. **核对确认页显示的是这位客户的 Agent**：「连接到 <Agent 名>（<组织名>）」，比如「小顾（车脉）」，加上它的头像和服务器地址 `<子域名>`。名字来自安装配置 `V_AGENT_NAME`、`V_ORG_NAME`（B.3 的 `configure` 输出里 `agentName`、`org`），不用另外填。不对、或者有红色的「未加密」警告，就点取消，告诉 Tianyi。
 4. 选「整个浏览器」或「指定标签页」，显示「已连接」。
-5. 老板告诉 Agent「连好了」。Agent 会列出设备，说出设备名和授权范围。
+5. 老板告诉 Agent「连好了」。Agent 会列出设备，说出设备名和授权范围。设备归发配对码时和 Agent 说话的那个人：老板在自己的私聊里要的配对码，设备就是老板的，员工看不到也用不了。
 
 随时可以在扩展里点「断开」撤销授权。
 
@@ -855,6 +862,17 @@ sudo ls -l /etc/v/vbrowser /var/lib/v-browser/broker            # 只看权限�
 - **回到升级前的版本**：`sudo /opt/v/current/install/rollback.sh`（8.5）。旧版本没有 V Browser，脚本会撤掉它的三个服务；`V_BROWSER=1` 留在 `install.env` 里也不会生效，建议同时删掉。
 - **公网入口**：A1/A2 的隧道可以保留（只转发 `/v-browser`，服务停了就是 502）；要撤掉：A1 请客户删路由，A2 在 Cloudflare 后台删隧道 `v-distro-<子域名>` 和那条 CNAME，再从 `secrets.env` 删掉 `CLOUDFLARE_TUNNEL_TOKEN`（请客户用 `sudo nano` 删那一行），`sudo v-ctl reconfigure`。B：`sudo rm /etc/nginx/sites-enabled/v-public.conf && sudo systemctl reload nginx`，再请客户删 A 记录。
 - 卸载（`v-ctl uninstall`）会把 V Browser 的服务、`/var/lib/v-browser` 和 `vbrowser` 用户一起删掉。
+
+### B.8 人多时加槽位
+
+每台连上的 Chrome 占一个槽位，整个部署共用，默认 16。员工多、16 台不够时（扩展报「没有空槽位」，或 Agent 说 `device_busy`）：
+
+```bash
+sudo sed -i '/^V_BROWSER_SLOTS=/d' /etc/v/install.env && echo 'V_BROWSER_SLOTS=32' | sudo tee -a /etc/v/install.env
+sudo v-ctl reconfigure
+```
+
+最多 48。profile `vbrowser-01..NN`、Browser Gateway 的中继端口（23901 起）和 CDP 门面端口（24901 起）都随这个数生成；已配对的设备不受影响。每人最多几台设备、同时几个任务默认各 4（Broker 的公平分配）；要改，在 `install.env` 写 `V_BROWSER_MAX_DEVICES_PER_OWNER`、`V_BROWSER_MAX_LEASES_PER_ACTOR` 再 `reconfigure`。
 
 ---
 
