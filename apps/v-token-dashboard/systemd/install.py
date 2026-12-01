@@ -285,7 +285,7 @@ def cmd_install(args):
         systemctl(args, "enable", "--now", f"{args.name}.timer")
     print(json.dumps({"installed": sorted(written), "removed": old, "publish": publish,
                       "interval": args.interval, "wrangler": args.wrangler if publish else None,
-                      "url": f"https://{args.domain}/" if publish else None}))
+                      "url": f"https://{args.domain}/" if publish and args.domain else None}))
 
 
 def cmd_remove(args):
