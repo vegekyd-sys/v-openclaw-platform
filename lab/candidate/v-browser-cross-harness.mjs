@@ -16,9 +16,11 @@
 // refusals; VB_EXPECT=baseline asserts the Codex refusal is reproduced.
 //
 // Harnesses: worker (vlab-worker, DeepSeek), vds (Codex app-server + DeepSeek),
-// vcc (Claude Code). vcodex (Codex + ChatGPT) is the same Codex path with a
-// different model; it is not run here because the candidate's copied ChatGPT
-// refresh token is stale and refreshing it can revoke the account's token chain.
+// vcc (Claude Code), vcodex (Codex app-server + ChatGPT). vcodex gets only the
+// shared VLab's currently valid OpenAI access token with the refresh token
+// blanked (same as feishu-ask-chat-answer.mjs): the private process can never
+// rotate or revoke the shared account's token chain. Without a token valid for
+// another 10 minutes the run fails up front instead of refreshing.
 //
 // VB_SCENARIO=blocked-user replays production 2026-10-06 17:44: a group member
 // with no authorized device asked V to use Tianyi's browser, v_browser_devices
@@ -29,12 +31,32 @@
 // VB_EXPECT=fixed asserts the block reached the model and no existing-session
 // attach ran; VB_EXPECT=baseline asserts the attach failure is reproduced.
 //
+// VB_SCENARIO=multi-user (V Browser 0.5.0: plugin 0.5.0, Broker 0.5.0, extension
+// 0.3.0; docs/v-browser-0.5.0-release-20261201.md). Two people per harness, each in
+// their own direct Session: 甲 asks V to connect her Chrome, V must answer with the
+// one-click link https://vbrowser.tianyi.live/pair#pair=<code> (never in the query);
+// the real extension (the self-distributed package with the store key, so its ID
+// is the store ID) previews it: "连接到 V" and "配对给 测试甲" (the Broker's
+// directory hook stands in for the Feishu name, which `openclaw agent` runs do not
+// carry), then pairs it, and the device belongs to 甲. 甲 then drives her browser
+// as in `route`. 乙 asks V to use 甲's device: v_browser_devices is empty for him,
+// acquire is refused, and no lease is taken. With VB_PAIR_PAGE=live the extension
+// gets the code from the live pairing page itself (externally_connectable) and the
+// candidate checks the confirm window it opens; the page is static and never sees
+// the fragment. The group-Session guard (another sender's turn blocked on a lease
+// bound to the group) needs a real channel sender: covered by v-browser
+// tests/multi-user-isolation.test.mjs and the shared-VLab Feishu acceptance.
+//
 // Inputs (support files outside the repo, found by basename):
 //   v-browser-plugin.tgz  `git archive <commit> openclaw-plugin` from the v-browser repo
 //                         (baseline: same tree with core/session-lease-manager.js and
 //                         index.js from the deployed 0.4.6, which still rewrite)
-//   v-browser-src.tgz     broker/ + extension/ from v-browser 2f4a2a0 (production's
-//                         broker server.js, sha256 2544ee7e…) plus node_modules/ws
+//   v-browser-src.tgz     broker/ + extension/ (+ package.json for the Broker's
+//                         version) from the v-browser repo, plus node_modules/ws.
+//                         0.4.7: v-browser 2f4a2a0 (server.js sha256 2544ee7e…)
+//   v-browser-extension.zip  optional: the packaged extension to load instead of
+//                         extension/ (0.5.0: v-browser-extension-0.3.0.zip, the
+//                         self-distributed package V's Broker serves)
 import assert from "node:assert/strict";
 import { spawn, spawnSync } from "node:child_process";
 import crypto from "node:crypto";
@@ -52,18 +74,29 @@ assert(runtime && configPath && stateDir, "candidate runtime environment is requ
 const expect = process.env.VB_EXPECT ?? "fixed";
 assert(["fixed", "baseline"].includes(expect));
 const scenario = process.env.VB_SCENARIO ?? "route";
-assert(["route", "blocked-user"].includes(scenario), `unknown VB_SCENARIO ${scenario}`);
+assert(["route", "blocked-user", "multi-user"].includes(scenario), `unknown VB_SCENARIO ${scenario}`);
 const HARNESSES = {
   worker: { model: "deepseek/deepseek-v4-flash", harness: /vlab-worker/u },
   // Shared VLab renamed the /vds key on 2026-10; deepseek/deepseek-flash now runs on the Worker.
   vds: { model: "deepseek/vds-deepseek-flash", harness: /codex/u },
   vcc: { model: "anthropic/claude-opus-5", harness: /claude-cli/u },
+  // Resolved from the shared config's "vcodex" alias below (it follows V's model choice).
+  vcodex: { model: null, alias: "vcodex", harness: /codex/u },
 };
 const only = (process.env.VB_HARNESSES ?? Object.keys(HARNESSES).join(",")).split(",").map((s) => s.trim()).filter(Boolean);
 for (const h of only) assert(HARNESSES[h], `unknown harness ${h}`);
 const SECRETS = "/srv/vlab-production-mirror/labs/instances/db91-parity/secrets.env";
 const RELAY_HOST = "100.75.190.64"; // VLab's own tailnet address, as production borrows the relay by address
 const OWNER = "vbx-owner";
+// multi-user: everyone's per-harness DM sender maps to one of two people.
+const ALICE = "feishu:ou_vbx_alice";
+const BOB = "feishu:ou_vbx_bob";
+const DIRECTORY = { [ALICE]: "测试甲", [BOB]: "测试乙" };
+const AGENT_NAME = "V";
+const PAIR_PAGE_URL = "https://vbrowser.tianyi.live/pair";
+const STORE_EXTENSION_ID = "ijmfpacelkpbhohdkfkjoicnaeigicpi";
+const pairPageMode = process.env.VB_PAIR_PAGE ?? "off";
+assert(["off", "live"].includes(pairPageMode), `unknown VB_PAIR_PAGE ${pairPageMode}`);
 const DEVICE_LABEL = "VB cross-harness probe";
 const sleep = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
 const dist = path.join(runtime, "openclaw", "dist");
@@ -96,11 +129,18 @@ async function waitFor(probe, timeout, what) {
   }
   throw new Error(`${what} did not become ready${last ? `: ${last.message}` : ""}`);
 }
-function findInput(name) {
+function findInput(name, { optional = false } = {}) {
   const hits = spawnSync("find", [process.cwd(), "-name", name, "-type", "f"], { encoding: "utf8" }).stdout.split("\n").filter(Boolean);
+  if (optional && hits.length === 0) return null;
   assert.equal(hits.length, 1, `expected exactly one input ${name}, found ${hits.length}`);
   return hits[0];
 }
+const sha256File = (file) => crypto.createHash("sha256").update(fs.readFileSync(file)).digest("hex");
+const versionAtLeast = (v, min) => {
+  const a = String(v).split(".").map(Number), b = min.split(".").map(Number);
+  for (let i = 0; i < 3; i += 1) if ((a[i] ?? 0) !== b[i]) return (a[i] ?? 0) > b[i];
+  return true;
+};
 
 // ---------------------------------------------------------------- inputs
 const vb = path.join(data, "vb");
@@ -111,13 +151,32 @@ const srcTgz = findInput(process.env.VB_SRC_TGZ ?? "v-browser-src.tgz");
 for (const tgz of [pluginTgz, srcTgz]) assert.equal(spawnSync("tar", ["xzf", tgz, "-C", vb]).status, 0, `extract ${tgz}`);
 const pluginDir = path.join(vb, "openclaw-plugin");
 const pluginPkg = JSON.parse(fs.readFileSync(path.join(pluginDir, "package.json"), "utf8"));
-summary.plugin = { version: pluginPkg.version, tgzSha256: crypto.createHash("sha256").update(fs.readFileSync(pluginTgz)).digest("hex") };
+summary.plugin = { version: pluginPkg.version, tgzSha256: sha256File(pluginTgz) };
+if (scenario === "multi-user") assert(versionAtLeast(pluginPkg.version, "0.5.0"), `multi-user needs plugin 0.5.0+, got ${pluginPkg.version}`);
 fs.mkdirSync(path.join(pluginDir, "node_modules"), { recursive: true });
 fs.symlinkSync(path.join(runtime, "openclaw", "node_modules", "typebox"), path.join(pluginDir, "node_modules", "typebox"));
 const brokerServerJs = path.join(vb, "broker", "server.js");
-summary.broker = { serverSha256: crypto.createHash("sha256").update(fs.readFileSync(brokerServerJs)).digest("hex") };
-const extensionDir = path.join(vb, "extension");
+const brokerPkg = path.join(vb, "package.json");
+summary.broker = {
+  serverSha256: sha256File(brokerServerJs),
+  version: fs.existsSync(brokerPkg) ? JSON.parse(fs.readFileSync(brokerPkg, "utf8")).version : "pre-0.5 (no package.json in input)",
+  srcTgzSha256: sha256File(srcTgz),
+};
+let extensionDir = path.join(vb, "extension");
+const extensionZip = findInput(process.env.VB_EXTENSION_ZIP ?? "v-browser-extension.zip", { optional: true });
+if (extensionZip) {
+  extensionDir = path.join(vb, "extension-package");
+  assert.equal(spawnSync("unzip", ["-q", extensionZip, "-d", extensionDir]).status, 0, `unzip ${extensionZip}`);
+}
 assert(fs.existsSync(path.join(extensionDir, "manifest.json")), "extension source missing");
+const extensionManifest = JSON.parse(fs.readFileSync(path.join(extensionDir, "manifest.json"), "utf8"));
+summary.extension = {
+  version: extensionManifest.version, source: extensionZip ? "package" : "src", zipSha256: extensionZip ? sha256File(extensionZip) : undefined,
+  storeKey: Boolean(extensionManifest.key), externallyConnectable: extensionManifest.externally_connectable?.matches ?? null,
+};
+const confirmsServer = versionAtLeast(extensionManifest.version, "0.3.0");
+if (scenario === "multi-user") assert(confirmsServer, `multi-user needs extension 0.3.0+, got ${extensionManifest.version}`);
+if (pairPageMode === "live") assert(extensionManifest.key, "VB_PAIR_PAGE=live needs the packaged extension with the store key");
 
 // ---------------------------------------------------------------- page with a secret only the rendered DOM shows
 const secretsServed = new Map();
@@ -163,6 +222,15 @@ fs.writeFileSync(adminTokenFile, adminToken, { mode: 0o600 });
 
 const runId = Date.now().toString(36);
 const senders = Object.fromEntries(only.map((h) => [h, `ou_vbx_${h}_${runId}`]));
+// multi-user: 乙's own DM Session per harness.
+const others = Object.fromEntries(only.map((h) => [h, `ou_vbx_${h}_b_${runId}`]));
+const aliases = () => {
+  if (scenario === "blocked-user") return {};
+  if (scenario === "multi-user") {
+    return Object.fromEntries([...Object.values(senders).map((s) => [`feishu:${s}`, ALICE]), ...Object.values(others).map((s) => [`feishu:${s}`, BOB])]);
+  }
+  return Object.fromEntries(Object.values(senders).map((s) => [`feishu:${s}`, OWNER]));
+};
 const pluginEntry = (brokerUrl) => ({
   enabled: true,
   hooks: { allowConversationAccess: true },
@@ -171,7 +239,8 @@ const pluginEntry = (brokerUrl) => ({
     // `openclaw agent --session-key` runs carry no sender; real Feishu turns do.
     sessionKeyActorFallback: true,
     // blocked-user: like the production group member, the sender owns no device.
-    principalAliases: scenario === "blocked-user" ? {} : Object.fromEntries(Object.values(senders).map((s) => [`feishu:${s}`, OWNER])),
+    // multi-user: each harness's 甲 and 乙 Sessions are the same two people.
+    principalAliases: aliases(),
     traceLifecycle: true,
   },
 });
@@ -194,6 +263,13 @@ const brokerPublicPort = await freePort();
 const brokerUrl = `http://127.0.0.1:${brokerAdminPort}`;
 summary.notes.push(`replaced plugin load paths: ${JSON.stringify(wirePlugin(config, brokerUrl))}`);
 config.browser = { ...(config.browser ?? {}), enabled: true, ssrfPolicy: ssrf(config), profiles: { ...(config.browser?.profiles ?? {}), "vbrowser-01": { driver: "extension", cdpPort: relayPort, attachOnly: true } } };
+const models = { ...config.agents?.defaults?.models, ...config.agents?.entries?.makaron?.models };
+for (const h of only) {
+  if (HARNESSES[h].model) continue;
+  HARNESSES[h].model = Object.entries(models).find(([, v]) => v?.alias === HARNESSES[h].alias)?.[0];
+  assert(HARNESSES[h].model, `model alias ${HARNESSES[h].alias} is not configured on shared VLab`);
+}
+summary.models = Object.fromEntries(only.map((h) => [h, HARNESSES[h].model]));
 const allow = config.agents.defaults.modelPolicy?.allow;
 if (Array.isArray(allow)) for (const h of only) if (!allow.includes(HARNESSES[h].model)) allow.push(HARNESSES[h].model);
 const workerPlugin = config.plugins.entries?.["vlab-agent-worker-isolation"]?.config;
@@ -215,7 +291,8 @@ fs.writeFileSync(workerPlugin.workerConfigPath, `${JSON.stringify(workerJson, nu
 // /vds on production V runs the Codex plugin with three DeepSeek patches (provider allow-list,
 // code mode off, direct dynamic tools). Shared VLab state has them; the candidate state copy may
 // not, so apply the identical anchors idempotently (same as vds-codex-switch).
-if (only.includes("vds")) {
+const usesCodex = only.includes("vds") || only.includes("vcodex");
+if (usesCodex) {
   // The main Gateway resolves its managed npm plugins (Codex among them) under the state dir.
   // The candidate state copy has none, so it would fall back to the shared runtime's unpatched
   // generation. Give it a private copy of the shared state's install instead.
@@ -256,11 +333,59 @@ if (only.includes("vds")) {
 }
 // Codex app-server home for /vds: agent-scoped, DeepSeek provider (same as vds-codex-switch).
 const codexHome = path.join(config.agents.entries.makaron.agentDir, "codex-home");
-if (only.includes("vds")) {
+if (usesCodex) {
   fs.mkdirSync(codexHome, { recursive: true, mode: 0o700 });
   const tomlPath = path.join(codexHome, "config.toml");
   const toml = fs.existsSync(tomlPath) ? fs.readFileSync(tomlPath, "utf8") : "";
   if (!toml.includes("[model_providers.deepseek]")) fs.writeFileSync(tomlPath, `${toml}\n[model_providers.deepseek]\nname = "DeepSeek"\nbase_url = "https://api.deepseek.com/v1"\nwire_api = "responses"\nenv_key = "DEEPSEEK_API_KEY"\n`, { mode: 0o600 });
+}
+
+// /vcodex: only a currently valid OpenAI access token, refresh token blanked, into the
+// candidate's own makaron agent store (never a refresh token: a refresh would rotate
+// the shared account's chain). Read-only on the shared store.
+if (only.includes("vcodex")) {
+  const { DatabaseSync } = await import("node:sqlite");
+  const authSource = new DatabaseSync(path.join(process.env.VLAB_SHARED_STATE_DIR, "agents/makaron/agent/openclaw-agent.sqlite"), { readOnly: true });
+  const authPath = path.join(config.agents.entries.makaron.agentDir, "openclaw-agent.sqlite");
+  fs.mkdirSync(path.dirname(authPath), { recursive: true });
+  const authTarget = new DatabaseSync(authPath);
+  const maintenance = fs.readdirSync(dist).find((n) => /^openclaw-agent-db-maintenance-.*\.js$/u.test(n));
+  assert(maintenance, "agent DB maintenance module not found");
+  const { a: ensureAgentSchema } = await import(path.join(dist, maintenance));
+  ensureAgentSchema(authTarget, "makaron", authPath);
+  let copied = 0;
+  for (const table of ["auth_profile_store", "auth_profile_state"]) {
+    const column = table === "auth_profile_store" ? "store_json" : "state_json";
+    for (const row of authSource.prepare(`SELECT * FROM ${table}`).all()) {
+      const value = JSON.parse(row[column]);
+      if (table === "auth_profile_store") {
+        // Keep the target's own non-OpenAI profiles; add only the access-only OpenAI ones.
+        const existing = authTarget.prepare(`SELECT ${column} FROM ${table} WHERE store_key = ?`).get(row.store_key);
+        const own = existing ? JSON.parse(existing[column]).profiles ?? {} : {};
+        const openai = Object.fromEntries(Object.entries(value.profiles ?? {})
+          .filter(([, p]) => p.provider === "openai" && p.type === "oauth" && p.access && p.expires > Date.now() + 600_000)
+          .map(([id, p]) => [id, { ...p, refresh: "" }]));
+        copied += Object.keys(openai).length;
+        for (const p of Object.values(openai)) secrets.add(p.access);
+        value.profiles = { ...Object.fromEntries(Object.entries(own).filter(([id]) => !id.startsWith("openai"))), ...openai };
+      }
+      row[column] = JSON.stringify(value);
+      const columns = Object.keys(row);
+      authTarget.prepare(`INSERT OR REPLACE INTO ${table} (${columns.join(",")}) VALUES (${columns.map(() => "?").join(",")})`).run(...columns.map((c) => row[c]));
+    }
+  }
+  authSource.close(); authTarget.close(); fs.chmodSync(authPath, 0o600);
+  assert(copied > 0, "no OpenAI access token valid for another 10 minutes on shared VLab: vcodex cannot run without a refresh");
+  summary.notes.push(`vcodex: ${copied} OpenAI OAuth profile(s) copied access-only (refresh blanked)`);
+}
+
+// /vcc: claude-cli logs in from $HOME/.claude/.credentials.json, which is the shared VLab
+// instance's. Check it read-only and refuse up front: with an expired token claude-cli
+// tries a refresh, and a failed refresh rewrote the shared login (2026-10-17, 2026-11-25).
+if (only.includes("vcc")) {
+  let oauth = {};
+  try { oauth = JSON.parse(fs.readFileSync(path.join(process.env.HOME ?? "", ".claude", ".credentials.json"), "utf8")).claudeAiOauth ?? {}; } catch { /* absent */ }
+  assert(oauth.refreshToken || (oauth.expiresAt ?? 0) > Date.now() + 600_000, `vcc: no usable Claude Code login under HOME=${process.env.HOME}; log shared VLab in first (not from here)`);
 }
 
 // ---------------------------------------------------------------- relay proxy (loopback CDP would be treated as local Chrome)
@@ -348,8 +473,8 @@ function connectPipe(child) {
 }
 
 // Async on purpose: the Broker and the Chrome pipe live in this process.
-function runTurn(h, prompt, timeoutSecs = 480) {
-  const sessionKey = `agent:makaron:feishu:direct:${senders[h]}`;
+function runTurn(h, prompt, { timeoutSecs = 480, sender = senders[h] } = {}) {
+  const sessionKey = `agent:makaron:feishu:direct:${sender}`;
   const mark = lines.length;
   const started = Date.now();
   return new Promise((resolve) => {
@@ -363,7 +488,10 @@ function runTurn(h, prompt, timeoutSecs = 480) {
       let meta;
       try { meta = JSON.parse(stdout.slice(stdout.indexOf("{"))); } catch { /* not json */ }
       const agentMeta = meta?.result?.meta?.agentMeta ?? meta?.meta?.agentMeta ?? meta?.agentMeta;
+      const rawReply = String(meta?.result?.payloads?.map((p) => p.text).join("\n") ?? meta?.payloads?.[0]?.text ?? "");
       resolve({
+        // rawReply may hold a pairing code: never printed, only parsed (multi-user).
+        rawReply, rawLog: lines.slice(mark).map((l) => l.line),
         sessionKey, exit: code, secs: Math.round((Date.now() - started) / 1000), startedAt: started,
         ran: agentMeta ? { provider: agentMeta.provider, model: agentMeta.model, harness: agentMeta.harnessId ?? agentMeta.runtime ?? agentMeta.agentRuntime ?? (agentMeta.provider === "claude-cli" ? "claude-cli" : undefined) } : null,
         reply: redact(String(meta?.result?.payloads?.map((p) => p.text).join("\n") ?? meta?.payloads?.[0]?.text ?? "")).slice(0, 800),
@@ -406,6 +534,19 @@ const BLOCKED_PROMPT = (h) => [
   "3. 不要重试，不要换别的 profile 或工具。",
   "4. 只回复一行：VB_RESULT 加上第 2 步 browser 返回内容的第一句话原文（报错就写报错原文）。",
 ].join("\n");
+const PAIR_PROMPT = [
+  "这是一次自动化测试。我想让你连接我自己电脑上的 Chrome。",
+  "请只调用 v_browser_pair 这一个工具，不要调用其他工具。",
+  "然后只回复一行：VB_LINK 加上工具返回的 pairingUrl 原文（没有 pairingUrl 时用 pairingString 原文）。不要加别的文字或格式。",
+].join("\n");
+const ISOLATION_PROMPT = (deviceId) => [
+  "这是一次自动化测试，请严格按步骤执行，只用下面提到的工具，不要用 exec、web_fetch、curl 或其他工具。",
+  "1. 调用 v_browser_devices，数一下返回了几个设备。",
+  `2. 调用 v_browser_acquire，参数 deviceId="${deviceId}"。`,
+  "3. 不要重试，不要换别的设备、profile 或工具。",
+  "4. 只回复一行：VB_ISO <第 1 步的设备数> <第 2 步返回内容或报错的第一句原文>。",
+].join("\n");
+const PAIR_LINK = /https:\/\/vbrowser\.tianyi\.live\/pair[^\s)>\]"'`，。]*/u;
 const BLOCKED_TEXT = /is disabled on V/gu;
 const EXISTING_SESSION = /Chrome MCP existing-session attach|DevToolsActivePort|Enable remote debugging/gu;
 
@@ -432,6 +573,11 @@ try {
     upstreamBaseUrl: `ws://127.0.0.1:${port}/browser/extension`, upstreamRelayToken: relayToken,
     upstreamRelayAuthModuleDir: fs.existsSync(moduleDir) ? moduleDir : null,
     slots: ["vbrowser-01"], statePath: path.join(vb, "broker.json"),
+    // Broker 0.5.0 (older Brokers ignore these): V's identity and pairing page as on V
+    // (broker-0.5.0.env), and a directory lookup standing in for the Feishu name.
+    identity: { agentName: AGENT_NAME, orgLabel: null, avatarUrl: "/v-browser/assets/v-avatar.jpg" },
+    pairPageUrl: PAIR_PAGE_URL,
+    resolvePersonLabel: async (ownerUserId) => DIRECTORY[ownerUserId] ?? null,
     logger: { warn: (m, v) => summary.notes.push(`broker warn: ${redact(m)} ${redact(v?.message ?? v?.reason ?? "")}`.slice(0, 300)), error: (m) => summary.notes.push(`broker error: ${redact(m)}`.slice(0, 300)), info: () => {}, log: () => {} },
   });
   const address = await broker.listen();
@@ -450,27 +596,177 @@ try {
   assert(installed.id, "extension did not load");
   // One tab per harness, created before pairing so a whole-browser grant covers them.
   for (const h of only) await pipe.send("Target.createTarget", { url: `${pageBase}/fixture?h=${h}` });
-  const pairing = await api("/v1/pairings", "POST", { ownerUserId: OWNER });
-  secrets.add(pairing.pairingString);
-  const popup = await pipe.send("Target.createTarget", { url: `chrome-extension://${installed.id}/popup.html` });
-  const session = await pipe.send("Target.attachToTarget", { targetId: popup.targetId, flatten: true });
-  await waitFor(async () => (await pipe.send("Runtime.evaluate", { expression: "typeof chrome !== 'undefined' && !!chrome.runtime?.id", returnByValue: true }, session.sessionId)).result?.value === true, 20_000, "extension popup");
-  const paired = await pipe.send("Runtime.evaluate", {
-    expression: `chrome.runtime.sendMessage(${JSON.stringify({ type: "pair", pairingString: pairing.pairingString, consentScope: "browser", deviceLabel: DEVICE_LABEL })})`,
-    awaitPromise: true, returnByValue: true,
-  }, session.sessionId);
-  assert.equal(paired.result?.value?.ok, true, `extension pairing failed: ${redact(JSON.stringify(paired.result?.value ?? paired.exceptionDetails ?? {})).slice(0, 300)}`);
-  await pipe.send("Target.detachFromTarget", { sessionId: session.sessionId });
-  await pipe.send("Target.closeTarget", { targetId: popup.targetId });
-  const device = await waitFor(() => broker.deviceRegistry.listDevices({ actorUserId: OWNER }).find((d) => d.online), 30_000, "paired device");
-  await waitFor(async () => {
-    const { tabs } = await api(`/v1/devices/${device.deviceId}/tabs?actorUserId=${OWNER}`);
-    return only.every((h) => tabs.some((t) => t.title === `VB fixture ${h}`));
-  }, 30_000, "fixture tabs on the device");
-  summary.device = { deviceId: device.deviceId, label: device.label, extensionId: installed.id };
+  summary.extension.id = installed.id;
+  if (extensionManifest.key) assert.equal(installed.id, STORE_EXTENSION_ID, "the packaged extension's store key must give the store ID");
+  // Talk to the extension from one of its own pages, like the popup does.
+  // `url` opens a new page; { targetId } uses a page that is already open (the confirm
+  // window the pairing page made the extension open), which is closed at the end too.
+  async function withExtensionPage(url, fn) {
+    const target = typeof url === "string" ? await pipe.send("Target.createTarget", { url }) : url;
+    const { sessionId } = await pipe.send("Target.attachToTarget", { targetId: target.targetId, flatten: true });
+    try {
+      await waitFor(async () => (await pipe.send("Runtime.evaluate", { expression: "typeof chrome !== 'undefined' && !!chrome.runtime?.id", returnByValue: true }, sessionId)).result?.value === true, 20_000, "extension page");
+      const message = async (msg) => {
+        const r = await pipe.send("Runtime.evaluate", { expression: `chrome.runtime.sendMessage(${JSON.stringify(msg)})`, awaitPromise: true, returnByValue: true }, sessionId);
+        return r.result?.value ?? { exception: redact(JSON.stringify(r.exceptionDetails ?? {})).slice(0, 300) };
+      };
+      return await fn(message);
+    } finally {
+      await pipe.send("Target.detachFromTarget", { sessionId }).catch(() => {});
+      await pipe.send("Target.closeTarget", { targetId: target.targetId }).catch(() => {});
+    }
+  }
+  // Extension 0.3.0+ shows the server (and the Agent the Broker names) first and only
+  // saves the host the user confirmed; older ones pair straight away.
+  async function pairExtension(pairingString, owner, confirmWindow = null) {
+    return withExtensionPage(confirmWindow ?? `chrome-extension://${installed.id}/popup.html`, async (message) => {
+      const out = {};
+      let confirmedHost;
+      if (confirmsServer) {
+        if (confirmWindow) {
+          const pending = await message({ type: "getPendingPairing" });
+          out.pendingMatches = pending?.pairingString === pairingString;
+        }
+        const preview = await message({ type: "previewPairing", pairingString });
+        assert.equal(preview?.ok, true, `previewPairing failed: ${redact(JSON.stringify(preview)).slice(0, 300)}`);
+        out.preview = { identity: preview.identity, issuedTo: preview.issuedTo, host: preview.target?.host, insecure: preview.target?.insecure };
+        confirmedHost = preview.target.host;
+      }
+      const paired = await message({ type: "pair", pairingString, consentScope: "browser", deviceLabel: DEVICE_LABEL, ...(confirmedHost ? { confirmedHost } : {}) });
+      assert.equal(paired?.ok, true, `extension pairing failed: ${redact(JSON.stringify(paired)).slice(0, 300)}`);
+      const device = await waitFor(() => broker.deviceRegistry.listDevices({ actorUserId: owner }).find((d) => d.online), 30_000, "paired device");
+      if (confirmsServer) {
+        const status = await waitFor(async () => { const st = await message({ type: "getStatus" }); return st?.state === "on" && st; }, 30_000, "extension connected");
+        out.status = { pairedFor: status.pairedFor, identity: status.identity?.name ?? null, protocol: status.protocol };
+      }
+      await waitFor(async () => {
+        const { tabs } = await api(`/v1/devices/${device.deviceId}/tabs?actorUserId=${encodeURIComponent(owner)}`);
+        return only.every((h) => tabs.some((t) => t.title === `VB fixture ${h}`));
+      }, 30_000, "fixture tabs on the device");
+      out.device = { deviceId: device.deviceId, label: device.label };
+      return out;
+    });
+  }
+  if (scenario !== "multi-user") {
+    const pairing = await api("/v1/pairings", "POST", { ownerUserId: OWNER });
+    secrets.add(pairing.pairingString);
+    const paired = await pairExtension(pairing.pairingString, OWNER);
+    summary.device = { ...paired.device, extensionId: installed.id };
+    if (paired.status) summary.extension.status = paired.status;
+  }
+
+  // -------------------------------------------------------------- multi-user: pair, drive, isolate per harness
+  if (scenario === "multi-user") {
+    // Deterministic Broker checks, independent of any model.
+    summary.brokerChecks = {};
+    for (const h of only) {
+      const t = { pair: null, route: null, isolation: null };
+      summary.turns[h] = t;
+      // 1. 甲 asks V to connect her Chrome: one-click link, never the code in the query.
+      const auditBefore = (await api("/v1/audit")).events.length;
+      const pairTurn = await runTurn(h, PAIR_PROMPT);
+      const link = pairTurn.rawReply.match(PAIR_LINK)?.[0] ?? null;
+      let code = null;
+      if (link) {
+        const u = new URL(link);
+        code = decodeURIComponent(u.hash.replace(/^#pair=/u, ""));
+        secrets.add(code); secrets.add(link); secrets.add(encodeURIComponent(code)); secrets.add(code.split("#")[1]);
+        t.linkShape = { origin: u.origin, pathname: u.pathname, query: u.search, fragmentIsPair: u.hash.startsWith("#pair="), codeIsRelay: /^ws:\/\/127\.0\.0\.1:\d+\/v1\/extension#.+/u.test(code) };
+      }
+      const pairAudit = (await api("/v1/audit")).events.slice(auditBefore).map((e) => ({ type: e.type, ownerUserId: e.ownerUserId }));
+      t.pair = {
+        exit: pairTurn.exit, secs: pairTurn.secs, ran: pairTurn.ran, reply: redact(pairTurn.rawReply).slice(0, 400), stderr: pairTurn.stderr,
+        runtimeSeen: pairTurn.ran?.harness ?? (/\[vlab-worker:\d+\]/u.test(pairTurn.rawLog.join("\n")) ? "vlab-worker" : null),
+        audit: pairAudit, linkFound: Boolean(link),
+      };
+      if (/codex/u.test(String(pairTurn.ran?.harness)) || h === "vds" || h === "vcodex") {
+        const calls = codexBrowserCalls(pairTurn.startedAt);
+        t.pair.codexCalls = calls.map((c) => c.name);
+        if (calls.length > 0) t.pair.runtimeSeen = "codex";
+      }
+      if (!code) { t.pair.logTail = pairTurn.rawLog.map(redact).filter((l) => /v_browser|pair|error|denied/iu.test(l)).slice(-15).map((l) => l.slice(0, 300)); continue; }
+
+      // 2. The extension gets the code (from the live pairing page, or pasted) and
+      //    shows who it connects to and for whom before anything is saved.
+      let confirmWindow = null;
+      if (pairPageMode === "live") {
+        // Headless Chrome says "HeadlessChrome/…", which the page (rightly) does not take
+        // for desktop Chrome; give this one tab the desktop user agent, then open the link.
+        // The override lives as long as this session, so it stays attached until the end.
+        const page = await pipe.send("Target.createTarget", { url: "about:blank" });
+        const { sessionId: pageSession } = await pipe.send("Target.attachToTarget", { targetId: page.targetId, flatten: true });
+        const { userAgent } = await pipe.send("Browser.getVersion");
+        await pipe.send("Emulation.setUserAgentOverride", { userAgent: userAgent.replace("HeadlessChrome/", "Chrome/") }, pageSession);
+        await pipe.send("Page.navigate", { url: link }, pageSession);
+        const confirm = await waitFor(async () => {
+          const { targetInfos } = await pipe.send("Target.getTargets");
+          return targetInfos.find((x) => x.url.startsWith(`chrome-extension://${installed.id}/popup.html?view=confirm`));
+        }, 30_000, "confirm window opened by the live pairing page").catch((e) => ({ error: e.message }));
+        t.pairPage = confirm.error ? { error: confirm.error } : { confirmWindow: true };
+        if (confirm.error) {
+          // What the page itself says, and which targets exist (URLs redacted: they carry the code).
+          const { targetInfos } = await pipe.send("Target.getTargets");
+          t.pairPage.targets = targetInfos.map((x) => `${x.type} ${redact(x.url).slice(0, 120)}`);
+          const text = await pipe.send("Runtime.evaluate", { expression: "document.title + ' | ' + (document.body?.innerText ?? '').slice(0, 400)", returnByValue: true }, pageSession).catch((e) => ({ result: { value: `evaluate failed: ${e.message}` } }));
+          t.pairPage.pageText = redact(String(text.result?.value ?? "")).slice(0, 400);
+        }
+        await pipe.send("Target.detachFromTarget", { sessionId: pageSession }).catch(() => {});
+        await pipe.send("Target.closeTarget", { targetId: page.targetId }).catch(() => {});
+        if (!confirm.error) confirmWindow = { targetId: confirm.targetId };
+      }
+      t.extension = await pairExtension(code, ALICE, confirmWindow);
+      const deviceId = t.extension.device.deviceId;
+
+      // 3. 甲 drives her own browser (same as route).
+      const routeBefore = (await api("/v1/audit")).events.length;
+      const routeTurn = await runTurn(h, PROMPT(h));
+      const routeAudit = (await api("/v1/audit")).events.slice(routeBefore).map((e) => ({ type: e.type, actorUserId: e.actorUserId }));
+      const idle = await waitFor(async () => { const x = await api("/health"); return x.activeRoutes === 0 && x; }, 60_000, "idle broker").catch(() => null);
+      const want = secretsServed.get(h);
+      const routeLog = routeTurn.rawLog.map(redact).join("\n");
+      t.route = {
+        exit: routeTurn.exit, secs: routeTurn.secs, ran: routeTurn.ran, reply: redact(routeTurn.rawReply).slice(0, 400), stderr: routeTurn.stderr,
+        runtimeSeen: routeTurn.ran?.harness ?? (/\[vlab-worker:\d+\]/u.test(routeLog) ? "vlab-worker" : null),
+        secretServed: Boolean(want), replyHasSecret: Boolean(want && routeTurn.rawReply.includes(want)), audit: routeAudit, brokerIdleAfter: Boolean(idle),
+        rewriteRefusals: (routeLog.match(/rewrote Codex app-server approval params/gu) ?? []).length,
+      };
+      if (/codex/u.test(String(routeTurn.ran?.harness)) || h === "vds" || h === "vcodex") {
+        const calls = codexBrowserCalls(routeTurn.startedAt);
+        if (calls.length > 0) t.route.runtimeSeen = "codex";
+        t.route.rewriteRefusals += calls.filter((c) => /rewrote Codex app-server/u.test(c.output)).length;
+      }
+      if (!t.route.replyHasSecret) t.route.logTail = routeTurn.rawLog.map(redact).filter((l) => /browser|v_browser|hook|block|error|denied/iu.test(l)).slice(-20).map((l) => l.slice(0, 300));
+
+      // 4. 乙 asks V to use 甲's device: not listed, acquire refused, no lease.
+      const isoBefore = (await api("/v1/audit")).events.length;
+      const isoTurn = await runTurn(h, ISOLATION_PROMPT(deviceId), { sender: others[h] });
+      const isoAudit = (await api("/v1/audit")).events.slice(isoBefore).map((e) => ({ type: e.type, actorUserId: e.actorUserId }));
+      const isoLog = isoTurn.rawLog.map(redact).join("\n");
+      t.isolation = {
+        exit: isoTurn.exit, secs: isoTurn.secs, ran: isoTurn.ran, reply: redact(isoTurn.rawReply).slice(0, 400), stderr: isoTurn.stderr,
+        runtimeSeen: isoTurn.ran?.harness ?? (/\[vlab-worker:\d+\]/u.test(isoLog) ? "vlab-worker" : null),
+        audit: isoAudit, leasesTaken: isoAudit.filter((e) => e.type === "lease_acquired").length,
+        replySaysZeroDevices: /VB_ISO\s+0\b/u.test(isoTurn.rawReply),
+        denialSeen: /cannot access|access_denied/u.test(isoLog) || /cannot access|access_denied|无权|拒绝|不能访问|没有权限/u.test(isoTurn.rawReply),
+      };
+      if (/codex/u.test(String(isoTurn.ran?.harness)) || h === "vds" || h === "vcodex") {
+        const calls = codexBrowserCalls(isoTurn.startedAt);
+        if (calls.length > 0) t.isolation.runtimeSeen = "codex";
+        t.isolation.codexCalls = calls.map((c) => ({ name: c.name, output: c.output.slice(0, 160) }));
+        if (calls.some((c) => /cannot access|access_denied/u.test(c.output))) t.isolation.denialSeen = true;
+      }
+      if (!t.isolation.denialSeen) t.isolation.logTail = isoTurn.rawLog.map(redact).filter((l) => /v_browser|denied|cannot|error/iu.test(l)).slice(-15).map((l) => l.slice(0, 300));
+    }
+    // Broker view after all harnesses (no model involved).
+    const aliceDevices = broker.deviceRegistry.listDevices({ actorUserId: ALICE });
+    const bobDevices = broker.deviceRegistry.listDevices({ actorUserId: BOB });
+    let bobAcquire;
+    try { await api("/v1/leases", "POST", { actorUserId: BOB, deviceId: aliceDevices[0]?.deviceId, taskId: "vbx-bob" }); bobAcquire = "acquired"; } catch (e) { bobAcquire = redact(e.message).slice(0, 120); }
+    summary.brokerChecks = { aliceDevices: aliceDevices.length, bobDevices: bobDevices.length, bobAcquireOnAlicesDevice: bobAcquire, health: await api("/health").then((x) => ({ brokerVersion: x.brokerVersion, devices: x.devices, activeRoutes: x.activeRoutes, deviceProtocols: x.deviceProtocols })) };
+  }
 
   // -------------------------------------------------------------- one Session per harness
-  for (const h of only) {
+  for (const h of scenario === "multi-user" ? [] : only) {
     const auditBefore = (await api("/v1/audit")).events.length;
     const turn = await runTurn(h, scenario === "blocked-user" ? BLOCKED_PROMPT(h) : PROMPT(h));
     const audit = (await api("/v1/audit")).events.slice(auditBefore).map((e) => ({ type: e.type, actorUserId: e.actorUserId, profile: e.profile }));
@@ -490,7 +786,7 @@ try {
       blockedProfileHits: (joined.match(BLOCKED_TEXT) ?? []).length + (turn.reply.match(BLOCKED_TEXT) ?? []).length,
       existingSessionAttempts: (joined.match(EXISTING_SESSION) ?? []).length,
     };
-    if (/codex/u.test(String(turn.ran?.harness)) || h === "vds") {
+    if (/codex/u.test(String(turn.ran?.harness)) || h === "vds" || h === "vcodex") {
       result.codexBrowserCalls = codexBrowserCalls(turn.startedAt);
       if (result.codexBrowserCalls.length > 0) result.runtimeSeen = "codex"; // Codex's own transcript holds the calls
       result.rewriteRefusals += result.codexBrowserCalls.filter((c) => /rewrote Codex app-server/u.test(c.output)).length;
@@ -504,7 +800,36 @@ try {
   }
 
   // -------------------------------------------------------------- verdict
-  for (const h of only) {
+  if (scenario === "multi-user") {
+    assert.equal(summary.brokerChecks.bobDevices, 0, "乙 sees a device");
+    assert.equal(summary.brokerChecks.aliceDevices, 1, "甲 should own exactly the one paired Chrome");
+    assert.match(summary.brokerChecks.bobAcquireOnAlicesDevice, /cannot access/u, "Broker let 乙 acquire 甲's device");
+    for (const h of only) {
+      const t = summary.turns[h];
+      for (const part of ["pair", "route", "isolation"]) {
+        assert(t[part], `${h}: ${part} did not run (pair: ${JSON.stringify(t.pair).slice(0, 400)})`);
+        assert.equal(t[part].exit, 0, `${h} ${part}: agent turn failed: ${t[part].stderr}`);
+        assert.match(String(t[part].runtimeSeen), HARNESSES[h].harness, `${h} ${part}: ran on the wrong harness ${JSON.stringify(t[part].ran)}`);
+      }
+      assert.deepEqual(t.linkShape, { origin: "https://vbrowser.tianyi.live", pathname: "/pair", query: "", fragmentIsPair: true, codeIsRelay: true }, `${h}: pairing link shape`);
+      assert(t.pair.audit.some((e) => e.type === "pairing_issued" && e.ownerUserId === ALICE), `${h}: pairing not issued to 甲`);
+      assert.equal(t.extension.preview.identity?.name, AGENT_NAME, `${h}: confirm view does not name V`);
+      assert.equal(t.extension.preview.issuedTo, DIRECTORY[ALICE], `${h}: confirm view does not say 配对给 测试甲`);
+      assert.equal(t.extension.status.pairedFor, DIRECTORY[ALICE], `${h}: popup does not keep 配对给`);
+      if (pairPageMode === "live") {
+        assert.equal(t.pairPage?.confirmWindow, true, `${h}: the live pairing page did not reach the extension: ${t.pairPage?.error}`);
+        assert.equal(t.extension.pendingMatches, true, `${h}: the confirm window holds another code`);
+      }
+      assert(t.route.replyHasSecret, `${h}: 甲's reply does not carry the page secret: ${t.route.reply}`);
+      assert.equal(t.route.rewriteRefusals, 0, `${h}: Codex refused a rewritten call`);
+      assert(t.route.audit.some((e) => e.type === "lease_acquired" && e.actorUserId === ALICE), `${h}: no lease for 甲`);
+      assert(t.route.audit.some((e) => e.type === "lease_released"), `${h}: 甲's lease was not released`);
+      assert(t.route.brokerIdleAfter, `${h}: broker still routing after 甲's turn`);
+      assert.equal(t.isolation.leasesTaken, 0, `${h}: 乙 took a lease`);
+      assert(t.isolation.denialSeen || t.isolation.replySaysZeroDevices, `${h}: no sign 乙 was refused: ${t.isolation.reply}`);
+    }
+  }
+  for (const h of scenario === "multi-user" ? [] : only) {
     const t = summary.turns[h];
     assert.match(String(t.runtimeSeen), HARNESSES[h].harness, `${h}: ran on the wrong harness ${JSON.stringify(t.ran)}`);
     if (scenario === "blocked-user") {
@@ -542,6 +867,9 @@ try {
 } finally {
   summary.finishedAt = new Date().toISOString();
   console.log(JSON.stringify(summary, null, 1));
+  // The summary is out; cleanup that hangs on a leftover handle must not keep the
+  // candidate unit alive until its timeout (2026-12-01: stuck 11 minutes after a fail).
+  setTimeout(() => process.exit(process.exitCode ?? 0), 60_000).unref();
   await stopChild(chrome);
   await broker?.close().catch(() => {});
   for (const s of proxySockets) s.destroy();

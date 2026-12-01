@@ -164,15 +164,25 @@ export const COMPONENTS = [
     vlab: { fixed: '/opt/vlab-v-browser-fill' },
     subdirs: ['plugin'],
   },
-  // V Browser (product code in vegekyd-sys/v-browser, docs/v-browser-0.4.7-release-20261001.md):
-  // the Gateway plugin, the multi-device Broker and the Browser Gateway that
-  // owns the CDP relays. Blocking since 2026-11-04: advisory from the 2026-10-06
-  // hotfixes on V until VLab was brought to V's bytes, all of which are in
-  // vegekyd-sys/v-browser: plugin and Broker of main (the plugin's
-  // core/identity.js of ef0d964, before main dropped its wake-turn fallback),
-  // relay-server = the 2026-09-05 bundle + scripts/patch-openclaw-{target-
-  // enumeration-resilience, reattach-after-native-detach, background-without-
-  // focus, stale-interception}.mjs, in that order.
+  // V Browser (product code in vegekyd-sys/v-browser, docs/v-browser-0.4.7-release-20261001.md,
+  // docs/v-browser-0.5.0-release-20261201.md): the Gateway plugin, the
+  // multi-device Broker and the Browser Gateway that owns the CDP relays.
+  // Blocking since 2026-11-04: advisory from the 2026-10-06 hotfixes on V until
+  // VLab was brought to V's bytes, all of which are in vegekyd-sys/v-browser:
+  //   plugin   0.4.7-wake-lease-20261006 = main c53bc9e with core/identity.js of
+  //            ef0d964 (main later dropped that DM wake-turn fallback for
+  //            core/session-actor-memory.js). 0.5.0 (6f985d8, staged on V
+  //            2026-12-01, not loaded yet) is plain v-browser source: its
+  //            identity.js has no ef0d964 fallback.
+  //   Broker   0.5.0 since 2026-12-01 12:43 on V (host change, release dir
+  //            /srv/vlab-browser/releases/v-browser-0.5.0-20261201/app via the
+  //            drop-in zz-v-browser-050.conf) = broker/ of 6f985d8 without tests,
+  //            new file core/device-protocol.js; VLab synced in place 13:13.
+  //            Only broker/ is compared: package.json (brokerVersion) and the
+  //            Broker's env (identity, pairing page, extension package) are not.
+  //   Browser Gateway relay-server = the 2026-09-05 bundle + scripts/patch-openclaw-
+  //            {target-enumeration-resilience, reattach-after-native-detach,
+  //            background-without-focus, stale-interception}.mjs, in that order.
   {
     id: 'v-browser-plugin', kind: 'sidecar', label: 'V Browser plugin', blocking: true,
     install: 'v-browser repo: new /opt/v-browser/releases/<version>/openclaw-plugin + scripts/replace-openclaw-plugin-release.mjs on main and Worker config (Gateway stop/start)',

@@ -226,6 +226,32 @@ test('V Browser sidecars: plugin from main config load paths, Broker and Browser
     /v-browser-plugin: v main config loads 2 copies/);
 });
 
+test('V Browser 0.5.0 layout: release-directory Broker drop-in and dated plugin release still resolve', () => {
+  // V on 2026-12-01 after the Broker switch (drop-in zz-v-browser-050.conf), with
+  // plugin 0.5.0 loaded; VLab's Broker synced in place, plugin from the release script.
+  const execStart = {
+    v: (u) => ({ ...EXEC.v, 'v-browser-broker.service': '{ path=/opt/node-v22.23.1/bin/node ; argv[]=/opt/node-v22.23.1/bin/node /srv/vlab-browser/releases/v-browser-0.5.0-20261201/app/broker/main.mjs ; ignore_errors=no }' })[u] ?? '',
+    vlab: (u) => EXEC.vlab[u] ?? '',
+  };
+  const dirs = resolveSidecarDirs({ execStart,
+    loadPaths: loadPaths('/opt/v-browser/releases/0.5.0-20261201/openclaw-plugin', `${VLAB_PLUGINS}/0.5.0-20261201/openclaw-plugin`) });
+  assert.deepEqual([dirs['v-browser-broker'].v, dirs['v-browser-broker'].vlab],
+    ['/srv/vlab-browser/releases/v-browser-0.5.0-20261201/app/broker', '/srv/vlab-browser/app/broker']);
+  assert.deepEqual([dirs['v-browser-plugin'].v, dirs['v-browser-plugin'].vlab],
+    ['/opt/v-browser/releases/0.5.0-20261201/openclaw-plugin', `${VLAB_PLUGINS}/0.5.0-20261201/openclaw-plugin`]);
+
+  // V switched the Broker on the host before VLab: the new Broker file is drift
+  // (DIVERGED), not "pending", because no release on the way to V names it.
+  const pairs = pairsFor('v-browser-broker');
+  const trees = [{ v: T({ 'server.js': h('a'), 'core/device-protocol.js': h('b') }), vlab: T({ 'server.js': h('c') }) }];
+  assert.equal(evaluateParity({ pairs, trees }).state, 'DIVERGED');
+  // The other direction (VLab first, the release names the sidecar): AHEAD.
+  const ahead = evaluateParity({ pairs, trees: [{ v: trees[0].vlab, vlab: trees[0].v }], pendingSidecars: new Set(['v-browser-broker']) });
+  assert.equal(ahead.state, 'AHEAD');
+  // Broker tests are never compared (V's release removes them).
+  assert.deepEqual(pairs[0].exclude, ['tests']);
+});
+
 test('V Browser drift decides the state (blocking since 2026-11-04)', () => {
   const pairs = pairsFor('v-browser-plugin');
   const r = evaluateParity({ pairs, trees: [{ v: T({ 'index.js': h('a'), 'core/session-actor-memory.js': h('b') }), vlab: T({ 'index.js': h('c') }) }] });
