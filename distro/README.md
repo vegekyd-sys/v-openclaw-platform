@@ -309,3 +309,14 @@ Gateway 仍是 `/opt/v/node/v22.23.1`、进程环境无 nvm；4 个 `@openclaw/a
 - 头像：本机（http）时 Broker 不接受绝对 http 头像地址，确认页没显示头像；改成 Broker 自己的相对路径 `/v-browser/assets/v-avatar.jpg` 后（在测试机手动验证 identity 返回它、图片 200），任何源都显示。代码已改，未随这个候选包复测。
 - `rollback.sh` 回到 browser-attach.1：指纹不变，三个单元撤掉；测试状态、`vbrowser` 用户、候选版本目录全部删除，五个服务 active，health、probe 通过。
 
+### 同步 v-browser #13 头 6f985d84、带公钥的 0.3.0、一键配对默认开（2026-12-01 13:30–13:45 CST，候选 `2026.12.01-v-browser.3`，源码 0a07044b）
+
+首尔测试机（拿锁 `vbrowser-713`，测完释放），本机验收，**公网未验证**：
+
+- 从 `2026.11.29-browser-attach.1` `update.sh --probe`（V Browser 不开）：通过，948 个文件指纹不变。
+- 加 `V_BROWSER=1`、`V_ORG_NAME=首尔测试机` 后 `reconfigure`：Broker、插件来自 6f985d84；`broker.env` 和插件配置里 `V_BROWSER_PAIR_PAGE_URL` / `pairPageUrl` 都是 `https://vbrowser.tianyi.live/pair`；安装页 `/v-browser/download` 给的是 0.3.0 自分发包（36,087 字节，sha256 与 manifest 一致）。
+- 桌面 Chrome 158「加载已解压的扩展程序」加载下载的包：V Browser 0.3.0，扩展 ID `ijmfpacelkpbhohdkfkjoicnaeigicpi`（与商店版相同）。
+- 飞书私聊 V Clone 要配对链接：Agent 发的是 `https://vbrowser.tianyi.live/pair#pair=…` 一键链接。在测试机 Chrome 打开后，产品站配对页把配对码交给扩展，**确认窗口自动弹出**：头像、「Connect to V?」、「V · 首尔测试机」、「Paired for: Tianyi（蔡天懿）」；配对页地址栏里的配对码已清掉。点 Connect：已连接，显示 `Answers Tianyi（蔡天懿）'s requests only`、`127.0.0.1:23890`、`Protocol v1 · server 0.5.0`。
+- 飞书私聊：打开 https://example.com → `Example Domain`，在新标签页打开、已 release；Broker 审计 `pairing_issued 1 / device_connected 1 / lease_acquired 1 / lease_renewed 2 / lease_released 1`，设备 `vbrowser-01`、`consentScope browser`、协议 1、非旧版扩展。
+- `rollback.sh` 回到 browser-attach.1；删除候选版本目录、`previous`、`vbrowser` 用户、`/var/lib/v-browser`、测试 Chrome 配置；`/etc/v` 与测试前逐字节一致（sha256 与权限）；五个服务 active，`v-ctl health`、`v-ctl probe` 通过。
+
