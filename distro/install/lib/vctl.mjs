@@ -13,6 +13,8 @@
 //   vctl.mjs health [--deadline-ms N]
 //   vctl.mjs probe [--check-history] [--model ID]
 //   vctl.mjs snapshot <dir> | restore <dir>                 state copy (Gateway must be stopped)
+//   vctl.mjs peer-links [--dry-run]                         npm plugins' node_modules/openclaw -> this release's core (after a switch or restore)
+//   vctl.mjs evidence-trim <snapshotDir>                    probe records newer than a restored snapshot move aside
 //   vctl.mjs overlay-plugins [--restart]                  V's bytes over OpenClaw-installed official plugins
 //   vctl.mjs status
 //   vctl.mjs fingerprint <out.json> | fingerprint --compare <before.json>   workspace + databases kept?
@@ -33,6 +35,7 @@ import crypto from 'node:crypto';
 import { spawnSync } from 'node:child_process';
 import { fileURLToPath, pathToFileURL } from 'node:url';
 import { verifyPackage, installRelease, installTools, installLibs, readJson, copyTree, overlayStatePlugins } from './release.mjs';
+import { relinkPeers, trimEvidence } from './peer-links.mjs';
 
 export const PATHS = {
   prefix: process.env.V_PREFIX || '/opt/v',
@@ -1191,6 +1194,23 @@ function cmdRestore(src) {
   out({ step: 'restore', from: src, replacedStateKeptAt: aside });
 }
 
+/**
+ * After a switch or a snapshot restore (rollback.sh, update.sh's own rollback): OpenClaw's npm plugins
+ * must link node_modules/openclaw to the core of the release now current, else the Codex harness is
+ * unavailable (peer-links.mjs). Exit 1 when a link is still wrong (with --dry-run: when one is wrong).
+ */
+function cmdPeerLinks(opts) {
+  const st = fs.existsSync(P.state) ? fs.statSync(P.state) : null;
+  const r = relinkPeers({ stateDir: P.state, hostRoot: path.join(P.current, 'core'), owner: st ? { uid: st.uid, gid: st.gid } : null, dryRun: !!opts['dry-run'] });
+  out({ step: 'peer-links', ok: r.problems.length === 0, dryRun: !!opts['dry-run'], host: r.host, packages: r.packages, relinked: r.relinked.length, problems: r.problems });
+  if (r.problems.length) process.exitCode = 1;
+}
+
+function cmdEvidenceTrim(snapshotDir) {
+  if (!snapshotDir || !fs.existsSync(path.join(snapshotDir, 'state.tar'))) throw new Error(`${snapshotDir} is not a snapshot`);
+  out({ step: 'evidence-trim', ...trimEvidence({ evidenceDir: P.evidence, snapshotDir }) });
+}
+
 /** Workspace files (memory/ included) and agent databases, so update/rollback can prove nothing was lost. */
 export function fingerprint(workspace, stateDir) {
   const files = {};
@@ -1305,6 +1325,8 @@ async function main() {
     case 'wait-idle': await cmdWaitIdle(opts); break;
     case 'snapshot': cmdSnapshot(opts._[0]); break;
     case 'restore': cmdRestore(opts._[0]); break;
+    case 'peer-links': cmdPeerLinks(opts); break;
+    case 'evidence-trim': cmdEvidenceTrim(opts._[0]); break;
     case 'status': cmdStatus(); break;
     case 'overlay-plugins': await cmdOverlayPlugins(opts); break;
     case 'fingerprint': cmdFingerprint(opts._[0], opts); break;

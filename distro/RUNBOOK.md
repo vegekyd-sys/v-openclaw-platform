@@ -633,6 +633,8 @@ sudo /opt/v/current/install/rollback.sh
 
 如果提示两个版本的数据库结构不同，要用 `--latest-snapshot`。这会回到升级前的状态，升级之后的对话会丢失，先问 Tianyi。
 
+回滚最后会真跑一轮探针，输出 `rolled back to <版本>` 才算成功；以 `rollback: … probe turn failed` 结束时把输出发给 Tianyi。用快照回滚时脚本会自己把 OpenClaw 插件的 `node_modules/openclaw` 链接指回旧版本（`peer-links`），并把快照之后的探针记录移到 `/var/lib/v-distro/probes/after-snapshot/`，不用手工处理。
+
 ### 8.6 之后换成客户自己的 key
 
 先全部用我们的 key，之后逐个换成客户的。每换一个都是同样三步：
