@@ -139,7 +139,9 @@ export function brokerIdentity(env, links) {
   return {
     agentName: env?.V_AGENT_NAME || 'V',
     orgLabel: env?.V_ORG_NAME || '',
-    avatarUrl: `${links.installUrl}assets/v-avatar.jpg`,
+    // A path on the Broker's own origin: the Broker accepts it on any origin (an http one too) and the
+    // extension resolves it against the server it pairs with.
+    avatarUrl: `${VB.pathPrefix}/assets/v-avatar.jpg`,
   };
 }
 

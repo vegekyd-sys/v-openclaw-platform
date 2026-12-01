@@ -44,11 +44,11 @@ test('pairing identity comes from the install (Agent name, organisation, avatar 
   const { brokerIdentity } = await import('./vbrowser.mjs');
   const links = { installUrl: 'https://agent.example.com/v-browser/', wsUrl: 'wss://agent.example.com/v-browser' };
   const id = brokerIdentity({ V_AGENT_NAME: '小顾', V_ORG_NAME: '车脉', V_OWNER_NAME: '王总' }, links);
-  assert.deepEqual(id, { agentName: '小顾', orgLabel: '车脉', avatarUrl: 'https://agent.example.com/v-browser/assets/v-avatar.jpg' });
+  assert.deepEqual(id, { agentName: '小顾', orgLabel: '车脉', avatarUrl: '/v-browser/assets/v-avatar.jpg' });
   const text = brokerEnvText(links, id);
   assert.match(text, /^V_BROWSER_AGENT_NAME="小顾"$/m);
   assert.match(text, /^V_BROWSER_ORG_LABEL="车脉"$/m);
-  assert.match(text, /^V_BROWSER_AGENT_AVATAR_URL=https:\/\/agent\.example\.com\/v-browser\/assets\/v-avatar\.jpg$/m);
+  assert.match(text, /^V_BROWSER_AGENT_AVATAR_URL=\/v-browser\/assets\/v-avatar\.jpg$/m);
   // The Broker's own default is the product site, which is not live: the distro always writes it empty.
   assert.match(text, /^V_BROWSER_PAIR_PAGE_URL=$/m);
   assert.doesNotMatch(text, /OWNER_LABEL|AVATAR_PATH|MAX_/);

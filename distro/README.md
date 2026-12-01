@@ -296,3 +296,16 @@ Gateway 仍是 `/opt/v/node/v22.23.1`、进程环境无 nvm；4 个 `@openclaw/a
 - B.5 0.3.0 扩展走真实 popup：粘贴 → 「确认服务器」页显示 `127.0.0.1:23890`、「本机连接」、无未加密警告 → 确认 → 已连接，显示 `Protocol v1 · server 0.5.0`。配对码由 Agent 在飞书私聊发出（它还提醒核对服务器）。
 - B.6 飞书私聊：打开 https://example.com → 标题 `Example Domain`、`vbrowser-01`、已 release；Broker 审计 `lease_acquired 1 / lease_released 1`，设备协议 `version 1, legacy false, extensionVersion 0.3.0`。
 - B.7 `rollback.sh` 回到 browser-attach.1：指纹不变，三个单元撤掉。
+
+### 同步 v-browser #13 头 e0138247（2026-12-01 11:06–11:16 CST，候选 `2026.12.01-v-browser.2`）
+
+首尔测试机（拿锁，测完释放），本机验收，**公网未验证**：
+
+- 从 `2026.11.29-browser-attach.1` `update.sh --probe`（V Browser 不开）：通过，948 个文件指纹不变。
+- 加 `V_BROWSER=1`、`V_ORG_NAME=首尔测试机` 后 `reconfigure`：插件 0.5.0 进主配置（Worker 由它派生），Broker 0.5.0，`broker.env` 里 `V_BROWSER_PAIR_PAGE_URL=` 为空（Agent 给的是粘贴用的配对码），`/v-browser/v1/identity` 返回 Agent 名 `V`、组织名 `首尔测试机`。
+- 0.3.0 商店包（`externally_connectable` 只有产品站）在桌面 Chrome 走真实 popup：确认页「Connect to V?」+「V · 首尔测试机」；连接后显示 `V`、`首尔测试机`、`127.0.0.1:23890`、`Protocol v1 · server 0.5.0`。
+- 配对给谁：设备归发配对码时私聊的那个人（Broker 里 owner = 该飞书发送人）；但飞书（Codex harness）没有注入 `requesterSenderName`，设备的 `ownerLabel` 为空，确认页和已连接页都没有「为谁配对」这一行。
+- 飞书私聊：打开 https://example.com → `Example Domain`、`vbrowser-01`、已 release；审计 `lease_acquired 1 / lease_released 1`。
+- 头像：本机（http）时 Broker 不接受绝对 http 头像地址，确认页没显示头像；改成 Broker 自己的相对路径 `/v-browser/assets/v-avatar.jpg` 后（在测试机手动验证 identity 返回它、图片 200），任何源都显示。代码已改，未随这个候选包复测。
+- `rollback.sh` 回到 browser-attach.1：指纹不变，三个单元撤掉；测试状态、`vbrowser` 用户、候选版本目录全部删除，五个服务 active，health、probe 通过。
+
