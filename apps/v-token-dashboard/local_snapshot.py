@@ -27,7 +27,7 @@ import time
 from pathlib import Path
 
 from collect import BEIJING, Cache, collect
-from people import FEISHU_NAMES, enrich
+from people import enrich
 
 BUSY = 75
 
@@ -86,8 +86,8 @@ def run(root, out, days=30, full=False, full_hour=4, now=None):
         try:
             with gzip.open(out / "snapshot.gz", "rt") as source:
                 old = json.load(source)
-            known = {key: [old["names"][key], origin] for key, origin in old.get("nameSources", {}).items()
-                     if origin in FEISHU_NAMES and key in old.get("names", {})}
+            known = {row[2]: [old["names"].get(row[2]), old.get("nameSources", {}).get(row[2])]
+                     for row in old["rows"]}
         except (OSError, EOFError, ValueError, KeyError):
             known = None
     data = enrich(data, root, known)

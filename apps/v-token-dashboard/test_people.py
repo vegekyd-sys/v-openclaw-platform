@@ -49,8 +49,9 @@ class PeopleTest(unittest.TestCase):
 
     def test_names_resolved_last_time_are_not_looked_up_again(self):
         known_key, new_key = json.dumps(["feishu", "default", "ou_known"]), json.dumps(["feishu", "default", "ou_new"])
-        snapshot = dict(rows=[["day", "feishu", k, "a/s"] for k in (known_key, new_key)],
-                        names={known_key: "ou_known", new_key: "ou_new"})
+        unnamed = json.dumps(["feishu", "default", "ou_unnamed"])
+        snapshot = dict(rows=[["day", "feishu", k, "a/" + k[-5:]] for k in (known_key, new_key, unnamed)],
+                        names={known_key: "ou_known", new_key: "ou_new", unnamed: "ou_unnamed"})
         asked = []
         def fake(path, token=None, payload=None, base=None):
             if path.startswith("auth/"):
@@ -61,9 +62,11 @@ class PeopleTest(unittest.TestCase):
             root = Path(tmp)
             (root/"openclaw.json").write_text(json.dumps({"channels":{"feishu":{"appId":"a","appSecret":"b"}}}))
             with patch("people.session_labels", return_value=({}, {})), patch("people.api", side_effect=fake):
-                result = enrich(snapshot, root, known={known_key: ["老人", "飞书通讯录"], "gone": ["x", "飞书通讯录"]})
+                result = enrich(snapshot, root, known={known_key: ["老人", "飞书通讯录"], "gone": ["x", "飞书通讯录"],
+                                                       unnamed: ["ou_unnamed", None]})
         self.assertEqual(result["names"], {known_key: "老人", new_key: "新人"})
-        self.assertEqual(len(asked), 1)
+        self.assertEqual(len(asked), 1)  # only the new identity; the one Feishu could not name waits for the full run
         self.assertIn("ou_new", asked[0])
         self.assertNotIn("ou_known", asked[0])
+        self.assertNotIn("ou_unnamed", asked[0])
 

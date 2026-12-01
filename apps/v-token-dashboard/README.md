@@ -67,7 +67,7 @@ python3 sync.py --data "$STATE"
 - Wrangler 版本钉在 `edge/package.json` / `package-lock.json`（4.163.0，即采集 Mac 当前使用的版本）。`--install-wrangler` 用 `npm ci` 按锁文件安装，安装时核对版本号，不使用临时 `npx`。
 - 姓名解析只调用飞书只读接口（通讯录批量查询和群成员）。凭据优先读环境变量 `V_USAGE_FEISHU_APP_ID/SECRET`，其次读 lark-cli 的 `LARKSUITE_CLI_APP_ID/SECRET`（安装版传入 `/etc/v/lark.env`），最后读 `openclaw.json` 中的明文配置（V 的方式）。`lark` 域名使用 open.larksuite.com。
 
-增量采集：`collect.py` 的每个数据源（会话转录、归档、Codex rollout、Claude 日志）把对账本的修改记录成可重放的操作，以 pickle 字节保存在 `stage/cache.pickle`（0600）。下一轮重放没有变化的数据源。只追加了内容的转录和 rollout 从上次位置续读，续读前核对已读部分末尾的指纹。其余变化整源重读。时间窗口在重放时生效。增量结果与全量扫描完全一致，`test_incremental.py` 会做比对。每天本地时间 `--full-hour`（默认 4 点）后的第一轮或距上次全量满 24 小时时重新全量扫描。也可以在 stage 目录执行 `touch full-requested` 要求下一轮全量。已经通过飞书解析的姓名在增量轮次中不再查询，全量轮次重新核对。
+增量采集：`collect.py` 的每个数据源（会话转录、归档、Codex rollout、Claude 日志）把对账本的修改记录成可重放的操作，以 pickle 字节保存在 `stage/cache.pickle`（0600）。下一轮重放没有变化的数据源。只追加了内容的转录和 rollout 从上次位置续读，续读前核对已读部分末尾的指纹。其余变化整源重读。时间窗口在重放时生效。增量结果与全量扫描完全一致，`test_incremental.py` 会做比对。每天本地时间 `--full-hour`（默认 4 点）后的第一轮或距上次全量满 24 小时时重新全量扫描。也可以在 stage 目录执行 `touch full-requested` 要求下一轮全量。增量轮次只向飞书查询上一轮之后新出现的身份，已有姓名沿用；全量轮次重新核对所有人（在 V 上，全量查询约 460 次接口调用、约 2.5 分钟）。
 
 ```sh
 # 只采集（无 Cloudflare），先看结果

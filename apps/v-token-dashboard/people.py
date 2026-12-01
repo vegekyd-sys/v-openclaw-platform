@@ -152,30 +152,34 @@ def nightshift_sessions(snapshot, root):
 
 
 def enrich(snapshot, root=ROOT, known=None):
-    """known: {identity: [name, source]} the previous run resolved through Feishu. Those
-    identities are not looked up again (incremental runs); a full run passes None."""
+    """known (incremental runs): {identity: [name, source]} for every identity the previous run
+    had. Their Feishu names are kept and none of them is looked up again, so a round only asks
+    Feishu about identities that are new since then (each call is a network round trip; on V a
+    full lookup is ~460 calls). A full run passes None and checks everyone."""
     snapshot["nightshift"] = nightshift_sessions(snapshot, root)
     sessions, chats = session_labels(snapshot, root)
     snapshot["sessions"] = sessions
     people = {row[2] for row in snapshot["rows"] if row[2] not in NO_PERSON}
     names = {key: snapshot["names"][key] for key in people if display_name(snapshot["names"].get(key))}
+    source = {key: "会话发送人" for key in names}
+    lookup = people
+    if known is not None:
+        for key, (name, origin) in known.items():
+            if key in people and origin in FEISHU_NAMES and display_name(name):
+                names[key], source[key] = name, origin
+        lookup = people - set(known)
+        fresh = {row[3] for row in snapshot["rows"] if row[2] in lookup}
+        chats = {chat: refs for chat, refs in chats.items() if refs & fresh}
     by_id = {}
-    for key in people:
+    for key in lookup:
         channel, account, actor = json.loads(key)
         if channel == "feishu" and account in ("", "default") and actor.startswith("ou_"):
             by_id.setdefault(actor, []).append(key)
-    source = {key: "会话发送人" for key in names}
     def record(actor, name, origin):
         if display_name(name):
             for key in by_id.get(actor, ()):
                 if origin == "飞书通讯录" or key not in names:
                     names[key], source[key] = name.strip(), origin
-    for key, (name, origin) in (known or {}).items():
-        if key in people and origin in FEISHU_NAMES and display_name(name):
-            names[key], source[key] = name, origin
-            for actor, keys in list(by_id.items()):
-                if key in keys and all(k in source and source[k] in FEISHU_NAMES for k in keys):
-                    del by_id[actor]
     try:
         app = feishu_app(root)
         if not app or not by_id:
