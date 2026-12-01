@@ -19,7 +19,7 @@ def options(**changes):
                   feishu_env="/etc/v/lark.env", feishu_domain="lark", node="/opt/v/node/current/bin/node",
                   wrangler="/opt/v/tools/wrangler-4.163.0/node_modules/.bin/wrangler", bucket="agent-usage-private",
                   cloudflare_env="/etc/v/usage-cloudflare.env", no_publish=False, domain="usage.example.com",
-                  worker="agent-usage", access="public", access_emails=None, brand_name="小顾")
+                  worker="agent-usage", access="public", access_emails=None, brand_name="小顾", global_lock=None)
     values.update(changes)
     return argparse.Namespace(**values)
 
@@ -48,6 +48,12 @@ class UnitsTest(unittest.TestCase):
         self.assertIn("OnUnitInactiveSec=15min", files["v-usage.timer"])
         self.assertIn("Unit=v-usage-publish.service", files["v-usage.timer"])
         self.assertIn("deploy.mjs /var/lib/v-usage/deploy.json", files["v-usage-deploy.service"])
+
+    def test_shared_global_lock_needs_the_real_tmp(self):
+        collect = install.units(options(global_lock="/tmp/v-dashboard-global.lock"), IDS)["v-usage-collect.service"]
+        self.assertIn("--global-lock /tmp/v-dashboard-global.lock", collect)
+        self.assertIn("PrivateTmp=no", collect)
+        self.assertIn("PrivateTmp=yes", install.units(options(), IDS)["v-usage-collect.service"])
 
     def test_collect_only_has_no_cloudflare_at_all(self):
         files = install.units(options(no_publish=True, feishu_env=None, feishu_domain=None), IDS)

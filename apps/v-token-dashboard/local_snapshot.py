@@ -21,6 +21,7 @@ import gzip
 import json
 import os
 import pickle
+import resource
 import sys
 import time
 from pathlib import Path
@@ -98,6 +99,7 @@ def run(root, out, days=30, full=False, full_hour=4, now=None):
         "people": len({row[2] for row in data["rows"]} - {"未归属", "系统任务"}),
         "sessions": len({row[3] for row in data["rows"]}), "named": len(data["names"]),
         "sources": dict(cache.counts),
+        "maxRssMb": round(resource.getrusage(resource.RUSAGE_SELF).ru_maxrss / 1024),
     }
     write(out / "collect.json", json.dumps({"lastFull": now if full else meta.get("lastFull", 0),
                                            "last": summary}).encode(), 0o640)
@@ -113,6 +115,8 @@ def main():
     parser.add_argument("--days", type=int, default=30)
     parser.add_argument("--full", action="store_true", help="read everything again (ignore the cache)")
     parser.add_argument("--full-hour", type=int, default=4, help="local hour of the daily full run")
+    parser.add_argument("--global-lock", type=Path, help="also hold this lock (V: the SSH collector's "
+                        "/tmp/v-dashboard-global.lock), so the two never scan at the same time")
     args = parser.parse_args()
     if args.days < 1 or not 0 <= args.full_hour <= 23:
         parser.error("--days must be positive and --full-hour 0-23")
@@ -123,8 +127,25 @@ def main():
         except BlockingIOError:
             print("another collection is still running; skipped", flush=True)
             return BUSY
-        print(json.dumps(run(args.root.resolve(), args.out.resolve(), args.days, args.full, args.full_hour)),
-              flush=True)
+        shared = None
+        if args.global_lock:
+            # Opened read-only: flock needs no write access, and the collector's /tmp is read-only.
+            # flock(1) in the SSH collector recreates the file if /tmp was cleaned.
+            try:
+                shared = open(args.global_lock, "rb")
+                fcntl.flock(shared, fcntl.LOCK_EX | fcntl.LOCK_NB)
+            except FileNotFoundError:
+                print(f"{args.global_lock} is not there; collecting without it", flush=True)
+                shared = None
+            except BlockingIOError:
+                print("the SSH collector is scanning (global lock); skipped", flush=True)
+                return BUSY
+        try:
+            print(json.dumps(run(args.root.resolve(), args.out.resolve(), args.days, args.full, args.full_hour)),
+                  flush=True)
+        finally:
+            if shared:
+                shared.close()
     return 0
 
 

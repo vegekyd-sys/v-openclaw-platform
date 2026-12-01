@@ -84,6 +84,9 @@ def units(args, ids):
         "CLOUDFLARE": f"EnvironmentFile={args.cloudflare_env}" if publish else "# --no-publish: no Cloudflare",
         "NO_PUBLISH": "" if publish else " --no-publish",
         "DEPLOY_CONFIG": f"{args.dir}/deploy.json",
+        "GLOBAL_LOCK": f" --global-lock {args.global_lock}" if args.global_lock else "",
+        # The shared lock lives in the real /tmp (read-only here: ProtectSystem=strict).
+        "PRIVATE_TMP": "PrivateTmp=no" if args.global_lock else "PrivateTmp=yes",
     }
     files = {
         f"{args.name}-collect.service": render("collect.service", values),
@@ -174,6 +177,8 @@ def cmd_install(args):
     if not 5 <= args.interval <= 1440 or not 0 <= args.full_hour <= 23:
         fail("--interval 5-1440 minutes, --full-hour 0-23")
     args.app = safe_path(Path(args.app).resolve(), "--app")
+    if args.global_lock:
+        args.global_lock = safe_path(args.global_lock, "--global-lock")
     for key in ("dir", "python", "cloudflare_env"):
         setattr(args, key, safe_path(getattr(args, key), "--" + key.replace("_", "-")))
     if not (Path(args.app) / "local_snapshot.py").is_file():
@@ -221,6 +226,10 @@ def cmd_install(args):
     directory(base, 0, 0, 0o755)
     directory(base / "stage", user.pw_uid, publisher.pw_gid, 0o2750)
     directory(base / "state", publisher.pw_uid, publisher.pw_gid, 0o700)
+    if args.global_lock and not Path(args.global_lock).exists():
+        # As flock(1) in the SSH collector would create it: the OpenClaw user's.
+        Path(args.global_lock).touch(mode=0o644)
+        os.chown(args.global_lock, user.pw_uid, user.pw_gid)
     if publish:
         if args.brand_image:
             source = Path(args.brand_image)
@@ -361,6 +370,8 @@ def main(argv=None):
     p.add_argument("--access-emails", help="comma-separated emails or @domains allowed with --access access")
     p.add_argument("--brand-name", help="the agent's name on the page")
     p.add_argument("--brand-image", help="the agent's picture (webp, png or jpg)")
+    p.add_argument("--global-lock", help="also hold this lock file while collecting (V: /tmp/v-dashboard-global.lock, "
+                   "shared with the SSH collector during a switch-over)")
     p.add_argument("--no-start", action="store_true")
     p.add_argument("--dry-run", action="store_true", help="print the units and deploy.json only")
     p.set_defaults(func=cmd_install)

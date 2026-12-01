@@ -71,6 +71,18 @@ class CollectorTest(unittest.TestCase):
                 self.assertEqual(local_snapshot.main(), local_snapshot.BUSY)
         self.assertFalse((self.out / "snapshot.gz").exists())
 
+    def test_the_ssh_collectors_global_lock_is_respected(self):
+        import fcntl
+        shared = self.out.parent / "global.lock"
+        argv = ["local_snapshot.py", "--root", str(self.root), "--out", str(self.out), "--global-lock", str(shared)]
+        with patch.object(sys, "argv", argv):
+            self.assertEqual(local_snapshot.main(), 0)  # missing lock file: collects without it
+            shared.touch()
+            with shared.open("a") as held:
+                fcntl.flock(held, fcntl.LOCK_EX)
+                self.assertEqual(local_snapshot.main(), local_snapshot.BUSY)
+            self.assertEqual(local_snapshot.main(), 0)
+
 
 class PublisherTest(unittest.TestCase):
     def stage(self, folder, end, rows=None):

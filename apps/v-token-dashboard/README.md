@@ -101,12 +101,12 @@ V 的规模约为放大样本的 8–10 倍（约 2 万个 rollout、90 万条�
 切换会改动生产环境。以下步骤尚未执行，留待用户批准。切换后 V 本机每 15 分钟发布一次，替代采集 Mac 上的 launchd。
 
 1. 在 V 上以 root 放置已合并的应用，例如 `/opt/v-usage/app-<commit>`，并建立软链接 `/opt/v-usage/app`。目录须为 root 所有，其他用户不可写。
-2. 先只采集：`install.py install --app /opt/v-usage/app --no-publish --no-start`，然后执行 `systemctl start v-usage-collect.service`，用 `install.py status` 查看耗时和内存。V 的 `openclaw.json` 含明文飞书应用配置，不需要 `--feishu-env`。
+2. 先只采集：`install.py install --app /opt/v-usage/app --no-publish --no-start --global-lock /tmp/v-dashboard-global.lock`（与 Mac 的 SSH 采集共用全局锁，两边不会同时扫描），然后执行 `systemctl start v-usage-collect.service`，用 `install.py status` 查看耗时和内存。V 的 `openclaw.json` 含明文飞书应用配置，不需要 `--feishu-env`。
 3. 并行核对：Mac 继续按原方式发布。把 V 的 `stage/snapshot.gz` 和 Mac 的 `snapshot.json.gz` 拷到同一处，运行 `python3 compare.py <Mac 快照> <V 快照>`。脚本只输出各天的 Token 总量、用户数和会话数，不输出姓名。除最后一天外，各完整日应一致。
 4. 由用户用管道放入令牌和稳定代号密钥，命令不打印内容：
    - `ssh v 'sudo python3 /opt/v-usage/app/systemd/install.py put-token --file /etc/v-usage/cloudflare.env' < token.env`。只发布数据时，令牌只需要该账号的 Workers R2 Storage: Edit 权限，`token.env` 写入 `CLOUDFLARE_API_TOKEN` 和 `CLOUDFLARE_ACCOUNT_ID`。页面仍按原方式从 Mac 部署。
    - `public-ids.key` 必须沿用 Mac 上的那份，否则公开代号全部改变：`ssh v 'sudo install -D -o v-usage -g v-usage -m 0600 /dev/stdin /var/lib/v-usage/state/public-ids.key' < ~/.local/state/v-token-dashboard/production/public-ids.key`（v-usage 用户和目录已在第 2 步创建）。
-5. 开启发布：`install.py install --app /opt/v-usage/app --node <node> --install-wrangler /opt/v-usage/tools --cloudflare-env /etc/v-usage/cloudflare.env --domain v-usage.tianyi.live --worker v-token-usage --bucket v-token-usage-private --brand-name V --no-start`，放入 `public-ids.key`，执行 `systemctl start v-usage-publish.service`。确认 https://v-usage.tianyi.live/ 的「数据截至」已更新，再执行 `systemctl enable --now v-usage.timer`。V 不需要运行 deploy 单元。
+5. 开启发布：`install.py install --app /opt/v-usage/app --node <node> --install-wrangler /opt/v-usage/tools --cloudflare-env /etc/v-usage/cloudflare.env --domain v-usage.tianyi.live --worker v-token-usage --bucket v-token-usage-private --brand-name V --global-lock /tmp/v-dashboard-global.lock --no-start`，放入 `public-ids.key`，执行 `systemctl start v-usage-publish.service`。确认 https://v-usage.tianyi.live/ 的「数据截至」已更新，再执行 `systemctl enable --now v-usage.timer`。V 不需要运行 deploy 单元。
 6. 停止 Mac：`launchctl bootout gui/$(id -u)/com.versa.v-token-usage.sync`，保留 plist 以便回退。
 7. 回退：V 上执行 `install.py remove`（数据保留），Mac 上执行 `launchctl bootstrap gui/$(id -u) ~/Library/LaunchAgents/com.versa.v-token-usage.sync.plist`。两边使用同一个 R2 桶和同一份 `public-ids.key`，回退后线上数据连续。
 
