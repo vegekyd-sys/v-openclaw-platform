@@ -44,6 +44,8 @@ test("the page shows the agent's own name and picture, and only real pictures fr
     fs.writeFileSync(path.join(ws, 'IDENTITY.md'), '- **名字**：小顾\n- **头像**：（可选）\n');
     assert.deepEqual(usageBrand({}, ws), { name: '小顾', image: path.join(ws, 'avatars', 'b.png') });
     assert.equal(usageBrand({ V_AGENT_NAME: '顾问' }, ws).name, '顾问');
+    fs.writeFileSync(path.join(ws, 'IDENTITY.md'), '- **名字**：V（2026-11-29 主人选择不起名字，继续叫 V）\n- **头像**：`avatars/b.png`\n');
+    assert.deepEqual(usageBrand({}, ws), { name: 'V', image: path.join(ws, 'avatars', 'b.png') });
     assert.equal(usageBrand({ V_AGENT_NAME: '顾问', V_USAGE_BRAND_NAME: '车脉助手' }, ws).name, '车脉助手');
     // A symlink in the agent's workspace must not make root copy another file into the public page.
     const secret = path.join(ws, 'secret.env');

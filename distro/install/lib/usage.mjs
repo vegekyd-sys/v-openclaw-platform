@@ -90,14 +90,15 @@ export function usageBrand(env, workspace) {
   try { identity = fs.readFileSync(path.join(workspace, 'IDENTITY.md'), 'utf8'); } catch { /* none yet */ }
   const field = (label) => {
     const m = new RegExp(`\\*\\*${label}\\*\\*[：:]\\s*(.+)`).exec(identity);
-    const value = m && m[1].trim().replace(/^`|`$/g, '');
-    return value && !/^[（(]/.test(value) ? value : null;
+    // "V（2026-11-29 主人选择不起名字，继续叫 V）" -> "V"; "（待主人起）" -> none.
+    const value = m && m[1].trim().split(/[（(]/)[0].trim().replace(/^`|`$/g, '');
+    return value || null;
   };
   const name = env.V_USAGE_BRAND_NAME || env.V_AGENT_NAME || field('名字') || 'Agent';
   const candidates = [];
   if (env.V_USAGE_BRAND_IMAGE) candidates.push(env.V_USAGE_BRAND_IMAGE);
   const fromIdentity = field('头像');
-  if (fromIdentity) candidates.push(path.resolve(workspace, fromIdentity.replace(/[`）)].*$/, '').trim()));
+  if (fromIdentity) candidates.push(path.resolve(workspace, fromIdentity.replace(/`/g, '').trim()));
   try {
     for (const f of fs.readdirSync(path.join(workspace, 'avatars')).sort()) if (IMAGE.test(f)) candidates.push(path.join(workspace, 'avatars', f));
   } catch { /* none */ }

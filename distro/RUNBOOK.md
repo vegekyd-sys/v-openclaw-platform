@@ -708,7 +708,7 @@ sudo v-ctl usage-status
 
 `reconfigure` 输出的 `usage-services` 一行：发布时是 `"publish":true,"url":"https://usage.<域名>/","deployed":true`，只采集时是 `"localOnly":true` 加原因。`deployed:false` 时用 `sudo journalctl -u v-usage-deploy.service -n 30` 查原因，常见的有令牌权限不够、域名的 zone 不在这个账号、开了 Access 但账号没开通 Zero Trust。改好后运行 `sudo v-ctl usage-deploy`。只改看板配置时不必重启网关，直接运行 `sudo v-ctl usage-services` 即可。
 
-第一轮在定时器启动 1 分钟后开始，全量采集。小机器几秒钟，数据多时几分钟。要马上跑一轮就用 `sudo v-ctl usage-refresh`，要求全量就加 `--full`。
+定时器启用后立即开始第一轮，这一轮是全量采集。小机器几秒钟，数据多时几分钟。要马上跑一轮就用 `sudo v-ctl usage-refresh`，要求全量就加 `--full`。
 
 ### 4. 打开页面核对
 
