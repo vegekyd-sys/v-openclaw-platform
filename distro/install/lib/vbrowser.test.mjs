@@ -49,8 +49,9 @@ test('pairing identity comes from the install (Agent name, organisation, avatar 
   assert.match(text, /^V_BROWSER_AGENT_NAME="小顾"$/m);
   assert.match(text, /^V_BROWSER_ORG_LABEL="车脉"$/m);
   assert.match(text, /^V_BROWSER_AGENT_AVATAR_URL=\/v-browser\/assets\/v-avatar\.jpg$/m);
-  // The Broker's own default is the product site, which is not live: the distro always writes it empty.
-  assert.match(text, /^V_BROWSER_PAIR_PAGE_URL=$/m);
+  // The central pairing page by default (the product site is live); set but empty = bare codes to paste.
+  assert.match(text, /^V_BROWSER_PAIR_PAGE_URL=https:\/\/vbrowser\.tianyi\.live\/pair$/m);
+  assert.match(brokerEnvText(links, id, { env: { V_BROWSER_PAIR_PAGE_URL: '' } }), /^V_BROWSER_PAIR_PAGE_URL=$/m);
   assert.doesNotMatch(text, /OWNER_LABEL|AVATAR_PATH|MAX_/);
   assert.equal(brokerIdentity({}, links).agentName, 'V');
   assert.equal(brokerIdentity({}, links).orgLabel, '');

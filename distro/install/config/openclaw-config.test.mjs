@@ -214,7 +214,7 @@ test('V Browser only with V_BROWSER=1 (standalone): V\'s two plugins, 16 attach-
   for (const p of ['/opt/v/current/plugins/v-browser-device', '/opt/v/current/plugins/v-browser-fill']) assert.ok(on.plugins.load.paths.includes(p), p);
   const d = on.plugins.entries['v-browser-device'];
   assert.deepEqual(d.hooks, { allowConversationAccess: true });
-  assert.deepEqual(d.config, { brokerUrl: 'http://127.0.0.1:23891', adminTokenFile: '/etc/v/vbrowser/broker-admin-token', profilePrefix: 'vbrowser-', leaseTtlMs: 300000, pairingTtlMs: 600000, installUrl: 'https://v.example.com/v-browser/', autoAcquireSingleDevice: false });
+  assert.deepEqual(d.config, { brokerUrl: 'http://127.0.0.1:23891', adminTokenFile: '/etc/v/vbrowser/broker-admin-token', profilePrefix: 'vbrowser-', leaseTtlMs: 300000, pairingTtlMs: 600000, installUrl: 'https://v.example.com/v-browser/', autoAcquireSingleDevice: false, pairPageUrl: 'https://vbrowser.tianyi.live/pair' });
   assert.equal(Object.keys(on.browser.profiles).length, 16);
   assert.deepEqual(on.browser.profiles['vbrowser-01'], { cdpUrl: 'http://vbrowser:${V_BROWSER_RELAY_TOKEN}@v-browser-cdp.localhost:24901', attachOnly: true });
   assert.deepEqual(on.browser.profiles['vbrowser-16'].cdpUrl, 'http://vbrowser:${V_BROWSER_RELAY_TOKEN}@v-browser-cdp.localhost:24916');
@@ -238,14 +238,15 @@ test('V Browser only with V_BROWSER=1 (standalone): V\'s two plugins, 16 attach-
   assert.deepEqual(aliased.plugins.entries['v-browser-device'].config.principalAliases, { 'feishu:ou_a': 'feishu:ou_b', 'feishu:ou_c': 'feishu:ou_d' });
   assert.throws(() => make({ V_BROWSER: '1', V_BROWSER_PRINCIPAL_ALIASES: '["x"]' }), /JSON object/);
   assert.throws(() => make({ V_BROWSER: '1', V_BROWSER_PRINCIPAL_ALIASES: '{"ou_a":"feishu:ou_b"}' }), /<channel>:<id>/);
-  // More slots for a bigger company; the central pairing page only when it is set.
+  // More slots for a bigger company; the central pairing page by default, empty turns it off.
   const big = make({ V_BROWSER: '1', V_BROWSER_SLOTS: '32' });
   assert.equal(Object.keys(big.browser.profiles).length, 32);
   assert.equal(big.browser.profiles['vbrowser-32'].cdpUrl, 'http://vbrowser:${V_BROWSER_RELAY_TOKEN}@v-browser-cdp.localhost:24932');
   assert.throws(() => make({ V_BROWSER: '1', V_BROWSER_SLOTS: '64' }), /1 to 48/);
-  assert.equal(on.plugins.entries['v-browser-device'].config.pairPageUrl, undefined);
+  assert.equal(on.plugins.entries['v-browser-device'].config.pairPageUrl, 'https://vbrowser.tianyi.live/pair');
+  assert.equal(make({ V_BROWSER: '1', V_BROWSER_PAIR_PAGE_URL: '' }).plugins.entries['v-browser-device'].config.pairPageUrl, undefined);
   assert.equal(make({ V_BROWSER: '1', V_BROWSER_PAIR_PAGE_URL: 'https://pair.example.org/pair' }).plugins.entries['v-browser-device'].config.pairPageUrl, 'https://pair.example.org/pair');
   // The installer's layout (lib/vbrowser.mjs) uses the same numbers.
   const { VB } = await import('../lib/vbrowser.mjs');
-  for (const k of ['slots', 'cdpHost', 'facadePortBase', 'brokerPort', 'adminPort', 'pathPrefix']) assert.equal(VBROWSER[k], VB[k], k);
+  for (const k of ['slots', 'cdpHost', 'facadePortBase', 'brokerPort', 'adminPort', 'pathPrefix', 'pairPageUrl']) assert.equal(VBROWSER[k], VB[k], k);
 });

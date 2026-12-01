@@ -1,6 +1,6 @@
 {
  "schema": "v-distro-vbrowser/1",
- "note": "V Browser for customer installs, from vegekyd-sys/v-browser PR #13 (branch claude/multi-server-pairing-20261130, head 6f985d84): Broker 0.5.0 (pairing confirmation with the Agent identity, device-protocol negotiation, devices owned per person, fair slot sharing, the \"paired for\" name from the direct Session label or an optional Broker lookup), device plugin 0.5.0 (one-click pairing links, principalAliases), extension 0.3.0 (store package; externally_connectable only https://vbrowser.tianyi.live/*). TODO when #13 is merged: set source.commit and the per-file git commits to the merged main commit and re-check every sha256. The Browser Gateway bytes are in gateway/ (an overlay over openclaw@2026.9.1, capture format, copied read-only from production V).",
+ "note": "V Browser for customer installs, from vegekyd-sys/v-browser PR #13 (branch claude/multi-server-pairing-20261130, head 6f985d84): Broker 0.5.0 (pairing confirmation with the Agent identity, device-protocol negotiation, devices owned per person, fair slot sharing, the \"paired for\" name from the direct Session label or an optional Broker lookup), device plugin 0.5.0 (one-click pairing links, principalAliases), extension 0.3.0 (self-distributed package from 103b771: manifest \"key\" = the Chrome Web Store item's public key, so the extension ID is ijmfpacelkpbhohdkfkjoicnaeigicpi as in the store; externally_connectable only https://vbrowser.tianyi.live/*). Broker, plugin, extension/ and assets bytes are unchanged from 6f985d84 to 6ee6226. TODO when #13 is merged: set source.commit and the per-file git commits to the merged main commit and re-check every sha256. The Browser Gateway bytes are in gateway/ (an overlay over openclaw@2026.9.1, capture format, copied read-only from production V).",
  "source": {
   "repo": "vegekyd-sys/v-browser",
   "commit": "6f985d843d0540ce2534180ee8e24b48b58156f4",
@@ -19,7 +19,10 @@
   "version": "0.3.0",
   "externallyConnectable": [
    "https://vbrowser.tianyi.live/*"
-  ]
+  ],
+  "flavour": "self-distributed",
+  "extensionId": "ijmfpacelkpbhohdkfkjoicnaeigicpi",
+  "sourceCommit": "103b771c066dc0c6ab050d9b64b17f8e85198163"
  },
  "capturedFrom": {
   "host": "v",
@@ -138,9 +141,9 @@
   },
   {
    "path": "extension/v-browser-extension-0.3.0.zip",
-   "sha256": "b98834ecd8b3784cad38e003f1c4b7c50afa7235dd8a623ec735e84ae5fd9978",
-   "bytes": 35744,
-   "from": "v-browser PR #13: npm run package:extension (store package) at e01382472893; extension/ and config/product.json are unchanged at 6f985d843d05; every file equals extension/ at that commit, manifest.json plus externally_connectable",
+   "sha256": "10bbb964ac57882b4eda6930cd8e91f8aa1996b5dcdf850b5668134b90c53a32",
+   "bytes": 36087,
+   "from": "v-browser PR #13: npm run package:extension (default self-distributed package) at 103b771; every file equals extension/ at that commit (unchanged since 6f985d843d05), manifest.json plus \"key\" (store public key from config/product.json, extension ID ijmfpacelkpbhohdkfkjoicnaeigicpi) and externally_connectable https://vbrowser.tianyi.live/*",
    "git": null
   },
   {

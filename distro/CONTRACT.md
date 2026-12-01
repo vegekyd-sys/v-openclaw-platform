@@ -195,3 +195,4 @@ Gateway 只绑回环，其余（模型、Worker、记忆、harness）与 standal
   `vplugins/v-browser-fill`；新命令 `vctl install-vbrowser`、`vctl vbrowser-services`；能力清单加 `vBrowser`（有 `localOnly`）；`/etc/v/vbrowser/`、`/var/lib/v-browser/`。
 - 2026-12-01 Broker 0.5.0 与扩展 0.3.0 换成 v-browser PR #13；Broker 设置加配对确认页的身份（`V_AGENT_NAME`、`V_ORG_NAME` 派生，可选 `V_AGENT_AVATAR`）；`vctl cloudflare-tunnel`（客户给 API token 时建隧道、路由、DNS）。
 - 2026-12-01 下午 同步 v-browser PR #13 头 e0138247：插件 `v-browser-device` 0.5.0、扩展 0.3.0 商店包；`V_BROWSER_PAIR_PAGE_URL` 默认置空（中心配对页未上线）；`V_BROWSER_SLOTS`（默认 16，最多 48）、`V_BROWSER_MAX_DEVICES_PER_OWNER`、`V_BROWSER_MAX_LEASES_PER_ACTOR`、`V_BROWSER_PRINCIPAL_ALIASES`、`V_ORG_NAME`。
+- 2026-12-01 晚 同步 v-browser PR #13 头 6f985d84（Broker、插件字节到 6ee6226 不变）：「配对给谁」的名字回落（上下文名字 → 私聊会话标签 → Broker 可选身份解析钩子）；扩展换成 103b771 的 0.3.0 自分发包（带商店公钥，扩展 ID `ijmfpacelkpbhohdkfkjoicnaeigicpi`）；`V_BROWSER_PAIR_PAGE_URL` 默认 `https://vbrowser.tianyi.live/pair`（站点已上线），写成空值退回粘贴配对码。

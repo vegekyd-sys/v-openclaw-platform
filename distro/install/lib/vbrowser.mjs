@@ -29,6 +29,7 @@ export const VB = Object.freeze({
   slots: 16,
   cdpHost: 'v-browser-cdp.localhost',
   pathPrefix: '/v-browser',
+  pairPageUrl: 'https://vbrowser.tianyi.live/pair',
   units: ['v-browser-gateway.service', 'v-browser-broker.service', 'v-browser-cdp-proxy.service'],
   gatewayDropIn: 'v-browser.conf',
 });
@@ -157,11 +158,12 @@ function limits(env) {
 }
 
 /**
- * The central pairing page (one-click links). The product site is not live yet, so the default is
- * empty: the Broker then gives a bare pairing code to paste. Set V_BROWSER_PAIR_PAGE_URL once it is.
+ * The central pairing page (one-click links), https://vbrowser.tianyi.live/pair by default. An empty
+ * V_BROWSER_PAIR_PAGE_URL= (set, but empty) turns it off: the Broker then gives a bare pairing code to paste.
  */
 export function pairPageUrl(env) {
-  const v = env?.V_BROWSER_PAIR_PAGE_URL || '';
+  const set = env && Object.prototype.hasOwnProperty.call(env, 'V_BROWSER_PAIR_PAGE_URL') && env.V_BROWSER_PAIR_PAGE_URL !== undefined;
+  const v = set ? String(env.V_BROWSER_PAIR_PAGE_URL).trim() : VB.pairPageUrl;
   if (v && !/^https:\/\/[^\s]+$/.test(v)) throw new Error('V_BROWSER_PAIR_PAGE_URL must be an https URL');
   return v;
 }
@@ -173,7 +175,7 @@ export function brokerEnvText(links, identity = null, { avatarPath = null, slots
     `V_BROWSER_PUBLIC_WS_URL=${links.wsUrl}`,
     `V_BROWSER_UPSTREAM_BASE_URL=ws://127.0.0.1:${VB.gatewayPort}/browser/extension`,
     `V_BROWSER_PROFILE_SLOTS=${slotNames(slots).join(',')}`,
-    '# Empty: bare pairing codes (the central pairing page is not live yet; V_BROWSER_PAIR_PAGE_URL turns it on)',
+    '# One-click pairing links through this page; empty = bare pairing codes to paste (V_BROWSER_PAIR_PAGE_URL=)',
     `V_BROWSER_PAIR_PAGE_URL=${pairPageUrl(env)}`,
     ...limits(env),
     ...(identity ? [

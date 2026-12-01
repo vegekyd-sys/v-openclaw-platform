@@ -343,8 +343,9 @@ export function createConfig(o) {
         // Each channel sender is its own principal (feishu:<open_id>): everyone who can talk to this
         // instance pairs their own Chrome. Aliases only join several identities of one person.
         ...(vbrowserAliases(env) ? { principalAliases: vbrowserAliases(env) } : {}),
-        // One-click pairing links only once the central page is live (else bare codes).
-        ...(env.V_BROWSER_PAIR_PAGE_URL ? { pairPageUrl: env.V_BROWSER_PAIR_PAGE_URL } : {}),
+        // One-click pairing links through the central page (default); V_BROWSER_PAIR_PAGE_URL= (empty)
+        // gives bare codes to paste. The plugin falls back to the Broker's pairingUrl, which is empty too then.
+        ...(vbrowserPairPage(env) ? { pairPageUrl: vbrowserPairPage(env) } : {}),
       },
     };
     cfg.plugins.entries['v-browser-fill'] = { enabled: true };
@@ -353,7 +354,13 @@ export function createConfig(o) {
 }
 
 /** V Browser's fixed layout (the installer's distro/install/lib/vbrowser.mjs uses the same numbers; a test keeps them equal). */
-export const VBROWSER = Object.freeze({ slots: 16, cdpHost: 'v-browser-cdp.localhost', facadePortBase: 24900, brokerPort: 23890, adminPort: 23891, pathPrefix: '/v-browser' });
+export const VBROWSER = Object.freeze({ slots: 16, cdpHost: 'v-browser-cdp.localhost', facadePortBase: 24900, brokerPort: 23890, adminPort: 23891, pathPrefix: '/v-browser', pairPageUrl: 'https://vbrowser.tianyi.live/pair' });
+
+/** The central pairing page: the default unless V_BROWSER_PAIR_PAGE_URL is set (empty = off). Same rule as lib/vbrowser.mjs pairPageUrl. */
+function vbrowserPairPage(env) {
+  const v = env.V_BROWSER_PAIR_PAGE_URL;
+  return v === undefined ? VBROWSER.pairPageUrl : String(v).trim();
+}
 
 export function vbrowserLinks(env) {
   const origin = env?.V_PUBLIC_ORIGIN || '';
