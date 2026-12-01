@@ -195,7 +195,7 @@ skills/openclaw-disk-full-recovery    V 上从未进 git；自托管机器由部
 skills/scene-*                        不带 Scene（Tianyi 2026-11-28 定）
 skills/meeting-co-pilot               依赖 V 自己的飞书会议接入服务
 skills/skill-inventory-export         V 上从未进 git；正文举例全是 V 的客户
-skills/lark-user-routing              多人共用一个 V 的身份路由（依赖 lark-users）；客户版只有一位主人
+skills/lark-user-routing              多人共用一个 V 的身份路由（依赖 V 的 lark-users 服务，每人单独授权）；客户版不做每人授权，同事的请求只用机器人身份，见 AGENTS.md「主人以外的人」
 
 # --- found on V 2026-11-27 after the first inventory ---
 skills/temeter-video                  V 的一个客户的固定节目形态
