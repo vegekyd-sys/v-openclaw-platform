@@ -1,0 +1,15 @@
+# @NAME@.timer: collect and publish @INTERVAL@ minutes after the previous round finished.
+# Written by apps/v-token-dashboard/systemd/install.py.
+[Unit]
+Description=Token usage: every @INTERVAL@ minutes (@NAME@)
+
+[Timer]
+OnActiveSec=1min
+OnBootSec=5min
+OnUnitInactiveSec=@INTERVAL@min
+AccuracySec=30s
+RandomizedDelaySec=30s
+Unit=@NAME@-publish.service
+
+[Install]
+WantedBy=timers.target

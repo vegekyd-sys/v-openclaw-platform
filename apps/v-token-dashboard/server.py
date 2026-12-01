@@ -42,17 +42,7 @@ class Snapshot:
             today = dt.datetime.fromtimestamp(end, BEIJING).date()
             first_day = today - dt.timedelta(days=self.days - 1)
             start = int(dt.datetime.combine(first_day, dt.time(), BEIJING).timestamp())
-            data = capture(start, end, self.file.parent)
-            if self.file.exists():
-                previous = json.loads(gzip.decompress(self.file.read_bytes()))
-                for identity in {row[2] for row in data["rows"]}:
-                    source = previous.get("nameSources", {}).get(identity)
-                    if source in ("飞书通讯录", "飞书群成员") and identity not in data["names"]:
-                        data["names"][identity] = previous["names"][identity]
-                        data["nameSources"][identity] = source
-            with tempfile.NamedTemporaryFile(dir=self.file.parent, delete=False) as out:
-                out.write(gzip.compress(json.dumps(data, ensure_ascii=False).encode()))
-            os.replace(out.name, self.file)
+            self.adopt(capture(start, end, self.file.parent))
             self.error = None
         except RuntimeError as exc:
             self.error = str(exc)
@@ -62,6 +52,19 @@ class Snapshot:
             print(self.error, flush=True)
         finally:
             self.lock.release()
+
+    def adopt(self, data):
+        """Replace the snapshot with data, keeping Feishu names a lookup missed this time."""
+        if self.file.exists():
+            previous = json.loads(gzip.decompress(self.file.read_bytes()))
+            for identity in {row[2] for row in data["rows"]}:
+                source = previous.get("nameSources", {}).get(identity)
+                if source in ("飞书通讯录", "飞书群成员") and identity not in data["names"]:
+                    data["names"][identity] = previous["names"][identity]
+                    data["nameSources"][identity] = source
+        with tempfile.NamedTemporaryFile(dir=self.file.parent, delete=False) as out:
+            out.write(gzip.compress(json.dumps(data, ensure_ascii=False).encode()))
+        os.replace(out.name, self.file)
 
 
 class Handler(BaseHTTPRequestHandler):

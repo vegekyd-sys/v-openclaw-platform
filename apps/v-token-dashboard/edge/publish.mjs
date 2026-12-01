@@ -7,7 +7,7 @@ import {
   copyFileSync,
   mkdirSync,
 } from "node:fs";
-import { dirname, join, resolve } from "node:path";
+import { dirname, extname, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import { tmpdir } from "node:os";
 import { gzipSync, gunzipSync } from "node:zlib";
@@ -15,6 +15,14 @@ import { execFileSync } from "node:child_process";
 
 const here = dirname(fileURLToPath(import.meta.url));
 const app = dirname(here);
+// V's production bucket by default; a local-mode install names its own (systemd/install.py).
+const bucket = () => process.env.V_USAGE_BUCKET || "v-token-usage-private";
+const BRAND_TYPES = { ".webp": "webp", ".png": "png", ".jpg": "jpg", ".jpeg": "jpg" };
+const escapeHtml = (text) =>
+  String(text).replace(
+    /[&<>"']/g,
+    (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" })[c],
+  );
 
 export function partition(data, version) {
   const peopleRows = data.rows.filter(
@@ -139,26 +147,60 @@ function readSalt(state) {
   return salt;
 }
 
-function assets(state) {
-  const dir = join(here, "public");
+/**
+ * The published page's static files in dir. Without a name this is V's page (the V Platform
+ * wordmark; image is V's v-brand.webp). With { name, image } the agent's name goes in the title
+ * and wordmark and its picture (webp, png or jpg; none: plain background) in the header, so an
+ * installed Mirror V never shows V's name or face.
+ */
+export function site(dir, { name: brandName, image } = {}) {
   mkdirSync(dir, { recursive: true });
-  for (const name of ["ui.js", "public.js", "style.css"])
+  rmSync(join(dir, "v-brand.webp"), { force: true });
+  for (const type of new Set(Object.values(BRAND_TYPES)))
+    rmSync(join(dir, "brand." + type), { force: true });
+  for (const name of ["ui.js", "public.js"])
     copyFileSync(join(app, name), join(dir, name));
-  copyFileSync(join(state, "v-brand.webp"), join(dir, "v-brand.webp"));
-  const html = readFileSync(join(app, "index.html"), "utf8")
+  let css = readFileSync(join(app, "style.css"), "utf8");
+  let html = readFileSync(join(app, "index.html"), "utf8")
     .replace('<html lang="zh-CN">', '<html lang="zh-CN" data-feed="published">')
     .replace(
       "</head>",
       '<link rel="preload" href="/usage/home.gz" as="fetch" crossorigin="anonymous"><script defer src="/public.js"></script></head>',
     );
+  if (!brandName) {
+    copyFileSync(image, join(dir, "v-brand.webp"));
+  } else {
+    const name = escapeHtml(brandName);
+    const swap = (text, from, to) => {
+      if (!text.includes(from)) throw Error("Page template changed: " + from);
+      return text.replace(from, to);
+    };
+    html = swap(html, "<title>用户用量 · V Platform</title>", `<title>用户用量 · ${name}</title>`);
+    html = swap(
+      html,
+      '<div class="wordmark"><b>V</b><span>Platform</span></div>',
+      `<div class="wordmark"><b>${name}</b><span>用量</span></div>`,
+    );
+    const type = image && BRAND_TYPES[extname(image).toLowerCase()];
+    if (image && !type) throw Error("Brand image must be webp, png or jpg");
+    if (type) copyFileSync(image, join(dir, "brand." + type));
+    css = swap(css, 'url("/v-brand.webp")', type ? `url("/brand.${type}")` : "none");
+  }
+  writeFileSync(join(dir, "style.css"), css);
   writeFileSync(join(dir, "index.html"), html);
+  return dir;
+}
+
+function assets(state) {
+  site(join(here, "public"), { image: join(state, "v-brand.webp") });
 }
 
 function publish(state) {
   const raw = readFileSync(join(state, "snapshot.json.gz"));
   const salt = readSalt(state);
   const data = JSON.parse(gunzipSync(raw));
-  if (!data.rows?.length || !Number.isInteger(data.end) || !data.nightshift)
+  // nightshift is null on a host without Night Shift (the page then hides that view).
+  if (!data.rows?.length || !Number.isInteger(data.end) || data.nightshift === undefined)
     throw Error("Incomplete source snapshot");
   const { home, full } = partition(publicUsage(data, salt));
   // Version the published bytes so correcting labels for the same collection also
@@ -184,14 +226,18 @@ function publish(state) {
           "r2",
           "object",
           "put",
-          "v-token-usage-private/" + name,
+          bucket() + "/" + name,
           "--remote",
           "--file",
           file,
           "--content-type",
           "application/octet-stream",
         ],
-        { stdio: "inherit", cwd: here, timeout: 180000 },
+        {
+          stdio: "inherit",
+          cwd: process.env.V_USAGE_WORKDIR || here,
+          timeout: 180000,
+        },
       );
     }
     console.log(

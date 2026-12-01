@@ -1,0 +1,25 @@
+# @NAME@-deploy: the page's Worker, R2 bucket, domain (and optional Access application) in the
+# operator's Cloudflare account, from @DEPLOY_CONFIG@ (edge/deploy.mjs). Started by hand:
+#   systemctl start @NAME@-deploy.service && journalctl -u @NAME@-deploy.service -n 30
+# Written by apps/v-token-dashboard/systemd/install.py.
+[Unit]
+Description=Token usage: deploy the page (@NAME@)
+After=network-online.target
+
+[Service]
+Type=oneshot
+User=@PUBLISHER@
+Group=@PUBLISHER@
+UMask=0077
+Environment=HOME=@STATE@ XDG_CONFIG_HOME=@STATE@/.config PATH=@NODE_DIR@:/usr/local/bin:/usr/bin:/bin
+Environment=WRANGLER=@WRANGLER@ WRANGLER_SEND_METRICS=false
+@CLOUDFLARE@
+ExecStart=@NODE@ @APP@/edge/deploy.mjs @DEPLOY_CONFIG@
+TimeoutStartSec=10min
+ProtectSystem=strict
+ProtectHome=read-only
+ReadWritePaths=@STATE@
+PrivateTmp=yes
+NoNewPrivileges=yes
+CapabilityBoundingSet=
+RestrictAddressFamilies=AF_UNIX AF_INET AF_INET6

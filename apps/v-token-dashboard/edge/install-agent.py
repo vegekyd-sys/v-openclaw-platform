@@ -1,4 +1,7 @@
-"""Install the macOS collector for an already staged independent release."""
+"""Install the macOS collector (SSH mode) for an already staged independent release.
+
+Legacy: the collection Mac. Local mode on the OpenClaw host uses systemd/install.py (README).
+"""
 import argparse
 import os
 from pathlib import Path

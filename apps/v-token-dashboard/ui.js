@@ -604,6 +604,10 @@ function render() {
 }
 function install(data) {
   snapshot = data;
+  // A host without Night Shift (an installed agent that has none) has no night view.
+  const noNight = !data.peopleOnly && data.nightshift === null;
+  el("views").hidden = noNight;
+  if (noNight) nightView = false;
   rows = data.rows.map(
     ([date, channel, user, session, provider, model, ...counts]) => ({
       date,
