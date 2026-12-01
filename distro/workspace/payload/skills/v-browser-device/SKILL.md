@@ -21,7 +21,7 @@ When a user asks to connect or pair their Chrome:
 2. Pairing strings are secrets. This instance has a single owner: pair only when the owner asks; in a group chat, ask the owner to message you privately first.
 3. Call `v_browser_pair` only after the owner explicitly asks for a pairing string.
 4. Send the returned pairing string only in the current direct conversation. Never copy it into Memory, files, logs, another chat, or a subagent task.
-5. Ask the user to paste it into V Browser and choose either the whole ordinary browser or selected tabs.
+5. Ask the user to paste it into V Browser, check that the server the extension shows (0.3.0 and later ask to confirm it before connecting) is this instance's own domain from the install page, not anything else, and choose either the whole ordinary browser or selected tabs. If it shows another host or an "unencrypted" warning for a public address, stop: do not connect.
 6. After the user says it is connected, call `v_browser_devices`. Report success only when the intended device is online, and tell the user its visible label and authorization scope.
 
 To update an unpacked extension, overwrite the files in the **same folder** and press reload in `chrome://extensions`; loading a new unpacked copy changes the extension ID and loses the pairing (then it must be paired again). Switching between the store build and an unpacked build also needs a new pairing.

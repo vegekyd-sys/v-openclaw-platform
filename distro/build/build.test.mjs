@@ -93,7 +93,7 @@ function fixtureRepo(t) {
   return repo;
 }
 
-const VB_FILES = [['app/broker/main.mjs', 'broker\n'], ['plugin/index.js', 'plugin\n'], ['extension/v-browser-extension-0.2.6.zip', 'PK zip\n']];
+const VB_FILES = [['app/broker/main.mjs', 'broker\n'], ['plugin/index.js', 'plugin\n'], ['extension/v-browser-extension-0.3.0.zip', 'PK zip\n']];
 const VB_GW = [['relay-server-X.js', 'V relay\n', 'modified', 'npm relay\n']];
 function writeVBrowser(repo, { files = VB_FILES, listed = VB_FILES, upstream = '2026.9.1' } = {}) {
   const base = 'distro/runtime/vbrowser';
@@ -275,7 +275,7 @@ test('V Browser ships under optional/vbrowser with its Gateway overlay in captur
   const m = build(repo).manifest;
   const paths = m.files.map((f) => f.path);
   for (const p of ['optional/vbrowser/manifest.json', 'optional/vbrowser/app/broker/main.mjs', 'optional/vbrowser/plugin/index.js',
-    'optional/vbrowser/extension/v-browser-extension-0.2.6.zip', 'optional/vbrowser/gateway/manifest.json', 'optional/vbrowser/gateway/dist/relay-server-X.js']) assert.ok(paths.includes(p), p);
+    'optional/vbrowser/extension/v-browser-extension-0.3.0.zip', 'optional/vbrowser/gateway/manifest.json', 'optional/vbrowser/gateway/dist/relay-server-X.js']) assert.ok(paths.includes(p), p);
   const optional = JSON.parse(fs.readFileSync(path.join(untar(t, build(repo).tgz), 'v-distro-0.1.0-test/optional/optional.json'), 'utf8'));
   assert.equal(optional.components.vbrowser.included, true);
   assert.equal(optional.components.vbrowser.enable, 'V_BROWSER=1');

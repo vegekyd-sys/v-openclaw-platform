@@ -25,7 +25,7 @@ v-distro-<version>.tgz              解开后是一个目录 v-distro-<version>/
   optional/optional.json            可选组件（desktop、vbrowser、voice）
   optional/desktop/                 apps/v-desktop-handoff（V_DESKTOP=1）
   optional/vbrowser/                V Browser（V_BROWSER=1）：manifest.json（逐文件 sha256 与 v-browser 来源提交）、app/（Broker）、
-                                    plugin/（v-browser-device）、extension/（0.2.6 zip）、assets/、gateway/{manifest.json,dist/}（Browser Gateway 在 openclaw@<upstream> 上的覆盖层）
+                                    plugin/（v-browser-device）、extension/（0.3.0 zip）、assets/、gateway/{manifest.json,dist/}（Browser Gateway 在 openclaw@<upstream> 上的覆盖层）
   install/install.sh update.sh rollback.sh v-ctl v.env.example lib/ systemd/
   runtime/ops/                      V 的记忆实时索引器与 Codex 孤儿登记清理（scripts/ 里与 V 同字节的文件）
 ```
@@ -193,3 +193,4 @@ Gateway 只绑回环，其余（模型、Worker、记忆、harness）与 standal
 - 2026-11-28 01:20 去掉 Scene（Tianyi 定）；加可选的夜班插件（`V_NIGHTSHIFT_URL`）和 Cloudflare 隧道（`CLOUDFLARE_TUNNEL_TOKEN`）；`vplugins` 列表移到 components.json，可以钉到本仓库的旧提交并带逐文件 sha256；`v-ctl reconfigure` 用来应用安装后补上的配置。
 - 2026-11-30 加 V Browser（`V_BROWSER=1`）：`optional/vbrowser/`（与 V 同字节，来源 `distro/runtime/vbrowser/`），安装后 `<release>/vbrowser/`（Browser Gateway、Broker）和 `plugins/v-browser-device`；
   `vplugins/v-browser-fill`；新命令 `vctl install-vbrowser`、`vctl vbrowser-services`；能力清单加 `vBrowser`（有 `localOnly`）；`/etc/v/vbrowser/`、`/var/lib/v-browser/`。
+- 2026-12-01 Broker 0.5.0 与扩展 0.3.0 换成 v-browser PR #13；Broker 设置加配对确认页的身份（`V_AGENT_NAME`、`V_OWNER_NAME` 派生，可选 `V_AGENT_AVATAR`、`V_BROWSER_PAIRING_PAGE_URL`，变量名随 #13 定稿）；`vctl cloudflare-tunnel`（客户给 API token 时建隧道、路由、DNS）。

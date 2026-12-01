@@ -40,6 +40,25 @@ test('Broker settings: the public WebSocket URL, the Gateway relay, V\'s slots; 
   assert.doesNotMatch(text, /TOKEN=/);
 });
 
+test('pairing identity comes from the install: Agent name, owner, avatar route, optional central page', async () => {
+  const { brokerIdentity } = await import('./vbrowser.mjs');
+  const links = { installUrl: 'https://agent.example.com/v-browser/', wsUrl: 'wss://agent.example.com/v-browser' };
+  const id = brokerIdentity({ V_AGENT_NAME: '小顾', V_OWNER_NAME: '王总' }, links);
+  assert.deepEqual(id, { agentName: '小顾', ownerLabel: '王总', avatarUrl: 'https://agent.example.com/v-browser/assets/v-avatar.jpg', pairingPageUrl: '' });
+  const text = brokerEnvText(links, id);
+  assert.match(text, /^V_BROWSER_AGENT_NAME="小顾"$/m);
+  assert.match(text, /^V_BROWSER_OWNER_LABEL="王总"$/m);
+  assert.match(text, /^V_BROWSER_AGENT_AVATAR_URL=https:\/\/agent\.example\.com\/v-browser\/assets\/v-avatar\.jpg$/m);
+  assert.doesNotMatch(text, /PAIRING_PAGE_URL|AVATAR_PATH/);
+  assert.equal(brokerIdentity({}, links).agentName, 'V');
+  const withPage = brokerEnvText(links, brokerIdentity({ V_BROWSER_PAIRING_PAGE_URL: 'https://pair.example.org/' }, links), { avatarPath: '/var/lib/v-browser/broker/agent-avatar' });
+  assert.match(withPage, /^V_BROWSER_PAIRING_PAGE_URL=https:\/\/pair\.example\.org\/$/m);
+  assert.match(withPage, /^V_BROWSER_AVATAR_PATH=\/var\/lib\/v-browser\/broker\/agent-avatar$/m);
+  assert.throws(() => brokerEnvText(links, brokerIdentity({ V_BROWSER_PAIRING_PAGE_URL: 'http://x' }, links)), /https/);
+  // A name cannot break out of its line or the quotes.
+  assert.equal(brokerEnvText(links, brokerIdentity({ V_AGENT_NAME: 'a\nB=1 "q" $x' }, links)).split('\n').find((l) => l.startsWith('V_BROWSER_AGENT_NAME=')), 'V_BROWSER_AGENT_NAME="a B=1 \\"q\\" \\$x"');
+});
+
 test('local secrets: generated once, one 0600 copy per reader, kept on the next configure, never returned', () => {
   const etc = fs.mkdtempSync(path.join(os.tmpdir(), 'vb-etc-'));
   const home = fs.mkdtempSync(path.join(os.tmpdir(), 'vb-home-'));

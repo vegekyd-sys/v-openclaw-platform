@@ -90,7 +90,7 @@ sudo v-ctl reconfigure
 | 飞书 | 客户在飞书开发者后台自建的企业应用 | `install.env`：`FEISHU_APP_ID`、`V_OWNER_FEISHU_OPEN_ID`；`secrets.env`：`FEISHU_APP_SECRET` | 没填 open_id 时第一次私聊走配对码：`v-ctl pair <code>` |
 | 公网链接（Cloudflare 隧道） | Cloudflare 账号、一个域名、Zero Trust 里建的 tunnel 的 token | `secrets.env`：`CLOUDFLARE_TUNNEL_TOKEN`；`install.env`：`V_PUBLIC_ORIGIN=https://<域名>` | 在 Cloudflare 后台给 tunnel 加路由：`<域名>/desktop-handoff` → `http://127.0.0.1:23950`。cloudflared 用 V 上的版本（2026.7.2），按 sha256 校验。也可以用自己的反向代理，不用 Cloudflare，只设 `V_PUBLIC_ORIGIN` |
 | 桌面接管 + computer use | 无账号；amd64、多约 1 GB 内存 | `install.env`：`V_DESKTOP=1` | 接管链接要让外面能打开，需要上一行的公网链接 |
-| V Browser（主人自己的 Chrome） | 公网链接（上上行）；主人在自己的 Chrome 装扩展 | `install.env`：`V_BROWSER=1` | Cloudflare 后台给 tunnel 加路由 `<域名>/v-browser` → `http://127.0.0.1:23890`。与 V 同字节（v-browser@b6d68b4、扩展 0.2.6、插件 0.4.7），见下「V Browser」 |
+| V Browser（主人自己的 Chrome） | 公网链接（上上行）；主人在自己的 Chrome 装扩展 | `install.env`：`V_BROWSER=1` | Cloudflare 后台给 tunnel 加路由 `<域名>/v-browser` → `http://127.0.0.1:23890`。Broker 0.5.0、扩展 0.3.0（v-browser PR #13）、插件 0.4.7（与 V 同字节），见下「V Browser」 |
 | 语音消息转文字 | 火山引擎新版控制台的 key，开通「录音文件识别极速版」 | `secrets.env`：`VOLCENGINE_API_KEY` | |
 | 夜班 | 一个在跑的夜班服务（`vegekyd-sys/v-nightshift`） | `install.env`：`V_NIGHTSHIFT_URL=http://127.0.0.1:24879` | 打开 workboard 和 nightshift-feishu 插件。夜班服务本身目前不在发行包里 |
 | VSync | Portal 签发的身份文件 | `sudo v-ctl vsync-env <文件>`，然后 `sudo v-ctl reconfigure` | 只用 HTTPS 访问 mirror-v-portal.vercel.app |
@@ -106,20 +106,22 @@ V 上依赖 Cloudflare 或 Vercel、但不在客户版里的：
 
 ## V Browser
 
-和生产 V 同一套（2026-11-30 只读盘点 V），字节在 `runtime/vbrowser/`（`manifest.json` 逐文件记 sha256 和 v-browser 仓库的来源提交），打包进 `optional/vbrowser/`，只在 `V_BROWSER=1` 时安装：
+和生产 V 同一套架构（2026-11-30 只读盘点 V）；Broker 和扩展换成 v-browser PR #13（配对前确认、协议版本协商，与 V 现网的 0.2.6 扩展和 0.4.x Broker 互相兼容），其余与 V 同字节。字节在 `runtime/vbrowser/`（`manifest.json` 逐文件记 sha256 和 v-browser 仓库的来源提交），打包进 `optional/vbrowser/`，只在 `V_BROWSER=1` 时安装：
 
 | 部分 | V 上 | 发行包 |
 | --- | --- | --- |
 | Browser Gateway：单独一个 OpenClaw，跑扩展中继（16 个 profile，127.0.0.1:23901–23916） | `openclaw-vlab-browser.service`，`/srv/vlab-browser/releases/native-browser91-20260905/runtime/openclaw` = openclaw@2026.9.1 + 12 个改过的文件 | `v-browser-gateway.service`（用户 `vbrowser`），`/opt/v/current/vbrowser/gateway` = 同一把 core 锁装的 openclaw@2026.9.1 + 同样 12 个文件（`runtime/vbrowser/gateway/`，捕获格式）；绑回环（V 绑 tailnet） |
-| Broker：设备、配对、租约；公网 WS 与安装页 | `v-browser-broker.service`，`native-browser91-20260905/app`（= v-browser@b6d68b4 的 broker/），23890/23891 | `v-browser-broker.service`，同字节、同端口、同环境变量；状态 `/var/lib/v-browser/broker` |
+| Broker：设备、配对、租约；公网 WS 与安装页 | `v-browser-broker.service`，`native-browser91-20260905/app`（= v-browser@b6d68b4 的 broker/），23890/23891 | `v-browser-broker.service`，**PR #13 的 Broker 0.5.0**（多了 `core/device-protocol.js`），同端口、同环境变量；配对确认页的 Agent 名、头像、主人名由 `V_AGENT_NAME`、`V_OWNER_NAME`、`V_AGENT_AVATAR` 派生；状态 `/var/lib/v-browser/broker` |
 | CDP 门面（nginx） | `v-browser-cdp-proxy.service`，tailnet 地址 24901–24916 → 239xx | `v-browser-cdp-proxy.service`，`v-browser-cdp.localhost:24901–24916`（回环；OpenClaw 只对非 `localhost` 字面的主机走远程 CDP 路径，V 用 tailnet 地址达到同样效果） |
 | 插件 `v-browser-device` 0.4.7 | `/opt/v-browser/releases/0.4.7-wake-lease-20261006/openclaw-plugin`（`core/identity.js` 来自 ef0d9646，其余 = b6d68b4） | `plugins/v-browser-device`，同字节，typebox 1.1.39（与 V 的依赖树哈希相同） |
 | 插件 `v-browser-fill` | `/opt/v-browser-fill/plugin`（= 本仓库 `apps/v-browser-fill/plugin`） | `vplugins/v-browser-fill`，五个文件钉 sha256 |
-| 扩展 | `v-browser-extension-0.2.6.zip`（内容 = b6d68b4 的 extension/） | 同一个 zip，Broker 的安装页提供下载 |
+| 扩展 | `v-browser-extension-0.2.6.zip`（内容 = b6d68b4 的 extension/） | **0.3.0**（PR #13 `npm run package:extension`，内容 = 那个提交的 extension/），Broker 的安装页提供下载 |
 | 主配置与 Worker 配置 | 两个 openclaw.json：两个插件、`vbrowser-01..16` profile（`attachOnly`，cdpUrl 带 `${V_BROWSER_RELAY_TOKEN}`）、ssrf 允许门面地址 | 生成器写同样的键；Worker 配置由 Worker 插件从主配置派生 |
 | 本机密钥 | admin token、relay token（各一份副本给不同读者）、Browser Gateway 的 token | `configure` 生成，每个读者一份 0600：`/etc/v/vbrowser/{relay.env,gateway.env,broker-admin-token}`、`/var/lib/v-browser/broker/{admin-token,upstream-relay-token}`、Browser Gateway 的 `credentials/browser-extension-relay.secret` |
 
 没带的 V 专属项：`principalAliases`（V 把 Tianyi 的另一个身份映射过去）、V 的 tailnet 地址、V 的安装页域名（插件里写死的默认值，发行包总是覆盖 `installUrl`）。
+
+PR #13 合并后要把 `manifest.json` 的提交换成合并后的 main 提交并重新核对 sha256。客户给的是 Cloudflare API token（不是 tunnel token）时，`v-ctl cloudflare-tunnel` 建隧道、路由和 DNS（RUNBOOK B.2）。
 
 `install-vbrowser` 把它装进当前版本（npm ci 第二份 openclaw、Broker 的 ws、插件的 typebox）；`vbrowser-services` 起停三个服务（关掉或回滚到没有 V Browser 的版本时撤掉单元，配对和密钥保留）。升级、回滚、卸载、备份都覆盖（备份含 `/var/lib/v-browser`）。
 

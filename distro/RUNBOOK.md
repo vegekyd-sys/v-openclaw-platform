@@ -306,7 +306,7 @@ sudo cp /tmp/v-distro-<版本>/install/v.env.example /root/v.env && sudo chmod 6
 在 `/root/v.env` 里填：
 - `V_OWNER_NAME=<老板称呼>`、`TZ=<时区>`、`V_MODEL_PRESET=deepseek`、`FEISHU_APP_ID=cli_…`；客户用 Lark 国际版时再加 `FEISHU_DOMAIN=lark`；
 - `V_OWNER_FEISHU_OPEN_ID` 先留空，第 5 步再填；
-- 要打开的可选能力：`V_DESKTOP=1`（预检内存 OK 且是 x86_64 才开）；公网地址 `V_PUBLIC_ORIGIN=…`（有隧道或反向代理才填）；`V_BROWSER=1`（V 操作老板自己的 Chrome，要公网地址才对老板有用，见「V Browser」一节；也可以装好后再按那一节打开）；
+- 要打开的可选能力：`V_DESKTOP=1`（预检内存 OK 且是 x86_64 才开）；公网地址 `V_PUBLIC_ORIGIN=…`（有隧道或反向代理才填）；`V_BROWSER=1`（Agent 操作老板自己的 Chrome，要公网地址才对老板有用，见「V Browser」一节；也可以装好后再按那一节打开）；
 - 所有 key 行（`DEEPSEEK_API_KEY=` 等）**留空或删掉**：key 已经在 `/etc/v/secrets.env` 里，安装器会保留它们。v.env 里不能有任何密钥。
 
 然后把预检的结论写进去：
@@ -559,7 +559,7 @@ sudo v-ctl as-agent python3 scripts/v-capabilities.py
 | 13 | 备份可恢复 | `sudo v-ctl backup` 后 `sudo v-ctl restore-backup <刚生成的文件> --root /tmp/v-restore-check`，最后 `sudo rm -rf /tmp/v-restore-check` | backup 输出 `archive` 和 `sha256`（较新的版本另有 `"ok":true`；2026.11.29-browser-attach.1 没有这个字段，有 `archive` 就算成功），restore-backup 输出 `"ok":true` |
 | 14 | 桌面（开了才测） | `systemctl is-active openclaw-desktop v-desktop-handoff openclaw-cua-node`；请老板在私聊说「截一张你桌面的图给我」 | 三个 active；收到截图 |
 | 15 | 能力清单 | `sudo cat /home/openclaw/.openclaw/v-capabilities.json` | 与交接记录、与告诉老板的一致 |
-| 16 | V Browser（开了才测） | 按「V Browser」一节的 B.4：老板在私聊让 V 用他的 Chrome 打开 https://example.com 并读标题；再看 Broker 审计 | 回复标题 `Example Domain`；审计里 `lease_released` 与 `lease_acquired` 一样多。没开时：`v-capabilities.json` 里 `vBrowser` 是 `on:false`，老板问「你能操作我电脑上的 Chrome 吗」，V 答不能 |
+| 16 | V Browser（开了才测） | 按「V Browser」一节的 B.5、B.6：配对确认页显示的是这位客户的 Agent 名和老板称呼（只显示地址的版本上，地址是客户的子域名）；老板在私聊让 Agent 用他的 Chrome 打开 https://example.com 并读标题；再看 Broker 审计 | 确认页对；回复标题 `Example Domain`；审计里 `lease_released` 与 `lease_acquired` 一样多。没开时：`v-capabilities.json` 里 `vBrowser` 是 `on:false`，老板问「你能操作我电脑上的 Chrome 吗」，Agent 答不能 |
 
 升级和回滚**不在当场测**：它们已经在测试机上验过。部署当天不要对客户机做升级或回滚。
 
@@ -657,94 +657,181 @@ sudo /opt/v/current/install/rollback.sh
 
 ---
 
-## V Browser：V 操作老板自己电脑上的 Chrome
+## V Browser：客户的 Agent 操作老板自己电脑上的 Chrome
 
-和生产 V 一样：老板在自己电脑的 Chrome 里装 V Browser 扩展、配对一次，之后 V 能在他的 Chrome 里打开网页、读页面、点和填（用他已经登录的网站）。机器上多三个服务：V Browser 自己的 Gateway（扩展中继）、Broker（设备与配对）、CDP 门面（nginx）。约多占 400 MB 内存、500 MB 磁盘。
+和生产 V 一样：老板在自己电脑的 Chrome 里装 V Browser 扩展、配对一次，之后客户的 Agent 能在他的 Chrome 里打开网页、读页面、点和填（用他已经登录的网站）。下文「Agent」指客户的 Agent，它在飞书里显示的名字是 `/etc/v/install.env` 的 `V_AGENT_NAME`（没写时是 V；比如车脉的是小顾）。跟老板说话时用这个名字，不要说「V」。
 
-**前提**：客户给了一个公网域名（托管在客户的 Cloudflare 账号里）和 Cloudflare 的操作权限。没有公网地址时，老板电脑上的扩展连不到这台机器：可以装上（`V_BROWSER=1`），但能力清单里 `vBrowser` 是 `on:false`、带 `localOnly:true`，V 会如实说「还操作不了你电脑上的浏览器」。Vercel 账号与 V Browser 无关。
+客户机上多三个服务：V Browser 自己的 Gateway（扩展中继）、Broker（设备、配对、租约）、CDP 门面（nginx）。约多占 400 MB 内存、1 GB 磁盘。版本：Broker 0.5.0、扩展 0.3.0（v-browser PR #13）、插件 `v-browser-device` 0.4.7（与 V 同字节）。
 
-### B.1 公网入口（Cloudflare tunnel）
+没有公网地址时，老板电脑上的扩展连不到客户机：能力清单 `vBrowser` 是 `on:false`、`localOnly:true`，Agent 会如实说「还操作不了你电脑上的浏览器」。Vercel 账号与 V Browser 无关。
 
-1. 请客户管理员（或用客户给的权限）在 Cloudflare Zero Trust → Networks → Tunnels 建一个 tunnel（类型 Cloudflared），复制安装命令里 `--token` 后面那一长串。**这是密钥**：由客户自己写进客户机（第 8.6 步的方法），或按第 3.3 步用管道写，不经过聊天和屏幕：
+### B.0 要客户提供的
 
-   ```bash
-   sudo v-ctl put-secrets        # 粘贴一行 CLOUDFLARE_TUNNEL_TOKEN=<token>，回车，Ctrl+D
-   ```
+| 项 | 说明 |
+| --- | --- |
+| 一个子域名 | 例如 `agent.<客户域名>`。所在的域名要在客户的 Cloudflare 账号里（DNS 托管在 Cloudflare）。这个名字不能已经被网站或别的服务用着 |
+| Cloudflare 凭据，三选一（推荐 A1 或 A2） | **A1 隧道 token**：客户管理员自己在 Zero Trust 建 tunnel、加路由（B.2 给他一张表），只把 tunnel token 给我们，我们不需要 Cloudflare 账号权限。**A2 API token**：客户在 My Profile → API Tokens 建一个自定义 token，只给这些权限：Account › **Cloudflare Tunnel › Edit**（本账号）、Zone › **DNS › Edit**（只限这个域名所在的 zone），外加 **Account ID**（控制台右下角，不是密钥）；建好隧道后客户可以撤销这个 token。**B DNS + 代理**：只在客户不允许隧道、且客户机有公网 IP、安全组能放行 443 时用：客户自己加一条橙云代理的 A 记录指向客户机，SSL/TLS 模式设 Full (strict)，在 SSL/TLS → Origin Server 生成一张 Origin 证书（证书和私钥两个 PEM 文件）交给我们 |
+| 老板的电脑 | Chrome 125 或更新，能打开上面的域名 |
+| Agent 头像（可选） | 一张图片（jpg/png）。配对确认页显示它；没有时用包里自带的图。放到客户机后在 `install.env` 写 `V_AGENT_AVATAR=<文件路径>`。Agent 名和老板称呼不用再给：用安装时的 `V_AGENT_NAME`、`V_OWNER_NAME` |
 
-2. 在这个 tunnel 的 Public Hostname 里加路由（和 V 的 cloudflared 配置一样）：
+凭据都是密钥：只走管道或客户自己粘贴，进客户机的 `/etc/v/` 下 0600 文件，不进聊天、交接记录和屏幕输出。
 
-   | Subdomain / Domain | Path | Service |
-   | --- | --- | --- |
-   | `<域名>` | `^/v-browser(?:/.*)?$` | `http://127.0.0.1:23890` |
-   | `<域名>`（开了桌面才加） | `^/desktop-handoff(?:/.*)?$` | `http://127.0.0.1:23950` |
+### B.1 已经装好的客户机：先升级
 
-   WebSocket 在 Cloudflare 默认开着，不用另外设置。
+2026-11-29（`distro-2026.11.29-browser-attach.1`）及更早的版本里没有 V Browser。先按第 2 步拿到新版本的包，再按 8.5 升级（选老板不用 Agent 的时间）：
 
-3. 在 `/etc/v/install.env` 里加两行（不是密钥）：
+```bash
+sudo /tmp/v-distro-<新版本>/install/update.sh --probe 2>&1 | sudo tee /root/v-update-<新版本>.log
+ls /opt/v/current/optional/vbrowser/manifest.json && sudo v-ctl status
+```
 
-   ```bash
-   echo 'V_PUBLIC_ORIGIN=https://<域名>' | sudo tee -a /etc/v/install.env
-   echo 'V_BROWSER=1' | sudo tee -a /etc/v/install.env
-   sudo v-ctl reconfigure 2>&1 | sudo tee /root/v-vbrowser-<日期>.log
-   ```
+**通过**：退出码 0；日志最后是 `Updated <旧版本> -> <新版本>`；`ls` 列出那个文件；`status` 的 `current` 是新版本。这一步还没打开 V Browser，Agent 的行为不变。核对第 7 步的 1–5 项。
 
-   `reconfigure` 会：装 nginx（机器上没有时；装完把系统自带的 `nginx.service` 关掉，V Browser 用自己的单元）、往当前版本里装 V Browser（npm 装第二份 openclaw，几分钟）、生成三份本机密钥（0600，每个读者一份，不打印）、写配置和单元、重启一次网关、拉起三个服务。会话、记忆、工作区不动。
+**不通过**：update 会自动放回旧版本和快照（日志里有 `going back to`）。把日志最后 40 行发给 Tianyi，不要再试第二次。
+
+### B.2 公网入口
+
+先把地址写进 `/etc/v/install.env`（不是密钥）：
+
+```bash
+sudo sed -i '/^V_PUBLIC_ORIGIN=/d' /etc/v/install.env && echo 'V_PUBLIC_ORIGIN=https://<子域名>' | sudo tee -a /etc/v/install.env
+```
+
+然后按客户给的凭据做**一种**。
+
+**A1 客户给了 tunnel token。** 请客户管理员在这个 tunnel 的 Public Hostname 里加路由（和 V 的 cloudflared 配置一样；WebSocket 默认开着）：
+
+| Subdomain / Domain | Path | Service |
+| --- | --- | --- |
+| `<子域名>` | `^/v-browser(?:/.*)?$` | `http://127.0.0.1:23890` |
+| `<子域名>`（开了桌面才加） | `^/desktop-handoff(?:/.*)?$` | `http://127.0.0.1:23950` |
+
+token 由客户自己写（8.6 的方法：他登录客户机运行 `sudo v-ctl put-secrets`，粘贴一行 `CLOUDFLARE_TUNNEL_TOKEN=<token>`，Ctrl+D）；客户把 token 发到了 Tianyi 那里时，从那里管道写，不落盘、不显示：
+
+```bash
+<输出 CLOUDFLARE_TUNNEL_TOKEN=… 一行的命令> | ssh cust-<客户简称> 'sudo v-ctl put-secrets --only CLOUDFLARE_TUNNEL_TOKEN'
+```
+
+**A2 客户给了 API token。** 先写进单独的文件（Gateway 不读它，Agent 也拿不到）：
+
+```bash
+<输出 CLOUDFLARE_API_TOKEN=… 和 CLOUDFLARE_ACCOUNT_ID=… 两行的命令> | ssh cust-<客户简称> 'sudo v-ctl put-secrets --file /etc/v/cloudflare-setup.env --only CLOUDFLARE_API_TOKEN,CLOUDFLARE_ACCOUNT_ID'
+sudo v-ctl cloudflare-tunnel
+```
+
+它建一个名为 `v-distro-<子域名>` 的隧道、加上表里的路由（`V_DESKTOP=1` 时含桌面那条）、把子域名指到隧道（橙云 CNAME），最后把隧道的 token 写进 `secrets.env`。可以重复跑。
+
+**看到**：`{"step":"cloudflare-tunnel","hostname":"<子域名>","tunnel":"v-distro-<子域名>",…,"dns":"created","routes":1,"stored":"CLOUDFLARE_TUNNEL_TOKEN in secrets.env",…}`
+
+- `already has DNS records … pointing elsewhere`：这个名字已经被用了。换一个子域名（推荐），或者客户确认可以覆盖后加 `--replace-dns`。
+- `lacks a permission` / `no Cloudflare zone`：token 权限不对或不是这个 zone，请客户按 B.0 重建 token。
+- 隧道建好后可以删掉 setup 文件：`sudo shred -u /etc/v/cloudflare-setup.env`，并请客户撤销这个 API token（隧道照常工作）。
+
+**B DNS + 代理（客户机自己收 443）。** 客户已经加好 A 记录、设好 Full (strict)。证书和私钥由客户用自己的方式放到客户机，比如 `scp` 到 `/tmp/origin.pem`、`/tmp/origin.key`，你只移动、不打开：
+
+```bash
+sudo install -d -m 0700 /etc/v/edge
+sudo install -m 0600 -o root -g root /tmp/origin.pem /etc/v/edge/origin.pem
+sudo install -m 0600 -o root -g root /tmp/origin.key /etc/v/edge/origin.key && sudo shred -u /tmp/origin.key && sudo rm -f /tmp/origin.pem
+sudo tee /etc/nginx/sites-available/v-public.conf >/dev/null <<'EOF'
+# v-distro: public links of this machine, behind Cloudflare (proxied DNS, Full (strict), Origin certificate)
+server {
+    listen 443 ssl;
+    listen [::]:443 ssl;
+    server_name <子域名>;
+    ssl_certificate     /etc/v/edge/origin.pem;
+    ssl_certificate_key /etc/v/edge/origin.key;
+    location /v-browser {
+        proxy_pass http://127.0.0.1:23890;
+        proxy_http_version 1.1;
+        proxy_set_header Host $host;
+        proxy_set_header Upgrade $http_upgrade;
+        proxy_set_header Connection "upgrade";
+        proxy_read_timeout 3600s;
+        proxy_send_timeout 3600s;
+    }
+    location / { return 404; }
+}
+EOF
+sudo ln -sfn /etc/nginx/sites-available/v-public.conf /etc/nginx/sites-enabled/v-public.conf
+# 默认站点只在 nginx 是安装器装的时候删（有这个标记）；客户原来就有的 nginx 不动它的站点
+[ -f /var/lib/v-distro/vbrowser-installed-nginx ] && sudo rm -f /etc/nginx/sites-enabled/default
+sudo nginx -t && sudo systemctl enable --now nginx.service && sudo systemctl reload nginx.service
+```
+
+nginx 还没装时先做 B.3（它会装 nginx），再回来做这一段。客户机的安全组只放行 443，最好只放行 Cloudflare 的 IP 段。这条路径没有在测试机上验证过，有问题停下问 Tianyi。
+
+### B.3 打开 V Browser
+
+```bash
+sudo sed -i '/^V_BROWSER=/d' /etc/v/install.env && echo 'V_BROWSER=1' | sudo tee -a /etc/v/install.env
+grep -E '^(V_AGENT_NAME|V_OWNER_NAME)=' /etc/v/install.env      # 配对确认页显示的名字；V_AGENT_NAME 没有时显示 V
+# 中心配对页（还没定域名）定了以后再加：echo 'V_BROWSER_PAIRING_PAGE_URL=https://<中心配对页>' | sudo tee -a /etc/v/install.env
+sudo v-ctl reconfigure 2>&1 | sudo tee /root/v-vbrowser-<日期>.log
+```
+
+`reconfigure` 会：没有 nginx 时装上（并关掉系统自带的 `nginx.service`，V Browser 用自己的单元）、往当前版本里装 V Browser（npm 装第二份 openclaw，几分钟）、生成三份本机密钥（每个读者一份 0600，不打印）、写配置和单元、重启一次网关、拉起三个服务（A1/A2 时还有 `v-cloudflared`）。会话、记忆、工作区不动。
 
 **看到**：
 
 ```
-{"step":"install-vbrowser",...,"source":"b6d68b4a8e110281def7155c79686dc547250d7f"}
-{"step":"configure","capabilitiesOff":[...],...,"vbrowser":{"public":true,"installUrl":"https://<域名>/v-browser/",...},"tunnel":true,...}
-{"step":"vbrowser-services","ok":true,"units":["v-browser-gateway.service","v-browser-broker.service","v-browser-cdp-proxy.service"],"public":true,"installUrl":"https://<域名>/v-browser/"}
+{"step":"install-vbrowser",...,"source":"a84ece594ea2dbc10bad43e84a95477f490da65b"}
+{"step":"configure",...,"vbrowser":{"public":true,"installUrl":"https://<子域名>/v-browser/",...},"tunnel":true,...}
+{"step":"vbrowser-services","ok":true,"units":["v-browser-gateway.service","v-browser-broker.service","v-browser-cdp-proxy.service"],"public":true,"installUrl":"https://<子域名>/v-browser/"}
 ```
+
+（B 方案时 `tunnel` 是 `false`。`source` 是包里 `optional/vbrowser/manifest.json` 记的 v-browser 提交，以实际为准。）
 
 **核对**：
 
 ```bash
-systemctl is-active v-browser-gateway v-browser-broker v-browser-cdp-proxy v-cloudflared openclaw-gateway
-curl -s https://<域名>/v-browser/health                     # 从你自己的电脑上跑
+systemctl is-active v-browser-gateway v-browser-broker v-browser-cdp-proxy openclaw-gateway
+systemctl is-active v-cloudflared                              # A1/A2
+curl -s https://<子域名>/v-browser/health                       # 在你自己的电脑上跑
 sudo python3 -c "import json;print(json.load(open('/home/openclaw/.openclaw/v-capabilities.json'))['vBrowser'])"
-sudo ls -l /etc/v/vbrowser /var/lib/v-browser/broker          # 只看权限，不 cat
+sudo ls -l /etc/v/vbrowser /var/lib/v-browser/broker            # 只看权限，不 cat
 ```
 
-**通过**：五个 active；health 返回 `{"ok":true,"status":"live"}`；`vBrowser` 是 `{'on': True, 'installUrl': 'https://<域名>/v-browser/'}`；`broker-admin-token`、`gateway.env`、`relay.env`、`admin-token`、`upstream-relay-token` 都是 `-rw-------`。
+**通过**：服务都是 active；health 返回 `{"ok":true,"status":"live"}`；`vBrowser` 是 `{'on': True, 'installUrl': 'https://<子域名>/v-browser/'}`；`broker-admin-token`、`gateway.env`、`relay.env`、`admin-token`、`upstream-relay-token` 都是 `-rw-------`。在浏览器里打开 `https://<子域名>/v-browser/`，能看到 V Browser 的安装页，下载的是 0.3.0。
 
 **不通过**：
 
 | 现象 | 处理 |
 | --- | --- |
-| health 从外面打不开，本机 `curl -s http://127.0.0.1:23890/v-browser/health` 正常 | Cloudflare 路由没加对（Path、Service），或 tunnel 没连上：`journalctl -u v-cloudflared -n 30 --no-pager` |
-| `vbrowser-services` 报 `V Browser Gateway 127.0.0.1:23793 not ready` | `journalctl -u v-browser-gateway -n 60 --no-pager`；常见是 npm 没装完（重跑 `sudo v-ctl reconfigure`） |
+| health 从外面打不开，本机 `curl -s http://127.0.0.1:23890/v-browser/health` 正常 | 公网入口没通：A1 看客户的路由（Path、Service）；A1/A2 看 `journalctl -u v-cloudflared -n 30 --no-pager`；B 看 `sudo nginx -t`、安全组和 Cloudflare 的 SSL 模式 |
+| `vbrowser-services` 报 `V Browser Gateway 127.0.0.1:23793 not ready` | `journalctl -u v-browser-gateway -n 60 --no-pager`；常见是 npm 没装完：重跑 `sudo v-ctl reconfigure` |
 | `could not install nginx` | apt 源不通：先修网络，再重跑 |
 | `v-browser-cdp.localhost does not resolve to loopback` | 机器没用 systemd-resolved 又改过 `/etc/hosts`：把 `127.0.0.1 v-browser-cdp.localhost` 加进 `/etc/hosts` 后重跑 |
-| `vBrowser` 有 `localOnly:true` | `V_PUBLIC_ORIGIN` 没写进 `install.env`，或写完没 `reconfigure` |
+| `vBrowser` 带 `localOnly:true` | `V_PUBLIC_ORIGIN` 没写进 `install.env`，或写完没 `reconfigure` |
 
-### B.2 老板装扩展
+### B.4 老板装扩展（0.3.0）
 
-在老板自己的电脑上（Chrome 125 或更新），由老板自己操作，你在旁边或远程说明：
+由老板在自己的电脑上操作，你在旁边或远程说明。商店版上线前用开发者模式加载；上线后改成从 Chrome 应用商店安装（商店版和这里加载的不是同一个扩展，换过去要重新配对一次）。
 
-1. 打开 `https://<域名>/v-browser/`，点下载，得到 `v-browser-extension-0.2.6.zip`，解压到一个以后不会删的文件夹（比如「文稿/V Browser」）。
+1. 打开 `https://<子域名>/v-browser/`，点下载，得到 `v-browser-extension-0.3.0.zip`，解压到一个以后不会删的文件夹（比如「文稿/V Browser」）。
 2. Chrome 地址栏打开 `chrome://extensions`，右上角打开「开发者模式」，点「加载已解压的扩展程序」，选刚才的文件夹。
 3. 在工具栏的拼图图标里把 V Browser 固定出来。
 
 以后换新版本：覆盖同一个文件夹里的文件，在 `chrome://extensions` 点刷新。换文件夹或重新「加载」会变成另一个扩展，要重新配对。
 
-### B.3 配对
+### B.5 配对（核对域名）
 
-1. 老板在**私聊**里对 V 说「给我 V Browser 配对码」。V 只在私聊里给，一次性，10 分钟内有效。配对码是钥匙：老板直接复制，不转发、不截图发群。
-2. 老板点工具栏的 V Browser 图标，把配对码粘进去，选「整个浏览器」或「指定标签页」，点连接，显示「已连接」。
-3. 老板告诉 V「连好了」。V 会列出设备，说出设备名和授权范围。
+1. 老板在**私聊**里对 Agent 说「给我 V Browser 配对码」。配对码只在私聊里给，一次性，10 分钟内有效，是一把钥匙：老板直接复制，不转发、不截图发群。
+2. 老板点 Agent 发来的配对链接，或点工具栏的 V Browser 图标粘贴配对码，进入确认页。
+3. **核对确认页显示的是这位客户的 Agent 和老板**：Agent 名（`V_AGENT_NAME`，比如「小顾」）、它的头像、老板的称呼（`V_OWNER_NAME`）。这三项由安装时已有的配置自动带上（B.3 的 `configure` 输出里 `agentName`），不用另外填。确认页只显示服务器地址的版本（0.3.0 的早期构建）上，核对地址就是 `<子域名>`。不对、或者有红色的「未加密」警告，就点取消，告诉 Tianyi。
+4. 选「整个浏览器」或「指定标签页」，显示「已连接」。
+5. 老板告诉 Agent「连好了」。Agent 会列出设备，说出设备名和授权范围。
 
 随时可以在扩展里点「断开」撤销授权。
 
-### B.4 验收
+### B.6 验收（第 7 步第 16 项）
 
 请老板在私聊里说：
 
 > 用 V Browser 在我的 Chrome 里打开 https://example.com，告诉我页面标题，做完释放。
 
 **通过**：
-- V 回复页面标题 `Example Domain`，说明用了哪个设备、已经释放；老板的 Chrome 里多一个（或复用一个）标签页，停在 example.com。
+- Agent 回复页面标题 `Example Domain`，说明用了哪个设备、已经释放；老板的 Chrome 里多一个（或复用一个）标签页，停在 example.com。
 - 你在客户机上看 Broker 的审计（只看事件类型，不打印令牌）：
 
   ```bash
@@ -755,13 +842,17 @@ sudo ls -l /etc/v/vbrowser /var/lib/v-browser/broker          # 只看权限，�
   有 `device_connected`、`lease_acquired`，且 `lease_released` 和 `lease_acquired` 一样多。
 
 **不通过**：
-- V 说「不能」或「没有设备」：先看 B.1 的能力清单；再请老板看扩展是否显示「已连接」，没有就重新配对。
-- V 说 `no trusted Channel sender identity`：只能在老板本人发来的消息里用，换老板自己的私聊重发。
+- Agent 说「不能」或「没有设备」：先看 B.3 的能力清单；再请老板看扩展是否显示「已连接」，没有就重新配对。
+- Agent 说 `no trusted Channel sender identity`：只能在老板本人发来的消息里用，请老板在自己的私聊里重发。
+- 扩展显示「服务器版本过旧」或「插件版本过旧」：版本不配套，停下，发给 Tianyi。
 - 打开网页超时：老板电脑到 Cloudflare 的网络慢，等一会再试一次；还不行，`journalctl -u v-browser-gateway --since "-10 min" --no-pager | tail -40` 发给 Tianyi。
 
-### B.5 关掉
+### B.7 回滚和关掉
 
-`/etc/v/install.env` 里删掉 `V_BROWSER=1`，`sudo v-ctl reconfigure`。三个服务和网关里的配置会撤掉；已经配对的设备和本机密钥留在 `/var/lib/v-browser`、`/etc/v/vbrowser`，以后再打开时不用重新配对。卸载（`v-ctl uninstall`）会把它们一起删掉。
+- **只关 V Browser（保留新版本）**：`/etc/v/install.env` 里删掉 `V_BROWSER=1`，`sudo v-ctl reconfigure`。三个服务和网关里的配置会撤掉；已经配对的设备和本机密钥留在 `/var/lib/v-browser`、`/etc/v/vbrowser`，以后再打开不用重新配对。请老板在扩展里点「断开」，或在 `chrome://extensions` 移除扩展。
+- **回到升级前的版本**：`sudo /opt/v/current/install/rollback.sh`（8.5）。旧版本没有 V Browser，脚本会撤掉它的三个服务；`V_BROWSER=1` 留在 `install.env` 里也不会生效，建议同时删掉。
+- **公网入口**：A1/A2 的隧道可以保留（只转发 `/v-browser`，服务停了就是 502）；要撤掉：A1 请客户删路由，A2 在 Cloudflare 后台删隧道 `v-distro-<子域名>` 和那条 CNAME，再从 `secrets.env` 删掉 `CLOUDFLARE_TUNNEL_TOKEN`（请客户用 `sudo nano` 删那一行），`sudo v-ctl reconfigure`。B：`sudo rm /etc/nginx/sites-enabled/v-public.conf && sudo systemctl reload nginx`，再请客户删 A 记录。
+- 卸载（`v-ctl uninstall`）会把 V Browser 的服务、`/var/lib/v-browser` 和 `vbrowser` 用户一起删掉。
 
 ---
 

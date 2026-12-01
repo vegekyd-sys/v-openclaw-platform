@@ -9,6 +9,12 @@ import { DeviceRegistry, RegistryError } from "./core/device-registry.js";
 import { PairingRegistry } from "./core/pairing-registry.js";
 import { JsonStateStore } from "./core/state-store.js";
 import {
+  BROKER_PROTOCOL,
+  PROTOCOL_CLOSE_CODE,
+  negotiateWithExtension,
+  readyProtocol,
+} from "./core/device-protocol.js";
+import {
   createOpenClawRelayAuthSession,
   loadOpenClawRelayAuthModule,
 } from "./openclaw-relay-auth.js";
@@ -25,6 +31,19 @@ const ROUTE_RECONNECT_COOLDOWN_MS = 500;
 const DEFAULT_ROUTE_ATTACH_TIMEOUT_MS = 30_000;
 // Chrome MV3 requires activity within its 30-second idle window.
 const DEFAULT_EXTENSION_HEARTBEAT_INTERVAL_MS = 20_000;
+
+// The Broker's release version, reported to extensions in `ready` and on the
+// admin health endpoint. Deployments ship the app's package.json next to broker/.
+function readBrokerVersion() {
+  try {
+    const pkg = JSON.parse(fs.readFileSync(new URL("../package.json", import.meta.url), "utf8"));
+    return typeof pkg.version === "string" && pkg.version ? pkg.version : "unknown";
+  } catch {
+    return "unknown";
+  }
+}
+
+export const BROKER_VERSION = readBrokerVersion();
 
 function parseToken(request) {
   const protocols = String(request.headers["sec-websocket-protocol"] ?? "")
@@ -307,6 +326,8 @@ export function createBrokerServer({
   statePath = null,
   routeAttachTimeoutMs = DEFAULT_ROUTE_ATTACH_TIMEOUT_MS,
   extensionHeartbeatIntervalMs = DEFAULT_EXTENSION_HEARTBEAT_INTERVAL_MS,
+  // Overridable only so tests can stand in for a future Broker.
+  deviceProtocol = BROKER_PROTOCOL,
   onTransportDiagnostic = null,
   logger = console,
 } = {}) {
@@ -850,6 +871,8 @@ export function createBrokerServer({
         json(response, 200, {
           ok: true,
           status: "live",
+          brokerVersion: BROKER_VERSION,
+          deviceProtocol: { version: deviceProtocol.version, minVersion: deviceProtocol.minVersion },
           devices: deviceLinks.size,
           activeRoutes: [...deviceLinks.values()].reduce((count, link) => count + link.routes.size, 0),
           deviceTabCounts: Object.fromEntries(
@@ -870,6 +893,8 @@ export function createBrokerServer({
           failedCleanups: [...deviceLinks.values()].reduce((count, link) =>
             count + [...link.cleanups].filter((cleanup) => cleanup.error).length, 0),
           extensionFrameAgeMs: Object.fromEntries([...deviceLinks.entries()].map(([id, link]) => [id, Date.now() - link.lastExtensionFrameAt])),
+          // Which devices still run a pre-negotiation (legacy) extension.
+          deviceProtocols: Object.fromEntries([...deviceLinks.entries()].map(([id, link]) => [id, link.protocol])),
           extensionErrors: Object.fromEntries(extensionErrorMessages),
         });
         return;
@@ -1194,6 +1219,24 @@ export function createBrokerServer({
       }
     };
 
+    const closeWithProtocolMismatch = (negotiated) => {
+      clearTimeout(helloTimer);
+      recordAudit("device_protocol_rejected", {
+        ...(deviceId ? { deviceId } : {}),
+        extensionProtocolVersion: negotiated.extensionProtocol.version,
+        extensionMinProtocolVersion: negotiated.extensionProtocol.minVersion,
+        reason: negotiated.reason === "peer_too_old" ? "extension_too_old" : "broker_too_old",
+      });
+      void persist().catch((error) => {
+        logger.error?.("V Browser Broker state persistence failed", { message: error.message });
+      });
+      if (extension.readyState === WebSocket.OPEN) {
+        extension.close(PROTOCOL_CLOSE_CODE, negotiated.closeReason);
+      } else {
+        extension.terminate();
+      }
+    };
+
     extension.on("message", (data, isBinary) => {
       if (authenticated) {
         const link = deviceLinks.get(deviceId);
@@ -1344,6 +1387,15 @@ export function createBrokerServer({
       }
       deviceId = hello.deviceId;
 
+      // Agree on the device protocol before touching credentials, so a
+      // mismatched extension never burns a single-use pairing code. Legacy
+      // extensions send no `protocol` and are version 1.
+      const negotiated = negotiateWithExtension(hello, deviceProtocol);
+      if (!negotiated.compatible) {
+        closeWithProtocolMismatch(negotiated);
+        return;
+      }
+
       const enrollment = pairingRegistry.consume(presentedToken);
       if (enrollment) {
         void persist().catch((error) => {
@@ -1407,6 +1459,12 @@ export function createBrokerServer({
         routes: new Map(),
         cleanups: new Set(),
         tabReadyAt: new Map(),
+        protocol: {
+          version: negotiated.version,
+          legacy: negotiated.legacyExtension,
+          capabilities: negotiated.capabilities,
+          extensionVersion: typeof hello.extensionVersion === "string" ? hello.extensionVersion.slice(0, 40) : "unknown",
+        },
       });
       authenticated = true;
       clearTimeout(helloTimer);
@@ -1427,13 +1485,20 @@ export function createBrokerServer({
         deviceId,
         profile: device.profile,
         consentScope: device.consentScope,
+        protocolVersion: negotiated.version,
+        legacyExtension: negotiated.legacyExtension,
       });
 
       if (credential.firstConnection) {
         const issued = credentialRegistry.issue({ ownerUserId: credential.ownerUserId, deviceId });
         extension.send(JSON.stringify({ type: "paired", token: issued.token }));
       }
-      extension.send(JSON.stringify({ type: "ready" }));
+      // Legacy extensions ignore these fields; new ones negotiate from them.
+      extension.send(JSON.stringify({
+        type: "ready",
+        protocol: readyProtocol(deviceProtocol),
+        broker: { version: BROKER_VERSION },
+      }));
       void persist().catch((error) => {
         logger.error?.("V Browser Broker state persistence failed", { message: error.message });
       });

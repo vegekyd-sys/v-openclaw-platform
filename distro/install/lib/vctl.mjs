@@ -27,6 +27,7 @@
 //   vctl.mjs vsync-env <issued.env>                         -> /etc/v/vsync.env (the Portal-issued VSync identity)
 //   vctl.mjs install-vbrowser [--release <version>] [--force]  V Browser's Gateway, Broker and plugin into that release (V_BROWSER=1)
 //   vctl.mjs vbrowser-services                              (re)start V Browser on the current release, or remove its units when off
+//   vctl.mjs cloudflare-tunnel [--replace-dns]              tunnel + route + DNS for V_PUBLIC_ORIGIN from /etc/v/cloudflare-setup.env (scoped API token)
 
 import fs from 'node:fs';
 import path from 'node:path';
@@ -460,7 +461,18 @@ async function configureVBrowser(env, vbrowserLinks) {
   const secrets = vbrowser.ensureSecrets({ etc: P.etc, ids });
   const gwCfg = `${JSON.stringify(vbrowser.gatewayConfig({ workspace: path.join(p.gatewayHome, 'workspace') }), null, 2)}\n`;
   vbrowser.writeSecretFile(p.gatewayConfig, gwCfg, { ...ids.vbrowser });
-  fs.writeFileSync(p.brokerEnv, vbrowser.brokerEnvText(links), { mode: 0o644 });
+  // The pairing confirmation shows the Agent's name, avatar and the owner (from what the install
+  // already has). V_AGENT_AVATAR: an image file of the customer's Agent; without it, the image the
+  // release ships.
+  let avatarPath = null;
+  if (env.V_AGENT_AVATAR) {
+    if (!fs.existsSync(env.V_AGENT_AVATAR)) throw new Error(`V_AGENT_AVATAR ${env.V_AGENT_AVATAR} does not exist`);
+    avatarPath = path.join(p.brokerDir, 'agent-avatar');
+    fs.copyFileSync(env.V_AGENT_AVATAR, avatarPath);
+    fs.chmodSync(avatarPath, 0o644);
+    fs.chownSync(avatarPath, ids.vbrowser.uid, ids.vbrowser.gid);
+  }
+  fs.writeFileSync(p.brokerEnv, vbrowser.brokerEnvText(links, vbrowser.brokerIdentity(env, links), { avatarPath }), { mode: 0o644 });
   fs.writeFileSync(p.nginxConf, vbrowser.cdpProxyNginxConf(), { mode: 0o644 });
   // The facade's name must resolve to loopback (systemd-resolved answers *.localhost); else pin it in /etc/hosts.
   let hosts = 'resolved';
@@ -480,7 +492,7 @@ async function configureVBrowser(env, vbrowserLinks) {
       run('chown', [`${P.user}:${P.user}`, linksFile]);
     }
   }
-  return { public: links.public, installUrl: links.installUrl, secrets, hosts };
+  return { public: links.public, installUrl: links.installUrl, agentName: env.V_AGENT_NAME || 'V', customAvatar: !!avatarPath, pairingPage: env.V_BROWSER_PAIRING_PAGE_URL || null, secrets, hosts };
 }
 
 // The OpenClaw CLI as the service user with the service environment (same path as `v-ctl openclaw`).
@@ -1213,6 +1225,24 @@ const tcpOpen = (port, host = '127.0.0.1') => new Promise((resolve) => {
   sock.once('timeout', () => { sock.destroy(); resolve(false); });
 });
 
+// The customer gave a scoped Cloudflare API token instead of a tunnel token (RUNBOOK, V Browser, A2):
+// make the tunnel, its routes and the DNS name for V_PUBLIC_ORIGIN, and store only the tunnel token
+// (secrets.env, 0600). The API token stays in /etc/v/cloudflare-setup.env (0600, not read by the Gateway).
+async function cmdCloudflareTunnel(opts) {
+  const { setupTunnel, hostnameOf } = await import('./cloudflare.mjs');
+  const setupFile = opts.file || path.join(P.etc, 'cloudflare-setup.env');
+  if (!fs.existsSync(setupFile)) throw new Error(`${setupFile} is missing: write CLOUDFLARE_API_TOKEN and CLOUDFLARE_ACCOUNT_ID into it with put-secrets --file`);
+  if ((fs.statSync(setupFile).mode & 0o077) !== 0) throw new Error(`${setupFile} must be 0600`);
+  const setup = readEnv(setupFile);
+  const env = allEnv();
+  const hostname = hostnameOf(opts.origin || env.V_PUBLIC_ORIGIN);
+  const r = await setupTunnel({ token: setup.CLOUDFLARE_API_TOKEN, accountId: setup.CLOUDFLARE_ACCOUNT_ID, hostname, desktop: desktopEnabled(env), replaceDns: !!opts['replace-dns'], log });
+  const file = secretsEnvFile();
+  fs.writeFileSync(file, setEnvLine(fs.existsSync(file) ? fs.readFileSync(file, 'utf8') : '', 'CLOUDFLARE_TUNNEL_TOKEN', r.tunnelToken), { mode: 0o600 });
+  fs.chmodSync(file, 0o600);
+  out({ step: 'cloudflare-tunnel', hostname, tunnel: r.tunnelName, tunnelId: r.tunnelId, created: r.created, zone: r.zone, dns: r.dns, routes: r.ingress, stored: 'CLOUDFLARE_TUNNEL_TOKEN in secrets.env', next: 'sudo v-ctl reconfigure' });
+}
+
 // After a switch, configure or rollback: V Browser's services run the current release's code, or
 // are removed when it is off or the current release does not ship it (a rollback to an older one).
 async function cmdVBrowserServices(opts) {
@@ -1435,7 +1465,7 @@ function parseOpts(argv) {
   for (let i = 0; i < argv.length; i += 1) {
     const a = argv[i];
     if (a === '--check-history' || a === '--history-only' || a === '--skip-tools' || a === '--force' || a === '--restart') opts[a.slice(2).replace(/-([a-z])/g, (_, c) => c.toUpperCase())] = true;
-    else if (a === '--live' || a === '--dry-run' || a === '--write') opts[a.slice(2)] = true;
+    else if (a === '--live' || a === '--dry-run' || a === '--write' || a === '--replace-dns') opts[a.slice(2)] = true;
     else if (a.startsWith('--')) { opts[a.slice(2)] = argv[i + 1]; i += 1; }
     else opts._.push(a);
   }
@@ -1477,6 +1507,7 @@ async function main() {
     case 'desktop-services': await cmdDesktopServices(opts); break;
     case 'install-vbrowser': cmdInstallVBrowser(opts); break;
     case 'vbrowser-services': await cmdVBrowserServices(opts); break;
+    case 'cloudflare-tunnel': await cmdCloudflareTunnel(opts); break;
     default: throw new Error(`unknown command ${cmd ?? ''}; see the header of ${path.relative(process.cwd(), fileURLToPath(import.meta.url))}`);
   }
 }

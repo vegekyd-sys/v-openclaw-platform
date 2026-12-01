@@ -570,7 +570,8 @@
         "distro/install/lib/skills.test.mjs",
         "distro/install/lib/workspace-update.test.mjs",
         "distro/install/lib/backup.test.mjs",
-        "distro/install/lib/vbrowser.test.mjs"
+        "distro/install/lib/vbrowser.test.mjs",
+        "distro/install/lib/cloudflare.test.mjs"
       ]
     }
   ],

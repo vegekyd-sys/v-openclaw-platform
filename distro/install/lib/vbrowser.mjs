@@ -115,13 +115,40 @@ ${servers}}
 `;
 }
 
+const envQuote = (v) => `"${String(v).replace(/[\r\n]+/g, ' ').replace(/(["\\$`])/g, '\\$1')}"`;
+
+/**
+ * The identity the pairing confirmation shows (v-browser PR #13, in progress): the Agent's display
+ * name, its avatar and the owner's name, all derived from what the install already has
+ * (V_AGENT_NAME, V_OWNER_NAME, the Broker's own avatar route), plus the central pairing page when
+ * one is configured (V_BROWSER_PAIRING_PAGE_URL; its domain is not decided yet). Variable names are
+ * provisional until #13 settles them; a Broker that does not read them ignores them.
+ */
+export function brokerIdentity(env, links) {
+  return {
+    agentName: env?.V_AGENT_NAME || 'V',
+    ownerLabel: env?.V_OWNER_NAME || '',
+    avatarUrl: `${links.installUrl}assets/v-avatar.jpg`,
+    pairingPageUrl: env?.V_BROWSER_PAIRING_PAGE_URL || '',
+  };
+}
+
 /** Non-secret Broker settings (V keeps them in the unit and state/broker.env). */
-export function brokerEnvText(links) {
+export function brokerEnvText(links, identity = null, { avatarPath = null } = {}) {
+  if (identity?.pairingPageUrl && !/^https:\/\/[^\s]+$/.test(identity.pairingPageUrl)) throw new Error('V_BROWSER_PAIRING_PAGE_URL must be an https URL');
   return [
     '# v-distro configure (V_BROWSER=1): V Browser Broker settings, no secrets',
     `V_BROWSER_PUBLIC_WS_URL=${links.wsUrl}`,
     `V_BROWSER_UPSTREAM_BASE_URL=ws://127.0.0.1:${VB.gatewayPort}/browser/extension`,
     `V_BROWSER_PROFILE_SLOTS=${slotNames().join(',')}`,
+    ...(identity ? [
+      '# Shown when pairing (from V_AGENT_NAME, V_OWNER_NAME; provisional names, v-browser PR #13)',
+      `V_BROWSER_AGENT_NAME=${envQuote(identity.agentName)}`,
+      `V_BROWSER_OWNER_LABEL=${envQuote(identity.ownerLabel)}`,
+      `V_BROWSER_AGENT_AVATAR_URL=${identity.avatarUrl}`,
+      ...(identity.pairingPageUrl ? [`V_BROWSER_PAIRING_PAGE_URL=${identity.pairingPageUrl}`] : []),
+    ] : []),
+    ...(avatarPath ? [`V_BROWSER_AVATAR_PATH=${avatarPath}`] : []),
     '',
   ].join('\n');
 }
