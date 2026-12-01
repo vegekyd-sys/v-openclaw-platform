@@ -2408,6 +2408,13 @@
       "sha256": "0436dce6d665484df4cb98118bcefd69ae1e17b83588f1f6507372aa1c0e7f5a",
       "source": "versa:994c05ea3c5",
       "note": "sqlite-in-chunks (2026-12-01): participantRecordsBySessionKey and readSessionEntriesByStatus bind at most 500 keys per statement; V crossed SQLite's 32,766-variable limit at 11-30 16:51 (33,665 sessions) and every full session read (Workboard lifecycle worker, #714 list worker, main-thread fallback) failed with 'too many SQL variables'; PR #717; on V since sqlite-chunks-20261201"
+    },
+    {
+      "layer": "core",
+      "path": "manager-search-knn-NiSMMJUM.js",
+      "sha256": "5ccf89f19cffec33ac11699eabc46931cf0571e9d506fab18af3b30a3718d0fe",
+      "source": "versa:b7d0624182e",
+      "note": "memory-knn-late-join (2026-12-01): the KNN child ranks inside vec0 (k = 8 x limit) and reads memory_index_chunks rows in distance order only until limit rows pass the filter, instead of joining all k rows (66 KB each, mostly cold on V's 55.7 GB agent DB); cold k=1536 p50 1324->791 ms, rows identical; PR #719; on V since knn-late-join-20261201 (no Gateway restart: the main process only imports vectorToBlob/isVectorKnnRow from this module)"
     }
   ]
 }

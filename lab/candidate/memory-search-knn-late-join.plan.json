@@ -1,0 +1,18 @@
+{
+  "support": [
+    "lab/candidate/memory-search-knn-late-join.mjs"
+  ],
+  "command": [
+    "/opt/vlab/node-v22.23.1-linux-x64/bin/node",
+    "lab/candidate/memory-search-knn-late-join.mjs"
+  ],
+  "user": "lab-db91-parity",
+  "timeoutSeconds": 7200,
+  "files": [
+    {
+      "source": "lab/release-files/memory-knn-late-join/manager-search-knn-NiSMMJUM.js",
+      "target": "openclaw/dist/manager-search-knn-NiSMMJUM.js",
+      "before": "a9bd409237a06339ca6f7f947ad175e48897541f976aaa8d16021f0806ca204e"
+    }
+  ]
+}
