@@ -559,6 +559,7 @@ sudo v-ctl as-agent python3 scripts/v-capabilities.py
 | 13 | 备份可恢复 | `sudo v-ctl backup` 后 `sudo v-ctl restore-backup <刚生成的文件> --root /tmp/v-restore-check`，最后 `sudo rm -rf /tmp/v-restore-check` | backup 输出 `archive` 和 `sha256`（较新的版本另有 `"ok":true`；2026.11.29-browser-attach.1 没有这个字段，有 `archive` 就算成功），restore-backup 输出 `"ok":true` |
 | 14 | 桌面（开了才测） | `systemctl is-active openclaw-desktop v-desktop-handoff openclaw-cua-node`；请老板在私聊说「截一张你桌面的图给我」 | 三个 active；收到截图 |
 | 15 | 能力清单 | `sudo cat /home/openclaw/.openclaw/v-capabilities.json` | 与交接记录、与告诉老板的一致 |
+| 16 | 用量看板（开了才测） | 「用量看板」一节的第 4 步 | `sudo v-ctl usage-status` 显示 `timer` 为 `active`，`lastCollection.seconds` 有值。页面「数据截至」距现在不超过 30 分钟，排行中显示姓名而不是 `ou_…`。只采集不发布时，看 `lastCollection` 和能力清单的 `localOnly` |
 
 升级和回滚**不在当场测**：它们已经在测试机上验过。部署当天不要对客户机做升级或回滚。
 
@@ -655,6 +656,77 @@ sudo /opt/v/current/install/rollback.sh
 所有 key 都换成客户的以后，告诉 Tianyi，这台机器就不再用我们的额度了。
 
 ---
+
+## 用量看板（V_USAGE，可选）
+
+这是客户自己的 Token 用量看板，与 V 的 https://v-usage.tianyi.live/ 使用同一套代码（`apps/v-token-dashboard` 的本机模式，包内位于 `optional/usage`）。客户机每 15 分钟在本机只读采集一次（增量），每天 4 点全量校正，然后发布到**客户自己的** Cloudflare 账号。页面上的名字和头像取客户 Agent 自己的，不会出现 V。
+
+它在客户机上会做这些事：
+
+- `v-usage-collect.service`：以 openclaw 用户运行。openclaw 的主目录被挂载为只读，数据库以只读方式打开，只写 `/var/lib/v-usage/stage`。采集优先级低（nice 15、空闲 IO），单轮最长 40 分钟，同一时刻只跑一轮。它不改 openclaw 的状态，也不重启网关。
+- `v-usage-publish.service`：以独立的 `v-usage` 用户运行，只有这个用户能拿到 Cloudflare 令牌。网关、Agent 和 openclaw 用户都拿不到。
+- `v-usage.timer`：上一轮结束后 15 分钟（`V_USAGE_INTERVAL`）开始下一轮。`v-usage-deploy.service` 负责部署 Worker、R2 桶和域名，`usage-services` 会自动运行它。
+
+**红线**：不往 V 的 Cloudflare 账号或 v-usage.tianyi.live 发布任何东西。令牌只能由人通过管道写入，不显示、不进 secrets.env、不进 env 文件（env 文件里出现时 split-env 会直接报错）。
+
+### 0. 向客户要的东西
+
+| 项 | 说明 |
+| --- | --- |
+| 域名 | 默认 `usage.<V_PUBLIC_ORIGIN 的域名>`，例如 `v.example.com` 对应 `usage.example.com`。这个 zone 必须在客户的 Cloudflare 账号里。要用别的名字就设 `V_USAGE_DOMAIN` |
+| Cloudflare 账号 ID | 在 Cloudflare 后台右侧栏可以找到 |
+| Cloudflare API 令牌 | 「My Profile → API Tokens → Create Custom Token」。权限：**Account** 下 Workers Scripts: Edit、Workers R2 Storage: Edit、Account Settings: Read；**Zone**（只选该域名的 zone）下 Workers Routes: Edit、DNS: Edit、Zone: Read。只有开 Access 时再加：**Account** 下 Access: Apps and Policies: Edit、Access: Organizations, Identity Providers, and Groups: Read。不要用 Global API Key，也不要给 All zones |
+| 是否公开 | 默认公开（与 V 相同，noindex，知道地址的人都能看到员工姓名和用量）。不想公开就开 Access（`V_USAGE_ACCESS=access`），并给出允许的邮箱或 `@域名`（`V_USAGE_ACCESS_EMAILS`）。账号需要已开通 Zero Trust（50 人以内免费） |
+
+### 1. 在已装好的客户机上升级到带看板的版本
+
+按 8.5 升级（`update.sh --probe`）。升级本身不会打开看板。
+
+### 2. 写配置
+
+```bash
+# 普通配置进 install.env（没有密钥）
+echo 'V_USAGE=1' | sudo tee -a /etc/v/install.env
+# 只在需要时设置：
+#   echo 'V_USAGE_DOMAIN=usage.example.com' | sudo tee -a /etc/v/install.env
+#   printf 'V_USAGE_ACCESS=access\nV_USAGE_ACCESS_EMAILS=boss@example.com,@example.com\n' | sudo tee -a /etc/v/install.env
+```
+
+令牌由客户自己写入（与 3.3 c 相同，内容不经过你）。请客户管理员登录客户机，运行：
+
+> `sudo python3 /opt/v/current/install/put-secrets.py --file /etc/v/usage-cloudflare.env --only CLOUDFLARE_API_TOKEN,CLOUDFLARE_ACCOUNT_ID`
+> 粘贴两行 `CLOUDFLARE_API_TOKEN=<令牌>` 和 `CLOUDFLARE_ACCOUNT_ID=<账号 ID>`，回车后按 Ctrl+D。看到两行 `added` 即可。
+
+可以先只写 `V_USAGE=1`，不放令牌：这时只在本机采集，不发布（能力清单显示 `localOnly`），适合先核对数据。
+
+### 3. 首次发布
+
+```bash
+sudo v-ctl reconfigure            # 会重启一次网关，选老板不用的时候做
+sudo v-ctl usage-status
+```
+
+`reconfigure` 输出的 `usage-services` 一行：发布时是 `"publish":true,"url":"https://usage.<域名>/","deployed":true`，只采集时是 `"localOnly":true` 加原因。`deployed:false` 时用 `sudo journalctl -u v-usage-deploy.service -n 30` 查原因，常见的有令牌权限不够、域名的 zone 不在这个账号、开了 Access 但账号没开通 Zero Trust。改好后运行 `sudo v-ctl usage-deploy`。只改看板配置时不必重启网关，直接运行 `sudo v-ctl usage-services` 即可。
+
+定时器启用后立即开始第一轮，这一轮是全量采集。小机器几秒钟，数据多时几分钟。要马上跑一轮就用 `sudo v-ctl usage-refresh`，要求全量就加 `--full`。
+
+### 4. 打开页面核对
+
+- 打开 `https://usage.<域名>/`。标题和左上角是客户 Agent 的名字。「数据截至」是最近一轮的时间（北京时间）。
+- 用户排行里显示姓名（来自客户飞书应用的通讯录只读接口，使用 `/etc/v/lark.env` 里的同一个应用），不是 `ou_…`。显示 `ou_…` 时，检查飞书应用是否开通了 `contact:user.base:readonly`，或者等下一轮全量。
+- 「用户会话」数与老板最近的私聊、群聊数量大致相符。没有 Night Shift 的客户机不显示「夜班模式」。
+- `sudo v-ctl usage-status`：`lastCollection.mode` 第一轮是 `full`，之后是 `incremental`；`published.end` 与页面的「数据截至」一致。
+- 开了 Access 时，用无痕窗口打开，应该先跳到 Cloudflare 登录页。
+
+把地址、是否公开、允许的邮箱写进交接记录。
+
+### 5. 回滚与关闭
+
+- 回滚整个版本（`rollback.sh`）：看板跟着旧版本走。旧版本没有看板时，单元会被移除，数据保留在 `/var/lib/v-usage`，页面停在最后一次发布的数据。
+- 只关闭看板：从 `/etc/v/install.env` 删掉 `V_USAGE=1`，运行 `sudo v-ctl usage-services`。这会停止并删除单元，保留数据，不重启网关。线上页面停在最后一次的数据。
+- 下线页面：请客户在 Cloudflare 后台删除 Worker（默认 `agent-usage`）、R2 桶（默认 `agent-usage-private`），开了 Access 的再删除 Access 应用。之后删除令牌：`sudo shred -u /etc/v/usage-cloudflare.env`，并请客户在 Cloudflare 撤销该令牌。
+- 卸载 V（`uninstall.sh`）会删除单元、`/var/lib/v-usage` 和 `v-usage` 用户，但不会删除 Cloudflare 上的资源，处理方式同上一条。
+- `/var/lib/v-usage/state/public-ids.key` 决定页面上的匿名代号，会进入 `v-ctl backup`。重装时恢复这个文件，代号就保持不变。
 
 ## 卸载（重装前）
 

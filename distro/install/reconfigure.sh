@@ -41,6 +41,8 @@ systemctl restart openclaw-gateway.service
 "${VCTL[@]}" desktop-services
 if [ "$TUNNEL" -eq 1 ]; then systemctl enable -q v-cloudflared.service; systemctl restart v-cloudflared.service; fi
 "${VCTL[@]}" install-skills || echo "warning: global skills were not all installed; rerun: v-ctl install-skills" >&2
+# The usage page: on, published, its domain or Access changed, or turned off (units removed, data kept).
+"${VCTL[@]}" usage-services || echo "warning: usage page not set up; rerun: v-ctl usage-services" >&2
 # A key added or removed changes the embedding provider; rebuild the memory index (vctl memory-check, #676).
 "${VCTL[@]}" memory-check 2>/dev/null || echo "warning: memory index not checked; run: v-ctl memory-check" >&2
 "${VCTL[@]}" status

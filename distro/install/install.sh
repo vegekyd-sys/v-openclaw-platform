@@ -19,7 +19,8 @@
 #
 # Optional parts are switched on in the env file: V_DESKTOP=1 (desktop takeover and computer use),
 # VOLCENGINE_API_KEY (voice-message transcription), CLOUDFLARE_TUNNEL_TOKEN (public links),
-# V_NIGHTSHIFT_URL (Night Shift). See install/v.env.example; added later: sudo v-ctl reconfigure.
+# V_NIGHTSHIFT_URL (Night Shift), V_USAGE=1 (token-usage page; RUNBOOK). See install/v.env.example;
+# added later: sudo v-ctl reconfigure.
 #
 # Re-running is safe: an installed release is re-verified, never rebuilt, and an
 # existing workspace or state is never overwritten. To move to a new package, use
@@ -188,6 +189,8 @@ if [ "$TUNNEL" -eq 1 ]; then systemctl enable -q v-cloudflared.service; systemct
 say "Global skills (lark-*, makaron, pinned GitHub skills)"
 # Needs GitHub and npm reachable; a skill that cannot be fetched is reported, not fatal.
 "${VCTL[@]}" install-skills || echo "warning: global skills were not all installed; rerun: v-ctl install-skills" >&2
+# The token-usage page (V_USAGE=1): read-only collector, publisher, timer; removed when off. Never fatal.
+"${VCTL[@]}" usage-services || echo "warning: usage page not set up; rerun: v-ctl usage-services" >&2
 if [ "$PROBE" -eq 1 ]; then
   say "Probe (real model -> exec -> final reply)"
   "${VCTL[@]}" probe
