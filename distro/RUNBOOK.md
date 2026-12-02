@@ -561,6 +561,7 @@ sudo v-ctl as-agent python3 scripts/v-capabilities.py
 | 15 | 能力清单 | `sudo cat /home/openclaw/.openclaw/v-capabilities.json` | 与交接记录、与告诉老板的一致 |
 | 16 | V Browser（开了才测） | 按「V Browser」一节的 B.5、B.6：配对确认页显示的是这位客户的 Agent 名和老板称呼（只显示地址的版本上，地址是客户的子域名）；老板在私聊让 Agent 用他的 Chrome 打开 https://example.com 并读标题；再看 Broker 审计 | 确认页对；回复标题 `Example Domain`；审计里 `lease_released` 与 `lease_acquired` 一样多。没开时：`v-capabilities.json` 里 `vBrowser` 是 `on:false`，老板问「你能操作我电脑上的 Chrome 吗」，Agent 答不能 |
 | 17 | 用量看板（开了才测） | 「用量看板」一节的第 4 步 | `sudo v-ctl usage-status` 显示 `timer` 为 `active`，`lastCollection.seconds` 有值。页面「数据截至」距现在不超过 30 分钟，排行中显示姓名而不是 `ou_…`。只采集不发布时，看 `lastCollection` 和能力清单的 `localOnly` |
+| 18 | /vcodex 和 /vcc（老板登录后） | 「/vcodex 和 /vcc」一节的 C.4、C.5 | 两个都是 `signed in`；三次切换都有回复，/vcodex、/vcc 下能列出工作区文件 |
 
 升级和回滚**不在当场测**：它们已经在测试机上验过。部署当天不要对客户机做升级或回滚。
 
@@ -951,6 +952,84 @@ sudo v-ctl usage-status
 - 下线页面：请客户在 Cloudflare 后台删除 Worker（默认 `agent-usage`）、R2 桶（默认 `agent-usage-private`），开了 Access 的再删除 Access 应用。之后删除令牌：`sudo shred -u /etc/v/usage-cloudflare.env`，并请客户在 Cloudflare 撤销该令牌。
 - 卸载 V（`uninstall.sh`）会删除单元、`/var/lib/v-usage` 和 `v-usage` 用户，但不会删除 Cloudflare 上的资源，处理方式同上一条。
 - `/var/lib/v-usage/state/public-ids.key` 决定页面上的匿名代号，会进入 `v-ctl backup`。重装时恢复这个文件，代号就保持不变。
+
+## /vcodex 和 /vcc：用老板自己的账号
+
+和生产 V 一样，客户的 Agent 有三种「大脑」，老板在私聊里发一个命令就能切换，切换只影响这一个会话：
+
+| 命令 | 模型 | 跑在 | 用谁的账号 |
+| --- | --- | --- | --- |
+| `/vds`（默认） | DeepSeek V4.1 Flash | Codex | 部署时配的 `DEEPSEEK_API_KEY` |
+| `/vcodex` | GPT-6.2 Sol | Codex（与 V 同字节，含 V 的全部优化） | **老板自己的 ChatGPT 账号**（Plus、Pro 或 Team） |
+| `/vcc` | Claude Opus 5.5 | Claude Code 2.1.280（与 V 同版本，同样的 900k 压缩窗口） | **老板自己的 Claude 账号**（Pro 或 Max），或老板的 Anthropic API key |
+
+两个命令默认随包装好，老板登录之前用不了（Agent 会说没登录）。不要用我们自己的账号登录：ChatGPT 和 Claude 的登录会轮换令牌，两台机器共用会互相踢掉。关掉：`install.env` 写 `V_VCODEX=0` 或 `V_VCC=0`，再 `sudo v-ctl reconfigure`。预检发现客户机连不上 `chatgpt.com` 或 `api.anthropic.com` 时，对应的命令不会出现（`V_UNREACHABLE` 里有 `openai` 或 `anthropic`）。
+
+`/vcodex` 和 V 一样跑在 priority 档：回复更快，但每轮消耗老板 ChatGPT 套餐的额度更多。老板在意额度时，`install.env` 写 `V_CODEX_SERVICE_TIER=default`，再 reconfigure。
+
+### C.1 已经装好的客户机：先升级
+
+2026-12-02 及更早的包里没有这两个命令。按 B.1 的做法升级到新版本（选老板不用 Agent 的时间），核对第 7 步的 1–5 项。
+
+### C.2 老板登录 ChatGPT（/vcodex）
+
+要有一个能交互的终端（`ssh -t`，不要经 tmux 粘贴）。老板在场，手边有能登录 ChatGPT 的手机或电脑：
+
+```bash
+sudo v-ctl login openai
+```
+
+屏幕上出现一个网址和一串验证码。请老板在自己的手机或电脑上打开网址、登录**他自己的** ChatGPT、输入验证码；终端显示登录成功后：
+
+```bash
+sudo v-ctl reconfigure
+```
+
+### C.3 老板登录 Claude（/vcc）
+
+```bash
+sudo v-ctl login claude
+```
+
+屏幕上出现一个链接。请老板打开、登录**他自己的** Claude 账号、点授权，页面会给一段代码；把整段代码一次粘回终端回车（不要分两次粘，不要带空行）。看到 `Logged in` 后：
+
+```bash
+sudo v-ctl reconfigure
+```
+
+老板没有 Claude 订阅、只有 Anthropic API key 时，改用（请老板自己粘贴，屏幕不显示）：
+
+```bash
+sudo v-ctl login claude --api-key
+```
+
+API key 按量计费，费用记在老板的 Anthropic 账号上。key 存在 `/home/openclaw/.claude/anthropic-api-key`（0600），删掉用 `sudo v-ctl login claude --remove-api-key`。
+
+### C.4 核对
+
+```bash
+sudo v-ctl login status
+sudo python3 -c "import json;c=json.load(open('/home/openclaw/.openclaw/v-capabilities.json'));print(c['vcodex'],c['vcc'])"
+```
+
+**通过**：两行都是 `signed in`；能力清单里 `vcodex`、`vcc` 都是 `{'on': True}`。
+
+### C.5 验收（第 7 步第 18 项）
+
+请老板在和 Agent 的私聊里依次发：
+
+1. `/vcodex`，再发「用一句话介绍你自己，然后列出工作区根目录下的文件」：有回复，内容里有文件列表（说明工具调用正常）；
+2. `/vcc`，再发同样的话：同上；
+3. `/vds`：切回默认。
+
+不通过时，把 `sudo journalctl -u openclaw-gateway --since "-10 min" | grep -iE "codex|claude-cli|auth" | tail -40` 发给 Tianyi（这段日志不含令牌）。
+
+### C.6 退出登录
+
+- ChatGPT：`install.env` 写 `V_VCODEX=0` 后 reconfigure；老板在 ChatGPT 的「设置 → 安全」里退出这台设备。
+- Claude：`sudo runuser -u openclaw -- env HOME=/home/openclaw /opt/v/bin/claude auth logout`，再 reconfigure。
+
+---
 
 ## 卸载（重装前）
 
