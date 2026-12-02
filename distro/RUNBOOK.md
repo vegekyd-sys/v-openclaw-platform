@@ -639,6 +639,20 @@ sudo /opt/v/current/install/rollback.sh
 
 回滚最后会真跑一轮探针，输出 `rolled back to <版本>` 才算成功；以 `rollback: … probe turn failed` 结束时把输出发给 Tianyi。用快照回滚时脚本会自己把 OpenClaw 插件的 `node_modules/openclaw` 链接指回旧版本（`peer-links`），并把快照之后的探针记录移到 `/var/lib/v-distro/probes/after-snapshot/`，不用手工处理。
 
+### 8.5a 已交付的客户升级到 2026-12-03 版（四项：/vcc、/vcodex、V Browser、老板的其他电脑）
+
+适用：客户机现在是 `2026.11.29-browser-attach.1`（`sudo v-ctl status` 的 `current`）。顺序做，每步的「通过」都看到了再往下。老板要在场的只有第 4、5、6 步。
+
+1. **拿包**：按第 2 步，用 Tianyi 给的 tag 和 tarSha256 在 V 的主机上构建，传到客户机并核对 tgzSha256。
+2. **升级**（选老板不用 Agent 的时间）：`sudo /tmp/v-distro-<新版本>/install/update.sh --probe 2>&1 | sudo tee /root/v-update-<新版本>.log`。通过：最后是 `Updated 2026.11.29-browser-attach.1 -> <新版本>`，退出码 0。核对第 7 步 1–5。这一步后 `/vcodex`、`/vcc` 已经在，但要老板登录才能用；V Browser 和节点还没打开，Agent 其余行为不变。
+3. **公网入口和 V Browser**：按「V Browser」一节 B.0（向客户要子域名和 Cloudflare 凭据）→ B.2 → B.3（`install.env` 写 `V_BROWSER=1`、`V_PUBLIC_ORIGIN`、`V_ORG_NAME=车脉` 等，`sudo v-ctl reconfigure`）。节点用同一个子域名：B.2 用 A2 时 `v-ctl cloudflare-tunnel` 已经带上 `/v-node` 路由；用 A1 时请客户管理员按 N.1 的表多加一条。
+4. **老板连接 Chrome**：B.4–B.6（老板私聊说「连接我的 Chrome」，卡片上写的是小顾；在电脑 Chrome 里打开卡片按钮，按页面装 0.3.2 插件、点连接）。
+5. **老板的其他电脑**：「老板的其他电脑（OpenClaw 节点）」一节 N.2–N.5。
+6. **老板登录 ChatGPT 和 Claude**：「/vcodex 和 /vcc」一节 C.2–C.5（用**老板自己的**账号，不要用我们的）。老板今天不方便时可以以后再做，不影响其他三项。
+7. **验收**：第 7 步第 1–5、15、16、18、19 项；第 18 项在老板登录后补测。把结果写进交接记录发给 Tianyi。
+
+出问题：update 会自己回到旧版本；之后的步骤失败时按各节的「不通过」处理，不要在客户机上手改 `openclaw.json`（下次 reconfigure 会被覆盖）。
+
 ### 8.6 之后换成客户自己的 key
 
 先全部用我们的 key，之后逐个换成客户的。每换一个都是同样三步：
