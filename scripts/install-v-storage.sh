@@ -1,6 +1,7 @@
 #!/usr/bin/env bash
 # Install V's storage controllers: data-disk autogrow v2, the daily flow monitor and the
-# nightly tier archiver (enabled only once /etc/v-storage/archive-bucket names the bucket).
+# nightly tier archiver (enabled only once /etc/v-storage/archive-bucket names the bucket),
+# and bind_move.py (run by hand: moves a directory to the data disk under the same path).
 #
 #   scripts/install-v-storage.sh v            install, run --check / --report, enable timers
 #   scripts/install-v-storage.sh v --dry-run  stage and run --check / --report only
@@ -21,7 +22,7 @@ ssh "$host" 'sudo grep -q "^TENCENTCLOUD_SECRET_ID=" /home/openclaw/.openclaw/ga
 
 stage=$(ssh "$host" 'mktemp -d')
 trap 'ssh "$host" "sudo rm -rf -- $stage"' EXIT
-scp -q "$repo_root"/scripts/v-storage/{tc.py,cos.py,autogrow.py,flow.py,archive.py,policy.json} "$host:$stage/"
+scp -q "$repo_root"/scripts/v-storage/{tc.py,cos.py,autogrow.py,flow.py,archive.py,bind_move.py,policy.json} "$host:$stage/"
 scp -q "$repo_root"/systemd/v-disk-autogrow.{service,timer} "$repo_root"/systemd/v-storage-flow.{service,timer} \
   "$repo_root"/systemd/v-archive.{service,timer} "$host:$stage/"
 
@@ -46,7 +47,7 @@ if [ -d /usr/local/lib/v-disk-autogrow ]; then
   sudo cp -a /var/lib/v-disk-autogrow/state.json /var/lib/v-disk-autogrow/v1-backup-$ts/ 2>/dev/null || true
 fi
 sudo install -d -m 0755 /opt/v-storage /etc/v-storage
-for f in tc.py cos.py autogrow.py flow.py archive.py; do sudo install -m 0755 -o root -g root $stage/\$f /opt/v-storage/\$f; done
+for f in tc.py cos.py autogrow.py flow.py archive.py bind_move.py; do sudo install -m 0755 -o root -g root $stage/\$f /opt/v-storage/\$f; done
 sudo install -m 0644 -o root -g root $stage/policy.json /etc/v-storage/policy.json
 for u in v-disk-autogrow.service v-disk-autogrow.timer v-storage-flow.service v-storage-flow.timer v-archive.service v-archive.timer; do
   sudo install -m 0644 -o root -g root $stage/\$u /etc/systemd/system/\$u

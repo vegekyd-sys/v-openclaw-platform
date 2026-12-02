@@ -22,6 +22,8 @@
 //   vctl.mjs desktop-services                               (re)start the desktop units on the current release, then pair
 //   vctl.mjs memory-check                                   rebuild a memory index built for another embedding provider
 //   vctl.mjs workspace-update [--target <releaseDir>] [--dry-run]   the workspace's system files to that release (three-way)
+//   vctl.mjs usage-services                                 the usage page's units (V_USAGE=1) on the current release, or removed when off
+//   vctl.mjs usage-deploy | usage-status | usage-refresh [--full]   deploy the page now / last collection and publication / a round now
 //   vctl.mjs backup [--out-dir DIR] [--keep N]            online backup archive (state, lark-cli, /etc/v), 0600
 //   vctl.mjs restore-backup <archive> --root DIR | --live   unpack and verify; --live replaces this machine's state
 //   vctl.mjs fetch-skill-sources --out DIR                 download the pinned GitHub skill sources (offline bundle)
@@ -32,6 +34,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import os from 'node:os';
 import crypto from 'node:crypto';
+import { USAGE, forbiddenSecret, tokenState, usageCapability, usageServices } from './usage.mjs';
 import { spawnSync } from 'node:child_process';
 import { fileURLToPath, pathToFileURL } from 'node:url';
 import { verifyPackage, installRelease, installTools, installLibs, readJson, copyTree, overlayStatePlugins } from './release.mjs';
@@ -172,6 +175,7 @@ export function splitEnv(text) {
     if (eq <= 0) throw new Error(`not KEY=VALUE: ${line.slice(0, 40)}`);
     const key = line.slice(0, eq).replace(/^export\s+/, '').trim();
     if (!/^[A-Z_][A-Z0-9_]*$/.test(key)) throw new Error(`bad variable name ${key}`);
+    if (forbiddenSecret(key)) throw new Error(forbiddenSecret(key));
     const value = line.slice(eq + 1).trim();
     if (!value) continue;
     (SECRET_KEY.test(key) ? secrets : install).push(`${key}=${value}`);
@@ -690,6 +694,8 @@ function backupTrees() {
     { from: P.state, to: rel(P.state), exclude: BACKUP_EXCLUDE },
     { from: path.join(P.home, '.lark-cli'), to: rel(path.join(P.home, '.lark-cli')) },
     { from: path.join(P.home, '.local', 'share', 'lark-cli'), to: rel(path.join(P.home, '.local', 'share', 'lark-cli')) },
+    // The usage page (V_USAGE=1): its public-ids.key keeps the published codes stable; the cache is rebuilt.
+    ...(fs.existsSync(USAGE.dir) ? [{ from: USAGE.dir, to: rel(USAGE.dir), exclude: ['stage/cache.pickle', 'stage/*.tmp', 'state/site', 'state/.config', 'state/.wrangler', 'state/*.tmp'] }] : []),
     { from: P.etc, to: rel(P.etc) },
     { from: VAR_LIB(), to: rel(VAR_LIB()), exclude: ['restore-*'] },
   ];
@@ -814,7 +820,7 @@ async function cmdConfigure(opts) {
   const aliases = configureAliases(env);
   const runtime = configureRuntimeEnv();
   const { unreachableServices } = await import(path.join(fs.realpathSync(releaseDir), 'config/openclaw-config.mjs'));
-  const caps = capabilities(env, { unreachable: unreachableServices(env) });
+  const caps = capabilities(env, { unreachable: unreachableServices(env), usageToken: usageTokenState() });
   const capsFile = path.join(P.state, 'v-capabilities.json');
   fs.writeFileSync(capsFile, `${JSON.stringify({ at: new Date().toISOString(), ...caps }, null, 2)}\n`);
   run('chown', [`${P.user}:${P.user}`, capsFile]);
@@ -826,7 +832,7 @@ async function cmdConfigure(opts) {
  * What this install can and cannot do, and why: written to ~/.openclaw/v-capabilities.json on every
  * configure, so the onboarding can tell the owner what is off (and what would turn it on).
  */
-export function capabilities(env, { unreachable = new Set() } = {}) {
+export function capabilities(env, { unreachable = new Set(), usageToken } = {}) {
   const has = (k) => typeof env[k] === 'string' && env[k].length > 0;
   const cap = (on, offReason, howTo) => (on ? { on: true } : { on: false, reason: offReason, howTo });
   const keyed = (keys, service, what) => {
@@ -842,10 +848,15 @@ export function capabilities(env, { unreachable = new Set() } = {}) {
     socialSearch: keyed(['APIFY_API_KEY', 'APIFY_TOKEN'], 'apify', 'social-media and image search skills'),
     voiceTranscription: keyed('VOLCENGINE_API_KEY', 'volcengine', 'voice messages to text'),
     feishu: cap(has('FEISHU_APP_ID') && has('FEISHU_APP_SECRET'), 'no Feishu app', 'FEISHU_APP_ID in install.env, FEISHU_APP_SECRET in secrets.env'),
+    // Colleagues in DMs and groups (V_ACCESS, default open as on V); needs the owner's open_id, else it pairs.
+    staffAccess: String(env.V_ACCESS ?? '').trim().toLowerCase() === 'owner'
+      ? cap(false, 'V_ACCESS=owner: only the owner can talk to V', 'remove V_ACCESS (or V_ACCESS=open) in install.env, then v-ctl reconfigure')
+      : cap(has('FEISHU_APP_ID') && has('V_OWNER_FEISHU_OPEN_ID'), 'owner open_id not set', 'v-ctl feishu-owner --mobile <phone> --write, then v-ctl reconfigure'),
     groupChats: cap(has('V_OWNER_FEISHU_OPEN_ID'), 'owner open_id not set', 'v-ctl feishu-owner --mobile <phone> --write, then v-ctl reconfigure'),
     desktop: cap(env.V_DESKTOP === '1', 'V_DESKTOP is off', 'V_DESKTOP=1 in install.env (amd64, about 1 GB more memory), then v-ctl reconfigure'),
     publicLinks: cap(has('V_PUBLIC_ORIGIN'), 'no V_PUBLIC_ORIGIN', 'a tunnel or reverse proxy (CLOUDFLARE_TUNNEL_TOKEN + V_PUBLIC_ORIGIN); takeover links open only on this machine until then'),
     nightshift: cap(has('V_NIGHTSHIFT_URL'), 'no Night Shift service', 'V_NIGHTSHIFT_URL in install.env'),
+    usageDashboard: usageCapability(env, { token: usageToken }),
     unreachable: [...unreachable].sort(),
   };
 }
@@ -1037,6 +1048,49 @@ async function cmdSeedWorkspace() {
 function heapMb() {
   const mb = Math.floor(os.totalmem() / 1048576);
   return Math.max(2048, Math.min(12288, Math.floor(mb * 0.35)));
+}
+
+// ---- usage page (usage.mjs; apps/v-token-dashboard shipped as optional/usage) ----
+function usageTokenState() {
+  try { return tokenState(fs.readFileSync(USAGE.tokenFile(P.etc), 'utf8')); } catch { return undefined; }
+}
+
+function cmdUsageServices() {
+  const result = usageServices({
+    env: allEnv(), etc: P.etc, releaseDir: fs.realpathSync(P.current), prefix: PATHS.prefix, workspace: P.workspace,
+    user: P.user, unitsDir: P.units, run, log, noSystemctl: !!process.env.V_NO_SYSTEMCTL,
+    spawn: (cmd, args) => spawnSync(cmd, args, { stdio: ['ignore', 'inherit', 'inherit'] }),
+  });
+  out({ step: 'usage-services', ...result });
+}
+
+function usageInstaller(...args) {
+  const installer = path.join(fs.realpathSync(P.current), 'optional', 'usage', 'systemd', 'install.py');
+  if (!fs.existsSync(installer)) throw new Error('this release has no optional/usage');
+  return run('python3', [installer, ...args]);
+}
+
+function cmdUsage(sub, opts) {
+  if (sub === 'status') { process.stdout.write(usageInstaller('status', '--name', USAGE.name, '--dir', USAGE.dir)); return; }
+  if (!fs.existsSync(path.join(P.units, 'v-usage-publish.service'))) throw new Error('the usage page is not installed: V_USAGE=1 in install.env, then v-ctl reconfigure');
+  if (sub === 'deploy') {
+    if (!fs.existsSync(path.join(P.units, 'v-usage-deploy.service'))) throw new Error('not publishing (no Cloudflare token, account or domain): see v-capabilities.json usageDashboard.howTo');
+    const r = spawnSync('systemctl', ['start', 'v-usage-deploy.service'], { stdio: 'inherit' });
+    const logTail = spawnSync('journalctl', ['-u', 'v-usage-deploy.service', '-n', '12', '--no-pager', '-o', 'cat'], { encoding: 'utf8' }).stdout;
+    process.stderr.write(logTail);
+    out({ step: 'usage-deploy', ok: r.status === 0 });
+    if (r.status !== 0) process.exitCode = 1;
+    return;
+  }
+  if (sub === 'refresh') {
+    // A full run reads everything again (the collector removes the marker when done).
+    if (opts.full) { fs.writeFileSync(path.join(USAGE.dir, 'stage', 'full-requested'), ''); }
+    const r = spawnSync('systemctl', ['start', 'v-usage-publish.service'], { stdio: 'inherit' });
+    process.stdout.write(usageInstaller('status', '--name', USAGE.name, '--dir', USAGE.dir));
+    if (r.status !== 0) process.exitCode = 1;
+    return;
+  }
+  throw new Error('v-ctl usage-deploy | usage-status | usage-refresh [--full]');
 }
 
 function cmdUnits() {
@@ -1309,7 +1363,7 @@ function parseOpts(argv) {
   for (let i = 0; i < argv.length; i += 1) {
     const a = argv[i];
     if (a === '--check-history' || a === '--history-only' || a === '--skip-tools' || a === '--force' || a === '--restart') opts[a.slice(2).replace(/-([a-z])/g, (_, c) => c.toUpperCase())] = true;
-    else if (a === '--live' || a === '--dry-run' || a === '--write') opts[a.slice(2)] = true;
+    else if (a === '--live' || a === '--dry-run' || a === '--write' || a === '--full') opts[a.slice(2)] = true;
     else if (a.startsWith('--')) { opts[a.slice(2)] = argv[i + 1]; i += 1; }
     else opts._.push(a);
   }
@@ -1342,6 +1396,10 @@ async function main() {
     case 'rollback-check': cmdRollbackCheck(); break;
     case 'desktop-pair': await cmdDesktopPair(opts); break;
     case 'vsync-env': cmdVsyncEnv(opts._[0]); break;
+    case 'usage-services': cmdUsageServices(); break;
+    case 'usage-deploy': cmdUsage('deploy', opts); break;
+    case 'usage-status': cmdUsage('status', opts); break;
+    case 'usage-refresh': cmdUsage('refresh', opts); break;
     case 'install-skills': await cmdInstallSkills(); break;
     case 'fetch-skill-sources': await cmdFetchSkillSources(opts); break;
     case 'memory-check': cmdMemoryCheck(); break;

@@ -135,5 +135,7 @@ systemctl start v-memory-indexer.service || echo "warning: memory indexer did no
 "${VCTL[@]}" memory-check || echo "warning: memory index not current; rerun: v-ctl memory-check" >&2
 "${VCTL[@]}" install-skills || echo "warning: global skills were not all installed; rerun: v-ctl install-skills" >&2
 if [ -f /etc/systemd/system/v-cloudflared.service ]; then systemctl enable -q v-cloudflared.service; systemctl restart v-cloudflared.service || echo "warning: Cloudflare tunnel did not start" >&2; fi
+# The usage page follows the release (collector code, page re-deployed); turned on here when V_USAGE=1 is new.
+"${VCTL[@]}" usage-services || echo "warning: usage page not brought in line; rerun: v-ctl usage-services" >&2
 "${VCTL[@]}" status
 say "Updated $OLD -> $NEW. Snapshot kept at $SNAP; rollback.sh goes back."

@@ -26,6 +26,11 @@ Categories come from /etc/v-storage/policy.json "archive.categories":
       item = all files of one calendar month (by mtime) in a flat directory; the stub
       is ARCHIVED-<YYYY-MM>.md listing the files.
 
+A "to-t1" category whose root (or item) is already on the data disk, because it was
+bind-mounted there (bind_move.py), is skipped: moving it would only copy within the data
+disk and leave a symlink, which OpenClaw's attachment reader refuses. Such a directory
+gets a "to-t2" category rooted at its original path instead.
+
 Age is the newest mtime/ctime of anything in the item, never atime. An item is
 skipped if a process has it open or its cwd inside, if it holds an immutable or
 append-only file (the 9/30 recovered files are protected on purpose), or if it holds
@@ -233,6 +238,8 @@ def count_files(path):
 
 
 def move_to_t1(cat, item_id, src, facts, now):
+    if tier_of(src) != "T0":
+        return "skip-already-on-t1"
     dest_dir = cat["dest"]
     dest = os.path.join(dest_dir, os.path.basename(src))
     if os.path.lexists(dest):
@@ -488,6 +495,9 @@ def run(policy, now, dry=False):
 
     # 2. move new candidates
     for cat in policy["categories"]:
+        if cat["action"] == "to-t1" and os.path.isdir(cat["root"]) and tier_of(cat["root"]) != "T0":
+            report["skipped"].append("%s: root is on the data disk already (bind mount), nothing to move" % cat["name"])
+            continue
         for item_id, paths in items(cat):
             uid = "%s:%s" % (cat["name"], item_id)
             if uid in state["uploaded"]:

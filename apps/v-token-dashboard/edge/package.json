@@ -1,0 +1,8 @@
+{
+  "name": "v-token-usage-edge",
+  "private": true,
+  "description": "The pinned Wrangler that publishes and deploys the usage page (systemd/install.py installs it with npm ci).",
+  "dependencies": {
+    "wrangler": "4.163.0"
+  }
+}

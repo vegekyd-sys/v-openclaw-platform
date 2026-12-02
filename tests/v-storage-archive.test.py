@@ -266,5 +266,64 @@ class ToT1(Base):
         self.assertFalse(os.path.islink(src / "new"))
 
 
+class BoundToT1(Base):
+    """A directory bind-mounted onto the data disk (bind_move.py) under its old path."""
+
+    def _bound_output_alt(self):
+        """output-alt after bind_move.py: its root sits on the data disk under the old path."""
+        src = self.tmp / "output-alt"
+        dest = self.tmp / "disk1-output-alt"
+        dest.mkdir()
+        write(src / "old.mp4", os.urandom(5000), age=40 * DAY, now=self.now)
+        write(src / "older.mp4", os.urandom(6000), age=100 * DAY, now=self.now)
+        os.symlink(dest / "moved-earlier.mp4", src / "moved-earlier.mp4")
+        cats = [{"name": "output-alt", "root": str(src), "action": "to-t1", "dest": str(dest), "min_age_days": 30},
+                {"name": "output-alt-bound", "root": str(src), "action": "to-t2", "min_age_days": 90}]
+        on_t1 = lambda p: "T1" if str(p).startswith(str(src)) else "T0"  # noqa: E731
+        self.enterContext(mock.patch.object(A, "tier_of", side_effect=on_t1))
+        return src, dest, cats
+
+    def test_bound_root_is_not_moved_within_the_data_disk(self):
+        src, dest, cats = self._bound_output_alt()
+        r = A.run(self.policy(cats), self.now)
+        self.assertEqual(r["moved"], [])
+        self.assertIn("output-alt: root is on the data disk already (bind mount), nothing to move", r["skipped"])
+        self.assertFalse(os.path.islink(src / "old.mp4"), "no new symlinks: the attachment reader refuses them")
+        self.assertEqual(os.listdir(dest), [])
+        # the same directory drains to COS directly, by the old age rule, and only once
+        self.assertEqual(r["uploaded"][0].split(" ")[0], "output-alt-bound:older.mp4")
+        self.assertEqual(len(r["uploaded"]), 1)
+        self.assertTrue((src / "older.mp4").exists(), "local copy kept until the cool-off")
+        r2 = A.run(self.policy(cats), self.now + 3600)
+        self.assertEqual(r2["uploaded"], [], "not uploaded twice")
+        self.assertEqual(r2["deleted"], [])
+        r3 = A.run(self.policy(cats), self.now + 25 * 3600)
+        self.assertEqual(r3["deleted"], ["output-alt-bound:older.mp4"])
+        self.assertTrue((src / "older.mp4.ARCHIVED.md").exists())
+        self.assertTrue((src / "old.mp4").exists(), "40-day-old file stays on the data disk")
+        self.assertEqual(os.readlink(src / "moved-earlier.mp4"), str(dest / "moved-earlier.mp4"),
+                         "links to earlier moves untouched")
+        self.assertEqual(self.cos.deletes, [])
+
+    def test_bound_root_dry_run(self):
+        src, dest, cats = self._bound_output_alt()
+        r = A.run(self.policy(cats), self.now, dry=True)
+        self.assertEqual(r["moved"], [])
+        self.assertEqual([u.split(" ")[0] for u in r["uploaded"]], ["output-alt-bound:older.mp4"])
+        self.assertEqual(self.cos.objects, {})
+
+    def test_item_on_t1_is_never_moved_even_if_the_root_is_on_t0(self):
+        src = self.tmp / "work"
+        dest = self.tmp / "disk1"
+        dest.mkdir()
+        write(src / "proj/a.bin", b"a", age=20 * DAY, now=self.now)
+        age_tree(src / "proj", 20 * DAY, self.now)
+        cat = {"name": "work", "root": str(src), "action": "to-t1", "dest": str(dest), "min_age_days": 14}
+        self.enterContext(mock.patch.object(A, "tier_of", side_effect=lambda p: "T1" if str(p).endswith("proj") else "T0"))
+        r = A.run(self.policy([cat]), self.now)
+        self.assertEqual(r["skipped"], ["work:proj: skip-already-on-t1"])
+        self.assertFalse(os.path.islink(src / "proj"))
+
+
 if __name__ == "__main__":
     unittest.main()

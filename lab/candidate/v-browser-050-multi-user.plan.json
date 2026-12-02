@@ -1,0 +1,20 @@
+{
+  "support": [
+    "lab/candidate/v-browser-cross-harness.mjs",
+    "<scratch>/fixed050/v-browser-plugin.tgz",
+    "<scratch>/fixed050/v-browser-src.tgz",
+    "<scratch>/fixed050/v-browser-extension.zip"
+  ],
+  "command": [
+    "/opt/vlab/node-v22.23.1-linux-x64/bin/node",
+    "lab/candidate/v-browser-cross-harness.mjs"
+  ],
+  "timeoutSeconds": 3600,
+  "user": "lab-db91-parity",
+  "env": {
+    "VB_SCENARIO": "multi-user",
+    "VB_EXPECT": "fixed",
+    "VB_PAIR_PAGE": "live",
+    "VB_HARNESSES": "worker,vds"
+  }
+}

@@ -141,7 +141,8 @@ node_modules，换完逐文件核对），然后重启一次。版本不是捕�
 | `DEEPSEEK_API_KEY` / `AI_GATEWAY_API_KEY` | 按 preset 二选一 | 模型 key（secrets.env） |
 | `OPENCLAW_GATEWAY_TOKEN` | 安装器生成 | Gateway 鉴权（secrets.env） |
 | `FEISHU_APP_ID` + `FEISHU_APP_SECRET` | 否 | 有就开原生飞书通道（websocket 长连接）；没有就不开 |
-| `V_OWNER_FEISHU_OPEN_ID` | 否 | 有：私聊白名单 + owner；没有：私聊走 pairing，老板第一次发消息后 `v-ctl pair <code>` |
+| `V_OWNER_FEISHU_OPEN_ID` | 否 | 有：`commands.ownerAllowFrom` = 主人，按 `V_ACCESS` 打开私聊和群；没有：私聊走 pairing（老板第一次发消息后 `v-ctl pair <code>`），群关闭，`V_ACCESS` 不起作用 |
+| `V_ACCESS` | 否，默认 `open` | 谁能和机器人说话（要先有主人 open_id）。`open`：同 V，私聊 `dmPolicy: open` + `allowFrom: ["*"]`，群 `groupPolicy: open` + `groupAllowFrom: ["*"]`、不用 @，群里何时开口和不给别人用主人授权靠工作区规则；`owner`：只有主人（私聊 allowlist、群里 `groupSenderAllowFrom: [主人]`）。两种模式下主人命令和 OpenClaw 的主人专用工具（cron、gateway、computer 等）都只给主人；别的值 configure 报错（2026-12-01 加，之前的版本只有 `owner` 的行为） |
 | `GOOGLE_API_KEY` | 否 | 记忆向量检索（gemini-embedding）；没有就只用关键词（trigram FTS） |
 | `XAI_API_KEY` | 否 | 看图/生图模型 |
 | `V_WORKERS_MAX` | 否，默认 4 | Worker 池上限（V 是 24，一人用的机器 4 够） |
@@ -152,6 +153,12 @@ node_modules，换完逐文件核对），然后重启一次。版本不是捕�
 | `CLOUDFLARE_TUNNEL_TOKEN` | 否 | Cloudflare Zero Trust tunnel 的 token：装 cloudflared（V 的版本，按 sha256 校验）并起 `v-cloudflared.service`；路由在 Cloudflare 后台配 |
 | `V_NIGHTSHIFT_URL` | 否 | 在跑的夜班服务地址：打开 core 自带的 workboard 和 V 的 nightshift-feishu 插件（`vplugins/nightshift-feishu`，0.1.4，与 V 同字节） |
 | `V_PUBLIC_ORIGIN` | 否 | 接管链接的对外地址。不设时为 `http://127.0.0.1:23950`，只能在本机打开；需要反向代理或隧道把 `/desktop-handoff` 转到 127.0.0.1:23950 |
+| `V_USAGE` | 否 | `1`：Token 用量看板（V 的 `apps/v-token-dashboard` 本机模式，包里 `optional/usage`）。采集单元以 openclaw 用户运行，主目录挂载为只读，只写 `/var/lib/v-usage/stage`，不改 openclaw 状态，不重启网关。发布单元以独立的 `v-usage` 用户运行。不配 Cloudflare 时只采集（能力清单 `usageDashboard.localOnly`）。配置生成器不读这些键，由 `vctl usage-services` 使用 |
+| `V_USAGE_DOMAIN` | 否 | 看板域名；不设时取 `usage.<V_PUBLIC_ORIGIN 的域名>`（`v.example.com` → `usage.example.com`） |
+| `V_USAGE_ACCESS` / `V_USAGE_ACCESS_EMAILS` | 否，默认 `public` | `public`：与 V 相同，公开且 noindex。`access`：经 Cloudflare Access，只放行列出的邮箱或 `@域名`，Worker 另行校验 Access 令牌 |
+| `V_USAGE_INTERVAL` / `V_USAGE_WORKER` / `V_USAGE_BUCKET` / `V_USAGE_BRAND_NAME` / `V_USAGE_BRAND_IMAGE` | 否 | 依次为：间隔分钟数，默认 15；Worker 名，默认 `agent-usage`；R2 桶名，默认 `agent-usage-private`；页面名字，默认依次取 `V_AGENT_NAME`、工作区 IDENTITY.md 的名字、`Agent`；头像，默认取工作区 `avatars/` 或 `assets/avatar.*` 中的真实 PNG、JPEG 或 WebP，不跟随符号链接 |
+
+看板的 Cloudflare 令牌（`CLOUDFLARE_API_TOKEN`、`CLOUDFLARE_ACCOUNT_ID`）只放在 `/etc/v/usage-cloudflare.env`（root，0600），由 systemd 读给发布用户，**不进 secrets.env**，因此网关和 Agent 的环境里都没有。env 文件里出现 `CLOUDFLARE_API_TOKEN` 时 split-env 报错。
 
 默认模型和 V 相同：`deepseek` 预设，主模型 `deepseek/vds-deepseek-flash`（Codex harness），回落到 Worker 的 `deepseek/deepseek-flash`，直连 DeepSeek 官方 API；
 压缩用 Worker 插件带质量检查的 `versa-fast-quality-v1`，最多重试 1 次。缺 `DEEPSEEK_API_KEY` 时 configure 报错，不会静默换成别的模型。`V_MODEL_PRESET=vercel` 是可选项。
@@ -187,3 +194,4 @@ Gateway 只绑回环，其余（模型、Worker、记忆、harness）与 standal
 - 2026-11-27 23:10 `/opt/v/bin` 加 `openclaw` CLI 和 lark-cli 的环境变量映射（B 线工作区要求）。
 - 2026-11-27 23:50 加可选组件（`V_DESKTOP`、`VOLCENGINE_API_KEY`、`--vsync-env`）；lark-cli 改为用自己的配置文件独立运行，B 线读的 `LARKSUITE_CLI_*` 由 `/etc/v/lark.env` 提供；V 的压缩设置；显示名 `V_AGENT_NAME`（内部 id 仍是 makaron）。
 - 2026-11-28 01:20 去掉 Scene（Tianyi 定）；加可选的夜班插件（`V_NIGHTSHIFT_URL`）和 Cloudflare 隧道（`CLOUDFLARE_TUNNEL_TOKEN`）；`vplugins` 列表移到 components.json，可以钉到本仓库的旧提交并带逐文件 sha256；`v-ctl reconfigure` 用来应用安装后补上的配置。
+- 2026-12-01 加可选的 Token 用量看板（`V_USAGE`，包里 `optional/usage`，与 V 的 `apps/v-token-dashboard` 本机模式共用）；它的 Cloudflare 令牌单独放在 `/etc/v/usage-cloudflare.env`。

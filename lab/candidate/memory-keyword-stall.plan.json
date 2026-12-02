@@ -1,0 +1,23 @@
+{
+  "support": [
+    "lab/candidate/memory-keyword-stall.mjs"
+  ],
+  "command": [
+    "/opt/vlab/node-v22.23.1-linux-x64/bin/node",
+    "lab/candidate/memory-keyword-stall.mjs"
+  ],
+  "env": {
+    "MODE": "ab",
+    "REPEATS": "3",
+    "KW_REUSE": "1"
+  },
+  "user": "lab-db91-parity",
+  "timeoutSeconds": 7200,
+  "files": [
+    {
+      "source": "lab/release-files/memory-path-keyword-late-join/extensions/memory-core/manager-runtime.js",
+      "target": "openclaw/dist/extensions/memory-core/manager-runtime.js",
+      "before": "9781253523f64e0690f69b5d160243376be35a8defc7cc3b5e6ee09de2b7b0b0"
+    }
+  ]
+}

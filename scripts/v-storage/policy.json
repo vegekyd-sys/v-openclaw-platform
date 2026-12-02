@@ -21,7 +21,10 @@
         "unit": "v-archive.service"
       }
     },
-    "drain": {}
+    "drain": {},
+    "bind_du_skip": [
+      "/home/openclaw/.openclaw/nightshift/instances"
+    ]
   },
   "archive": {
     "bucket": "",
@@ -44,6 +47,12 @@
         "action": "to-t1",
         "dest": "/srv/openclaw-data/disk1/openclaw/output-alt",
         "min_age_days": 30
+      },
+      {
+        "name": "output-alt-bound",
+        "root": "/srv/openclaw-data/output-alt",
+        "action": "to-t2",
+        "min_age_days": 90
       },
       {
         "name": "output-alt-cold",
@@ -81,6 +90,24 @@
         "action": "to-t2",
         "group": "month",
         "min_age_days": 30
+      }
+    ]
+  },
+  "binds": {
+    "dest_root": "/srv/openclaw-data/disk1/openclaw/t0",
+    "trash_root": "/var/lib/v-t0-trash",
+    "items": [
+      {
+        "name": "huggingface",
+        "path": "/home/openclaw/.cache/huggingface"
+      },
+      {
+        "name": "output-alt",
+        "path": "/srv/openclaw-data/output-alt"
+      },
+      {
+        "name": "workspace-tmp",
+        "path": "/home/openclaw/makaron-openclaw/.openclaw-local/workspace/tmp"
       }
     ]
   }

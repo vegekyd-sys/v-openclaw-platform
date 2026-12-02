@@ -15,7 +15,7 @@ class SyncTest(unittest.TestCase):
         with tempfile.TemporaryDirectory() as folder:
             state = Path(folder)
             now = int(time.time()) - 7 * 3600
-            (state / "snapshot.json.gz").write_bytes(gzip.compress(json.dumps({"end": now}).encode()))
+            (state / "snapshot.json.gz").write_bytes(gzip.compress(json.dumps({"end": now, "rows": [["d"]]}).encode()))
             receipt = state / "published-public.json"
             receipt.write_text(json.dumps({"end": now - 3600}))
             with patch("sync.Snapshot.refresh") as collect, patch("sync.subprocess.run") as publish:

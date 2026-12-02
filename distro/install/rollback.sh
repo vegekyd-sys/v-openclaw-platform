@@ -56,6 +56,8 @@ PROBE_OK=1; "${VCTL[@]}" probe || PROBE_OK=0
 "$NODE" "$SELF_VCTL" workspace-update --target "$PREFIX/current" || echo "warning: workspace not rolled back; run: v-ctl workspace-update" >&2
 "${VCTL[@]}" desktop-services 2>/dev/null || "$NODE" "$SELF_VCTL" desktop-services || true
 systemctl start v-memory-indexer.service || true
+# The usage page follows the code: the older release's own, or its units removed (data kept) when it has none.
+"${VCTL[@]}" usage-services 2>/dev/null || "$NODE" "$SELF_VCTL" usage-services || echo "warning: usage page not brought in line; run: v-ctl usage-services" >&2
 "${VCTL[@]}" status
 [ "$PROBE_OK" -eq 1 ] || die "rolled back to $PREV, but the probe turn failed: journalctl -u openclaw-gateway --since -10min"
 echo "rolled back to $PREV"

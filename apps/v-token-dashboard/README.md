@@ -35,9 +35,10 @@
 ```sh
 python3 -m unittest discover -s apps/v-token-dashboard -v
 node --check apps/v-token-dashboard/ui.js
+node --test apps/v-token-dashboard/edge/test.mjs
 ```
 
-## 正式版更新
+## 正式版更新（现行：采集 Mac 经 SSH）
 
 正式入口为 https://v-usage.tianyi.live/ ，公众可直接查看姓名和用量统计。Cloudflare Worker 从私有 R2 桶读取专门生成的公开快照。公开链接与普通看板使用相同的用户显示名、群聊和私聊标题、模型、渠道及用量。用于关联的原始渠道身份和内部会话 ID 在发布时转换为稳定代号。页面保留 noindex。
 
@@ -54,3 +55,71 @@ python3 sync.py --data "$STATE"
 发布目标是独立 Worker 和采集机定时任务。页面发版及数据刷新都不需要重启 V Gateway。线上可从页面「数据截至」核对最新版本；本机 `published-public.json` 另记上传完成时间。手工立即刷新使用 `python3 sync.py --force --data "$STATE"`。
 
 将已合并的应用放在独立发布目录后，用 `python3 edge/install-agent.py --app /absolute/app --data "$STATE" --wrangler /absolute/wrangler` 安装采集任务，日志位于 `$STATE/sync.log`。首次安装前通过 Wrangler 为正式域创建独立的私有 R2 桶 `v-token-usage-private`。网页静态资源的部署与快照发布可独立进行。
+
+## 本机采集（V 与安装版共用）
+
+采集与发布可以直接在运行 OpenClaw 的机器上进行，不经过 SSH。V 与安装版 Mirror V（`distro/`）使用同一套代码和 systemd 单元，由 `systemd/install.py` 安装：
+
+- `<name>-collect.service`：以 OpenClaw 服务用户运行 `local_snapshot.py`。单元以只读方式挂载该用户主目录（`ProtectHome=read-only`、`ReadOnlyPaths`、`ProtectSystem=strict`），SQLite 以 `mode=ro` 打开，只有输出目录 `/var/lib/<name>/stage` 可写。采集不写 OpenClaw 状态，也不重启网关。进程以 `nice 15`、空闲 IO 优先级、低 CPU 权重运行，单次最长 40 分钟，同一时刻只运行一轮；锁被占用时本轮跳过。
+- `<name>-publish.service`：以独立系统用户运行 `sync.py --stage`，采用比现有快照更新的采集结果，合并上次的飞书姓名后发布到 R2。Cloudflare 令牌由 systemd 从 root 专属文件读入，只有该用户可见，OpenClaw 用户和 Agent 读不到。发布失败时保留上一版，下一轮重试。`--no-publish` 只采集，不需要 Cloudflare。
+- `--wrangler-login`（V 使用此方式）：发布单元以 `--publisher` 指定的已有用户运行，直接使用该用户 home 里现成的 `wrangler login`（OAuth），不需要令牌文件。登录配置原地使用，不复制，因为 refresh token 会轮换，副本会失效，还可能弄坏原登录。单元只放开 `~/.config/.wrangler` 和 state 目录为可写。**这种方式不隔离令牌**：以该用户运行的程序（包括 Agent）本来就能使用这个登录。V 上 openclaw 用户早已登录了 wrangler，所以没有新增暴露。
+- `<name>.timer`：上一轮结束后间隔固定分钟数（默认 15）再运行发布单元，发布单元会先拉起采集。
+- `<name>-deploy.service`：需要手动启动。`edge/deploy.mjs` 在运营方自己的 Cloudflare 账号中创建或更新 Worker、私有 R2 桶和自定义域名。访问方式默认 `public`，与 V 相同（noindex）；可选 `access`，此时由 Cloudflare Access 应用按邮箱或 `@域名` 放行，Worker 再校验一次 Access 令牌。Access 未配置好时页面保持关闭。页面标题、字标和头图使用 `--brand-name`、`--brand-image`，安装版不出现 V 的名字和头像。
+- Wrangler 版本钉在 `edge/package.json` / `package-lock.json`（4.163.0，即采集 Mac 当前使用的版本）。`--install-wrangler` 用 `npm ci` 按锁文件安装，安装时核对版本号，不使用临时 `npx`。
+- 姓名解析只调用飞书只读接口（通讯录批量查询和群成员）。凭据优先读环境变量 `V_USAGE_FEISHU_APP_ID/SECRET`，其次读 lark-cli 的 `LARKSUITE_CLI_APP_ID/SECRET`（安装版传入 `/etc/v/lark.env`），最后读 `openclaw.json` 中的明文配置（V 的方式）。`lark` 域名使用 open.larksuite.com。
+
+增量采集：`collect.py` 的每个数据源（会话转录、归档、Codex rollout、Claude 日志）把对账本的修改记录成可重放的操作，以 pickle 字节保存在 `stage/cache.pickle`（0600）。下一轮重放没有变化的数据源。只追加了内容的转录和 rollout 从上次位置续读，续读前核对已读部分末尾的指纹。其余变化整源重读。时间窗口在重放时生效。增量结果与全量扫描完全一致，`test_incremental.py` 会做比对。每天本地时间 `--full-hour`（默认 4 点）后的第一轮或距上次全量满 24 小时时重新全量扫描。也可以在 stage 目录执行 `touch full-requested` 要求下一轮全量。增量轮次只向飞书查询上一轮之后新出现的身份，已有姓名沿用；全量轮次重新核对所有人（在 V 上，全量查询约 460 次接口调用、约 2.5 分钟）。
+
+```sh
+# 只采集（无 Cloudflare），先看结果
+sudo python3 systemd/install.py install --app /opt/v-usage/app --no-publish
+sudo systemctl start v-usage-collect.service && sudo python3 systemd/install.py status
+# 发布：令牌由人用管道写入（只输出键名），然后安装并部署
+sudo python3 systemd/install.py put-token --file /etc/v-usage/cloudflare.env < token.env
+sudo python3 systemd/install.py install --app /opt/v-usage/app --node "$(command -v node)" \
+  --install-wrangler /opt/v-usage/tools --cloudflare-env /etc/v-usage/cloudflare.env \
+  --domain usage.example.com --worker agent-usage --bucket agent-usage-private --brand-name 名字
+sudo systemctl start v-usage-deploy.service
+```
+
+`--app` 必须是 root 所有且其他用户不可写的发布目录，因为持有令牌的发布用户会运行其中的代码。`remove` 停止并删除单元，默认保留数据；`--purge` 同时删除数据目录（含 `public-ids.key`）和发布用户。
+
+### 频率与负载（2026-12-01 首尔测试机实测）
+
+测试机为 4 核、7.6 GB 内存。其 OpenClaw 数据为 48 个会话、49 个 rollout：全量 1.3 秒，无变化的增量 0.0 秒。为估算规模，复制并放大 100 倍到独立目录（4,800 个会话、26 万条转录事件、4,800 个 rollout，响应 ID 不重复）：
+
+| 方式 | 耗时 | 峰值内存 | 说明 |
+| --- | --- | --- | --- |
+| 原 `collect.py` 全量 | 37 秒 | 188 MB | dev 上的现有代码 |
+| 全量（并写缓存） | 45 秒 | 271 MB | 含飞书姓名与写出，缓存 50 MB |
+| 增量，无变化 | 2.5 秒 | 265 MB | |
+| 增量，30–50 个会话和 rollout 有追加 | 1.5 秒 | 268 MB | 与同窗口全量逐字节一致 |
+
+V 的规模约为放大样本的 8–10 倍（约 2 万个 rollout、90 万条原生响应）。按线性估算，全量约 6–8 分钟，增量约 15–30 秒，峰值内存约 2–2.5 GB，与原代码同量级。默认间隔定为 15 分钟，单轮耗时远小于间隔，V 也可以改为 10 分钟。V 上的实际数值在切换前并行运行时测量（`install.py status` 的 `seconds` 字段）。
+
+### V 实测（2026-12-01，16 核 / 62 GB，只采集不发布）
+
+V 共有 8 个 Agent 库、约 24,400 个会话和 20,200 个 rollout。
+
+| 方式 | 耗时 | 峰值内存 | 网关 /readyz 延迟（采集前 → 采集中） |
+| --- | --- | --- | --- |
+| 全量 | 961 秒 | 1.9 GB | p50 2 ms → 4 ms，p95 0.28 → 1.04 秒；413 个 2 秒采样中有 23 个超过 1 秒（最长 5 秒），采集结束后也出现过 2.6 秒 |
+| 增量（改进前） | 182–200 秒 | 1.9 GB | 其中 157 秒是 462 次飞书接口调用 |
+| 增量（只查询新出现的身份） | 21–30 秒 | 1.9 GB | p50 1.6 → 1.6 ms，p95 0.17 → 0.24 秒，没有超过 1 秒的采样 |
+
+缓存文件约 385 MB。V 的网关本身就有 0.3–5 秒的延迟尖峰，全量采集期间尖峰更多，所以全量只在每天 4 点运行一次；原来 Mac 每 6 小时就做一次全量。增量每 15 分钟一轮，只占约 3% 的时间，对网关没有可测出的影响。默认 15 分钟间隔合适。
+
+## V 切换到本机采集（需用户批准后执行）
+
+切换会改动生产环境。以下步骤尚未执行，留待用户批准。切换后 V 本机每 15 分钟发布一次，替代采集 Mac 上的 launchd。
+
+1. 在 V 上以 root 放置已合并的应用，例如 `/opt/v-usage/app-<commit>`，并建立软链接 `/opt/v-usage/app`。目录须为 root 所有，其他用户不可写。
+2. 先只采集：`install.py install --app /opt/v-usage/app --no-publish --no-start --global-lock /tmp/v-dashboard-global.lock`（与 Mac 的 SSH 采集共用全局锁，两边不会同时扫描），然后执行 `systemctl start v-usage-collect.service`，用 `install.py status` 查看耗时和内存。V 的 `openclaw.json` 含明文飞书应用配置，不需要 `--feishu-env`。
+3. 并行核对：Mac 继续按原方式发布。把 V 的 `stage/snapshot.gz` 和 Mac 的 `snapshot.json.gz` 拷到同一处，运行 `python3 compare.py <Mac 快照> <V 快照>`。脚本只输出各天的 Token 总量、用户数和会话数，不输出姓名。除最后一天外，各完整日应一致。
+4. 凭据与稳定代号密钥：
+   - V 上 openclaw 用户已经用 wrangler 登录过，可写 `v-token-usage-private`，因此使用 `--wrangler-login --publisher openclaw`，不需要新建令牌。在其他机器上，可以由用户用管道写入令牌：`install.py put-token --file /etc/v-usage/cloudflare.env`，只需该账号的 Workers R2 Storage: Edit 权限。页面仍按原方式从 Mac 部署。
+   - `public-ids.key` 必须沿用 Mac 上的那份，否则公开代号全部改变。用管道放到 `/var/lib/v-usage/state/public-ids.key`（0600，属主为发布用户），不打印内容，再核对两边 sha256 一致。同时把 Mac 的 `snapshot.json.gz` 放进同一目录作为初始快照，这样只能从旧快照沿用的飞书群成员姓名不会丢失。
+5. 开启发布：`install.py install --app /opt/v-usage/app --publisher openclaw --wrangler-login --account-id <账号> --node /usr/local/bin/node --install-wrangler /opt/v-usage/tools --bucket v-token-usage-private --global-lock /tmp/v-dashboard-global.lock --no-deploy --no-start`（`--no-deploy`：V 的页面仍从 Mac 部署，V 上不生成会替换页面的部署单元），然后 `systemctl start v-usage-publish.service`。确认 https://v-usage.tianyi.live/ 的「数据截至」已更新，再执行 `systemctl enable --now v-usage.timer`。
+6. 停止 Mac：`launchctl bootout gui/$(id -u)/com.versa.v-token-usage.sync`，保留 plist 以便回退。
+7. 回退：V 上执行 `install.py remove`（数据保留），Mac 上执行 `launchctl bootstrap gui/$(id -u) ~/Library/LaunchAgents/com.versa.v-token-usage.sync.plist`。两边使用同一个 R2 桶和同一份 `public-ids.key`，回退后线上数据连续。
+

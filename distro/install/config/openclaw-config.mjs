@@ -97,6 +97,33 @@ function modelSetup(preset, env, codex) {
   throw new Error(`V_MODEL_PRESET must be one of ${MODEL_PRESETS.join(', ')}`);
 }
 
+// Who may talk to the bot (install.env V_ACCESS). Owner commands (commands.ownerAllowFrom) and the
+// owner-only core tools (cron, gateway, computer, ...) stay the owner's in every mode.
+export const ACCESS_MODES = ['open', 'owner'];
+
+/** V_ACCESS: open (default, as on V: colleagues may DM it and talk to it in groups) or owner (only the owner). */
+export function accessMode(env) {
+  const raw = String(env?.V_ACCESS ?? '').trim().toLowerCase();
+  if (!raw) return 'open';
+  if (!ACCESS_MODES.includes(raw)) throw new Error(`V_ACCESS must be one of ${ACCESS_MODES.join(', ')}`);
+  return raw;
+}
+
+/**
+ * channels.feishu access keys. Both modes need the owner's open_id: without it the first DM pairs
+ * (`v-ctl pair`) and groups stay off, so nobody else can become the owner by writing first.
+ *  - open: V's own policy (2026-12-01): DMs from anyone (dmPolicy open + allowFrom "*"), every group
+ *    and every sender in it without an @ (groupPolicy open + groupAllowFrom "*"); AGENTS.md's group
+ *    and "people other than the owner" rules decide when to answer and what never to use for them.
+ *  - owner: only the owner, in DMs and in groups. In this plugin groupAllowFrom gates group chat ids
+ *    and groupSenderAllowFrom gates senders, so: groups open, senders = the owner.
+ */
+export function feishuAccess(ownerOpenId, mode = 'open') {
+  if (!ownerOpenId) return { dmPolicy: 'pairing', groupPolicy: 'disabled', requireMention: true };
+  if (mode === 'owner') return { dmPolicy: 'allowlist', allowFrom: [ownerOpenId], groupPolicy: 'open', groupSenderAllowFrom: [ownerOpenId], requireMention: false };
+  return { dmPolicy: 'open', allowFrom: ['*'], groupPolicy: 'open', groupAllowFrom: ['*'], requireMention: false };
+}
+
 /**
  * @param {object} o
  * @param {'standalone'|'sandbox'} o.profile
@@ -121,6 +148,7 @@ export function createConfig(o) {
   const feishu = standalone && has('FEISHU_APP_ID') && has('FEISHU_APP_SECRET');
   const ownerOpenId = env.V_OWNER_FEISHU_OPEN_ID || '';
   if (ownerOpenId && !/^ou_[0-9a-zA-Z]+$/.test(ownerOpenId)) throw new Error('V_OWNER_FEISHU_OPEN_ID must look like ou_...');
+  const access = accessMode(env);
   // Services preflight found unreachable from this machine (install.env V_UNREACHABLE=google,xai):
   // their key, if given, is left unused so V does not keep failing on them.
   const unreachable = unreachableServices(env);
@@ -247,20 +275,12 @@ export function createConfig(o) {
     },
   };
   if (feishu) {
-    // V's channels.feishu, one bot for one owner: websocket, streaming card, no tool groups.
+    // V's channels.feishu: one owner, websocket, streaming card, no tool groups; who may write: feishuAccess.
     cfg.channels = {
       feishu: {
         enabled: true, appId: ref('FEISHU_APP_ID'), appSecret: ref('FEISHU_APP_SECRET'),
         domain: env.FEISHU_DOMAIN === 'lark' ? 'lark' : 'feishu', connectionMode: 'websocket',
-        dmPolicy: ownerOpenId ? 'allowlist' : 'pairing',
-        ...(ownerOpenId ? { allowFrom: [ownerOpenId] } : {}),
-        // Groups (the owner's task rooms): only the owner's messages come in, without an @ (as on V,
-        // where AGENTS.md's group rules keep V quiet). In this plugin groupAllowFrom gates group
-        // chat ids and groupSenderAllowFrom gates senders, so: groups open, senders = the owner.
-        // Without a known owner, groups stay off.
-        ...(ownerOpenId
-          ? { groupPolicy: 'open', groupSenderAllowFrom: [ownerOpenId], requireMention: false }
-          : { groupPolicy: 'disabled', requireMention: true }),
+        ...feishuAccess(ownerOpenId, access),
         streaming: { mode: 'partial', block: { enabled: false } },
         reactionNotifications: 'own', typingIndicator: true, resolveSenderNames: true,
         capabilities: ['inlineButtons'], renderMode: 'auto',
