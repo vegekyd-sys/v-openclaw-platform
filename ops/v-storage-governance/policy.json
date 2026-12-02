@@ -27,6 +27,24 @@
       "original": "/home/openclaw/.cache/openclaw",
       "destination": "/srv/openclaw-data/disk1/openclaw/cache",
       "aliases": []
+    },
+    {
+      "name": "t0-huggingface",
+      "original": "/home/openclaw/.cache/huggingface",
+      "destination": "/srv/openclaw-data/disk1/openclaw/t0/huggingface",
+      "aliases": []
+    },
+    {
+      "name": "t0-output-alt",
+      "original": "/srv/openclaw-data/output-alt",
+      "destination": "/srv/openclaw-data/disk1/openclaw/t0/output-alt",
+      "aliases": []
+    },
+    {
+      "name": "t0-workspace-tmp",
+      "original": "/home/openclaw/makaron-openclaw/.openclaw-local/workspace/tmp",
+      "destination": "/srv/openclaw-data/disk1/openclaw/t0/workspace-tmp",
+      "aliases": []
     }
   ]
 }
