@@ -1,16 +1,16 @@
 {
  "schema": "v-distro-vbrowser/1",
- "note": "V Browser for customer installs, from vegekyd-sys/v-browser PR #13 (branch claude/multi-server-pairing-20261130, head 6f985d84): Broker 0.5.0 (pairing confirmation with the Agent identity, device-protocol negotiation, devices owned per person, fair slot sharing, the \"paired for\" name from the direct Session label or an optional Broker lookup), device plugin 0.5.0 (one-click pairing links, principalAliases), extension 0.3.0 (self-distributed package from 103b771: manifest \"key\" = the Chrome Web Store item's public key, so the extension ID is ijmfpacelkpbhohdkfkjoicnaeigicpi as in the store; externally_connectable only https://vbrowser.tianyi.live/*). Broker, plugin, extension/ and assets bytes are unchanged from 6f985d84 to 6ee6226. TODO when #13 is merged: set source.commit and the per-file git commits to the merged main commit and re-check every sha256. The Browser Gateway bytes are in gateway/ (an overlay over openclaw@2026.9.1, capture format, copied read-only from production V).",
+ "note": "V Browser for customer installs, from vegekyd-sys/v-browser main 1006b9d69d4f (PR #13 and #14 merged; accepted end to end by Tianyi on VLab on 2026-12-02): Broker 0.5.0 (pairing confirmation with the Agent identity, device-protocol negotiation, devices owned per person, fair slot sharing, the \"paired for\" name), device plugin 0.6.0 (v_browser_pair sends the connect link to the person's private chat itself — a Feishu card through the bot app, else `openclaw message send` — and the model only learns that it was sent; falls back to the model's reply where there is no direct path), extension 0.3.0 (self-distributed package: manifest \"key\" = the Chrome Web Store item's public key, so the extension ID is ijmfpacelkpbhohdkfkjoicnaeigicpi as in the store; externally_connectable only https://vbrowser.tianyi.live/*; packaged from 103b771, contents identical to a package from 1006b9d69d4f). Every git-tracked file below is checked against 1006b9d69d4f. The Browser Gateway bytes are in gateway/ (an overlay over openclaw@2026.9.1, capture format, copied read-only from production V).",
  "source": {
   "repo": "vegekyd-sys/v-browser",
-  "commit": "6f985d843d0540ce2534180ee8e24b48b58156f4",
-  "pr": 13,
-  "branch": "claude/multi-server-pairing-20261130",
-  "mergedCommit": null
+  "commit": "1006b9d69d4f239d275bee1fd0fba5a0d0d44a04",
+  "pr": 14,
+  "branch": "main",
+  "mergedCommit": "1006b9d69d4f239d275bee1fd0fba5a0d0d44a04"
  },
  "versions": {
   "broker": "0.5.0",
-  "plugin": "0.5.0",
+  "plugin": "0.6.0",
   "extension": "0.3.0",
   "gatewayUpstream": "openclaw@2026.9.1"
  },
@@ -22,7 +22,8 @@
   ],
   "flavour": "self-distributed",
   "extensionId": "ijmfpacelkpbhohdkfkjoicnaeigicpi",
-  "sourceCommit": "103b771c066dc0c6ab050d9b64b17f8e85198163"
+  "sourceCommit": "103b771c066dc0c6ab050d9b64b17f8e85198163",
+  "contentsEqualAt": "1006b9d69d4f239d275bee1fd0fba5a0d0d44a04"
  },
  "capturedFrom": {
   "host": "v",
@@ -38,106 +39,106 @@
    "path": "app/broker/core/device-credentials.js",
    "sha256": "6d4ede5cfabf9b6e965b75a1daae9f37591119587b672db2a51d6416829fc49f",
    "bytes": 1865,
-   "from": "v-browser PR #13 6f985d843d05",
-   "git": "6f985d843d05:broker/core/device-credentials.js"
+   "from": "v-browser main 1006b9d69d4f",
+   "git": "1006b9d69d4f:broker/core/device-credentials.js"
   },
   {
    "path": "app/broker/core/device-protocol.js",
    "sha256": "dd33b4f6c8edf8c78996cf83a8ed34ac339a4286888d7bc8c2e774095153b185",
    "bytes": 3265,
-   "from": "v-browser PR #13 6f985d843d05",
-   "git": "6f985d843d05:broker/core/device-protocol.js"
+   "from": "v-browser main 1006b9d69d4f",
+   "git": "1006b9d69d4f:broker/core/device-protocol.js"
   },
   {
    "path": "app/broker/core/device-registry.js",
    "sha256": "bda95d07a70eda652d215ba8d8e910a0d10c754cc425df0958845728405a1d14",
    "bytes": 18188,
-   "from": "v-browser PR #13 6f985d843d05",
-   "git": "6f985d843d05:broker/core/device-registry.js"
+   "from": "v-browser main 1006b9d69d4f",
+   "git": "1006b9d69d4f:broker/core/device-registry.js"
   },
   {
    "path": "app/broker/core/pairing-registry.js",
    "sha256": "43ee1d667aeb81df24eda4a82b2f5b2ba1d436e7193838666e88eedfb40f8f2a",
    "bytes": 2982,
-   "from": "v-browser PR #13 6f985d843d05",
-   "git": "6f985d843d05:broker/core/pairing-registry.js"
+   "from": "v-browser main 1006b9d69d4f",
+   "git": "1006b9d69d4f:broker/core/pairing-registry.js"
   },
   {
    "path": "app/broker/core/state-store.js",
    "sha256": "c4299b8c2bd2758949c8417c6d913d95c565161fffb6188325a4c9737d87b7de",
    "bytes": 1019,
-   "from": "v-browser PR #13 6f985d843d05",
-   "git": "6f985d843d05:broker/core/state-store.js"
+   "from": "v-browser main 1006b9d69d4f",
+   "git": "1006b9d69d4f:broker/core/state-store.js"
   },
   {
    "path": "app/broker/main.mjs",
    "sha256": "2ced3bcf26d5dd2d2e8b186f087824b4afa59b5adbcd13dc86497e21fe5c2ac3",
    "bytes": 3871,
-   "from": "v-browser PR #13 6f985d843d05",
-   "git": "6f985d843d05:broker/main.mjs"
+   "from": "v-browser main 1006b9d69d4f",
+   "git": "1006b9d69d4f:broker/main.mjs"
   },
   {
    "path": "app/broker/openclaw-relay-auth.js",
    "sha256": "1a25b307a97f31ced5d236c85c86304babc3b39e73867fa3e7687ef9eed99768",
    "bytes": 2644,
-   "from": "v-browser PR #13 6f985d843d05",
-   "git": "6f985d843d05:broker/openclaw-relay-auth.js"
+   "from": "v-browser main 1006b9d69d4f",
+   "git": "1006b9d69d4f:broker/openclaw-relay-auth.js"
   },
   {
    "path": "app/broker/public/cdp-fixture.js",
    "sha256": "989f35aa491dc71c78d652d60c0b64f7435e215df469c7ee2cc1061b79992379",
    "bytes": 4276,
-   "from": "v-browser PR #13 6f985d843d05",
-   "git": "6f985d843d05:broker/public/cdp-fixture.js"
+   "from": "v-browser main 1006b9d69d4f",
+   "git": "1006b9d69d4f:broker/public/cdp-fixture.js"
   },
   {
    "path": "app/broker/public/landing.js",
    "sha256": "832b3d100ef2f0b4745e3cee6880ff5f2f4d51f8806134e8e42bf70a2b3934e5",
    "bytes": 8644,
-   "from": "v-browser PR #13 6f985d843d05",
-   "git": "6f985d843d05:broker/public/landing.js"
+   "from": "v-browser main 1006b9d69d4f",
+   "git": "1006b9d69d4f:broker/public/landing.js"
   },
   {
    "path": "app/broker/public/privacy.js",
    "sha256": "94cec831f0301a3449122678c40556b8f25f024546a6fa64d55e6f7bd6d9e604",
    "bytes": 2511,
-   "from": "v-browser PR #13 6f985d843d05",
-   "git": "6f985d843d05:broker/public/privacy.js"
+   "from": "v-browser main 1006b9d69d4f",
+   "git": "1006b9d69d4f:broker/public/privacy.js"
   },
   {
    "path": "app/broker/server.js",
    "sha256": "4376ef82a29f73f6f3b609ccff561c064abfc1caec74c632fc0c60fd89cfda18",
    "bytes": 69949,
-   "from": "v-browser PR #13 6f985d843d05",
-   "git": "6f985d843d05:broker/server.js"
+   "from": "v-browser main 1006b9d69d4f",
+   "git": "1006b9d69d4f:broker/server.js"
   },
   {
    "path": "app/package-lock.json",
    "sha256": "ccac3fdc3dd7ad67c0b0bf93708d89e7fefa52b6e3c5342d27a567e9885a1591",
    "bytes": 860,
-   "from": "v-browser PR #13 6f985d843d05",
-   "git": "6f985d843d05:package-lock.json"
+   "from": "v-browser main 1006b9d69d4f",
+   "git": "1006b9d69d4f:package-lock.json"
   },
   {
    "path": "app/package.json",
    "sha256": "c92d531dd9936bcc3e5d7739aad20bceadc19b0b6fe23c8aa579582a34dbdbb4",
    "bytes": 476,
-   "from": "v-browser PR #13 6f985d843d05",
-   "git": "6f985d843d05:package.json"
+   "from": "v-browser main 1006b9d69d4f",
+   "git": "1006b9d69d4f:package.json"
   },
   {
    "path": "assets/v-avatar.jpg",
    "sha256": "8b8ef422a6fde88e642ac5eb9e51d25af9fd22c40859aa426965c622cd819ab4",
    "bytes": 16498,
-   "from": "v-browser PR #13 6f985d843d05",
-   "git": "6f985d843d05:assets/v-avatar.jpg"
+   "from": "v-browser main 1006b9d69d4f",
+   "git": "1006b9d69d4f:assets/v-avatar.jpg"
   },
   {
    "path": "assets/v-browser-preview.png",
    "sha256": "d86c589a5ccfa5da10f04dd783c4bd8141bf8c88fc8a025f8679ab5122c9d77d",
    "bytes": 176733,
-   "from": "v-browser PR #13 6f985d843d05",
-   "git": "6f985d843d05:assets/v-browser-preview.png"
+   "from": "v-browser main 1006b9d69d4f",
+   "git": "1006b9d69d4f:assets/v-browser-preview.png"
   },
   {
    "path": "extension/v-browser-extension-0.3.0.zip",
@@ -150,64 +151,71 @@
    "path": "plugin/core/broker-client.js",
    "sha256": "1ce702dfd705988932b1736e9a02afa6fa352f70ef5ae311933bf1fe79bf33ad",
    "bytes": 3289,
-   "from": "v-browser PR #13 6f985d843d05",
-   "git": "6f985d843d05:openclaw-plugin/core/broker-client.js"
+   "from": "v-browser main 1006b9d69d4f",
+   "git": "1006b9d69d4f:openclaw-plugin/core/broker-client.js"
   },
   {
    "path": "plugin/core/identity.js",
    "sha256": "e4743f4502697dcbf328e9591fd3473bbf3c139cc4d81e576b656b1732012281",
    "bytes": 5806,
-   "from": "v-browser PR #13 6f985d843d05",
-   "git": "6f985d843d05:openclaw-plugin/core/identity.js"
+   "from": "v-browser main 1006b9d69d4f",
+   "git": "1006b9d69d4f:openclaw-plugin/core/identity.js"
+  },
+  {
+   "path": "plugin/core/pair-delivery.js",
+   "sha256": "ada7b8342ff44fe7dad17dc89c57798cd6c9b224e7e7a88052dad4f695749335",
+   "bytes": 9165,
+   "from": "v-browser main 1006b9d69d4f",
+   "git": "1006b9d69d4f:openclaw-plugin/core/pair-delivery.js"
   },
   {
    "path": "plugin/core/registration-runtime.js",
    "sha256": "82f89811055088604d85a95709b8d4a33ee88299d84d6f8d0a7b57d0d2578756",
    "bytes": 2033,
-   "from": "v-browser PR #13 6f985d843d05",
-   "git": "6f985d843d05:openclaw-plugin/core/registration-runtime.js"
+   "from": "v-browser main 1006b9d69d4f",
+   "git": "1006b9d69d4f:openclaw-plugin/core/registration-runtime.js"
   },
   {
    "path": "plugin/core/session-actor-memory.js",
    "sha256": "a69ba07c5d03ed15f1b6fe3b3f60dc57358ea0301aa4be4066aba5e786f3d3d6",
    "bytes": 1928,
-   "from": "v-browser PR #13 6f985d843d05",
-   "git": "6f985d843d05:openclaw-plugin/core/session-actor-memory.js"
+   "from": "v-browser main 1006b9d69d4f",
+   "git": "1006b9d69d4f:openclaw-plugin/core/session-actor-memory.js"
   },
   {
    "path": "plugin/core/session-lease-manager.js",
    "sha256": "41564c7b208836ff0e525077a214487ba1ac698f5a7a2f6150b9cc68eb7aa5bd",
    "bytes": 7147,
-   "from": "v-browser PR #13 6f985d843d05",
-   "git": "6f985d843d05:openclaw-plugin/core/session-lease-manager.js"
+   "from": "v-browser main 1006b9d69d4f",
+   "git": "1006b9d69d4f:openclaw-plugin/core/session-lease-manager.js"
   },
   {
    "path": "plugin/index.js",
-   "sha256": "65eb29843df7da0c703f4f276b7c9577dc0c9ab293a7ef96bf0ffc374ba0b7de",
-   "bytes": 10952,
-   "from": "v-browser PR #13 6f985d843d05",
-   "git": "6f985d843d05:openclaw-plugin/index.js"
+   "sha256": "ddab9e21ce683770c8b5b35dfd5707ec4478d5a50c87606cad51a4853307c1e4",
+   "bytes": 13561,
+   "from": "v-browser main 1006b9d69d4f",
+   "git": "1006b9d69d4f:openclaw-plugin/index.js"
   },
   {
    "path": "plugin/openclaw.plugin.json",
-   "sha256": "47298ab2cc23b5a9888b8b8005f368edecae3cdb2a548aa06ec9a26b9f3c5153",
-   "bytes": 1513,
-   "from": "v-browser PR #13 6f985d843d05",
-   "git": "6f985d843d05:openclaw-plugin/openclaw.plugin.json"
+   "sha256": "6fee0db1ceade3414171c4210a22447e844f9c8332de09c7bd9b65b4902782aa",
+   "bytes": 2404,
+   "from": "v-browser main 1006b9d69d4f",
+   "git": "1006b9d69d4f:openclaw-plugin/openclaw.plugin.json"
   },
   {
    "path": "plugin/package-lock.json",
    "sha256": "30a4e1290a522b68fa45a2481deb9366eb1e940b6cd2b2e1e6ada51d95b121cc",
    "bytes": 640,
-   "from": "v-browser PR #13 6f985d843d05",
-   "git": "6f985d843d05:openclaw-plugin/package-lock.json"
+   "from": "v-browser main 1006b9d69d4f",
+   "git": "1006b9d69d4f:openclaw-plugin/package-lock.json"
   },
   {
    "path": "plugin/package.json",
-   "sha256": "aa69293e20331a9e7281921ac2e11894b2dfa2ece0aac4c4ef62814620214f52",
+   "sha256": "3fb770899caa7c377ee61c61100288eeca0f18b2954083f589c0333930564125",
    "bytes": 547,
-   "from": "v-browser PR #13 6f985d843d05",
-   "git": "6f985d843d05:openclaw-plugin/package.json"
+   "from": "v-browser main 1006b9d69d4f",
+   "git": "1006b9d69d4f:openclaw-plugin/package.json"
   }
  ]
 }

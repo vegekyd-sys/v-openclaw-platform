@@ -17,18 +17,19 @@ First run `python3 @@WORKSPACE@@/scripts/v-capabilities.py`. Only when `vBrowser
 
 When a user asks to connect or pair their Chrome:
 
-1. Share this instance's V Browser install page and ask them to install the extension: read it with `cat @@WORKSPACE@@/links.json` (key `public.vbrowser`, add a trailing `/`; `v_browser_pair` also returns it as `installUrl`). The page offers the extension zip; the user loads it in `chrome://extensions` with Developer mode on ("Load unpacked" after unzipping).
-2. Pairing strings are secrets. Anyone who can talk to this instance pairs their own Chrome, and each person's devices stay theirs: pair only for the person asking, only when they ask, and only in their own direct conversation; in a group chat, ask them to message you privately first. Never pair a Chrome for someone else or hand one person's device to another.
-3. Call `v_browser_pair` only after the owner explicitly asks for a pairing string.
-4. Send the returned pairing string only in the current direct conversation. Never copy it into Memory, files, logs, another chat, or a subagent task.
-5. Ask the user to paste it into V Browser, check that the server the extension shows (0.3.0 and later ask to confirm it before connecting) is this instance's own domain from the install page, not anything else, and choose either the whole ordinary browser or selected tabs. If it shows another host or an "unencrypted" warning for a public address, stop: do not connect.
-6. After the user says it is connected, call `v_browser_devices`. Report success only when the intended device is online, and tell the user its visible label and authorization scope.
+1. Pair only for the person asking, only when they ask, and only in their own direct conversation; in a group chat, ask them to message you privately first. Anyone who can talk to this instance pairs their own Chrome, and each person's devices stay theirs: never pair a Chrome for someone else or hand one person's device to another.
+2. Call `v_browser_pair`.
+3. If it returns `delivered: true`, the plugin has already sent the person a connect link in this private chat (on Feishu a card with a 「连接我的 Chrome」 button). You do not have the link: do not write, repeat or guess any link or code, and do not list steps; the pairing page walks them through installing V Browser (from the Chrome Web Store, or a direct download from this instance) and pressing 「连接」. Reply with one short sentence such as 连接链接已经私信给你了，用电脑上的 Chrome 打开，按页面提示做就行, then end your turn.
+4. If it returns `pairingUrl` instead (a chat the plugin cannot send to directly), send only that link, in this direct conversation, and tell them to open it in Chrome on their computer. Send `manualPairingString` only if they say the link does not work, and tell them to paste it into the V Browser extension.
+5. If it returns only `pairingString`, share this instance's V Browser install page (`cat @@WORKSPACE@@/links.json`, key `public.vbrowser`, add a trailing `/`; also returned as `installUrl`), then ask them to paste the code into V Browser and check that the server it shows is this instance's own domain from the install page. If it shows another host or an "unencrypted" warning for a public address, stop: do not connect.
+6. Never copy a link or code into Memory, files, logs, another chat, or a subagent task.
+7. After the user says it is connected, call `v_browser_devices`. Report success only when the intended device is online, and tell the user its visible label and authorization scope.
 
 To update an unpacked extension, overwrite the files in the **same folder** and press reload in `chrome://extensions`; loading a new unpacked copy changes the extension ID and loses the pairing (then it must be paired again). Switching between the store build and an unpacked build also needs a new pairing.
 
 Use this concise guidance:
 
-> 打开 V Browser 安装页并安装扩展。安装后，私聊我回复“给我配对码”。把一次性配对码粘贴到扩展里，选择授权整个普通浏览器或指定 Tab。显示“已连接”后告诉我你希望完成的任务。你可以随时在扩展里断开并撤销授权。
+> 私聊我说“连接我的 Chrome”，我会把连接链接私信给你。在电脑上用 Chrome 打开，按页面提示装好 V Browser、点「连接」。显示“已连接”后告诉我你希望完成的任务。你可以随时在扩展里断开并撤销授权。
 
 ## Route the task
 

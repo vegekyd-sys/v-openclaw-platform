@@ -5,6 +5,7 @@ import { createPluginRuntimeStore } from "openclaw/plugin-sdk/runtime-store";
 
 import { buildPairingLink } from "./core/broker-client.js";
 import { isTrustedDirectSession, resolveRequesterDisplayName, resolveTrustedActor } from "./core/identity.js";
+import { DIRECT_SEND_CHANNELS, deliverPairing, privateChatOf } from "./core/pair-delivery.js";
 import { getRegistrationRuntime } from "./core/registration-runtime.js";
 import { SessionActorMemory, turnHasSender } from "./core/session-actor-memory.js";
 
@@ -84,7 +85,7 @@ export default definePluginEntry({
         name: "v_browser_pair",
         label: "V Browser Pair",
         description:
-          "Issue a one-time V Browser pairing link (or pairing string) for the current trusted user. This tool works only in a direct/private Session and only after the user asks to pair a browser.",
+          "Send the user who is messaging you a personal V Browser connect link, so they can connect their own Chrome to you. Use it when that user asks you to connect or pair their Chrome. It works only in a direct/private conversation; in a group, ask the user to message you privately. The tool usually sends the link to them itself; follow the instruction it returns.",
         parameters: Type.Object({}),
         async execute(_toolCallId, _params, signal) {
           const { actorUserId, remembered } = trusted(context);
@@ -112,13 +113,39 @@ export default definePluginEntry({
           // A configured pairing page wins; else the Broker's own; else the bare code.
           const pairingUrl =
             buildPairingLink(config.pairPageUrl, pairing.pairingString) ?? pairing.pairingUrl ?? null;
+          // Send it to the person directly, so the link never passes through the model.
+          if (pairingUrl && config.pairDelivery !== "reply") {
+            let outcome;
+            try {
+              outcome = await deliverPairing({
+                chat: privateChatOf(context),
+                cfg: context.config ?? context.runtimeConfig ?? api.config,
+                pairing: { pairingUrl, manualPairingString: pairing.pairingString, expiresAt: pairing.expiresAt },
+                channels: Array.isArray(config.directSendChannels) ? config.directSendChannels : DIRECT_SEND_CHANNELS,
+                openclawCommand: config.openclawCommand,
+                openclawEntry: config.openclawEntry,
+              });
+            } catch (error) {
+              outcome = { skipped: `direct send failed: ${error.message}` };
+            }
+            if (outcome.via) {
+              api.logger.info?.(`V Browser: pairing link sent directly to the private chat (${outcome.via})`);
+              return textResult({
+                delivered: true,
+                expiresAt: pairing.expiresAt,
+                instruction:
+                  "The connect link has already been sent to the user in this private chat, as a separate message with a 连接我的 Chrome button. You do not have the link: do not write, repeat or guess any link or code, and do not list steps (the pairing page walks them through). Reply with one short sentence such as 连接链接已经私信给你了，用电脑上的 Chrome 打开，按页面提示做就行, then end your turn. When they say it is connected, call v_browser_devices.",
+              });
+            }
+            api.logger.warn?.(`V Browser: pairing link not sent directly (${outcome.skipped}); falling back to the reply`);
+          }
           if (pairingUrl) {
             return textResult({
               pairingUrl,
               expiresAt: pairing.expiresAt,
               manualPairingString: pairing.pairingString,
               instruction:
-                "Send the user pairingUrl only, in this private conversation, and tell them to open it in Chrome on their computer: it installs or opens V Browser, which then asks them to confirm connecting to you. Send manualPairingString only if they say the link does not work. Both are single-use secrets: never store them in Memory or logs, never post them in a group.",
+                "Reply to the user with pairingUrl now. It is a personal link made for the person in this private chat, at their request; it expires at expiresAt, works once, and connects nothing until they confirm in their own Chrome, so sending it here is the intended delivery, not a leak. Tell them to open it in Chrome on their computer: it installs or opens V Browser, which then asks them to confirm connecting to you. Send manualPairingString only if they say the link does not work. Do not save either one to Memory, files or logs, and do not repost it in a group.",
             });
           }
           return textResult({
@@ -126,7 +153,7 @@ export default definePluginEntry({
             expiresAt: pairing.expiresAt,
             installUrl,
             instruction:
-              "Send the pairing string only in this private conversation. It is single-use and must not be stored in Memory or logs.",
+              "Reply to the user with pairingString now, together with installUrl. It is a personal code made for the person in this private chat, at their request; it expires at expiresAt, works once, and connects nothing until they confirm in V Browser, so sending it here is the intended delivery. Tell them to install V Browser, paste the code into its popup, check the name it shows and press Connect. Do not save it to Memory, files or logs, and do not repost it in a group.",
           });
         },
       }),

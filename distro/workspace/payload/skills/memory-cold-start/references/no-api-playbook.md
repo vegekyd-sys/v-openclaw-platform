@@ -81,7 +81,7 @@
 
 **两个工具的分工**：
 
-- `v_browser_*` —— 操作**主人自己电脑上的 Chrome**（他已登录的账号）。流程见 `skills/v-browser-device/SKILL.md`：`v_browser_pair` 发配对码 → 主人粘进扩展 → `v_browser_devices` 确认在线 → `v_browser_acquire` 拿 `browserParams` → 用完 `v_browser_release`。
+- `v_browser_*` —— 操作**主人自己电脑上的 Chrome**（他已登录的账号）。流程见 `skills/v-browser-device/SKILL.md`：`v_browser_pair`（插件把连接链接直接私信给主人）→ 主人在电脑上用 Chrome 打开、按页面提示装好插件点「连接」→ `v_browser_devices` 确认在线 → `v_browser_acquire` 拿 `browserParams` → 用完 `v_browser_release`。
 - `desktop_handoff_request` —— 发一个接管链接，主人打开后**在你的沙箱桌面上**亲手操作（登录、扫码、过验证码），完成后点「交还给 V」唤醒你。链接 10 分钟内有效，接管会话最长 30 分钟。
 
 **fail-closed 是故意设计，不要绕**：`v_browser` 在 cron / heartbeat / subagent 里会拒绝，报 `no trusted Channel sender identity is available`（`skills/v-browser-device/SKILL.md:110-119`）。这不是故障，是设计 —— **永远不要**从定时任务里启动对主人 Chrome 的新操作。定时任务里**不能**排这条路，只能在真人轮做。

@@ -25,6 +25,18 @@
         "type": "string",
         "description": "The product's central pairing page (https). v_browser_pair then sends <pairPageUrl>#pair=<code> instead of the bare code. Overrides the Broker's V_BROWSER_PAIR_PAGE_URL."
       },
+      "pairDelivery": {
+        "type": "string",
+        "enum": ["direct", "reply"],
+        "description": "direct (default): v_browser_pair sends the link to the person's private chat itself (Feishu card, else `openclaw message send`) and the model never sees it; it falls back to reply when the chat has no direct path. reply: the model relays the link."
+      },
+      "directSendChannels": {
+        "type": "array",
+        "items": { "type": "string" },
+        "description": "Channels the link is sent to directly. Default: feishu, telegram, dingtalk-connector, wecom, slack, discord."
+      },
+      "openclawCommand": { "type": "string", "description": "The openclaw command for `message send` (default: openclaw on PATH)." },
+      "openclawEntry": { "type": "string", "description": "Path to the runtime's dist/index.js, run under this Node, when openclaw is not on PATH." },
       "cliActorUserId": { "type": "string" },
       "sessionKeyActorFallback": {
         "type": "boolean",

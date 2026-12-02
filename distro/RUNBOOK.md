@@ -788,7 +788,7 @@ sudo v-ctl reconfigure 2>&1 | sudo tee /root/v-vbrowser-<日期>.log
 
 （B 方案时 `tunnel` 是 `false`。`source` 是包里 `optional/vbrowser/manifest.json` 记的 v-browser 提交，以实际为准。）
 
-**一键配对链接默认打开。** 产品站的中心配对页 `https://vbrowser.tianyi.live/pair` 已上线，发行包默认用它（`/etc/v/vbrowser/broker.env` 里 `V_BROWSER_PAIR_PAGE_URL=https://vbrowser.tianyi.live/pair`）：Agent 发的是点一下就弹出确认窗口的链接，链接里带的仍是一次性配对码，同样只在私聊里给。客户的 Chrome 打不开产品站、或要退回粘贴配对码时，在 `install.env` 写一行空的 `V_BROWSER_PAIR_PAGE_URL=` 再 `sudo v-ctl reconfigure`。产品站配对页只认扩展 ID `ijmfpacelkpbhohdkfkjoicnaeigicpi`（B.4 的包就是这个 ID）。
+**一键配对链接默认打开。** 产品站的中心配对页 `https://vbrowser.tianyi.live/pair` 已上线，发行包默认用它（`/etc/v/vbrowser/broker.env` 里 `V_BROWSER_PAIR_PAGE_URL=https://vbrowser.tianyi.live/pair`）：插件把点一下就弹出确认窗口的链接直接私信给本人（飞书上是卡片），Agent 自己拿不到链接；链接里带的仍是一次性配对码，同样只在私聊里给。客户的 Chrome 打不开产品站、或要退回粘贴配对码时，在 `install.env` 写一行空的 `V_BROWSER_PAIR_PAGE_URL=` 再 `sudo v-ctl reconfigure`。产品站配对页只认扩展 ID `ijmfpacelkpbhohdkfkjoicnaeigicpi`（B.4 的包就是这个 ID）。
 
 **核对**：
 
@@ -813,24 +813,25 @@ sudo ls -l /etc/v/vbrowser /var/lib/v-browser/broker            # 只看权限�
 | `v-browser-cdp.localhost does not resolve to loopback` | 机器没用 systemd-resolved 又改过 `/etc/hosts`：把 `127.0.0.1 v-browser-cdp.localhost` 加进 `/etc/hosts` 后重跑 |
 | `vBrowser` 带 `localOnly:true` | `V_PUBLIC_ORIGIN` 没写进 `install.env`，或写完没 `reconfigure` |
 
-### B.4 老板装扩展（0.3.0）
+### B.4 老板连接自己的 Chrome（插件 0.6.0、扩展 0.3.0）
 
-由老板在自己的电脑上操作，你在旁边或远程说明。商店版上线前用开发者模式加载；上线后改成从 Chrome 应用商店安装。这里的 zip 是带商店公钥的自分发包，加载后扩展 ID 是 `ijmfpacelkpbhohdkfkjoicnaeigicpi`，和商店版相同，一键配对链接才能找到它；换成商店版时先在 `chrome://extensions` 移除这个，再从商店装，重新配对一次。
+由老板在自己的电脑上操作，你在旁边或远程说明。装扩展和配对在同一个页面里完成，不用另外先装。
 
-1. 打开 `https://<子域名>/v-browser/`，点下载，得到 `v-browser-extension-0.3.0.zip`，解压到一个以后不会删的文件夹（比如「文稿/V Browser」）。
-2. Chrome 地址栏打开 `chrome://extensions`，右上角打开「开发者模式」，点「加载已解压的扩展程序」，选刚才的文件夹。
-3. 在工具栏的拼图图标里把 V Browser 固定出来。
-4. 核对：`chrome://extensions` 里 V Browser 的 ID 是 `ijmfpacelkpbhohdkfkjoicnaeigicpi`、版本 0.3.0。ID 不对，一键配对链接会提示找不到扩展，这时用粘贴配对码。
+1. 老板在**私聊**里对 Agent 说「连接我的 Chrome」。插件会直接私信老板一张卡片「连接你的 Chrome」（飞书上是带「连接我的 Chrome」按钮的卡片），Agent 只回一句「链接已经私信给你了」，自己拿不到链接。链接只给本人、10 分钟内有效、只能用一次：不转发、不截图发群。
+2. 老板在电脑上用 Chrome 打开卡片里的链接（`https://vbrowser.tianyi.live/pair#…`）。飞书桌面端点按钮如果打开的不是 Chrome，展开卡片里的「打不开？」，把链接复制到 Chrome 里打开。
+3. 页面会先找 V Browser 扩展。没装的话：
+   - 商店版 0.3.0 上线后：点「从 Chrome 商店安装」，装好回到页面点「我已安装」。
+   - 商店上线前，或商店打不开：点「Chrome 商店打不开或装不上？直接下载安装包」，下载的是这台服务器自己的 0.3.0 安装包（`https://<子域名>/v-browser/download`）。按页面上的四步加载：已经装过商店旧版的先移除 → 解压到一个以后不会删的文件夹（比如「文稿/V Browser」）→ `chrome://extensions` 右上角打开「开发者模式」→「加载已解压的扩展程序」选这个文件夹。装好回到页面刷新。
+   - 自分发包带商店公钥，加载后扩展 ID 是 `ijmfpacelkpbhohdkfkjoicnaeigicpi`，和商店版相同，页面才能找到它。ID 不对时，页面会显示「装好了，但还连不上？」，用页面上的「复制配对码」粘进扩展。
+4. 找到扩展后弹出确认窗口。**核对确认窗口显示的是这位客户的 Agent**：「连接到 <Agent 名>（<组织名>）」，比如「小顾（车脉）」，加上它的头像和服务器地址 `<子域名>`，以及「配对给：<老板的名字>」。名字来自安装配置 `V_AGENT_NAME`、`V_ORG_NAME`（B.3 的 `configure` 输出里 `agentName`、`org`），不用另外填。不对、或者有红色的「未加密」警告，就点取消，告诉 Tianyi。
+5. 选「整个浏览器」或「指定标签页」，显示「已连接」。在工具栏的拼图图标里把 V Browser 固定出来。
 
-以后换新版本：覆盖同一个文件夹里的文件，在 `chrome://extensions` 点刷新。换文件夹或重新「加载」会变成另一个扩展，要重新配对。
+以后换新版本：开发者模式装的，覆盖同一个文件夹里的文件，在 `chrome://extensions` 点刷新；换文件夹或重新「加载」会变成另一个扩展，要重新配对。商店版自动更新。
 
-### B.5 配对（核对域名）
+### B.5 确认设备归属
 
-1. 老板在**私聊**里对 Agent 说「给我 V Browser 配对码」。配对码只在私聊里给，一次性，10 分钟内有效，是一把钥匙：老板直接复制，不转发、不截图发群。
-2. 老板在装了扩展的那个 Chrome 里点 Agent 发来的配对链接（`https://vbrowser.tianyi.live/pair#…`），弹出确认窗口；或点工具栏的 V Browser 图标粘贴配对码，进入确认页。
-3. **核对确认页显示的是这位客户的 Agent**：「连接到 <Agent 名>（<组织名>）」，比如「小顾（车脉）」，加上它的头像和服务器地址 `<子域名>`。名字来自安装配置 `V_AGENT_NAME`、`V_ORG_NAME`（B.3 的 `configure` 输出里 `agentName`、`org`），不用另外填。不对、或者有红色的「未加密」警告，就点取消，告诉 Tianyi。
-4. 选「整个浏览器」或「指定标签页」，显示「已连接」。
-5. 老板告诉 Agent「连好了」。Agent 会列出设备，说出设备名和授权范围。设备归发配对码时和 Agent 说话的那个人：老板在自己的私聊里要的配对码，设备就是老板的，员工看不到也用不了。
+1. 老板告诉 Agent「连好了」。Agent 会列出设备，说出设备名和授权范围。
+2. 设备归在私聊里说「连接我的 Chrome」的那个人：老板自己要的链接，设备就是老板的，员工看不到也用不了。员工各自在自己的私聊里要，各连各的。
 
 随时可以在扩展里点「断开」撤销授权。
 
