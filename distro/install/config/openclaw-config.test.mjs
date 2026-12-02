@@ -148,8 +148,36 @@ test('vercel preset runs DeepSeek through the Worker pool only', () => {
   assert.equal(cfg.models.providers.deepseek, undefined);
   assert.equal(cfg.models.providers.aigw.apiKey, '${AI_GATEWAY_API_KEY}');
   assert.match(cfg.agents.defaults.model.primary, /^aigw\//);
-  assert.ok(!cfg.plugins.allow.includes('codex'));
+  assert.equal(cfg.agents.defaults.models['deepseek/vds-deepseek-flash'], undefined, 'no /vds without DeepSeek');
+  assert.ok(cfg.plugins.allow.includes('codex'), 'the Codex harness still carries /vcodex');
+  assert.ok(!make({ V_MODEL_PRESET: 'vercel', V_VCODEX: '0' }).plugins.allow.includes('codex'));
   assert.throws(() => make({ V_MODEL_PRESET: 'other' }), /V_MODEL_PRESET/);
+});
+
+test('/vcodex as on V: GPT-6.2 Sol on the Codex harness, the owner\'s own ChatGPT sign-in, priority tier; no /ds-pro or /v', () => {
+  const cfg = make({});
+  assert.deepEqual(cfg.agents.defaults.models['openai/gpt-6.2-sol'], { alias: 'vcodex', agentRuntime: { id: 'codex' }, params: { thinking: 'high' } });
+  const openai = cfg.models.providers.openai;
+  assert.deepEqual(Object.keys(openai), ['models'], 'no baseUrl or key: the sign-in is an OpenClaw auth profile');
+  const sol = openai.models.find((m) => m.id === 'gpt-6.2-sol');
+  assert.equal(sol.api, 'openai-chatgpt-responses');
+  assert.equal(sol.contextTokens, 272000);
+  assert.ok(cfg.plugins.allow.includes('openai'));
+  assert.deepEqual(cfg.plugins.entries.openai, { enabled: true });
+  assert.ok(cfg.agents.defaults.modelPolicy.allow.includes('openai/gpt-6.2-sol'));
+  assert.equal(cfg.plugins.entries.codex.config.appServer.serviceTier, 'priority');
+  assert.equal(make({ V_CODEX_SERVICE_TIER: 'default' }).plugins.entries.codex.config.appServer.serviceTier, undefined);
+  assert.throws(() => make({ V_CODEX_SERVICE_TIER: 'flex' }), /V_CODEX_SERVICE_TIER/);
+  const off = make({ V_VCODEX: '0' });
+  assert.equal(off.agents.defaults.models['openai/gpt-6.2-sol'], undefined);
+  assert.equal(off.models.providers.openai, undefined);
+  assert.equal(off.plugins.entries.codex.config.appServer.serviceTier, undefined);
+  assert.equal(make({}, { codexCommand: null }).models.providers.openai, undefined, 'no codex CLI, no /vcodex');
+  for (const c of [cfg, make({ V_MODEL_PRESET: 'vercel' })]) {
+    const aliases = Object.values(c.agents.defaults.models).map((m) => m.alias);
+    assert.ok(!aliases.includes('ds-pro') && !aliases.includes('v'), `aliases: ${aliases}`);
+    assert.equal(c.agents.defaults.models['deepseek/deepseek-v4-pro'], undefined);
+  }
 });
 
 test('codex home toml trusts the workspace and reads the DeepSeek key by name', () => {

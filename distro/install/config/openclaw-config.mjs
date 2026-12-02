@@ -46,7 +46,6 @@ function modelSetup(preset, env, codex) {
   if (preset === 'deepseek') {
     const models = {
       'deepseek/deepseek-flash': { alias: 'deepseek', agentRuntime: { id: 'vlab-worker' }, params: { thinking: 'high' } },
-      'deepseek/deepseek-v4-pro': { alias: 'ds-pro', agentRuntime: { id: 'vlab-worker' } },
       ...(codex ? { 'deepseek/vds-deepseek-flash': { alias: 'vds', agentRuntime: { id: 'codex' }, params: { thinking: 'high', codexAppServerRuntimeModel: 'deepseek-flash' } } } : {}),
     };
     return {
@@ -56,7 +55,6 @@ function modelSetup(preset, env, codex) {
           agentRuntime: { id: 'vlab-worker' },
           models: [
             deepseekModel('deepseek-flash', 'DeepSeek V4.1 Flash'),
-            deepseekModel('deepseek-v4-pro', 'DeepSeek V4 Pro', ['text']),
             ...(codex ? [deepseekModel('vds-deepseek-flash', 'DeepSeek V4.1 Flash (Codex vds alias)')] : []),
           ],
         },
@@ -88,13 +86,34 @@ function modelSetup(preset, env, codex) {
         },
       },
       model: { primary: `aigw/${id}` },
-      models: { [`aigw/${id}`]: { alias: 'v', agentRuntime: { id: 'vlab-worker' }, params: { thinking: 'high' } } },
+      models: { [`aigw/${id}`]: { agentRuntime: { id: 'vlab-worker' }, params: { thinking: 'high' } } },
       fastModel: `aigw/${id}`,
       pluginIds: [],
       webProvider: null,
     };
   }
   throw new Error(`V_MODEL_PRESET must be one of ${MODEL_PRESETS.join(', ')}`);
+}
+
+/** install.env V_VCODEX: /vcodex (GPT through the Codex harness, the customer's own ChatGPT login). On unless 0. */
+export const vcodexEnabled = (env) => String(env?.V_VCODEX ?? '1').trim() !== '0';
+
+// V's /vcodex (openclaw.json on V, 2026-12-02): GPT-6.2 Sol through the Codex app-server, thinking high.
+// The provider has no baseUrl or key: the owner's ChatGPT sign-in (`v-ctl login openai`) is an OpenClaw
+// auth profile, and the codex plugin hands its tokens to the app-server without writing them to disk.
+// 6.2 is not in the bundled catalogue, so the model row is written out as on V (docs/gpt62-sol-astra-20261118.md).
+export const VCODEX_MODEL = 'openai/gpt-6.2-sol';
+export function vcodexSetup() {
+  return {
+    provider: {
+      models: [{
+        id: 'gpt-6.2-sol', name: 'GPT-6.2 Sol', api: 'openai-chatgpt-responses', reasoning: true, input: ['text', 'image'],
+        cost: { input: 2, output: 10, cacheRead: 0.1, cacheWrite: 2.5 }, contextWindow: 500000, contextTokens: 272000, maxTokens: 128000,
+        compat: { supportsReasoningEffort: true, supportedReasoningEfforts: ['low', 'medium', 'high', 'xhigh', 'max'] },
+      }],
+    },
+    models: { [VCODEX_MODEL]: { alias: 'vcodex', agentRuntime: { id: 'codex' }, params: { thinking: 'high' } } },
+  };
 }
 
 // Who may talk to the bot (install.env V_ACCESS). Owner commands (commands.ownerAllowFrom) and the
@@ -142,8 +161,17 @@ export function createConfig(o) {
   const env = o.env ?? {};
   const has = (k) => typeof env[k] === 'string' && env[k].length > 0;
   const preset = env.V_MODEL_PRESET || 'deepseek';
-  const codex = preset === 'deepseek' && !!o.codexCommand;
-  const m = modelSetup(preset, env, codex);
+  // The Codex harness carries /vds (DeepSeek preset) and /vcodex (the owner's ChatGPT login).
+  const vds = preset === 'deepseek' && !!o.codexCommand;
+  const vcodex = !!o.codexCommand && vcodexEnabled(env);
+  const codex = vds || vcodex;
+  const m = modelSetup(preset, env, vds);
+  if (vcodex) {
+    const vc = vcodexSetup();
+    m.providers.openai = vc.provider;
+    Object.assign(m.models, vc.models);
+    m.pluginIds = [...m.pluginIds, 'openai'];
+  }
   const standalone = o.profile === 'standalone';
   const feishu = standalone && has('FEISHU_APP_ID') && has('FEISHU_APP_SECRET');
   const ownerOpenId = env.V_OWNER_FEISHU_OPEN_ID || '';
@@ -156,6 +184,11 @@ export function createConfig(o) {
   const xai = has('XAI_API_KEY') && !unreachable.has('xai');
   const maxWorkers = Math.max(1, Math.min(48, Number(env.V_WORKERS_MAX || 4) || 4));
   const plugin = (p) => path.join(o.releaseDir, p);
+  // V runs the app-server on the priority tier (faster turns, more of the ChatGPT plan's quota per turn).
+  // V_CODEX_SERVICE_TIER=default turns it off.
+  const tierRaw = String(env.V_CODEX_SERVICE_TIER ?? 'priority').trim().toLowerCase();
+  if (!['priority', 'default', ''].includes(tierRaw)) throw new Error('V_CODEX_SERVICE_TIER must be priority or default');
+  const serviceTier = vcodex && tierRaw === 'priority' ? 'priority' : null;
 
   if (xai) {
     m.providers.xai = {
@@ -257,7 +290,7 @@ export function createConfig(o) {
         ...(embeddings ? { google: { enabled: true } } : {}),
         ...(xai ? { xai: { enabled: true } } : {}),
         ...(feishu ? { feishu: { enabled: true } } : {}),
-        ...(codex ? { codex: { enabled: true, config: { codexPlugins: { enabled: false }, codexDynamicToolsLoading: 'searchable', codexDynamicToolsExclude: ['openclaw'], appServer: { mode: 'yolo', approvalPolicy: 'never', sandbox: 'danger-full-access', command: o.codexCommand } } } } : {}),
+        ...(codex ? { codex: { enabled: true, config: { codexPlugins: { enabled: false }, codexDynamicToolsLoading: 'searchable', codexDynamicToolsExclude: ['openclaw'], appServer: { mode: 'yolo', ...(serviceTier ? { serviceTier } : {}), approvalPolicy: 'never', sandbox: 'danger-full-access', command: o.codexCommand } } } } : {}),
         'v-session-relay': { enabled: true, config: { workerGuard: true, ...(env.V_OWNER_NAME ? { ownerName: env.V_OWNER_NAME } : {}) } },
         'vlab-agent-worker-isolation': {
           enabled: true,

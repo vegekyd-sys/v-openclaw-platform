@@ -865,6 +865,17 @@ function chownState(target = P.state) {
   run('chown', ['-R', `${P.user}:${P.user}`, target]);
 }
 
+/**
+ * What configure keeps from the live openclaw.json when it writes a new one: `auth`, which OpenClaw
+ * itself writes when the owner signs in (`v-ctl login openai`: auth.profiles and auth.order; the
+ * tokens are in the agent's sqlite store, not here). Without it every reconfigure or update would
+ * sign /vcodex out.
+ */
+export function keptFromLiveConfig(live) {
+  const auth = live && typeof live.auth === 'object' && live.auth ? live.auth : null;
+  return auth && Object.keys(auth).length ? { auth } : {};
+}
+
 async function cmdConfigure(opts) {
   const releaseDir = P.current;
   const env = allEnv();
@@ -877,6 +888,7 @@ async function cmdConfigure(opts) {
   fs.mkdirSync(P.state, { recursive: true });
   const file = path.join(P.state, 'openclaw.json');
   if (fs.existsSync(file)) fs.copyFileSync(file, `${file}.before-vctl`);
+  Object.assign(cfg, keptFromLiveConfig(fs.existsSync(file) ? readJson(file) : null));
   fs.writeFileSync(file, `${JSON.stringify(cfg, null, 2)}\n`, { mode: 0o600 });
   const agentId = Object.keys(cfg.agents.entries)[0];
   if (cfg.plugins.allow.includes('codex')) {
