@@ -502,6 +502,17 @@ function runTurn(h, prompt, { timeoutSecs = 480, sender = senders[h] } = {}) {
   });
 }
 // Codex keeps its own transcript: count the browser calls and what came back.
+// A tool can be a direct function_call, or (Codex code mode, as with gpt-6.2-sol on
+// /vcodex) a custom_tool_call named "exec" whose input script calls the tool: there
+// the name is read from the script, and the call counts once per tool it names.
+const BROWSER_TOOL_IN_SCRIPT = /\b(v_browser_[a-z_]+|browser)\s*\(|["'](v_browser_[a-z_]+|browser)["']/gu;
+function browserToolNames(p) {
+  if (p.type === "function_call") return /browser/u.test(p.name ?? "") ? [p.name] : [];
+  if (p.type !== "custom_tool_call") return [];
+  if (/browser/u.test(p.name ?? "")) return [p.name];
+  if (p.name !== "exec") return [];
+  return [...new Set([...String(p.input ?? "").matchAll(BROWSER_TOOL_IN_SCRIPT)].map((m) => m[1] ?? m[2]))];
+}
 function codexBrowserCalls(since) {
   const out = [];
   const files = spawnSync("bash", ["-c", `find ${JSON.stringify(path.join(codexHome, "sessions"))} -name 'rollout-*.jsonl' -newermt @${Math.floor(since / 1000) - 1} 2>/dev/null`], { encoding: "utf8" }).stdout.split("\n").filter(Boolean);
@@ -510,8 +521,14 @@ function codexBrowserCalls(since) {
     for (const line of fs.readFileSync(f, "utf8").split("\n")) {
       let o; try { o = JSON.parse(line); } catch { continue; }
       const p = o.payload ?? {};
-      if (p.type === "function_call" && /browser/u.test(p.name ?? "")) ids.set(p.call_id, { name: p.name, args: String(p.arguments ?? "").slice(0, 200) });
-      else if (p.type === "function_call_output" && ids.has(p.call_id)) out.push({ ...ids.get(p.call_id), output: redact(String(p.output ?? "")).slice(0, 240) });
+      if (p.type === "function_call" || p.type === "custom_tool_call") {
+        const names = browserToolNames(p);
+        if (names.length > 0) ids.set(p.call_id, { names, args: redact(String(p.arguments ?? p.input ?? "")).slice(0, 200) });
+      } else if ((p.type === "function_call_output" || p.type === "custom_tool_call_output") && ids.has(p.call_id)) {
+        const { names, args } = ids.get(p.call_id);
+        const output = redact(typeof p.output === "string" ? p.output : JSON.stringify(p.output ?? "")).slice(0, 240);
+        for (const name of names) out.push({ name, args, output });
+      }
     }
   }
   return out;
