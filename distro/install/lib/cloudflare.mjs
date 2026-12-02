@@ -7,7 +7,9 @@
 // What it does, idempotently:
 //   1. finds or creates a remotely managed tunnel named v-distro-<hostname>;
 //   2. sets that tunnel's ingress: <hostname>/v-browser -> http://127.0.0.1:23890, and
-//      <hostname>/desktop-handoff -> http://127.0.0.1:23950 when the desktop is on, else 404;
+//      <hostname>/desktop-handoff -> http://127.0.0.1:23950 when the desktop is on,
+//      <hostname>/v-node (the node WebSocket) and /v-node/j/<code> (one-time join links) -> the Gateway,
+//      as V's Gateway is reachable for the owner's other computers; anything else 404;
 //   3. points <hostname> at the tunnel (proxied CNAME <id>.cfargotunnel.com). A record of that name
 //      that points elsewhere (say the customer's website) is never replaced unless asked to;
 //   4. returns the tunnel token for the caller to store.
@@ -18,10 +20,14 @@ const API = 'https://api.cloudflare.com/client/v4';
 
 export const tunnelName = (hostname) => `v-distro-${hostname}`;
 
-export function ingressRules(hostname, { desktop = false } = {}) {
+/** Only the node WebSocket and one-time join links reach the Gateway: not its Control UI or HTTP APIs. */
+export const NODES_INGRESS_PATH = '^/v-node(?:/j/[A-Za-z0-9_-]{22})?$';
+
+export function ingressRules(hostname, { desktop = false, gatewayPort = 18789 } = {}) {
   return [
     { hostname, path: '^/v-browser(?:/.*)?$', service: 'http://127.0.0.1:23890' },
     ...(desktop ? [{ hostname, path: '^/desktop-handoff(?:/.*)?$', service: 'http://127.0.0.1:23950' }] : []),
+    { hostname, path: NODES_INGRESS_PATH, service: `http://127.0.0.1:${Number(gatewayPort)}` },
     { service: 'http_status:404' },
   ];
 }
@@ -41,7 +47,7 @@ export function zoneCandidates(hostname) {
   return out;
 }
 
-export async function setupTunnel({ token, accountId, hostname, desktop = false, replaceDns = false, fetchImpl = fetch, log = () => {} }) {
+export async function setupTunnel({ token, accountId, hostname, desktop = false, gatewayPort = 18789, replaceDns = false, fetchImpl = fetch, log = () => {} }) {
   if (!token) throw new Error('CLOUDFLARE_API_TOKEN is missing');
   if (!/^[0-9a-f]{32}$/.test(accountId ?? '')) throw new Error('CLOUDFLARE_ACCOUNT_ID must be the 32-character account id');
   const call = async (method, path, body) => {
@@ -67,7 +73,7 @@ export async function setupTunnel({ token, accountId, hostname, desktop = false,
     tunnel = await call('POST', `/accounts/${accountId}/cfd_tunnel`, { name, config_src: 'cloudflare', tunnel_secret: crypto.randomBytes(32).toString('base64') });
     log(`created tunnel ${name} (${tunnel.id})`);
   }
-  await call('PUT', `/accounts/${accountId}/cfd_tunnel/${tunnel.id}/configurations`, { config: { ingress: ingressRules(hostname, { desktop }) } });
+  await call('PUT', `/accounts/${accountId}/cfd_tunnel/${tunnel.id}/configurations`, { config: { ingress: ingressRules(hostname, { desktop, gatewayPort }) } });
 
   let zone = null;
   for (const candidate of zoneCandidates(hostname)) {
@@ -91,5 +97,5 @@ export async function setupTunnel({ token, accountId, hostname, desktop = false,
   }
   const tunnelToken = await call('GET', `/accounts/${accountId}/cfd_tunnel/${tunnel.id}/token`);
   if (typeof tunnelToken !== 'string' || tunnelToken.length < 20) throw new Error('Cloudflare returned no tunnel token');
-  return { tunnelId: tunnel.id, tunnelName: name, created, zone: zone.name, dns, ingress: ingressRules(hostname, { desktop }).length - 1, tunnelToken };
+  return { tunnelId: tunnel.id, tunnelName: name, created, zone: zone.name, dns, ingress: ingressRules(hostname, { desktop, gatewayPort }).length - 1, tunnelToken };
 }

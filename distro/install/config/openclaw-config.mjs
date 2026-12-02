@@ -215,6 +215,9 @@ export function createConfig(o) {
     'vlab-agent-worker-isolation', 'v-session-relay', 'memory-core', ...m.pluginIds,
     ...(codex ? ['codex'] : []), ...(feishu ? ['feishu'] : []), ...(embeddings ? ['google'] : []), ...(xai ? ['xai'] : []),
     'browser', 'document-extract', 'web-readability', 'file-transfer',
+    // As on V (openclaw.json, 2026-12-03): the owner's other computers join as OpenClaw nodes
+    // (device-pair: join codes and `openclaw connect`), and the computer tool drives a node's screen.
+    ...(standalone ? ['device-pair', 'cua-computer'] : []),
   ];
   // Only V's own plugins load by path. Official plugins (feishu, codex, providers) must
   // come from OpenClaw's own npm install: a path-loaded copy has origin "config" and the
@@ -225,6 +228,10 @@ export function createConfig(o) {
     gateway: {
       mode: 'local', bind: 'loopback', port: Number(env.V_GATEWAY_PORT || 18789),
       auth: { mode: 'token', token: ref('OPENCLAW_GATEWAY_TOKEN') },
+      // V's trustedProxies: cloudflared reaches the Gateway on 127.0.0.1 with X-Forwarded-For. Trusting it
+      // attributes those connections to the real client (remote, so a new node always waits for approval);
+      // without it the Gateway refuses them (proxy_attribution_required).
+      ...(standalone ? { trustedProxies: ['127.0.0.1/32'] } : {}),
       http: { endpoints: { responses: { enabled: true } } },
       // A sandbox never hot-reloads: the Portal rewrites the file and restarts on its own terms,
       // and a reload here closes the Worker pool for good (V, 2026-09-20).
@@ -289,7 +296,9 @@ export function createConfig(o) {
       web: m.webProvider ? { search: { enabled: true, provider: m.webProvider }, fetch: { provider: m.webProvider } } : { search: { enabled: true } },
       elevated: { enabled: false },
       // One owner's own machine: no approval prompt the channel could not answer.
-      exec: { host: 'gateway', security: 'full', ask: 'off' },
+      // host auto is V's (V leaves tools.exec unset): this machine unless a call names host=node, one of the
+      // owner's other computers; a hard 'gateway' refuses host=node and hides Codex's node_exec.
+      exec: { host: 'auto', security: 'full', ask: 'off' },
     },
     // As on V: Skill Workshop applies approved proposals itself, but never runs its own review on a
     // timer (autonomous off); with it on, V Clone's reviews failed on over-long skill descriptions.
@@ -304,6 +313,7 @@ export function createConfig(o) {
         ...(embeddings ? { google: { enabled: true } } : {}),
         ...(xai ? { xai: { enabled: true } } : {}),
         ...(feishu ? { feishu: { enabled: true } } : {}),
+        ...(standalone ? { 'cua-computer': { enabled: true }, 'device-pair': devicePairEntry(env) } : {}),
         ...(codex ? { codex: { enabled: true, config: { codexPlugins: { enabled: false }, codexDynamicToolsLoading: 'searchable', codexDynamicToolsExclude: ['openclaw'], appServer: { mode: 'yolo', serviceTier: 'priority', approvalPolicy: 'never', sandbox: 'danger-full-access', command: o.codexCommand } } } } : {}),
         'v-session-relay': { enabled: true, config: { workerGuard: true, ...(env.V_OWNER_NAME ? { ownerName: env.V_OWNER_NAME } : {}) } },
         'vlab-agent-worker-isolation': {
@@ -369,7 +379,8 @@ export function createConfig(o) {
       extraArgs: ['--window-position=0,0', '--window-size=1280,760'],
       ssrfPolicy: { allowedHostnames: ['localhost', '127.0.0.1'] },
     };
-    pluginAllow.push('v-desktop-handoff', 'cua-computer');
+    pluginAllow.push('v-desktop-handoff');
+    if (!pluginAllow.includes('cua-computer')) pluginAllow.push('cua-computer');
     loadPaths.push(plugin('plugins/desktop-handoff'));
     cfg.plugins.entries['cua-computer'] = { enabled: true };
     cfg.plugins.entries['v-desktop-handoff'] = {
@@ -383,8 +394,10 @@ export function createConfig(o) {
         ...(feishu && ownerOpenId ? { controlAnywhereActors: [`feishu:${ownerOpenId}`] } : {}),
       },
     };
-    cfg.tools.alsoAllow = ['computer'];
   }
+  // computer as on V: V's own desktop (V_DESKTOP=1) or a node's screen; the tool shows up only when
+  // a connected node can take screenshots and act. Owner-only in core.
+  if (standalone || env.V_DESKTOP === '1') cfg.tools.alsoAllow = ['computer'];
 
   // V Browser (V_BROWSER=1): the owner's own Chrome through the V Browser extension, the same plugins
   // and profiles as V's openclaw.json (the Worker config is derived from this one). Standalone only:
@@ -418,6 +431,20 @@ export function createConfig(o) {
     cfg.plugins.entries['v-browser-fill'] = { enabled: true };
   }
   return cfg;
+}
+
+/** The path a Cloudflare tunnel forwards to the Gateway for nodes (the WebSocket and one-time /j/<code> links). */
+export const NODES_PATH = '/v-node';
+
+/**
+ * device-pair as on V. V's Gateway listens on its LAN; a customer's stays on loopback behind the tunnel,
+ * so join links carry the public address: wss://<V_PUBLIC_ORIGIN host>/v-node. Without a public
+ * origin, `openclaw devices join-code` says the Gateway is loopback-only, and nothing else changes.
+ */
+export function devicePairEntry(env) {
+  const origin = env?.V_PUBLIC_ORIGIN || '';
+  if (!/^https:\/\/[^\s/]+$/.test(origin)) return { enabled: true };
+  return { enabled: true, config: { publicUrl: `wss://${new URL(origin).host}${NODES_PATH}` } };
 }
 
 /** V Browser's fixed layout (the installer's distro/install/lib/vbrowser.mjs uses the same numbers; a test keeps them equal). */

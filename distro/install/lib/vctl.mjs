@@ -1331,7 +1331,7 @@ async function cmdCloudflareTunnel(opts) {
   const setup = readEnv(setupFile);
   const env = allEnv();
   const hostname = hostnameOf(opts.origin || env.V_PUBLIC_ORIGIN);
-  const r = await setupTunnel({ token: setup.CLOUDFLARE_API_TOKEN, accountId: setup.CLOUDFLARE_ACCOUNT_ID, hostname, desktop: desktopEnabled(env), replaceDns: !!opts['replace-dns'], log });
+  const r = await setupTunnel({ token: setup.CLOUDFLARE_API_TOKEN, accountId: setup.CLOUDFLARE_ACCOUNT_ID, hostname, desktop: desktopEnabled(env), gatewayPort: gatewayPort(), replaceDns: !!opts['replace-dns'], log });
   const file = secretsEnvFile();
   fs.writeFileSync(file, setEnvLine(fs.existsSync(file) ? fs.readFileSync(file, 'utf8') : '', 'CLOUDFLARE_TUNNEL_TOKEN', r.tunnelToken), { mode: 0o600 });
   fs.chmodSync(file, 0o600);

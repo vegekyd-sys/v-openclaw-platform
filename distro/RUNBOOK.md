@@ -562,6 +562,7 @@ sudo v-ctl as-agent python3 scripts/v-capabilities.py
 | 16 | V Browser（开了才测） | 按「V Browser」一节的 B.5、B.6：配对确认页显示的是这位客户的 Agent 名和老板称呼（只显示地址的版本上，地址是客户的子域名）；老板在私聊让 Agent 用他的 Chrome 打开 https://example.com 并读标题；再看 Broker 审计 | 确认页对；回复标题 `Example Domain`；审计里 `lease_released` 与 `lease_acquired` 一样多。没开时：`v-capabilities.json` 里 `vBrowser` 是 `on:false`，老板问「你能操作我电脑上的 Chrome 吗」，Agent 答不能 |
 | 17 | 用量看板（开了才测） | 「用量看板」一节的第 4 步 | `sudo v-ctl usage-status` 显示 `timer` 为 `active`，`lastCollection.seconds` 有值。页面「数据截至」距现在不超过 30 分钟，排行中显示姓名而不是 `ou_…`。只采集不发布时，看 `lastCollection` 和能力清单的 `localOnly` |
 | 18 | /vcodex 和 /vcc（老板登录后） | 「/vcodex 和 /vcc」一节的 C.4、C.5 | 两个都已登录；三次切换都有回复，/vcodex、/vcc 下能列出工作区文件 |
+| 19 | 老板的其他电脑（接了才测） | 「老板的其他电脑」一节的 N.5：老板让 Agent 列在线电脑、在他电脑上跑 `hostname`、截一张屏 | 列出老板的电脑；`hostname` 是老板电脑的名字；收到截图（只接了命令的电脑不测） |
 
 升级和回滚**不在当场测**：它们已经在测试机上验过。部署当天不要对客户机做升级或回滚。
 
@@ -881,6 +882,118 @@ sudo v-ctl reconfigure
 最多 48。profile `vbrowser-01..NN`、Browser Gateway 的中继端口（23901 起）和 CDP 门面端口（24901 起）都随这个数生成；已配对的设备不受影响。每人最多几台设备、同时几个任务默认各 4（Broker 的公平分配）；要改，在 `install.env` 写 `V_BROWSER_MAX_DEVICES_PER_OWNER`、`V_BROWSER_MAX_LEASES_PER_ACTOR` 再 `reconfigure`。
 
 ---
+
+## 老板的其他电脑（OpenClaw 节点）
+
+和生产 V 一样用 OpenClaw 原生「节点」：老板的笔记本、台式机连到客户机上的 Agent，之后老板在飞书私聊里说一句，Agent 就能在那台电脑上跑命令、看屏幕、点鼠标、取文件和放文件。配置与 V 相同（2026-12-03 起的版本自带，没有开关）：`tools.exec.host` 为 `auto`、`device-pair`、`cua-computer`、`computer` 工具、`gateway.trustedProxies: ["127.0.0.1/32"]`。下文「Agent」指客户的 Agent（`V_AGENT_NAME`，车脉的是小顾）。
+
+**先跟 Tianyi / 老板说清楚的一点**：和 V 一样，`exec` 不是只给主人的工具（`nodes`、`computer` 是）。`V_ACCESS=open`（默认）时同事也能和 Agent 说话，Agent 只靠工作区规则（TOOLS.md：只替主人本人操作他的电脑）拒绝同事让它在老板电脑上跑命令，系统层面不拦。老板介意的话用附录 B.4 改回只给老板（`V_ACCESS=owner`）。
+
+| 老板的电脑 | 装法 | 跑命令、传文件 | 看屏幕、点鼠标 |
+| --- | --- | --- | --- |
+| Mac | 终端一行命令（N.3-A） | 有 | 没有（macOS 上屏幕控制只在 OpenClaw.app 里，见 N.3-C） |
+| Windows 10/11 | PowerShell 两行（N.3-B） | 有 | 有（实验功能，只控主屏） |
+| Linux（带桌面，X11） | 终端两行（N.3-B） | 有 | 有（同上；Wayland 不行） |
+
+电脑合盖睡眠、关机、断网就掉线，醒来自动连回，不用重新配对。
+
+### N.0 要客户提供的
+
+- 已经能用的公网入口：和 V Browser 同一个子域名和 Cloudflare 隧道（B.0、B.2），`/etc/v/install.env` 里有 `V_PUBLIC_ORIGIN=https://<子域名>`。
+- 老板的电脑装好 **Node.js 24 LTS（24.15 或更新；用 22 的话要 22.22.3 或更新）**，从 https://nodejs.org 下 LTS 安装包。国内网络 npm 慢时，下面每条 `npx -y` 后面加 `--registry=https://registry.npmmirror.com`。
+- 和老板商量好这台电脑的显示名，比如 `Boss-MacBook`，审批时按名字认。
+
+### N.1 公网入口
+
+节点只走两条路径：WebSocket `/v-node` 和一次性接入链接 `/v-node/j/<22 位码>`；Gateway 的其他页面和接口不对外。
+
+- B.2 的 A2（`v-ctl cloudflare-tunnel`）：升级到这个版本后**重跑一次** `sudo v-ctl cloudflare-tunnel`，输出的 `routes` 比原来多 1。
+- B.2 的 A1（客户管理员自己管隧道）：请他在同一个 tunnel 的 Public Hostname 里再加一条：
+
+| Subdomain / Domain | Path | Service |
+| --- | --- | --- |
+| `<子域名>` | `^/v-node(?:/j/[A-Za-z0-9_-]{22})?$` | `http://127.0.0.1:18789` |
+
+- B.2 的 B（客户机自己的 nginx）：在 `v-public.conf` 里加这一段，**`X-Forwarded-For` 那行不能少**：没有它，外面来的连接在 Gateway 看来是本机，新电脑会不经审批直接放进来。
+
+```nginx
+    location ~ ^/v-node(/j/[A-Za-z0-9_-]{22})?$ {
+        proxy_pass http://127.0.0.1:18789;
+        proxy_http_version 1.1;
+        proxy_set_header Host $host;
+        proxy_set_header X-Forwarded-For $proxy_add_x_forwarded_for;
+        proxy_set_header X-Forwarded-Proto https;
+        proxy_set_header Upgrade $http_upgrade;
+        proxy_set_header Connection "upgrade";
+        proxy_read_timeout 3600s;
+    }
+```
+
+核对（客户机上）：`sudo python3 -c "import json;print(json.load(open('/home/openclaw/.openclaw/openclaw.json'))['plugins']['entries']['device-pair'])"` 显示 `'publicUrl': 'wss://<子域名>/v-node'`。没有 publicUrl 说明 `V_PUBLIC_ORIGIN` 没写或不是 https，补上后 `sudo v-ctl reconfigure`。
+
+### N.2 生成一次性接入链接
+
+```bash
+sudo v-ctl openclaw devices join-code
+```
+
+它打印一个 `https://<子域名>/v-node/j/<码>` 链接和一行 `npx openclaw connect …`。链接约 10 分钟有效、只能用一次、只能当节点（没有管理权限）。**只私下给老板本人**（飞书私聊，或远程桌面时你来粘贴），不发群、不贴进文档和交接记录。过期或用过了就再生成一个。
+
+给老板的命令不用它打印的那行，用下面钉住版本的写法（版本 = 客户机的 OpenClaw：`sudo v-ctl openclaw --version`，例如 `2026.9.1`）。
+
+### N.3 老板的电脑连上来
+
+**A. Mac（终端）**：打开「终端」，粘贴：
+
+```bash
+npx -y openclaw@<版本> connect '<接入链接>' --service --display-name 'Boss-MacBook'
+```
+
+装成老板账户下的后台服务，登录后自动连。
+
+**B. Windows / Linux**：在老板**自己登录的桌面里**打开 PowerShell（Windows）或终端（Linux），依次粘贴：
+
+```bash
+npx -y openclaw@<版本> plugins enable cua-computer
+npx -y openclaw@<版本> connect '<接入链接>' --service --display-name 'Boss-PC'
+```
+
+第一行打开屏幕控制。Linux 的后台服务不在图形会话里时看不到屏幕：那就在桌面终端里去掉 `--service` 前台跑着用。
+
+**C. Mac 要看屏幕**：要用 OpenClaw.app（Settings → General → Remote → Direct，Gateway URL 填 `wss://<子域名>/v-node`，还要填客户机的 Gateway 令牌，等于这台客户机的管理钥匙）。这条**没有在测试机上验证**，令牌也不应放到客户电脑上，第一次要做时先问 Tianyi。
+
+### N.4 批准（两步：设备，再命令）
+
+老板那边命令跑起来后 5 分钟内，在客户机上：
+
+```bash
+sudo v-ctl openclaw devices list           # pending 里 displayName 是 Boss-MacBook 的那条，记下 requestId
+sudo v-ctl openclaw devices approve <requestId>
+sudo v-ctl openclaw nodes pending          # 再出现一条同名的，是它要的命令（跑命令、看屏幕）
+sudo v-ctl openclaw nodes approve <requestId>
+sudo v-ctl openclaw nodes status           # Boss-MacBook connected，commands 里有 system.run（看屏幕的还有 computer.act、screen.snapshot）
+```
+
+- 只批**名字对、而且只有一条**的申请。同名的有两条，可能是别人拿到了链接：两条都 `reject`，重新生成链接。
+- 看屏幕的命令有时晚一点才申请：`nodes status` 里没有 `computer.act` 时，过一会儿再看 `nodes pending`。
+
+### N.5 验收（第 7 步第 19 项）
+
+老板在私聊里依次说：
+
+1. 「看看我哪些电脑在线」→ Agent 列出 `Boss-MacBook`（还有 `V host desktop` 的话，那是客户机自己的桌面）。
+2. 「在我的 MacBook 上跑一下 hostname，告诉我结果」→ 回复的是老板电脑的名字，不是客户机的。
+3. 「截一张我电脑屏幕的图发给我」（能看屏幕的才测）→ 收到截图。
+
+### N.6 撤掉一台电脑
+
+```bash
+sudo v-ctl openclaw nodes remove --node 'Boss-MacBook'
+sudo v-ctl openclaw devices list                     # 找到它的 deviceId
+sudo v-ctl openclaw devices remove <deviceId>
+```
+
+老板电脑上停掉服务：`npx -y openclaw@<版本> node uninstall`。
 
 ## 用量看板（V_USAGE，可选）
 

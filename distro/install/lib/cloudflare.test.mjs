@@ -37,9 +37,9 @@ test('first run: creates the tunnel, its V Browser route and a proxied CNAME; se
   const cf = fakeCloudflare();
   const logs = [];
   const r = await setupTunnel({ token: 'api-token-test', accountId: ACC, hostname: 'v.example.com', fetchImpl: cf.fetchImpl, log: (m) => logs.push(m) });
-  assert.deepEqual({ ...r, tunnelToken: undefined }, { tunnelId: 't-123', tunnelName: 'v-distro-v.example.com', created: true, zone: 'example.com', dns: 'created', ingress: 1, tunnelToken: undefined });
+  assert.deepEqual({ ...r, tunnelToken: undefined }, { tunnelId: 't-123', tunnelName: 'v-distro-v.example.com', created: true, zone: 'example.com', dns: 'created', ingress: 2, tunnelToken: undefined });
   assert.equal(r.tunnelToken, SECRET_TUNNEL_TOKEN);
-  assert.deepEqual(cf.state.config.ingress, [{ hostname: 'v.example.com', path: '^/v-browser(?:/.*)?$', service: 'http://127.0.0.1:23890' }, { service: 'http_status:404' }]);
+  assert.deepEqual(cf.state.config.ingress, [{ hostname: 'v.example.com', path: '^/v-browser(?:/.*)?$', service: 'http://127.0.0.1:23890' }, { hostname: 'v.example.com', path: '^/v-node(?:/j/[A-Za-z0-9_-]{22})?$', service: 'http://127.0.0.1:18789' }, { service: 'http_status:404' }]);
   assert.deepEqual(cf.state.records.map((x) => [x.type, x.name, x.content, x.proxied]), [['CNAME', 'v.example.com', 't-123.cfargotunnel.com', true]]);
   assert.ok(!logs.join('\n').includes(SECRET_TUNNEL_TOKEN));
   const again = await setupTunnel({ token: 'api-token-test', accountId: ACC, hostname: 'v.example.com', fetchImpl: cf.fetchImpl });
@@ -58,7 +58,7 @@ test('a name that already points elsewhere is refused unless the customer agreed
 });
 
 test('desktop adds its route; zone found from a deeper hostname; inputs checked', async () => {
-  assert.deepEqual(ingressRules('a.b.example.com', { desktop: true }).map((x) => x.path ?? x.service), ['^/v-browser(?:/.*)?$', '^/desktop-handoff(?:/.*)?$', 'http_status:404']);
+  assert.deepEqual(ingressRules('a.b.example.com', { desktop: true }).map((x) => x.path ?? x.service), ['^/v-browser(?:/.*)?$', '^/desktop-handoff(?:/.*)?$', '^/v-node(?:/j/[A-Za-z0-9_-]{22})?$', 'http_status:404']);
   assert.deepEqual(zoneCandidates('a.b.example.com'), ['a.b.example.com', 'b.example.com', 'example.com']);
   assert.equal(tunnelName('v.example.com'), 'v-distro-v.example.com');
   assert.equal(hostnameOf('https://v.example.com'), 'v.example.com');
@@ -67,7 +67,7 @@ test('desktop adds its route; zone found from a deeper hostname; inputs checked'
   const cf = fakeCloudflare();
   const r = await setupTunnel({ token: 'api-token-test', accountId: ACC, hostname: 'a.b.example.com', desktop: true, fetchImpl: cf.fetchImpl });
   assert.equal(r.zone, 'example.com');
-  assert.equal(r.ingress, 2);
+  assert.equal(r.ingress, 3);
   await assert.rejects(setupTunnel({ token: 'api-token-test', accountId: 'nope', hostname: 'v.example.com', fetchImpl: cf.fetchImpl }), /32-character/);
   await assert.rejects(setupTunnel({ token: 'api-token-test', accountId: ACC, hostname: 'v.other.org', fetchImpl: cf.fetchImpl }), /no Cloudflare zone/);
 });
@@ -75,4 +75,15 @@ test('desktop adds its route; zone found from a deeper hostname; inputs checked'
 test('a missing permission says so', async () => {
   const fetchImpl = async () => ({ ok: false, status: 403, json: async () => ({ success: false, errors: [{ code: 10000, message: 'Authentication error' }] }) });
   await assert.rejects(setupTunnel({ token: 'api-token-test', accountId: ACC, hostname: 'v.example.com', fetchImpl }), /10000: Authentication error.*lacks a permission/);
+});
+
+test('nodes as on V: only the node WebSocket and one-time join links reach the Gateway, on its own port', () => {
+  const rules = ingressRules('v.example.com', { gatewayPort: 18790 });
+  const r = rules.find((x) => x.service === 'http://127.0.0.1:18790');
+  assert.ok(r);
+  const re = new RegExp(r.path);
+  assert.ok(re.test('/v-node'));
+  assert.ok(re.test('/v-node/j/AbCdEfGhIjKlMnOpQrStUv'));
+  for (const p of ['/v-node/', '/v-node/j/short', '/v-node/v1/responses', '/', '/v1/responses', '/j/AbCdEfGhIjKlMnOpQrStUv', '/tools/invoke']) assert.equal(re.test(p), false, p);
+  assert.equal(rules.at(-1).service, 'http_status:404');
 });
