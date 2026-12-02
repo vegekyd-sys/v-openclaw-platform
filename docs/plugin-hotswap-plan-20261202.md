@@ -99,7 +99,7 @@ surface.json 里固定写下这些东西：
 ```js
 // releases/<rev>/impl.mjs
 export const rev = "0.2.0-abc12345";
-export async function createImpl({ sdk, config, logger, store, paths, process }) {
+export async function createImpl({ sdk, config, logger, store, paths, role, rev, host }) // role: "gateway"|"worker"；host: 最近一次注册时的 {runtime, config, registrationMode} {
   return {
     tools:   { desktop_handoff_request: async (ctx, toolCallId, params) => …, … },
     methods: { "vhandoff.foo": async ({ params, respond, … }) => … },
