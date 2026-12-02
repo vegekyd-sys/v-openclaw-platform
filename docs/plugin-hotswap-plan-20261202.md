@@ -141,7 +141,7 @@ export async function createImpl({ sdk, config, logger, store, paths, role, rev,
 - **10-10 探针的 `config.release` 写法**：不采用。它要改 `plugins.*`，会触发插件重载。
 - **V Browser 线程**：负责 V Browser 外壳的线程已改为 vb-pairing-card，12-02 23:2x 已把上面的接口提议发给它。它还没有推送外壳分支，以它的回复为准：如果它先写好了，公共库按它的实现收进 platform，差异在这里改；如果没有，它直接用这个库。两边必须用同一份 `hotswap-shell.mjs`。
 
-**进展（12-02 23:5x）**：公共库已经由 vb-pairing-card 写出 v1.0.0（分支 `claude/vb-pairing-card-d18fd6`，提交 b770f98d，14 个单测），包括工具、钩子、方法、服务和两个内置方法，接口在上面的基础上多了 `host`（最近一次注册的 `api.runtime`、`config`、`registrationMode`）。review 提了 4 处要改：
+**进展（12-02 23:5x）**：公共库已经由 vb-pairing-card 写出 v1.0.0（分支 `claude/vb-pairing-card-d18fd6`，提交 b770f98d，14 个单测），包括工具、钩子、方法、服务和两个内置方法，接口在上面的基础上多了 `host`（最近一次注册的 `api.runtime`、`config`、`registrationMode`）。12-03 00:1x 更新：v1.0.3（提交 80bc86b9，21/21 单测）已修完下面 4 处，并补了 heapUsed、方法只 respond 一次、首次加载失败每 30 s 重试；controller 改为按插件 id 加插件目录区分；V Browser vendored 的副本与它逐字节一致。review 原来提的 4 处：
 - 钩子路径上不能同步加载新版，否则可能超过 before_tool_call 的超时；
 - 新服务启动失败时，要把旧服务拉回来；
 - 等在途调用跑完再 dispose 旧版；
