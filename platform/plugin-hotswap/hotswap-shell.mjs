@@ -1,4 +1,4 @@
-// hotswap-shell v1.0.1 — the stable outer layer of a V plugin on OpenClaw 9.1.
+// hotswap-shell v1.0.3 — the stable outer layer of a V plugin on OpenClaw 9.1.
 //
 // OpenClaw 9.1 caches a plugin's entry module for the life of the process, and
 // a `plugins.*` reload only re-runs register() on the cached module, so new
@@ -16,7 +16,8 @@
 //
 // impl.mjs:
 //   export async function createImpl({ sdk, config, logger, store, paths, role, rev, host }) {
-//     // host: the latest registration's api.runtime, api.config, api.registrationMode
+//     // host: the latest registration's api.runtime, api.config, api.registrationMode;
+//     // logger: forwards to the latest registration's api.logger
 //     return { tools: { name: (ctx, toolCallId, params, signal, onUpdate) => result },
 //              hooks: { before_tool_call: (event, ctx) => … },
 //              methods: { "x.y": (opts) => … },              // opts as 9.1 passes them
@@ -52,7 +53,7 @@ import os from "node:os";
 import path from "node:path";
 import { pathToFileURL } from "node:url";
 
-export const HOTSWAP_SHELL_VERSION = "1.0.1";
+export const HOTSWAP_SHELL_VERSION = "1.0.3";
 const CHECK_INTERVAL_MS = 2_000;
 const SERVICE_STOP_TIMEOUT_MS = 10_000;
 const DISPOSE_WAIT_MS = 5 * 60_000;
@@ -163,7 +164,7 @@ export function createController({ id, pluginRoot, sdk = {}, stateDir = defaultS
     const module = await import(pathToFileURL(path.join(releaseDir, "impl.mjs")).href);
     if (typeof module.createImpl !== "function") throw new Error(`rev ${rev}: impl.mjs exports no createImpl`);
     const impl = await module.createImpl({
-      sdk, config: domain.config, logger, store, role, rev,
+      sdk, config: domain.config, logger: domain.logger, store, role, rev,
       paths: { pluginRoot, releaseDir, stateDir },
       host: domain.host,
     });
@@ -299,8 +300,11 @@ export function createController({ id, pluginRoot, sdk = {}, stateDir = defaultS
     const signature = sha256(JSON.stringify(canonical(config ?? {})));
     if (!domains.has(signature)) {
       const latest = {};
+      const log = (level) => (...args) => (latest.logger ?? logger)?.[level]?.(...args);
       domains.set(signature, {
         config: config ?? {}, active: null, loading: null, failed: null, latest,
+        // The latest registration's api.logger, for the implementation.
+        logger: { debug: log("debug"), info: log("info"), warn: log("warn"), error: log("error") },
         host: {
           get runtime() { return latest.runtime; },
           get config() { return latest.config; },
@@ -308,7 +312,7 @@ export function createController({ id, pluginRoot, sdk = {}, stateDir = defaultS
         },
       });
     }
-    Object.assign(domains.get(signature).latest, { runtime: api.runtime, config: api.config, registrationMode: api.registrationMode });
+    Object.assign(domains.get(signature).latest, { runtime: api.runtime, config: api.config, registrationMode: api.registrationMode, logger: api.logger });
     return signature;
   }
 
@@ -381,10 +385,12 @@ export function createHotswapShell({ id, name, description, pluginRoot, sdk = {}
     description,
     register(api) {
       const logger = api.logger ?? console;
-      let controller = controllers.get(id);
+      // One controller per plugin copy (id and directory) in this process.
+      const controllerKey = `${id}\0${path.resolve(pluginRoot)}`;
+      let controller = controllers.get(controllerKey);
       if (!controller) {
         controller = createController({ id, pluginRoot, sdk, stateDir, logger, surface });
-        controllers.set(id, controller);
+        controllers.set(controllerKey, controller);
       }
       controller.startTimer();
       const config = api.pluginConfig ?? {};
