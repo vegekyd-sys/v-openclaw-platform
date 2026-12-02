@@ -150,7 +150,6 @@ test('vercel preset runs DeepSeek through the Worker pool only', () => {
   assert.match(cfg.agents.defaults.model.primary, /^aigw\//);
   assert.equal(cfg.agents.defaults.models['deepseek/vds-deepseek-flash'], undefined, 'no /vds without DeepSeek');
   assert.ok(cfg.plugins.allow.includes('codex'), 'the Codex harness still carries /vcodex');
-  assert.ok(!make({ V_MODEL_PRESET: 'vercel', V_VCODEX: '0' }).plugins.allow.includes('codex'));
   assert.throws(() => make({ V_MODEL_PRESET: 'other' }), /V_MODEL_PRESET/);
 });
 
@@ -166,12 +165,6 @@ test('/vcodex as on V: GPT-6.2 Sol on the Codex harness, the owner\'s own ChatGP
   assert.deepEqual(cfg.plugins.entries.openai, { enabled: true });
   assert.ok(cfg.agents.defaults.modelPolicy.allow.includes('openai/gpt-6.2-sol'));
   assert.equal(cfg.plugins.entries.codex.config.appServer.serviceTier, 'priority');
-  assert.equal(make({ V_CODEX_SERVICE_TIER: 'default' }).plugins.entries.codex.config.appServer.serviceTier, undefined);
-  assert.throws(() => make({ V_CODEX_SERVICE_TIER: 'flex' }), /V_CODEX_SERVICE_TIER/);
-  const off = make({ V_VCODEX: '0' });
-  assert.equal(off.agents.defaults.models['openai/gpt-6.2-sol'], undefined);
-  assert.equal(off.models.providers.openai, undefined);
-  assert.equal(off.plugins.entries.codex.config.appServer.serviceTier, undefined);
   assert.equal(make({}, { codexCommand: null }).models.providers.openai, undefined, 'no codex CLI, no /vcodex');
   for (const c of [cfg, make({ V_MODEL_PRESET: 'vercel' })]) {
     const aliases = Object.values(c.agents.defaults.models).map((m) => m.alias);
@@ -329,13 +322,7 @@ test('/vcc as on V: Claude Opus 5.5 on the claude-cli backend, anthropic plugin,
   assert.ok(cfg.plugins.allow.includes('anthropic'));
   assert.deepEqual(cfg.plugins.entries.anthropic, { enabled: true });
   assert.ok(cfg.agents.defaults.modelPolicy.allow.includes('anthropic/claude-opus-5-5'));
-  assert.deepEqual(CLAUDE_CODE_SETTINGS_ENV, { CLAUDE_CODE_AUTO_COMPACT_WINDOW: '900000', DISABLE_AUTOUPDATER: '1' });
-  assert.equal(make({ V_VCC: '0' }).agents.defaults.models['anthropic/claude-opus-5-5'], undefined);
-  assert.ok(!make({ V_VCC: '0' }).plugins.allow.includes('anthropic'));
+  assert.deepEqual(CLAUDE_CODE_SETTINGS_ENV, { CLAUDE_CODE_AUTO_COMPACT_WINDOW: '900000' });
   assert.equal(make({}, { claudeCommand: null }).agents.defaults.models['anthropic/claude-opus-5-5'], undefined, 'no Claude Code, no /vcc');
-  const blocked = make({ V_UNREACHABLE: 'openai,anthropic' });
-  assert.equal(blocked.agents.defaults.models['anthropic/claude-opus-5-5'], undefined);
-  assert.equal(blocked.agents.defaults.models['openai/gpt-6.2-sol'], undefined);
-  assert.ok(blocked.plugins.allow.includes('codex'), '/vds still runs on the Codex harness');
   assert.deepEqual(make({}).agents.defaults.model, { primary: 'deepseek/vds-deepseek-flash', fallbacks: ['deepseek/deepseek-flash'] }, 'the default model stays /vds');
 });

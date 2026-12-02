@@ -95,11 +95,8 @@ function modelSetup(preset, env, codex) {
   throw new Error(`V_MODEL_PRESET must be one of ${MODEL_PRESETS.join(', ')}`);
 }
 
-/** install.env V_VCODEX: /vcodex (GPT through the Codex harness, the customer's own ChatGPT login). On unless 0. */
-export const vcodexEnabled = (env) => String(env?.V_VCODEX ?? '1').trim() !== '0';
-
 // V's /vcodex (openclaw.json on V, 2026-12-02): GPT-6.2 Sol through the Codex app-server, thinking high.
-// The provider has no baseUrl or key: the owner's ChatGPT sign-in (`v-ctl login openai`) is an OpenClaw
+// The provider has no baseUrl or key: the owner's ChatGPT sign-in (`openclaw models auth login`) is an OpenClaw
 // auth profile, and the codex plugin hands its tokens to the app-server without writing them to disk.
 // 6.2 is not in the bundled catalogue, so the model row is written out as on V (docs/gpt62-sol-astra-20261118.md).
 export const VCODEX_MODEL = 'openai/gpt-6.2-sol';
@@ -157,23 +154,20 @@ export function feishuAccess(ownerOpenId, mode = 'open') {
 /** install.env V_UNREACHABLE: comma-separated service names preflight could not reach. */
 export const unreachableServices = (env) => new Set(String(env?.V_UNREACHABLE ?? '').split(',').map((x) => x.trim().toLowerCase()).filter(Boolean));
 
-/** install.env V_VCC: /vcc (Claude Opus through Claude Code, the customer's own Claude sign-in). On unless 0. */
-export const vccEnabled = (env) => String(env?.V_VCC ?? '1').trim() !== '0';
-
 // V's /vcc (openclaw.json on V, 2026-12-02): Claude Opus 5.5 through OpenClaw's claude-cli backend
 // (Claude Code, found on PATH as /opt/v/bin/claude), thinking high. No anthropic provider row and no
 // contextTokens: with either, Opus 5.5 lost its thinking metadata (docs/experiments/vcc-compact-window.md).
-// The sign-in belongs to Claude Code itself (`v-ctl login claude`), not to OpenClaw.
+// The sign-in belongs to Claude Code itself (`claude auth login`), not to OpenClaw.
 export const VCC_MODEL = 'anthropic/claude-opus-5-5';
 export const vccModels = () => ({ [VCC_MODEL]: { alias: 'vcc', agentRuntime: { id: 'claude-cli' }, params: { thinking: 'high' } } });
 
 /**
- * Claude Code's own user settings for the service user (~/.claude/settings.json, env keys merged in).
- * OpenClaw clears these names from the claude process's environment, so a Gateway env line would not
- * reach it; Claude Code reads its settings file itself. V: the 900k compaction window (#341).
- * DISABLE_AUTOUPDATER: the CLI is the release's pinned copy, not one that updates itself.
+ * Claude Code's own user settings for the service user (~/.claude/settings.json, env keys merged in),
+ * as on V (scripts/configure-v-claude-code-compact-window.mjs, #341): the 900k compaction window.
+ * OpenClaw clears this name from the claude process's environment, so a Gateway env line would not
+ * reach it; Claude Code reads its settings file itself.
  */
-export const CLAUDE_CODE_SETTINGS_ENV = { CLAUDE_CODE_AUTO_COMPACT_WINDOW: '900000', DISABLE_AUTOUPDATER: '1' };
+export const CLAUDE_CODE_SETTINGS_ENV = { CLAUDE_CODE_AUTO_COMPACT_WINDOW: '900000' };
 
 export function createConfig(o) {
   if (!PROFILES.includes(o.profile)) throw new Error(`profile must be one of ${PROFILES.join(', ')}`);
@@ -182,10 +176,9 @@ export function createConfig(o) {
   const preset = env.V_MODEL_PRESET || 'deepseek';
   // The Codex harness carries /vds (DeepSeek preset) and /vcodex (the owner's ChatGPT login).
   const vds = preset === 'deepseek' && !!o.codexCommand;
-  // A service preflight found unreachable (V_UNREACHABLE=openai,anthropic) leaves its alias out.
-  const unreachableEarly = unreachableServices(env);
-  const vcodex = !!o.codexCommand && vcodexEnabled(env) && !unreachableEarly.has('openai');
-  const vcc = !!o.claudeCommand && vccEnabled(env) && !unreachableEarly.has('anthropic');
+  // As on V: /vcodex whenever the Codex CLI is there, /vcc whenever Claude Code is.
+  const vcodex = !!o.codexCommand;
+  const vcc = !!o.claudeCommand;
   const codex = vds || vcodex;
   const m = modelSetup(preset, env, vds);
   if (vcodex) {
@@ -210,11 +203,6 @@ export function createConfig(o) {
   const xai = has('XAI_API_KEY') && !unreachable.has('xai');
   const maxWorkers = Math.max(1, Math.min(48, Number(env.V_WORKERS_MAX || 4) || 4));
   const plugin = (p) => path.join(o.releaseDir, p);
-  // V runs the app-server on the priority tier (faster turns, more of the ChatGPT plan's quota per turn).
-  // V_CODEX_SERVICE_TIER=default turns it off.
-  const tierRaw = String(env.V_CODEX_SERVICE_TIER ?? 'priority').trim().toLowerCase();
-  if (!['priority', 'default', ''].includes(tierRaw)) throw new Error('V_CODEX_SERVICE_TIER must be priority or default');
-  const serviceTier = vcodex && tierRaw === 'priority' ? 'priority' : null;
 
   if (xai) {
     m.providers.xai = {
@@ -316,7 +304,7 @@ export function createConfig(o) {
         ...(embeddings ? { google: { enabled: true } } : {}),
         ...(xai ? { xai: { enabled: true } } : {}),
         ...(feishu ? { feishu: { enabled: true } } : {}),
-        ...(codex ? { codex: { enabled: true, config: { codexPlugins: { enabled: false }, codexDynamicToolsLoading: 'searchable', codexDynamicToolsExclude: ['openclaw'], appServer: { mode: 'yolo', ...(serviceTier ? { serviceTier } : {}), approvalPolicy: 'never', sandbox: 'danger-full-access', command: o.codexCommand } } } } : {}),
+        ...(codex ? { codex: { enabled: true, config: { codexPlugins: { enabled: false }, codexDynamicToolsLoading: 'searchable', codexDynamicToolsExclude: ['openclaw'], appServer: { mode: 'yolo', serviceTier: 'priority', approvalPolicy: 'never', sandbox: 'danger-full-access', command: o.codexCommand } } } } : {}),
         'v-session-relay': { enabled: true, config: { workerGuard: true, ...(env.V_OWNER_NAME ? { ownerName: env.V_OWNER_NAME } : {}) } },
         'vlab-agent-worker-isolation': {
           enabled: true,

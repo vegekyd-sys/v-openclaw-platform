@@ -141,8 +141,6 @@ node_modules，换完逐文件核对），然后重启一次。版本不是捕�
 | --- | --- | --- |
 | `V_OWNER_NAME` | 是 | 主人称呼，写进 `install.json` 给工作区用 |
 | `V_MODEL_PRESET` | 否，默认 `deepseek` | `deepseek`（DeepSeek 直连，同 V：`/vds` Codex + Worker）或 `vercel`（Vercel AI Gateway 上的 DeepSeek，仅 Worker） |
-| `V_VCODEX` / `V_VCC` | 否，默认都开 | `/vcodex`（GPT-6.2 Sol 走 Codex）和 `/vcc`（Claude Opus 5.5 走 Claude Code），同 V；用老板自己的账号（`v-ctl login openai|claude`），没登录时能力清单 `vcodex`/`vcc` 为 `on:false`；写 `0` 关掉；`V_UNREACHABLE` 含 `openai`/`anthropic` 时不出现 |
-| `V_CODEX_SERVICE_TIER` | 否，默认 `priority` | 同 V；`default` 时 Codex 不走 priority 档（少耗老板 ChatGPT 额度） |
 | `DEEPSEEK_API_KEY` / `AI_GATEWAY_API_KEY` | 按 preset 二选一 | 模型 key（secrets.env） |
 | `OPENCLAW_GATEWAY_TOKEN` | 安装器生成 | Gateway 鉴权（secrets.env） |
 | `FEISHU_APP_ID` + `FEISHU_APP_SECRET` | 否 | 有就开原生飞书通道（websocket 长连接）；没有就不开 |
@@ -207,4 +205,4 @@ Gateway 只绑回环，其余（模型、Worker、记忆、harness）与 standal
 - 2026-12-01 晚 同步 v-browser PR #13 头 6f985d84（Broker、插件字节到 6ee6226 不变）：「配对给谁」的名字回落（上下文名字 → 私聊会话标签 → Broker 可选身份解析钩子）；扩展换成 103b771 的 0.3.0 自分发包（带商店公钥，扩展 ID `ijmfpacelkpbhohdkfkjoicnaeigicpi`）；`V_BROWSER_PAIR_PAGE_URL` 默认 `https://vbrowser.tianyi.live/pair`（站点已上线），写成空值退回粘贴配对码。
 - 2026-12-02 V Browser 换成 Tianyi 在 VLab 真机验收通过的版本 v-browser main 1006b9d6（PR #13、#14）：插件 0.6.0，`v_browser_pair` 由插件把连接链接直接私信给本人（飞书用机器人应用发卡片，其他渠道 `openclaw message send`），模型只知道「已发送」，拿不到链接；没有直发路径时退回由模型转发。Broker 0.5.0 字节不变；扩展 0.3.0 自分发包不变（内容与 1006b9d6 打出的包一致）。中心配对页「没装插件」状态多了「直接下载安装包」，下载地址按配对码推成本机 `https://<子域名>/v-browser/download`。payload 的 `skills/v-browser-device/SKILL.md` 和 RUNBOOK B.4/B.5 按新流程改写。
 - 2026-12-01 加可选的 Token 用量看板（`V_USAGE`，包里 `optional/usage`，与 V 的 `apps/v-token-dashboard` 本机模式共用）；它的 Cloudflare 令牌单独放在 `/etc/v/usage-cloudflare.env`。
-- 2026-12-03 加 `/vcodex`、`/vcc`（同 V）：`openai` 插件和 `models.providers.openai`（只有模型行，登录是 OpenClaw 的 auth profile）、`anthropic` 插件和 `anthropic/claude-opus-5-5`（claude-cli，不写 provider 行）；`runtime/tools.json` 加 Claude Code 2.1.280（锁 `runtime/locks/claude-code`）；configure 保留 `openclaw.json` 的 `auth`，并合并写服务用户的 `~/.claude/settings.json`（`CLAUDE_CODE_AUTO_COMPACT_WINDOW=900000`、`DISABLE_AUTOUPDATER=1`）；新命令 `v-ctl login openai|claude|status`；能力清单加 `vcodex`、`vcc`；预检加 `openai`、`anthropic`；Codex 走 priority 档（`V_CODEX_SERVICE_TIER`）。去掉 `/ds-pro` 和 vercel 预设的 `/v` 别名。
+- 2026-12-03 加 `/vcodex`、`/vcc`，与 V 相同：`openai` 插件和 `models.providers.openai`（只有模型行，ChatGPT 登录是 OpenClaw 的 auth profile）、Codex `serviceTier: priority`；`anthropic` 插件和 `anthropic/claude-opus-5-5`（claude-cli，不写 provider 行）；`runtime/tools.json` 加 Claude Code 2.1.280（锁 `runtime/locks/claude-code`）；configure 保留 `openclaw.json` 的 `auth`（否则每次 reconfigure 都会把 ChatGPT 登录冲掉），并像 V 一样合并写服务用户的 `~/.claude/settings.json`（`CLAUDE_CODE_AUTO_COMPACT_WINDOW=900000`）。去掉 `/ds-pro` 和 vercel 预设的 `/v` 别名。

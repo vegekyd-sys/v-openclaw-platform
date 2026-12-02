@@ -865,21 +865,10 @@ function chownState(target = P.state) {
   run('chown', ['-R', `${P.user}:${P.user}`, target]);
 }
 
-export function signInCapability({ alias, models, signedIn, flag, service, unreachable, account, login }) {
-  if (models.includes(alias) && signedIn === true) return { on: true };
-  if (models.includes(alias)) return { on: false, reason: signedIn === null ? `could not tell whether ${account} is signed in` : `not signed in to the owner's ${account} account`, howTo: `${login}, then v-ctl reconfigure` };
-  if (unreachable.has(service)) return { on: false, reason: `${service} is unreachable from this machine (preflight)`, howTo: `needs a network path to ${service}; then remove ${service} from V_UNREACHABLE and run v-ctl reconfigure` };
-  return { on: false, reason: `${flag}=0 or its CLI is not installed`, howTo: `remove ${flag}=0 from install.env, then v-ctl reconfigure` };
-}
-
-/** Merge keys into ~/.claude/settings.json (Claude Code's own user settings): env keys are set, everything else the owner put there stays. */
-export function mergeClaudeSettings(current, { env = {}, apiKeyHelper } = {}) {
+/** Merge env keys into ~/.claude/settings.json (Claude Code's own user settings), as V's configure-v-claude-code-compact-window.mjs does; other keys stay. */
+export function mergeClaudeSettings(current, { env = {} } = {}) {
   const next = current && typeof current === 'object' && !Array.isArray(current) ? { ...current } : {};
   next.env = { ...(next.env && typeof next.env === 'object' ? next.env : {}), ...env };
-  if (apiKeyHelper !== undefined) {
-    if (apiKeyHelper) next.apiKeyHelper = apiKeyHelper;
-    else delete next.apiKeyHelper;
-  }
   return next;
 }
 
@@ -894,42 +883,9 @@ function writeClaudeSettings(dir, patch) {
   return file;
 }
 
-/** Claude Code as the service user: `auth status --json`. true / false, or null when it could not tell. */
-function claudeSignedIn() {
-  const bin = path.join(P.bin, 'claude');
-  if (!fs.existsSync(bin)) return false;
-  const r = spawnSync('runuser', ['-u', P.user, '--', 'env', '-i', `HOME=${P.home}`, `USER=${P.user}`, `PATH=${P.bin}:/usr/bin:/bin`, 'LANG=C.UTF-8', bin, 'auth', 'status', '--json'], { encoding: 'utf8', timeout: 30000 });
-  try { return JSON.parse(r.stdout).loggedIn === true; } catch { return null; }
-}
-
-/**
- * `v-ctl login claude --api-key`: an Anthropic API key from stdin into ~/.claude/anthropic-api-key
- * (0600, the service user's), read by Claude Code through apiKeyHelper. Never printed, never in argv.
- * `--remove` takes it out again (subscription sign-ins are Claude Code's own: `claude auth logout`).
- */
-async function cmdLoginClaudeKey(opts) {
-  const dir = path.join(P.home, '.claude');
-  const keyFile = path.join(dir, 'anthropic-api-key');
-  if (opts.remove) {
-    fs.rmSync(keyFile, { force: true });
-    writeClaudeSettings(dir, { apiKeyHelper: null });
-    out({ step: 'login-claude', apiKey: false });
-    return;
-  }
-  const chunks = [];
-  for await (const c of process.stdin) chunks.push(c);
-  const key = Buffer.concat(chunks).toString('utf8').trim();
-  if (!/^sk-ant-[A-Za-z0-9_-]{20,}$/.test(key)) throw new Error('expected one Anthropic API key (sk-ant-...) on stdin');
-  fs.mkdirSync(dir, { recursive: true, mode: 0o700 });
-  fs.writeFileSync(keyFile, `${key}\n`, { mode: 0o600 });
-  fs.chmodSync(keyFile, 0o600);
-  writeClaudeSettings(dir, { apiKeyHelper: `cat ${keyFile}` });
-  out({ step: 'login-claude', apiKey: true, signedIn: claudeSignedIn() });
-}
-
 /**
  * What configure keeps from the live openclaw.json when it writes a new one: `auth`, which OpenClaw
- * itself writes when the owner signs in (`v-ctl login openai`: auth.profiles and auth.order; the
+ * itself writes when the owner signs in to ChatGPT for /vcodex (auth.profiles and auth.order; the
  * tokens are in the agent's sqlite store, not here). Without it every reconfigure or update would
  * sign /vcodex out.
  */
@@ -976,8 +932,7 @@ async function cmdConfigure(opts) {
   const aliases = configureAliases(env);
   const runtime = configureRuntimeEnv();
   const { unreachableServices } = await import(path.join(fs.realpathSync(releaseDir), 'config/openclaw-config.mjs'));
-  const signIns = { openai: Boolean(cfg.auth?.order?.openai?.length), claude: vccOn ? claudeSignedIn() : false };
-  const caps = capabilities(env, { unreachable: unreachableServices(env), usageToken: usageTokenState(), models: Object.values(cfg.agents.defaults.models).map((m) => m.alias), signIns });
+  const caps = capabilities(env, { unreachable: unreachableServices(env), usageToken: usageTokenState() });
   const capsFile = path.join(P.state, 'v-capabilities.json');
   fs.writeFileSync(capsFile, `${JSON.stringify({ at: new Date().toISOString(), ...caps }, null, 2)}\n`);
   run('chown', [`${P.user}:${P.user}`, capsFile]);
@@ -990,7 +945,7 @@ async function cmdConfigure(opts) {
  * configure, so the onboarding can tell the owner what is off (and what would turn it on).
  */
 export const VBROWSER_HOWTO = 'V_BROWSER=1 in install.env and a public origin: CLOUDFLARE_TUNNEL_TOKEN in secrets.env, V_PUBLIC_ORIGIN=https://<domain> in install.env, and in the Cloudflare tunnel a route <domain>/v-browser -> http://127.0.0.1:23890; then v-ctl reconfigure (RUNBOOK: V Browser)';
-export function capabilities(env, { unreachable = new Set(), usageToken, models = [], signIns = {} } = {}) {
+export function capabilities(env, { unreachable = new Set(), usageToken } = {}) {
   const has = (k) => typeof env[k] === 'string' && env[k].length > 0;
   const cap = (on, offReason, howTo) => (on ? { on: true } : { on: false, reason: offReason, howTo });
   const keyed = (keys, service, what) => {
@@ -1021,9 +976,6 @@ export function capabilities(env, { unreachable = new Set(), usageToken, models 
         : { on: true, installUrl: `${env.V_PUBLIC_ORIGIN}/v-browser/` },
     nightshift: cap(has('V_NIGHTSHIFT_URL'), 'no Night Shift service', 'V_NIGHTSHIFT_URL in install.env'),
     usageDashboard: usageCapability(env, { token: usageToken }),
-    // /vcodex and /vcc run on the customer's own accounts: on once the alias is there and they signed in.
-    vcodex: signInCapability({ alias: 'vcodex', models, signedIn: signIns.openai, flag: 'V_VCODEX', service: 'openai', unreachable, account: 'ChatGPT', login: 'sudo v-ctl login openai' }),
-    vcc: signInCapability({ alias: 'vcc', models, signedIn: signIns.claude, flag: 'V_VCC', service: 'anthropic', unreachable, account: 'Claude', login: 'sudo v-ctl login claude (or --api-key)' }),
     unreachable: [...unreachable].sort(),
   };
 }
@@ -1629,7 +1581,7 @@ function parseOpts(argv) {
   const opts = { _: [] };
   for (let i = 0; i < argv.length; i += 1) {
     const a = argv[i];
-    if (a === '--check-history' || a === '--history-only' || a === '--skip-tools' || a === '--force' || a === '--restart' || a === '--remove') opts[a.slice(2).replace(/-([a-z])/g, (_, c) => c.toUpperCase())] = true;
+    if (a === '--check-history' || a === '--history-only' || a === '--skip-tools' || a === '--force' || a === '--restart') opts[a.slice(2).replace(/-([a-z])/g, (_, c) => c.toUpperCase())] = true;
     else if (a === '--live' || a === '--dry-run' || a === '--write' || a === '--replace-dns' || a === '--full') opts[a.slice(2)] = true;
     else if (a.startsWith('--')) { opts[a.slice(2)] = argv[i + 1]; i += 1; }
     else opts._.push(a);
@@ -1648,7 +1600,6 @@ async function main() {
     case 'split-env': cmdSplitEnv(opts._[0]); break;
     case 'switch': cmdSwitch(opts._[0]); break;
     case 'configure': await cmdConfigure(opts); break;
-    case 'login-claude-key': await cmdLoginClaudeKey(opts); break;
     case 'seed-workspace': await cmdSeedWorkspace(); break;
     case 'units': cmdUnits(); break;
     case 'health': await cmdHealth(opts); break;
