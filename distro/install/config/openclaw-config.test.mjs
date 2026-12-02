@@ -324,6 +324,7 @@ test('/vcc as on V: Claude Opus 5.5 on the claude-cli backend, anthropic plugin,
   assert.deepEqual(cfg.plugins.entries.anthropic, { enabled: true });
   assert.ok(cfg.agents.defaults.modelPolicy.allow.includes('anthropic/claude-opus-5-5'));
   assert.deepEqual(CLAUDE_CODE_SETTINGS_ENV, { CLAUDE_CODE_AUTO_COMPACT_WINDOW: '900000' });
+  assert.deepEqual(cfg.agents.defaults.heartbeat, { every: '0m', target: 'none' }, 'V\'s heartbeat: off, and nothing delivered to the owner');
   assert.equal(make({}, { claudeCommand: null }).agents.defaults.models['anthropic/claude-opus-5-5'], undefined, 'no Claude Code, no /vcc');
   assert.deepEqual(make({}).agents.defaults.model, { primary: 'deepseek/vds-deepseek-flash', fallbacks: ['deepseek/deepseek-flash'] }, 'the default model stays /vds');
 });

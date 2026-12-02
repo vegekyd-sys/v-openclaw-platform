@@ -251,7 +251,9 @@ export function createConfig(o) {
         typingMode: 'instant',
         reasoningDefault: 'off',
         maxConcurrent: 8,
-        heartbeat: { every: '0m' },
+        // As on V: no heartbeat runs, and heartbeat-delivered system events (a node command's completion
+        // receipt) stay internal instead of reaching the owner with OpenClaw's "First heartbeat alert" tip.
+        heartbeat: { every: '0m', target: 'none' },
         contextPruning: { mode: 'cache-ttl', ttl: '1m' },
         // V's compaction: the Worker plugin's quality-checked provider, one retry when the summary fails its check.
         compaction: { mode: 'safeguard', keepRecentTokens: 8000, recentTurnsPreserve: 3, midTurnPrecheck: { enabled: true }, timeoutSeconds: 360, model: m.fastModel, notifyUser: true, provider: 'versa-fast-quality-v1', qualityGuard: { enabled: true, maxRetries: 1 } },
