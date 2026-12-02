@@ -88,7 +88,7 @@ function defaultStateDir(id) {
 }
 
 function processRole() {
-  return process.env.VLAB_WORKER_CHILD ? "worker" : "gateway";
+  return process.env.VLAB_WORKER_CHILD === "1" ? "worker" : "gateway";
 }
 
 const errorText = (error) => String(error?.stack ?? error?.message ?? error).split("\n").slice(0, 3).join(" | ").slice(0, 500);
