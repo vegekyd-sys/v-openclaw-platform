@@ -141,3 +141,20 @@ test('capability vBrowser: on only with V_BROWSER=1 and a public origin; local-o
   assert.match(local.reason, /no V_PUBLIC_ORIGIN/);
   assert.deepEqual(capabilities({ V_BROWSER: '1', V_PUBLIC_ORIGIN: 'https://v.example.com' }).vBrowser, { on: true, installUrl: 'https://v.example.com/v-browser/' });
 });
+
+test('pairing cards in the Agent\'s own name: operator overrides beside the plugin, "V Browser" kept; none for V', async () => {
+  const { writeCardOverrides } = await import('./vbrowser.mjs');
+  const fsm = await import('node:fs'); const os = await import('node:os'); const pathm = await import('node:path');
+  const root = fsm.mkdtempSync(pathm.join(os.tmpdir(), 'vb-cards-'));
+  fsm.mkdirSync(pathm.join(root, 'releases', '0.7.0-x', 'templates'), { recursive: true });
+  fsm.writeFileSync(pathm.join(root, 'current'), '0.7.0-x\n');
+  fsm.writeFileSync(pathm.join(root, 'releases', '0.7.0-x', 'templates', 'feishu-pairing-card.json'), JSON.stringify({ a: '连上后，V 可以用。在 V Browser 插件里', b: '跟 V 说一声', c: 'V 用这台 Chrome', d: 'VB V2' }));
+  assert.deepEqual(writeCardOverrides(root, '小顾'), ['feishu-pairing-card.json']);
+  const out = JSON.parse(fsm.readFileSync(pathm.join(root, 'templates', 'feishu-pairing-card.json'), 'utf8'));
+  assert.deepEqual(out, { a: '连上后，小顾可以用。在 V Browser 插件里', b: '跟小顾说一声', c: '小顾用这台 Chrome', d: 'VB V2' });
+  writeCardOverrides(root, 'Max');
+  assert.match(fsm.readFileSync(pathm.join(root, 'templates', 'feishu-pairing-card.json'), 'utf8'), /连上后，Max 可以用/);
+  assert.deepEqual(writeCardOverrides(root, 'V'), []);
+  assert.equal(fsm.existsSync(pathm.join(root, 'templates')), false);
+  fsm.rmSync(root, { recursive: true, force: true });
+});

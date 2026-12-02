@@ -524,6 +524,70 @@ function resolveCreateTargetParams(params) {
 	};
 }
 //#endregion
+// v-relay-cdp-diagnostics-v1: metadata-only CDP timeline, on while $OPENCLAW_STATE_DIR/vbrowser-cdp-diag.enabled exists.
+const vbDiag = (() => {
+	const fsm = process.getBuiltinModule("node:fs");
+	const pathm = process.getBuiltinModule("node:path");
+	const stateDir = process.env.OPENCLAW_STATE_DIR || "";
+	const flag = stateDir ? pathm.join(stateDir, "vbrowser-cdp-diag.enabled") : "";
+	const dir = stateDir ? pathm.join(stateDir, "vbrowser-cdp-diag") : "";
+	let enabled = false, checkedAt = 0, lines = [], counts = {}, timer = null;
+	const isOn = () => {
+		const now = Date.now();
+		if (now - checkedAt > 3e3) {
+			checkedAt = now;
+			try { enabled = Boolean(flag) && fsm.existsSync(flag); } catch { enabled = false; }
+		}
+		return enabled;
+	};
+	const short = (value) => value === void 0 || value === null ? void 0 : String(value).slice(-8);
+	const extras = (method, p) => {
+		if (!p || typeof p !== "object") return void 0;
+		switch (method) {
+			case "Page.lifecycleEvent": return { name: p.name, frame: short(p.frameId) };
+			case "Page.frameStartedLoading":
+			case "Page.frameStoppedLoading":
+			case "Page.frameDetached": return { frame: short(p.frameId) };
+			case "Page.frameAttached": return { frame: short(p.frameId), parent: short(p.parentFrameId) };
+			case "Page.frameNavigated": return { frame: short(p.frame?.id), parent: short(p.frame?.parentId) };
+			case "Target.attachedToTarget": return { type: p.targetInfo?.type, wait: p.waitingForDebugger, child: short(p.sessionId) };
+			case "Target.detachedFromTarget": return { child: short(p.sessionId) };
+			case "Target.setAutoAttach": return { auto: p.autoAttach, wait: p.waitForDebuggerOnStart, flatten: p.flatten };
+			case "Target.createTarget": return { background: p.background, focus: p.focus };
+			case "Fetch.enable": return { types: Array.isArray(p.patterns) ? p.patterns.map((x) => x?.resourceType ?? "*") : ["(none)"] };
+			case "Fetch.requestPaused": return { type: p.resourceType, response: p.responseStatusCode !== void 0 };
+			case "Network.setCacheDisabled": return { disabled: p.cacheDisabled };
+			case "Network.requestWillBeSent": return { type: p.type, req: short(p.requestId) };
+			case "Network.responseReceived": return { type: p.type, req: short(p.requestId), status: p.response?.status, disk: p.response?.fromDiskCache, sw: p.response?.fromServiceWorker };
+			case "Network.requestServedFromCache":
+			case "Network.loadingFinished": return { req: short(p.requestId) };
+			case "Network.loadingFailed": return { type: p.type, req: short(p.requestId), error: p.errorText, canceled: p.canceled, blocked: p.blockedReason };
+			default: return void 0;
+		}
+	};
+	const flush = () => {
+		timer = null;
+		if (!lines.length && !Object.keys(counts).length) return;
+		if (Object.keys(counts).length) { lines.push(JSON.stringify({ t: Date.now(), counted: counts })); counts = {}; }
+		const out = lines.join("\n") + "\n";
+		lines = [];
+		try {
+			fsm.mkdirSync(dir, { recursive: true });
+			fsm.appendFile(pathm.join(dir, new Date().toISOString().slice(0, 10) + ".jsonl"), out, () => {});
+		} catch {}
+	};
+	return (dirn, method, session, params, more) => {
+		try {
+			if (!isOn()) return;
+			if (method === "Network.dataReceived" || (typeof method === "string" && method.endsWith("ExtraInfo"))) {
+				counts[method] = (counts[method] ?? 0) + 1;
+			} else {
+				lines.push(JSON.stringify({ t: Date.now(), d: dirn, m: method, s: session, ...more, x: extras(method, params) }));
+			}
+			if (!timer) { timer = setTimeout(flush, 1e3); timer.unref?.(); }
+		} catch {}
+	};
+})();
 //#region extensions/browser/src/browser/extension-relay/relay-fetch.ts
 const STREAM_PREFIX = "openclaw-fetch-stream:";
 const REQUEST_COMMANDS = /* @__PURE__ */ new Set([
@@ -535,6 +599,25 @@ const REQUEST_COMMANDS = /* @__PURE__ */ new Set([
 	"Fetch.getResponseBody",
 	"Fetch.takeResponseBodyAsStream"
 ]);
+// v-stale-interception-fetch-lease-v1: Chrome already dropped this paused request; nothing is left to continue or clean up.
+function isStaleFetchInterception(error) {
+	return /Invalid InterceptionId|Invalid state for continueInterceptedRequest/u.test(String(error?.message ?? error));
+}
+// v-relay-document-interception-v1: OpenClaw's guard reads documents only; other requests need no round trip to V.
+function relayInterceptsAllRequests() {
+	return process.env.OPENCLAW_RELAY_INTERCEPT_ALL_REQUESTS === "1";
+}
+function documentOnlyFetchParams(params) {
+	if (relayInterceptsAllRequests()) return params;
+	const patterns = Array.isArray(params?.patterns) ? params.patterns : [{ urlPattern: "*" }];
+	return {
+		...params,
+		patterns: patterns.map((pattern) => pattern && typeof pattern === "object" && pattern.resourceType === void 0 ? {
+			...pattern,
+			resourceType: "Document"
+		} : pattern)
+	};
+}
 /** One physical Fetch domain; exact logical-session objects own its exclusive lease. */
 var RelayFetch = class {
 	constructor(send) {
@@ -554,7 +637,7 @@ var RelayFetch = class {
 		try {
 			if (this.state.kind === "gone" || this.state.kind === "retiring" || this.closedOwners.has(owner)) throw new Error("Fetch session detached");
 			if (ownedIO && typeof handle === "string") return this.streamCommand(owner, method, handle, input);
-			if (method === "Fetch.enable") return this.enable(owner, emit, input);
+			if (method === "Fetch.enable") return this.enable(owner, emit, documentOnlyFetchParams(input));
 			if (method === "Fetch.disable") {
 				if (!("lease" in this.state) || this.state.lease.owner !== owner) return Promise.resolve({});
 				return this.release(this.state.lease, "disable").then(() => ({}));
@@ -677,7 +760,8 @@ var RelayFetch = class {
 			this.assertLiveLease(lease);
 			return result;
 		} catch (error) {
-			this.fence(lease, error);
+			// v-stale-interception-fetch-lease-v1: one stale request is not a reason to stop intercepting for the whole page.
+			if (!isStaleFetchInterception(error)) this.fence(lease, error);
 			throw error;
 		}
 	}
@@ -718,10 +802,20 @@ var RelayFetch = class {
 		const operation = Promise.resolve().then(async () => {
 			this.assertLiveLease(lease);
 			if (lease.pauses.get(pause.nativeId) !== pause) throw new Error("Fetch pause retired before command dispatch");
-			let result = await this.nativeFetch(lease, method, {
-				...params,
-				requestId: pause.nativeId
-			});
+			let result;
+			try {
+				result = await this.nativeFetch(lease, method, {
+					...params,
+					requestId: pause.nativeId
+				});
+			} catch (error) {
+				// v-stale-interception-fetch-lease-v1: forget the dropped request so cleanup and disable do not trip over it.
+				if (isStaleFetchInterception(error) && lease.pauses.get(pause.nativeId) === pause) {
+					lease.pauses.delete(pause.nativeId);
+					pause.pending = void 0;
+				}
+				throw error;
+			}
 			this.assertLiveLease(lease);
 			if (method === "Fetch.takeResponseBodyAsStream") {
 				const response = asOptionalRecord(result);
@@ -807,12 +901,16 @@ var RelayFetch = class {
 		return done;
 	}
 	sendPauseCleanup(pause) {
-		return pause.kind === "auth" ? this.send("Fetch.continueWithAuth", {
+		return (pause.kind === "auth" ? this.send("Fetch.continueWithAuth", {
 			requestId: pause.nativeId,
 			authChallengeResponse: { response: "CancelAuth" }
 		}) : this.send("Fetch.failRequest", {
 			requestId: pause.nativeId,
 			errorReason: "Aborted"
+		})).catch((error) => {
+			// v-stale-interception-fetch-lease-v1: a request Chrome already dropped is already cleaned up.
+			if (isStaleFetchInterception(error)) return {};
+			throw error;
 		});
 	}
 	streamCommand(owner, method, handle, params) {
@@ -1135,6 +1233,8 @@ var RelaySessionOwner = class {
 			if (method === "Runtime.runIfWaitingForDebugger" && physical.attached) physical.attached.waitingForDebugger = false;
 			return result;
 		} catch (error) {
+			// v-relay-gone-child-detach-v1: the child target is already gone, which is what a detach asks for.
+			if (method === "Target.detachFromTarget" && /No session with given id|No target with given id|Session with given id not found/u.test(String(error?.message ?? error))) return {};
 			// v-stale-interception-v1: a paused request Chrome already dropped (cross-site navigation)
 			// fails alone; it is not a reason to retire the tab.
 			const staleInterception = domain === "fetch" && /Invalid InterceptionId|Invalid state for continueInterceptedRequest/u.test(String(error?.message ?? error));
@@ -1414,7 +1514,7 @@ var RelaySessionOwner = class {
 */
 const log$1 = createSubsystemLogger("browser").child("extension-relay");
 /** Default timeout for commands forwarded to the extension. */
-const EXTENSION_COMMAND_TIMEOUT_MS = 15e3;
+const EXTENSION_COMMAND_TIMEOUT_MS = Math.max(1e3, Number(process.env.OPENCLAW_EXTENSION_COMMAND_TIMEOUT_MS ?? 15e3));
 /** App-level keepalive interval; message traffic keeps the MV3 worker alive. */
 const EXTENSION_PING_INTERVAL_MS = 2e4;
 const REATTACH_AFTER_NATIVE_DETACH_MS = 500;
@@ -1601,6 +1701,7 @@ var ExtensionRelayBridge = class {
 				return;
 			}
 			case "cdpEvent": {
+				vbDiag("evt", msg.method, msg.sessionId ? "child:" + String(msg.sessionId).slice(-8) : "root", msg.params, { tab: msg.tabId });
 				const root = this.tabs.get(msg.tabId)?.target?.sessionId;
 				if (root) this.sessions.forward(root, msg.sessionId, msg.method, msg.params);
 				return;
@@ -1672,11 +1773,15 @@ var ExtensionRelayBridge = class {
 	}
 	sendToExtension(msg) {
 		if (!this.extension) throw new Error("OpenClaw Chrome extension is not connected to the relay");
-		this.extension.socket.send(JSON.stringify(msg));
+		const vbFrame = JSON.stringify(msg);
+		if (vbFrame.length >= 32768) vbDiag("big", msg.type === "cdp" ? msg.method : msg.type, "tab:" + String(msg.tabId ?? ""), void 0, { bytes: vbFrame.length });
+		this.extension.socket.send(vbFrame);
 	}
 	callExtension(command, timeoutMs = EXTENSION_COMMAND_TIMEOUT_MS, signal) {
 		signal?.throwIfAborted();
 		const seq = this.nextSeq++;
+		// v-relay-extension-command-timing-v1
+		const vbSentAt = Date.now();
 		let abortListener;
 		return new Promise((resolve, reject) => {
 			const timer = setTimeout(() => {
@@ -1704,7 +1809,10 @@ var ExtensionRelayBridge = class {
 				clearTimeout(timer);
 				reject(err instanceof Error ? err : new Error(String(err)));
 			}
-		}).finally(() => abortListener?.[Symbol.dispose]());
+		}).finally(() => {
+			abortListener?.[Symbol.dispose]();
+			vbDiag("ext", command.type === "cdp" ? command.method : command.type, "tab:" + String(command.tabId ?? ""), void 0, { ms: Date.now() - vbSentAt, child: Boolean(command.sessionId) });
+		});
 	}
 	syncTabs(tabs) {
 		const nextIds = new Set(tabs.map((tab) => tab.tabId));
@@ -1933,6 +2041,7 @@ var ExtensionRelayBridge = class {
 		return retiring;
 	}
 	respond(client, request, result) {
+		vbDiag("res", request.method, request.sessionId ?? "browser", void 0, { id: request.id });
 		if (!this.clients.has(client)) return;
 		const logical = request.sessionId ? client.sessions.get(request.sessionId) : void 0;
 		if (logical) {
@@ -1949,6 +2058,7 @@ var ExtensionRelayBridge = class {
 		}));
 	}
 	respondError(client, request, message, code = -32e3) {
+		vbDiag("err", request.method, request.sessionId ?? "browser", void 0, { id: request.id, error: String(message).replace(/https?:\/\/\S+/g, "<url>").slice(0, 160) });
 		if (this.clients.has(client)) {
 			const logical = request.sessionId ? client.sessions.get(request.sessionId) : void 0;
 			if (logical) this.sessions.emit(logical, {
@@ -2008,6 +2118,8 @@ var ExtensionRelayBridge = class {
 		}, typeof created.targetId === "string" ? created.targetId : void 0);
 	}
 	handleCdpRequest(client, request) {
+		// v-relay-cdp-diagnostics-v1
+		vbDiag("req", request.method, request.sessionId ?? "browser", request.params, { id: request.id });
 		const session = request.sessionId ? client.sessions.get(request.sessionId) : void 0;
 		const completed = (request.sessionId && this.browserSessions.get(request.sessionId) !== client ? this.handleSessionScopedRequest(client, request) : this.handleBrowserScopedRequest(client, request)).catch((err) => {
 			this.respondError(client, request, err instanceof Error ? err.message : String(err));
@@ -2062,6 +2174,11 @@ var ExtensionRelayBridge = class {
 				if (client.sessions.get(sessionId) !== session || !this.clients.has(client)) throw new Error("Target parent detached");
 			});
 			this.respond(client, request, result);
+			return;
+		}
+		// v-relay-document-interception-v1: Playwright turns the cache off for interception; the user's Chrome keeps it.
+		if (request.method === "Network.setCacheDisabled" && !relayInterceptsAllRequests()) {
+			this.respond(client, request, {});
 			return;
 		}
 		const { runtime, fetch } = session.physical;

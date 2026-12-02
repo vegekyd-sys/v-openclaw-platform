@@ -57,6 +57,9 @@ const broker = createBrokerServer({
   previewImagePath: process.env.V_BROWSER_PREVIEW_IMAGE_PATH ?? null,
   statePath: process.env.V_BROWSER_BROKER_STATE_PATH ?? "/srv/vlab-browser/state/broker.json",
   routeAttachTimeoutMs: Number(process.env.V_BROWSER_ROUTE_ATTACH_TIMEOUT_MS ?? 30_000),
+  ...(process.env.V_BROWSER_DEVICE_RECONNECT_GRACE_MS
+    ? { deviceReconnectGraceMs: Number(process.env.V_BROWSER_DEVICE_RECONNECT_GRACE_MS) }
+    : {}),
   // Shown to the user before pairing ("Connect to <name> (<owner>)?").
   identity: {
     agentName: process.env.V_BROWSER_AGENT_NAME ?? null,

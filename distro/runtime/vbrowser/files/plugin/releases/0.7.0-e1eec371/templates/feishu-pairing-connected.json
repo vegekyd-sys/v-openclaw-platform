@@ -1,0 +1,16 @@
+{
+  "schema": "2.0",
+  "config": { "update_multi": true, "width_mode": "default", "summary": { "content": "已连接你的 Chrome" } },
+  "header": {
+    "title": { "tag": "plain_text", "content": "已连接你的 Chrome ✓" },
+    "subtitle": { "tag": "plain_text", "content": "{{deviceLabel}}" },
+    "template": "indigo",
+    "padding": "12px 12px 12px 12px"
+  },
+  "body": {
+    "padding": "12px 12px 20px 12px",
+    "elements": [
+      { "tag": "markdown", "content": "现在可以让 V 用这台 Chrome 了。不想用时，在 V Browser 插件里点「断开」。" }
+    ]
+  }
+}

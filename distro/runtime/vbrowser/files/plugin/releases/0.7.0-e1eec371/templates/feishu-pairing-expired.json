@@ -1,0 +1,16 @@
+{
+  "schema": "2.0",
+  "config": { "update_multi": true, "width_mode": "default", "summary": { "content": "连接链接已过期" } },
+  "header": {
+    "title": { "tag": "plain_text", "content": "连接链接已过期" },
+    "subtitle": { "tag": "plain_text", "content": "这个链接已经不能用了" },
+    "template": "grey",
+    "padding": "12px 12px 12px 12px"
+  },
+  "body": {
+    "padding": "12px 12px 20px 12px",
+    "elements": [
+      { "tag": "markdown", "content": "<font color='grey'>还想连接的话，跟 V 说一声，它会再发一个。</font>" }
+    ]
+  }
+}

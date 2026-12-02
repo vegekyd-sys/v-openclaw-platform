@@ -8,7 +8,7 @@
   },
   "upstream": "2026.9.1",
   "platformCommit": null,
-  "note": "The Browser Gateway (openclaw-vlab-browser.service on V): openclaw@2026.9.1 from npm plus these 12 files, read-only capture 2026-11-30 (scripts/capture-production-runtime.mjs --base npm:openclaw@2026.9.1). relay-server-CUTMohH9.js is V Browser's extension-relay patch (2026-10-06); the other 11 are VLab agent-side patches this runtime was copied with (2026-09-05). This Gateway runs no agent, channel or cron, so they stay dormant; they are kept so the bytes equal V's. Residue (.bak files on V) is listed, not captured.",
+  "note": "The Browser Gateway (openclaw-vlab-browser.service on V): openclaw@2026.9.1 from npm plus these 12 files, read-only capture 2026-11-30 (scripts/capture-production-runtime.mjs --base npm:openclaw@2026.9.1). relay-server-CUTMohH9.js is V Browser's extension-relay patch (2026-10-06); the other 11 are VLab agent-side patches this runtime was copied with (2026-09-05). This Gateway runs no agent, channel or cron, so they stay dormant; they are kept so the bytes equal V's. Residue (.bak files on V) is listed, not captured. 2026-12-03: relay-server-CUTMohH9.js re-copied from V after V Browser's relay patches of 2026-12-02/03 (fetch-lease, command-timeout, document-interception, cdp-diagnostics, gone-child-detach, extension-command-timing; v-browser main 8f291931e6c5).",
   "counts": {
     "runtimeFiles": 8590,
     "baseFiles": 8574,
@@ -86,10 +86,10 @@
     },
     {
       "path": "./relay-server-CUTMohH9.js",
-      "sha256": "07c2673820871a89bcf2d5b5ef682e3cc30126b085eed1e05d49b1303a699c85",
+      "sha256": "4f74ec6cf5b7799cf4748a9aa63b2ec019067f5295f844397453f45965bcfd86",
       "kind": "modified",
       "baseSha256": "e968613873eccfb15e95b95d2bd5f6f31d9d934c7d17a90d92ac80efafc88235",
-      "bytes": 102739,
+      "bytes": 109508,
       "hostMtime": "2026-10-06T13:04:43.000Z",
       "alsoInRepo": null
     },

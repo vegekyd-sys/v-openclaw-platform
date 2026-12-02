@@ -6,45 +6,92 @@
     "onStartup": true
   },
   "contracts": {
-    "tools": ["v_browser_pair", "v_browser_devices", "v_browser_tabs", "v_browser_acquire", "v_browser_release"]
+    "tools": [
+      "v_browser_pair",
+      "v_browser_devices",
+      "v_browser_tabs",
+      "v_browser_acquire",
+      "v_browser_release"
+    ]
   },
   "configSchema": {
     "type": "object",
     "additionalProperties": false,
-    "required": ["adminTokenFile"],
+    "required": [
+      "adminTokenFile"
+    ],
     "properties": {
-      "brokerUrl": { "type": "string" },
-      "adminTokenFile": { "type": "string" },
-      "profilePrefix": { "type": "string" },
-      "autoAcquireSingleDevice": { "type": "boolean" },
-      "traceLifecycle": { "type": "boolean" },
-      "leaseTtlMs": { "type": "integer", "minimum": 1000, "maximum": 900000 },
-      "pairingTtlMs": { "type": "integer", "minimum": 60000, "maximum": 900000 },
-      "installUrl": { "type": "string" },
+      "brokerUrl": {
+        "type": "string"
+      },
+      "adminTokenFile": {
+        "type": "string"
+      },
+      "profilePrefix": {
+        "type": "string"
+      },
+      "autoAcquireSingleDevice": {
+        "type": "boolean"
+      },
+      "traceLifecycle": {
+        "type": "boolean"
+      },
+      "leaseTtlMs": {
+        "type": "integer",
+        "minimum": 1000,
+        "maximum": 900000
+      },
+      "pairingTtlMs": {
+        "type": "integer",
+        "minimum": 60000,
+        "maximum": 900000
+      },
+      "installUrl": {
+        "type": "string"
+      },
       "pairPageUrl": {
         "type": "string",
         "description": "The product's central pairing page (https). v_browser_pair then sends <pairPageUrl>#pair=<code> instead of the bare code. Overrides the Broker's V_BROWSER_PAIR_PAGE_URL."
       },
       "pairDelivery": {
         "type": "string",
-        "enum": ["direct", "reply"],
+        "enum": [
+          "direct",
+          "reply"
+        ],
         "description": "direct (default): v_browser_pair sends the link to the person's private chat itself (Feishu card, else `openclaw message send`) and the model never sees it; it falls back to reply when the chat has no direct path. reply: the model relays the link."
       },
       "directSendChannels": {
         "type": "array",
-        "items": { "type": "string" },
+        "items": {
+          "type": "string"
+        },
         "description": "Channels the link is sent to directly. Default: feishu, telegram, dingtalk-connector, wecom, slack, discord."
       },
-      "openclawCommand": { "type": "string", "description": "The openclaw command for `message send` (default: openclaw on PATH)." },
-      "openclawEntry": { "type": "string", "description": "Path to the runtime's dist/index.js, run under this Node, when openclaw is not on PATH." },
-      "cliActorUserId": { "type": "string" },
+      "openclawCommand": {
+        "type": "string",
+        "description": "The openclaw command for `message send` (default: openclaw on PATH)."
+      },
+      "openclawEntry": {
+        "type": "string",
+        "description": "Path to the runtime's dist/index.js, run under this Node, when openclaw is not on PATH."
+      },
+      "cliActorUserId": {
+        "type": "string"
+      },
       "sessionKeyActorFallback": {
         "type": "boolean",
         "description": "Test-only: derive the actor from a direct Session key when the run carries no sender identity."
       },
       "principalAliases": {
         "type": "object",
-        "additionalProperties": { "type": "string" }
+        "additionalProperties": {
+          "type": "string"
+        }
+      },
+      "pairCardFollow": {
+        "type": "boolean",
+        "description": "After sending the Feishu pairing card, update it in place to 已连接 ✓ or 已过期 (polls the Broker every 5 s while the code is valid). Default true."
       }
     }
   }

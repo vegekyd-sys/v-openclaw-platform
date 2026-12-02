@@ -2,10 +2,12 @@ import { execFile } from "node:child_process";
 import crypto from "node:crypto";
 import fs from "node:fs";
 import http from "node:http";
+import path from "node:path";
 
 import WebSocket, { WebSocketServer } from "ws";
 
 import { DeviceCredentialRegistry } from "./core/device-credentials.js";
+import { createDeviceDiagnosticsLog } from "./core/device-diagnostics.js";
 import { DeviceRegistry, RegistryError } from "./core/device-registry.js";
 import { PairingRegistry } from "./core/pairing-registry.js";
 import { JsonStateStore } from "./core/state-store.js";
@@ -32,6 +34,12 @@ const ROUTE_RECONNECT_COOLDOWN_MS = 500;
 const DEFAULT_ROUTE_ATTACH_TIMEOUT_MS = 30_000;
 // Chrome MV3 requires activity within its 30-second idle window.
 const DEFAULT_EXTENSION_HEARTBEAT_INTERVAL_MS = 20_000;
+// A device link that drops while V is using it (a proxy on the user's Mac
+// reloading every 30 minutes, a Wi-Fi blip) keeps its leases and routes this
+// long for the same device to reconnect. Relay commands wait in an outbox.
+const DEFAULT_DEVICE_RECONNECT_GRACE_MS = 20_000;
+const MAX_RECONNECT_OUTBOX_FRAMES = 2_000;
+const MAX_RECONNECT_OUTBOX_BYTES = 16 * 1024 * 1024;
 
 // The Broker's release version, reported to extensions in `ready` and on the
 // admin health endpoint. Deployments ship the app's package.json next to broker/.
@@ -434,6 +442,7 @@ export function createBrokerServer({
   statePath = null,
   routeAttachTimeoutMs = DEFAULT_ROUTE_ATTACH_TIMEOUT_MS,
   extensionHeartbeatIntervalMs = DEFAULT_EXTENSION_HEARTBEAT_INTERVAL_MS,
+  deviceReconnectGraceMs = DEFAULT_DEVICE_RECONNECT_GRACE_MS,
   // Overridable only so tests can stand in for a future Broker.
   deviceProtocol = BROKER_PROTOCOL,
   identity = null,
@@ -455,6 +464,8 @@ export function createBrokerServer({
     // Opt-in, metadata-only instrumentation for private reproduction. Never
     // expose payloads, URLs, credentials, or allow diagnostics to break routing.
     try { onTransportDiagnostic?.(sample); } catch {}
+    // While the device diagnostics flag is on, slow commands and send backlog are logged.
+    try { deviceDiagnosticsLog.recordTransport(sample); } catch {}
   };
 
   const pairingRegistry = new PairingRegistry();
@@ -465,6 +476,7 @@ export function createBrokerServer({
     ...(maxLeasesPerActor !== undefined ? { maxLeasesPerActor } : {}),
   });
   const stateStore = statePath ? new JsonStateStore(statePath) : null;
+  const deviceDiagnosticsLog = createDeviceDiagnosticsLog({ stateDir: statePath ? path.dirname(statePath) : null });
   const extensionWss = new WebSocketServer({
     noServer: true,
     maxPayload: MAX_WS_PAYLOAD,
@@ -651,6 +663,113 @@ export function createBrokerServer({
     }
   };
 
+  // The device link itself is gone: end its routes and leases.
+  const disconnectLink = (deviceId, link) => {
+    if (link.graceTimer) {
+      clearTimeout(link.graceTimer);
+      link.graceTimer = null;
+    }
+    link.awaitingReconnect = false;
+    link.outbox = [];
+    deactivateRoutes(deviceId, "device disconnected");
+    finishCleanups(link, new RegistryError("route_unavailable", "device disconnected during cleanup"));
+    if (deviceLinks.get(deviceId) === link) deviceLinks.delete(deviceId);
+    deviceRegistry.disconnectDevice({ deviceId, connectionId: link.connectionId });
+    recordAudit("device_disconnected", { deviceId });
+    void persist().catch((error) => {
+      logger.error?.("V Browser Broker state persistence failed", { message: error.message });
+    });
+  };
+
+  // Commands the dropped socket never answered fail now instead of at the relay's
+  // deadline. They are not resent: a click or a form submit must not run twice.
+  const failUnansweredCommands = (deviceId, link, message) => {
+    const prefix = `${deviceId}:`;
+    for (const [key, command] of [...pendingTransportCommands]) {
+      if (!key.startsWith(prefix) || command.sentOnReconnect) continue;
+      const route = link.routes.get(command.leaseId);
+      if (route?.readiness && route.readiness.commandKey === key) {
+        settleRouteReadiness(link, route, route.readiness, new RegistryError("route_unavailable", `browser tab attach was interrupted: ${message}`));
+        continue;
+      }
+      pendingTransportCommands.delete(key);
+      route?.pendingKeys.delete(key);
+      if (command.upstream?.readyState === WebSocket.OPEN && typeof command.originalSeq === "number") {
+        command.upstream.send(JSON.stringify({ type: "error", seq: command.originalSeq, message }));
+      }
+    }
+  };
+
+  const queueForReconnect = (link, deviceId, data, isBinary) => {
+    const bytes = typeof data === "string" ? Buffer.byteLength(data) : data.length ?? 0;
+    if (link.outbox.length >= MAX_RECONNECT_OUTBOX_FRAMES || link.outboxBytes + bytes > MAX_RECONNECT_OUTBOX_BYTES) {
+      return false;
+    }
+    link.outbox.push({ data, isBinary });
+    link.outboxBytes += bytes;
+    // Answered on the new socket; never failed as "unanswered" by the drop that queued it.
+    try {
+      const seq = JSON.parse(String(data))?.seq;
+      const command = typeof seq === "number" ? pendingTransportCommands.get(transportCommandKey(deviceId, seq)) : null;
+      if (command) command.sentOnReconnect = true;
+    } catch {
+      // Binary frames carry no command.
+    }
+    return true;
+  };
+
+  const dropReconnectingLink = (deviceId, link, reason) => {
+    if (!link.awaitingReconnect || deviceLinks.get(deviceId) !== link) return;
+    logger.warn?.("V Browser device did not resume its routes", { deviceId, reason });
+    disconnectLink(deviceId, link);
+  };
+
+  // The socket closed while V holds leases on this device: keep them briefly.
+  const beginReconnectGrace = (deviceId, link) => {
+    failUnansweredCommands(deviceId, link, "device connection dropped before the command was answered");
+    finishCleanups(link, new RegistryError("route_unavailable", "device disconnected during cleanup"));
+    link.awaitingReconnect = true;
+    link.outbox = [];
+    link.outboxBytes = 0;
+    link.lostAt = Date.now();
+    link.graceTimer = setTimeout(() => dropReconnectingLink(deviceId, link, "reconnect grace expired"), deviceReconnectGraceMs);
+    link.graceTimer.unref?.();
+    recordAudit("device_link_lost", { deviceId, activeRoutes: link.routes.size });
+  };
+
+  // The same device is back: its routes continue on the new socket.
+  const resumeLink = (deviceId, link, { extension, connectionId, hello, protocol }) => {
+    const previous = link.extension;
+    if (link.graceTimer) {
+      clearTimeout(link.graceTimer);
+      link.graceTimer = null;
+    }
+    if (previous !== extension && previous.readyState !== WebSocket.CLOSED) {
+      failUnansweredCommands(deviceId, link, "device connection was replaced before the command was answered");
+      finishCleanups(link, new RegistryError("route_unavailable", "device connection was replaced during cleanup"));
+    }
+    const outbox = link.outbox ?? [];
+    const gapMs = link.lostAt ? Date.now() - link.lostAt : 0;
+    Object.assign(link, {
+      extension, connectionId, latestHello: hello, lastExtensionFrameAt: Date.now(), protocol,
+      awaitingReconnect: false, outbox: [], outboxBytes: 0, lostAt: null,
+    });
+    for (const command of pendingTransportCommands.values()) {
+      if (command.sentOnReconnect) delete command.sentOnReconnect;
+    }
+    for (const frame of outbox) extension.send(frame.data, { binary: frame.isBinary });
+    // Tell each relay which of its tabs the device still lists.
+    for (const route of link.routes.values()) {
+      if (route.upstream?.readyState === WebSocket.OPEN && Array.isArray(hello.tabs)) {
+        route.upstream.send(JSON.stringify(filterRouteMessage({ type: "tabs", tabs: hello.tabs }, route.tabIds)));
+      }
+    }
+    if (previous !== extension && previous.readyState === WebSocket.OPEN) {
+      previous.close(4001, "device reconnected");
+    }
+    recordAudit("device_link_resumed", { deviceId, activeRoutes: link.routes.size, gapMs, replayedFrames: outbox.length });
+  };
+
   const scheduleRouteExpiry = (lease) => {
     const route = deviceLinks.get(lease.deviceId)?.routes.get(lease.leaseId);
     if (!route) {
@@ -764,7 +883,7 @@ export function createBrokerServer({
     let markUpstreamReady = () => {};
     let rejectUpstreamReady = () => {};
     const forwardUpstreamFrame = (data, isBinary) => {
-      if (routeIsCurrent() && link.extension.readyState === WebSocket.OPEN) {
+      if (routeIsCurrent() && (link.extension.readyState === WebSocket.OPEN || link.awaitingReconnect)) {
         transportCounters.upstreamFrames += 1;
         let forwardedData = data;
         if (!isBinary) {
@@ -823,7 +942,7 @@ export function createBrokerServer({
               route.pendingKeys.add(key);
               message = { ...message, seq };
               forwardedData = JSON.stringify(message);
-              diagnose({ stage: "command-send", seq, kind: command.kind,
+              diagnose({ stage: "command-send", deviceId: lease.deviceId, seq, kind: command.kind,
                 requestBytes: command.requestBytes, bufferedBytes: link.extension.bufferedAmount,
                 compression: link.extension.extensions.includes("permessage-deflate") });
             }
@@ -831,7 +950,11 @@ export function createBrokerServer({
             // The extension relay validates malformed frames.
           }
         }
-        link.extension.send(forwardedData, { binary: isBinary });
+        if (link.extension.readyState === WebSocket.OPEN) {
+          link.extension.send(forwardedData, { binary: isBinary });
+        } else if (!queueForReconnect(link, lease.deviceId, forwardedData, isBinary)) {
+          dropReconnectingLink(lease.deviceId, link, "device reconnect outbox overflowed");
+        }
       }
     };
     let upstreamMessageChain = Promise.resolve();
@@ -995,6 +1118,8 @@ export function createBrokerServer({
           deviceProtocol: { version: deviceProtocol.version, minVersion: deviceProtocol.minVersion },
           devices: deviceLinks.size,
           activeRoutes: [...deviceLinks.values()].reduce((count, link) => count + link.routes.size, 0),
+          // Devices whose socket dropped while leased, waiting to resume.
+          reconnectingDevices: [...deviceLinks.values()].filter((link) => link.awaitingReconnect).length,
           deviceTabCounts: Object.fromEntries(
             [...deviceLinks.entries()].map(([deviceId, link]) => [
               deviceId,
@@ -1360,19 +1485,22 @@ export function createBrokerServer({
       clearTimeout(helloTimer);
       if (!authenticated) {
         const reason = String(message);
+        const code =
+          reason === "invalid or expired device credential"
+            ? "invalid_credential"
+            : reason === "device is registered to another owner"
+              ? "owner_mismatch"
+              : reason === "no browser profile slot is available"
+                ? "capacity_exhausted"
+                : reason === "device limit reached for this person"
+                  ? "owner_device_limit"
+                  : "invalid_hello";
         recordAudit("device_auth_rejected", {
           ...(deviceId ? { deviceId } : {}),
-          reason:
-            reason === "invalid or expired device credential"
-              ? "invalid_credential"
-              : reason === "device is registered to another owner"
-                ? "owner_mismatch"
-                : reason === "no browser profile slot is available"
-                  ? "capacity_exhausted"
-                  : reason === "device limit reached for this person"
-                    ? "owner_device_limit"
-                    : "invalid_hello",
+          reason: code,
         });
+        // Metadata only, so a rejected pairing shows up in the journal too.
+        logger.warn?.("V Browser device rejected", { deviceId: deviceId ? deviceId.slice(0, 8) : null, reason: code });
         void persist().catch((error) => {
           logger.error?.("V Browser Broker state persistence failed", { message: error.message });
         });
@@ -1450,6 +1578,11 @@ export function createBrokerServer({
             // The upstream relay validates the full protocol once a lease activates it.
           }
         }
+        if (parsedMessage?.type === "diag") {
+          // Device diagnostics stay here; the relay protocol has no such frame.
+          deviceDiagnosticsLog.record(deviceId, parsedMessage);
+          return;
+        }
         const isResponse = parsedMessage?.type === "result" || parsedMessage?.type === "error";
         const cleanup = isResponse ? [...link.cleanups].find((candidate) => candidate.pending.has(parsedMessage.seq)) : null;
         if (cleanup) {
@@ -1470,7 +1603,7 @@ export function createBrokerServer({
           return;
         }
         if (isResponse && pendingCommand?.startedAt !== undefined) {
-          diagnose({ stage: "command-result", seq: parsedMessage.seq, kind: pendingCommand.kind,
+          diagnose({ stage: "command-result", deviceId, seq: parsedMessage.seq, kind: pendingCommand.kind,
             elapsedMs: Math.round(performance.now() - pendingCommand.startedAt),
             requestBytes: pendingCommand.requestBytes, responseBytes: data.length,
             error: parsedMessage.type === "error" });
@@ -1561,12 +1694,11 @@ export function createBrokerServer({
         return;
       }
 
-      const enrollment = pairingRegistry.consume(presentedToken);
-      if (enrollment) {
-        void persist().catch((error) => {
-          logger.error?.("V Browser Broker state persistence failed", { message: error.message });
-        });
-      }
+      // A pairing code is used up only once the device is certain to be
+      // admitted: check first (changes nothing), then consume, then admit,
+      // all in this one synchronous step, so a code can never be used twice
+      // and a rejected hello leaves it valid for the user's next try.
+      const enrollment = pairingRegistry.lookup(presentedToken);
       const credential = enrollment
         ? { ownerUserId: enrollment.ownerUserId, ownerLabel: enrollment.requesterLabel, firstConnection: true }
         : credentialRegistry.authenticate({ token: presentedToken, deviceId });
@@ -1576,6 +1708,34 @@ export function createBrokerServer({
       }
 
       if (enrollment) {
+        let plan;
+        try {
+          plan = deviceRegistry.planEnrollment({ ownerUserId: credential.ownerUserId, deviceId });
+        } catch (error) {
+          closeWithPolicyError(error instanceof Error ? error.message : String(error));
+          return;
+        }
+        if (!pairingRegistry.consume(presentedToken)) {
+          closeWithPolicyError("invalid or expired device credential");
+          return;
+        }
+        for (const staleDeviceId of plan.evictDeviceIds) {
+          const stale = deviceRegistry.describeDevice(staleDeviceId);
+          deactivateRoutes(staleDeviceId, "device replaced by a newer pairing");
+          deviceRegistry.removeDevice({ ownerUserId: credential.ownerUserId, deviceId: staleDeviceId });
+          credentialRegistry.revoke({ ownerUserId: credential.ownerUserId, deviceId: staleDeviceId });
+          deviceLinks.get(staleDeviceId)?.extension.close(4002, "device authorization revoked");
+          recordAudit("device_evicted", {
+            ownerUserId: credential.ownerUserId,
+            deviceId: staleDeviceId,
+            replacedBy: deviceId,
+            lastSeenAt: stale?.lastSeenAt ?? null,
+            reason: "owner_device_limit",
+          });
+        }
+        void persist().catch((error) => {
+          logger.error?.("V Browser Broker state persistence failed", { message: error.message });
+        });
         const prior = deviceLinks.get(deviceId);
         if (prior && prior.extension !== extension) {
           deactivateRoutes(deviceId, "device ownership transferred");
@@ -1618,12 +1778,22 @@ export function createBrokerServer({
       }
 
       const prior = deviceLinks.get(deviceId);
-      if (prior && prior.extension !== extension) {
+      const linkProtocol = {
+        version: negotiated.version,
+        legacy: negotiated.legacyExtension,
+        capabilities: negotiated.capabilities,
+        extensionVersion: typeof hello.extensionVersion === "string" ? hello.extensionVersion.slice(0, 40) : "unknown",
+      };
+      const resumes = Boolean(prior && prior.extension !== extension && prior.routes.size > 0 && deviceReconnectGraceMs > 0);
+      if (resumes) {
+        resumeLink(deviceId, prior, { extension, connectionId, hello, protocol: linkProtocol });
+      } else if (prior && prior.extension !== extension) {
+        if (prior.graceTimer) clearTimeout(prior.graceTimer);
         deactivateRoutes(deviceId, "device reconnected");
         finishCleanups(prior, new RegistryError("route_unavailable", "device connection was replaced during cleanup"));
         prior.extension.close(4001, "device reconnected");
       }
-      deviceLinks.set(deviceId, {
+      if (!resumes) deviceLinks.set(deviceId, {
         extension,
         connectionId,
         latestHello: hello,
@@ -1631,12 +1801,12 @@ export function createBrokerServer({
         routes: new Map(),
         cleanups: new Set(),
         tabReadyAt: new Map(),
-        protocol: {
-          version: negotiated.version,
-          legacy: negotiated.legacyExtension,
-          capabilities: negotiated.capabilities,
-          extensionVersion: typeof hello.extensionVersion === "string" ? hello.extensionVersion.slice(0, 40) : "unknown",
-        },
+        protocol: linkProtocol,
+        awaitingReconnect: false,
+        graceTimer: null,
+        outbox: [],
+        outboxBytes: 0,
+        lostAt: null,
       });
       authenticated = true;
       clearTimeout(helloTimer);
@@ -1695,15 +1865,12 @@ export function createBrokerServer({
       clearInterval(heartbeatTimer);
       allSockets.delete(extension);
       const link = deviceId ? deviceLinks.get(deviceId) : null;
-      if (link?.extension === extension) {
-        deactivateRoutes(deviceId, "device disconnected");
-        finishCleanups(link, new RegistryError("route_unavailable", "device disconnected during cleanup"));
-        deviceLinks.delete(deviceId);
-        deviceRegistry.disconnectDevice({ deviceId, connectionId });
-        recordAudit("device_disconnected", { deviceId });
-        void persist().catch((error) => {
-          logger.error?.("V Browser Broker state persistence failed", { message: error.message });
-        });
+      if (link?.extension === extension && !link.awaitingReconnect) {
+        if (link.routes.size > 0 && deviceReconnectGraceMs > 0) {
+          beginReconnectGrace(deviceId, link);
+        } else {
+          disconnectLink(deviceId, link);
+        }
       }
     });
   });

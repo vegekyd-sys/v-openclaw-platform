@@ -20,13 +20,15 @@ export class SessionLeaseManager {
     leaseTtlMs = 300_000,
     autoAcquireSingleDevice = false,
     logger = console,
+    // Handed in so a hot-swapped implementation keeps the Sessions' leases.
+    sessions = new Map(),
   }) {
     this.broker = broker;
     this.profilePrefix = profilePrefix;
     this.leaseTtlMs = leaseTtlMs;
     this.autoAcquireSingleDevice = autoAcquireSingleDevice;
     this.logger = logger;
-    this.sessions = new Map();
+    this.sessions = sessions;
   }
 
   get(sessionKey) {

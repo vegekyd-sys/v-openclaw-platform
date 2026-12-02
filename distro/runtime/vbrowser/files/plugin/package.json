@@ -1,16 +1,17 @@
 {
   "name": "@versa/openclaw-v-browser-device",
-  "version": "0.6.0",
+  "version": "0.7.0",
   "private": true,
   "type": "module",
   "files": [
-    "core/",
     "index.js",
-    "openclaw.plugin.json"
+    "hotswap-shell.mjs",
+    "surface.json",
+    "openclaw.plugin.json",
+    "impl.mjs",
+    "core/",
+    "templates/"
   ],
-  "dependencies": {
-    "typebox": "1.1.39"
-  },
   "peerDependencies": {
     "openclaw": ">=2026.9.1"
   },

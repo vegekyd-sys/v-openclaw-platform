@@ -33,6 +33,19 @@ export class PairingRegistry {
     return { token, expiresAt: this.now() + expiresInMs };
   }
 
+  /**
+   * Who a still-valid code was issued to, without using it up. The Broker
+   * checks the device can be admitted first and only then consumes the code,
+   * so a rejected hello (device limit, no free slot) leaves the code usable.
+   */
+  lookup(token) {
+    const record = this.records.get(hashToken(token));
+    if (!record || record.expiresAt <= this.now()) {
+      return null;
+    }
+    return { ownerUserId: record.ownerUserId, requesterLabel: record.requesterLabel ?? null };
+  }
+
   consume(token) {
     const tokenHash = hashToken(token);
     const record = this.records.get(tokenHash);

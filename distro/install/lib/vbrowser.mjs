@@ -203,20 +203,9 @@ export function verifySources(releaseDir) {
   return manifest;
 }
 
-/** npm ci a lock in a staging directory and move its node_modules into targetDir (targetDir's package.json is kept). */
-function depsInto(targetDir, lockDir, opts) {
-  const staging = `${targetDir}.deps-staging`;
-  fs.rmSync(staging, { recursive: true, force: true });
-  npmCi(staging, lockDir, opts);
-  fs.rmSync(path.join(targetDir, 'node_modules'), { recursive: true, force: true });
-  fs.renameSync(path.join(staging, 'node_modules'), path.join(targetDir, 'node_modules'));
-  fs.rmSync(path.join(targetDir, 'node_modules', '.package-lock.json'), { force: true });
-  fs.rmSync(staging, { recursive: true, force: true });
-}
-
 /**
  * Install V Browser's code into releaseDir: the Browser Gateway (openclaw@<upstream> from the core lock,
- * V's bytes over its dist), the Broker app with its ws, the device plugin with its typebox. Idempotent:
+ * V's bytes over its dist), the Broker app with its ws, the device plugin (V's hot-swap layout, no npm deps). Idempotent:
  * an install whose record matches the shipped manifest is only re-verified.
  */
 export function installVBrowser(releaseDir, { npm, registry, log = () => {}, force = false } = {}) {
@@ -232,7 +221,7 @@ export function installVBrowser(releaseDir, { npm, registry, log = () => {}, for
   if (!force && fs.existsSync(recordFile)) {
     const rec = readJson(recordFile);
     const bad = verifyCapture(gwCapture, gwDist);
-    if (rec.manifestSha256 === manifestSha256 && !bad.length && fs.existsSync(path.join(plugin, 'node_modules', 'typebox')) && fs.existsSync(path.join(dest, 'app', 'node_modules', 'ws'))) {
+    if (rec.manifestSha256 === manifestSha256 && !bad.length && fs.existsSync(path.join(plugin, 'current')) && fs.existsSync(path.join(dest, 'app', 'node_modules', 'ws'))) {
       return { ...rec, reverified: true };
     }
   }
@@ -246,9 +235,10 @@ export function installVBrowser(releaseDir, { npm, registry, log = () => {}, for
   // Broker: V's app directory (broker/, package.json, package-lock.json) and its own lock (ws).
   copyTree(path.join(src, 'app'), path.join(dest, 'app'));
   npmCi(path.join(dest, 'app'), path.join(src, 'app'), opts);
-  // Device plugin: loads by path from <release>/plugins/v-browser-device, typebox in its own node_modules as on V.
+  // Device plugin: loads by path from <release>/plugins/v-browser-device, laid out as V's /opt/v-browser/plugin
+  // (the hot-swap shell, releases/<rev>/, current). 0.7.0 imports only node: and openclaw/plugin-sdk: no node_modules.
+  fs.rmSync(plugin, { recursive: true, force: true });
   copyTree(path.join(src, 'plugin'), plugin);
-  depsInto(plugin, path.join(releaseDir, 'runtime', 'locks', 'v-browser-device'), opts);
   const rec = { manifestSha256, source: manifest.source ?? null, gateway: overlay, installedAt: new Date().toISOString() };
   fs.writeFileSync(recordFile, `${JSON.stringify(rec, null, 2)}\n`);
   return rec;
@@ -331,4 +321,32 @@ export function mergeLinks(text, installBase) {
   const next = { ...data };
   if (Object.keys(pub).length) next.public = pub; else delete next.public;
   return `${JSON.stringify(next, null, 2)}\n`;
+}
+
+/**
+ * The device plugin's Feishu cards name the Agent "V" (V's own templates). For another Agent name the
+ * plugin's operator override directory (<plugin>/templates/<name>.json, read before the rev's own copy,
+ * as on V) gets the same cards with that name (no space after a CJK name). "V Browser" stays. Returns the
+ * files written; with the name V the directory is removed, so V's shipped cards are used as they are.
+ */
+export function writeCardOverrides(pluginDir, agentName) {
+  const rev = fs.readFileSync(path.join(pluginDir, 'current'), 'utf8').trim();
+  const shipped = path.join(pluginDir, 'releases', rev, 'templates');
+  const dir = path.join(pluginDir, 'templates');
+  fs.rmSync(dir, { recursive: true, force: true });
+  const name = String(agentName || 'V').trim();
+  if (name === 'V' || !fs.existsSync(shipped)) return [];
+  fs.mkdirSync(dir, { recursive: true, mode: 0o755 });
+  const written = [];
+  for (const f of fs.readdirSync(shipped).filter((x) => x.endsWith('.json')).sort()) {
+    const text = fs.readFileSync(path.join(shipped, f), 'utf8').replace(/(^|[^A-Za-z0-9 ])( ?)V (?!Browser)/g, (_, pre, space) => {
+      const latin = /[A-Za-z0-9]$/.test(name);
+      // "让 V 用" -> "让小顾用" (CJK name), "让 Max 用" (Latin name)
+      return `${pre}${latin || !/[\u3000-\u9fff\uff00-\uffef]$/.test(pre) ? space : ''}${name}${latin ? ' ' : ''}`;
+    });
+    JSON.parse(text);
+    fs.writeFileSync(path.join(dir, f), text, { mode: 0o644 });
+    written.push(f);
+  }
+  return written;
 }

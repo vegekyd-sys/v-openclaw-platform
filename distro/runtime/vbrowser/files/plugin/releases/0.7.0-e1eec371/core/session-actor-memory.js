@@ -5,10 +5,11 @@
 // same Session reuse that actor for a short while. A turn that carries any
 // sender identity never falls back: another group member stays themselves.
 export class SessionActorMemory {
-  constructor({ ttlMs = 30 * 60_000, now = Date.now } = {}) {
+  // `entries` may be handed in so a hot-swapped implementation keeps the memory.
+  constructor({ ttlMs = 30 * 60_000, now = Date.now, entries = new Map() } = {}) {
     this.ttlMs = ttlMs;
     this.now = now;
-    this.entries = new Map(); // sessionKey -> { actorUserId, deviceIds: Set, at }
+    this.entries = entries; // sessionKey -> { actorUserId, deviceIds: Set, at }
   }
 
   /** After an acquire by an actor resolved from the turn itself (never from this memory). */

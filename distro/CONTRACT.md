@@ -25,7 +25,7 @@ v-distro-<version>.tgz              解开后是一个目录 v-distro-<version>/
   optional/optional.json            可选组件（desktop、vbrowser、voice）
   optional/desktop/                 apps/v-desktop-handoff（V_DESKTOP=1）
   optional/vbrowser/                V Browser（V_BROWSER=1）：manifest.json（逐文件 sha256 与 v-browser 来源提交）、app/（Broker）、
-                                    plugin/（v-browser-device）、extension/（0.3.0 zip）、assets/、gateway/{manifest.json,dist/}（Browser Gateway 在 openclaw@<upstream> 上的覆盖层）
+                                    plugin/（v-browser-device）、extension/（0.3.2 zip）、assets/、gateway/{manifest.json,dist/}（Browser Gateway 在 openclaw@<upstream> 上的覆盖层）
   install/install.sh update.sh rollback.sh v-ctl v.env.example lib/ systemd/
   runtime/ops/                      V 的记忆实时索引器与 Codex 孤儿登记清理（scripts/ 里与 V 同字节的文件）
 ```
@@ -207,3 +207,4 @@ Gateway 只绑回环，其余（模型、Worker、记忆、harness）与 standal
 - 2026-12-03 节点与 V 对齐（standalone）：`tools.exec.host` 由 `gateway` 改为 `auto`；`plugins.allow` 加 `device-pair`、`cua-computer`（不再只随 `V_DESKTOP`）；`tools.alsoAllow: [computer]`；`gateway.trustedProxies: ["127.0.0.1/32"]`；有 https 的 `V_PUBLIC_ORIGIN` 时 `device-pair.publicUrl` = `wss://<主机>/v-node`；`vctl cloudflare-tunnel` 的路由加 `^/v-node(?:/j/<22 位>)?$` → Gateway 端口。没有新开关和新命令。
 - 2026-12-01 加可选的 Token 用量看板（`V_USAGE`，包里 `optional/usage`，与 V 的 `apps/v-token-dashboard` 本机模式共用）；它的 Cloudflare 令牌单独放在 `/etc/v/usage-cloudflare.env`。
 - 2026-12-03 加 `/vcodex`、`/vcc`，与 V 相同：`openai` 插件和 `models.providers.openai`（只有模型行，ChatGPT 登录是 OpenClaw 的 auth profile）、Codex `serviceTier: priority`；`anthropic` 插件和 `anthropic/claude-opus-5-5`（claude-cli，不写 provider 行）；`runtime/tools.json` 加 Claude Code 2.1.280（锁 `runtime/locks/claude-code`）；configure 保留 `openclaw.json` 的 `auth`（否则每次 reconfigure 都会把 ChatGPT 登录冲掉），并像 V 一样合并写服务用户的 `~/.claude/settings.json`（`CLAUDE_CODE_AUTO_COMPACT_WINDOW=900000`）。去掉 `/ds-pro` 和 vercel 预设的 `/v` 别名。
+- 2026-12-03 V Browser 与生产 V 当晚的现场同字节：Broker 0.5.4、插件 0.7.0（rev `0.7.0-e1eec371`，V 的热换外壳布局：外壳 + `releases/<rev>/` + `current`，没有 npm 依赖，去掉 `runtime/locks/v-browser-device`）、扩展 0.3.2，均等于 v-browser main 8f29193；Browser Gateway 的 `relay-server-CUTMohH9.js` 换成带 12-02/03 中继补丁的 V 现场字节；技能 `v-browser-device` 跟上 main（`v_browser_acquire` 的 `task`、卡片说法）。`V_AGENT_NAME` 不是 V 时，configure 在插件的模板覆盖目录 `plugins/v-browser-device/templates/` 写一份把「V」换成 Agent 名的配对卡片（V 自己的覆盖机制）。

@@ -1,0 +1,19 @@
+{
+  "rev": "0.7.0-e1eec371",
+  "commit": null,
+  "builtAt": "2026-12-02T17:11:39.817Z",
+  "files": {
+    "core/broker-client.js": "1ce702dfd705988932b1736e9a02afa6fa352f70ef5ae311933bf1fe79bf33ad",
+    "core/card-templates.js": "ed37123a456137b33ea54e1dcf29196bee2541bf86deb786318218cd29cbfe68",
+    "core/identity.js": "e4743f4502697dcbf328e9591fd3473bbf3c139cc4d81e576b656b1732012281",
+    "core/pair-delivery.js": "3c136e56a721829102beeeb67e5dbd99546133a93af3e619b6d4d3fc359524dd",
+    "core/registration-runtime.js": "4a6dbd75b60cef26dc520c84626d73d4e61911fd02861966b9e715e4d2c7fda2",
+    "core/session-actor-memory.js": "caf3c90d61cd5cc62045b2a45b340e1999bc2802c857053eb190452139682588",
+    "core/session-lease-manager.js": "5c321aa64957ecf93e57b301a28459a4dd2e3d6d2858e7c84b6f665979c82ba2",
+    "impl.mjs": "d22638b322136290161069dabf2d8cf35004e9518bdc9fd67345d16ad3a86498",
+    "surface.json": "b8c50b2f915024101af3cbcb7affbb284b04bbb663f1164355429116cb791020",
+    "templates/feishu-pairing-card.json": "f42484b54ba3f6bd0f43d0bf7531ce403c07fa08978c814eff81bbc59ae0c483",
+    "templates/feishu-pairing-connected.json": "271a76bdb905b832d99fd9d54a8ad638ac9c42e7d0cb5cee09f57ad9b5ced273",
+    "templates/feishu-pairing-expired.json": "6bc0dd82e4dffab0db08344b19e7bca6865ebb19b7dbe99fc60766edc57991b2"
+  }
+}

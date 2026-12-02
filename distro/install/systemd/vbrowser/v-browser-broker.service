@@ -22,8 +22,8 @@ Environment=V_BROWSER_BROKER_STATE_PATH=/var/lib/v-browser/broker/broker.json
 Environment=V_BROWSER_BROKER_ADMIN_TOKEN_FILE=/var/lib/v-browser/broker/admin-token
 Environment=V_BROWSER_UPSTREAM_RELAY_TOKEN_FILE=/var/lib/v-browser/broker/upstream-relay-token
 Environment=V_BROWSER_PUBLIC_PATH_PREFIX=/v-browser
-Environment=V_BROWSER_EXTENSION_PACKAGE_PATH=@PREFIX@/current/optional/vbrowser/extension/v-browser-extension-0.3.0.zip
-Environment=V_BROWSER_EXTENSION_VERSION=0.3.0
+Environment=V_BROWSER_EXTENSION_PACKAGE_PATH=@PREFIX@/current/optional/vbrowser/extension/v-browser-extension-0.3.2.zip
+Environment=V_BROWSER_EXTENSION_VERSION=0.3.2
 Environment=V_BROWSER_AVATAR_PATH=@PREFIX@/current/optional/vbrowser/assets/v-avatar.jpg
 Environment=V_BROWSER_PREVIEW_IMAGE_PATH=@PREFIX@/current/optional/vbrowser/assets/v-browser-preview.png
 Environment=V_BROWSER_OPENCLAW_RELAY_MODULE_DIR=@PREFIX@/current/vbrowser/gateway/dist/extensions/browser/chrome-extension/modules

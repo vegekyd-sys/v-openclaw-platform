@@ -118,6 +118,56 @@ export class DeviceRegistry {
     return publicDevice(device, "owner");
   }
 
+  /**
+   * Can `deviceId` be admitted for `ownerUserId` with a fresh pairing code?
+   * Changes nothing. Returns the devices that have to go first: when the
+   * person is at their device limit, their longest-offline devices make room
+   * (every Chrome reinstall gets a new deviceId, so stale entries pile up).
+   * Online devices are never chosen. Throws the RegistryError that admitting
+   * would throw, so the caller can reject before it consumes the code.
+   */
+  planEnrollment({ ownerUserId, deviceId }) {
+    if (![ownerUserId, deviceId].every(isIdentifier)) {
+      throw new RegistryError("invalid_device", "ownerUserId and deviceId are required");
+    }
+    const existing = this.devices.get(deviceId);
+    if (existing && existing.ownerUserId === ownerUserId) {
+      return { evictDeviceIds: [] };
+    }
+    const owned = [...this.devices.values()].filter((candidate) => candidate.ownerUserId === ownerUserId);
+    const excess = owned.length - this.maxDevicesPerOwner + 1;
+    const evict = [];
+    if (excess > 0) {
+      const offline = owned
+        .filter((candidate) => !candidate.online && candidate.deviceId !== deviceId)
+        .sort((a, b) => a.lastSeenAt - b.lastSeenAt);
+      if (offline.length < excess) {
+        throw new RegistryError("owner_device_limit", "device limit reached for this person");
+      }
+      evict.push(...offline.slice(0, excess));
+    }
+    if (!existing) {
+      const leaving = new Set(evict.map((candidate) => candidate.deviceId));
+      const usedProfiles = new Set(
+        [...this.devices.values()]
+          .filter((candidate) => !leaving.has(candidate.deviceId))
+          .map((candidate) => candidate.profile),
+      );
+      if (!this.slots.some((slot) => !usedProfiles.has(slot))) {
+        throw new RegistryError("capacity_exhausted", "no browser profile slot is available");
+      }
+    }
+    return { evictDeviceIds: evict.map((candidate) => candidate.deviceId) };
+  }
+
+  /** A device's owner and last-seen time, for audit records. */
+  describeDevice(deviceId) {
+    const device = this.devices.get(deviceId);
+    return device
+      ? { ownerUserId: device.ownerUserId, online: device.online, lastSeenAt: device.lastSeenAt, label: device.label }
+      : null;
+  }
+
   /** Records a display name for a device paired before one was known. */
   setOwnerLabel(deviceId, ownerUserId, ownerLabel) {
     const device = this.devices.get(deviceId);
