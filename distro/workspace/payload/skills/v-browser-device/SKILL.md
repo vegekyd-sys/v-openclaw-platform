@@ -9,22 +9,29 @@ Bind an authorized Chrome tab to the current OpenClaw Session with the V Browser
 
 > Version note (2026-10-06, Broker per-tab leases, extension 0.2.6): a lease is per **tab**, not per device. Several Sessions can drive one Chrome at once, each on its own tab and its own `vbrowser-NN` profile (03, 04, 05…). Always pass the `profile`/`target` from *this* Session's `browserParams`; never assume a device's profile. The 2026-10-01 rule "never pass a `vbrowser-*` profile" is obsolete.
 
+## Is it available here
+
+First run `python3 @@WORKSPACE@@/scripts/v-capabilities.py`. Only when `vBrowser` is in `on` can the owner's own Chrome (on their computer) connect. When it is in `off`, say plainly that operating the browser on their computer is not available yet and needs the deployer to turn it on; never offer pairing for their computer or claim it works. `localOnly: true` on its `forDeployer` entry means V Browser runs but only a Chrome on this server can reach it: the deployer may use that for an acceptance test on this server's own desktop when they say so; it still does not reach the owner's computer.
+
 ## Help a user connect
 
 When a user asks to connect or pair their Chrome:
 
-1. Share this instance's V Browser install page and ask them to install the extension: read it with `cat @@WORKSPACE@@/links.json` (key `public.vbrowser`, add a trailing `/`). The page offers the extension zip; the user loads it in `chrome://extensions` with Developer mode on ("Load unpacked" after unzipping).
-2. Pairing strings are secrets. This instance has a single owner: pair only when the owner asks; in a group chat, ask the owner to message you privately first.
-3. Call `v_browser_pair` only after the owner explicitly asks for a pairing string.
-4. Send the returned pairing string only in the current direct conversation. Never copy it into Memory, files, logs, another chat, or a subagent task.
-5. Ask the user to paste it into V Browser and choose either the whole ordinary browser or selected tabs.
-6. After the user says it is connected, call `v_browser_devices`. Report success only when the intended device is online, and tell the user its visible label and authorization scope.
+1. A pairing link is a personal, short-lived link for the person who asked. If the conversation is a group, do not call `v_browser_pair`; ask the user to message V privately. In a direct conversation, sending them the link is the intended delivery: do not withhold it.
+2. In a direct conversation, call `v_browser_pair` only after the user explicitly asks to connect their Chrome.
+3. If it returns `delivered: true`, the link has already been sent to the user in this private chat: you do not have it, so do not write or guess any link or code, and do not list steps. Say in one short sentence that it has been sent and they should open it in Chrome on their computer and follow the page, then wait.
+4. If it returns `pairingUrl` instead (a chat the plugin cannot send to directly), send only that link and tell the user to open it in Chrome on their computer: the page installs or opens V Browser, which then asks "Connect to <your name>?". Send `manualPairingString` only if they say the link does not work, and tell them to paste it into the V Browser popup.
+5. If it returns only `pairingString`, share this instance's V Browser install page (`cat @@WORKSPACE@@/links.json`, key `public.vbrowser`, add a trailing `/`; also returned as `installUrl`), then ask them to paste the code into V Browser and check that the server it shows is this instance's own domain from the install page. If it shows another host or an "unencrypted" warning for a public address, stop: do not connect.
+6. Send the link or code only in the current direct conversation. Never copy it into Memory, files, logs, another chat, or a subagent task.
+7. After the user says it is connected, call `v_browser_devices`. Report success only when the intended device is online, and tell the user its visible label and authorization scope.
 
 To update an unpacked extension, overwrite the files in the **same folder** and press reload in `chrome://extensions`; loading a new unpacked copy changes the extension ID and loses the pairing (then it must be paired again). Switching between the store build and an unpacked build also needs a new pairing.
 
 Use this concise guidance:
 
-> 打开 V Browser 安装页并安装扩展。安装后，私聊我回复“给我配对码”。把一次性配对码粘贴到扩展里，选择授权整个普通浏览器或指定 Tab。显示“已连接”后告诉我你希望完成的任务。你可以随时在扩展里断开并撤销授权。
+> 在和我的私聊里说「连上我的浏览器」，我会发一张「连接你的 Chrome」卡片。点「在 Chrome 中打开」，配对页会检查插件；没装就在页面里直接下载安装，装好后点「连接」。卡片 10 分钟内有效、只能用一次。电脑飞书看不到卡片就先升级飞书，或在手机飞书打开卡片、把链接复制到电脑 Chrome。你可以随时在扩展里断开并撤销授权。
+
+Until the Chrome Web Store build is 0.3.0+, the store's 0.2.6 cannot do one-click pairing: the user loads the 0.3.0 package unpacked (same extension ID `ijmfpacelkpbhohdkfkjoicnaeigicpi`) and must remove 0.2.6 first, since both cannot be installed together.
 
 ## Route the task
 
@@ -52,8 +59,9 @@ picks a tab no other Session is driving.
 
 ### 3. Acquire
 
-Call `v_browser_acquire` with the selected `deviceId` and, when selected, the
-exact `tabId`.
+Call `v_browser_acquire` with the selected `deviceId`, the exact `tabId` when
+selected, and `task`: a 2–8 字 name of the user's task (e.g. `买巴黎水`). Tabs
+you open go into the Chrome group `V · <task>`, so the user sees what V does.
 
 ### 4. Operate
 
@@ -81,7 +89,7 @@ Use this loop for each page:
 4. Reuse refs while the DOM is unchanged; after navigation, a modal, submit, or a stale ref, snapshot again.
 5. Verify the visible result with a narrow snapshot; screenshot only when layout matters.
 
-Known limitation: `action=text` with a `selector` and `aria`-format snapshots may time out on a Mac Chrome. Prefer the default snapshot and act on element refs.
+Known limitation: `action=text` with a `selector` and `aria` snapshots may time out on a Mac Chrome; prefer the default snapshot.
 
 For WebGPU, WebGL, video, or canvas-heavy pages, verify with a read-only
 `evaluate` first; for a visual check use a JPEG screenshot with a 60-second
@@ -100,8 +108,7 @@ release in `finally`. Report page identity, diagnostic facts, screenshot result,
 and release result.
 
 Acceptance of a named OpenClaw Session must run in that exact Session. Gateway
-health, an admin canary, or another Session's success is supporting evidence
-only. Never spoof a Channel sender, set a global CLI actor, or reuse another
+health or another Session's success is supporting evidence only. Never spoof a Channel sender, set a global CLI actor, or reuse another
 Session's lease or `browserParams`. If that Session has no trusted user message
 for the acceptance turn, ask the user to send there:
 
@@ -118,8 +125,7 @@ denial is expected fail-closed behavior, not a pairing, Broker, or page failure;
 ask for a new trusted Channel message. Run acceptance only in a turn that
 carries one.
 
-`download` and `waitForDownload` are outside the V Browser contract; if a task
-needs a Mac download, report it as unsupported, not as a regression.
+`download`/`waitForDownload` are outside the contract; report a needed Mac download as unsupported.
 
 ## User-control rules
 
@@ -132,8 +138,8 @@ needs a Mac download, report it as unsupported, not as a regression.
 
 ## Failure behavior
 
-- `tab_busy`: another Session controls that tab. Choose another tab or open a new one; never take it over.
-- `device_busy`: every browser profile slot is in use. Tell the user and retry later; do not loop.
+- `tab_busy`: another Session holds that tab. Use another tab; never take it over.
+- `device_busy`: all profile slots are in use. Tell the user; do not loop.
 
 Fail closed on `access_denied`, `device_offline`, lease expiry, routing failure, or an unexpected account/recipient. Do not silently switch devices, open another user's browser, retry a send/payment/delete action without checking visible state, or continue after the user disconnects.
 

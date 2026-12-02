@@ -8,7 +8,7 @@ import os from 'node:os';
 import path from 'node:path';
 import { createHash } from 'node:crypto';
 import { applyOverlay, replacePackage, verifyCapture, verifyPackage, linkNpmProjects, overlayStatePlugins, installRelease, installTools, installLibs } from './release.mjs';
-import { busyReasons, splitEnv, schemaCompatible, fingerprintLoss, toolShim, openclawShim, larkCliInitArgs, parseVsyncEnv, desktopHandoffConfig, cuaNodeConfig, cuaPendingRequests, CUA_NODE_NAME, larkEnvFile, keyAliases, memoryNeedsRebuild, parseCliJson, larkInitNeeded, runtimeEnv, setEnvLine, mergeSecrets } from './vctl.mjs';
+import { keptFromLiveConfig, mergeClaudeSettings, busyReasons, splitEnv, schemaCompatible, fingerprintLoss, toolShim, openclawShim, larkCliInitArgs, parseVsyncEnv, desktopHandoffConfig, cuaNodeConfig, cuaPendingRequests, CUA_NODE_NAME, larkEnvFile, keyAliases, memoryNeedsRebuild, parseCliJson, larkInitNeeded, runtimeEnv, setEnvLine, mergeSecrets } from './vctl.mjs';
 import { spawnSync, execFileSync } from 'node:child_process';
 import { fileURLToPath } from 'node:url';
 
@@ -577,4 +577,18 @@ test('busyReasons: Worker turns running or queued and cron runs in flight keep a
   assert.deepEqual(busyReasons({ workers: { pending: 1, workers: [{ active: [{ sessionKey: 'k' }], queued: 2 }] }, cron: { jobs: [] } }), ['1 Worker turn(s) running', '3 Worker turn(s) queued']);
   assert.deepEqual(busyReasons({ workers: { workers: [{ activeCount: 2 }] }, cron: { jobs: [{ name: 'Memory 导入补编', state: { runningAtMs: 1 } }] } }), ['2 Worker turn(s) running', 'cron running: Memory 导入补编']);
   assert.deepEqual(busyReasons({ workers: { error: 'unknown method' }, cron: { error: 'x' } }), [], 'cannot ask: do not wait forever');
+});
+
+test('configure keeps the sign-ins OpenClaw wrote (auth), and nothing else, from the live openclaw.json', () => {
+  const auth = { profiles: { 'openai:owner': { provider: 'openai', mode: 'oauth' } }, order: { openai: ['openai:owner'] } };
+  assert.deepEqual(keptFromLiveConfig({ auth, gateway: { bind: 'lan' } }), { auth });
+  assert.deepEqual(keptFromLiveConfig({ auth: {} }), {});
+  assert.deepEqual(keptFromLiveConfig(null), {});
+});
+
+test('Claude Code settings: env keys merged in, the owner\'s own keys kept', () => {
+  const mine = { model: 'opus', env: { FOO: '1', CLAUDE_CODE_AUTO_COMPACT_WINDOW: '1' }, permissions: { allow: ['x'] } };
+  const next = mergeClaudeSettings(mine, { env: { CLAUDE_CODE_AUTO_COMPACT_WINDOW: '900000' } });
+  assert.deepEqual(next, { model: 'opus', env: { FOO: '1', CLAUDE_CODE_AUTO_COMPACT_WINDOW: '900000' }, permissions: { allow: ['x'] } });
+  assert.deepEqual(mergeClaudeSettings([], {}), { env: {} });
 });

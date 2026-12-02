@@ -3,7 +3,7 @@
 
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { createConfig, codexHomeToml, parseEnvFile, accessMode, feishuAccess } from './openclaw-config.mjs';
+import { createConfig, codexHomeToml, parseEnvFile, accessMode, feishuAccess, CLAUDE_CODE_SETTINGS_ENV, devicePairEntry } from './openclaw-config.mjs';
 
 const SECRET_VALUES = {
   DEEPSEEK_API_KEY: 'sk-deepseek-test-value-0001',
@@ -14,7 +14,7 @@ const SECRET_VALUES = {
   OPENCLAW_GATEWAY_TOKEN: 'gateway-token-test-0006',
 };
 const base = { releaseDir: '/opt/v/current', stateDir: '/home/openclaw/.openclaw', workspace: '/home/openclaw/.openclaw/workspace' };
-const make = (env, extra = {}) => createConfig({ profile: 'standalone', ...base, env: { V_OWNER_NAME: '王总', ...SECRET_VALUES, ...env }, codexCommand: '/opt/v/tools/codex/bin/codex', ...extra });
+const make = (env, extra = {}) => createConfig({ profile: 'standalone', ...base, env: { V_OWNER_NAME: '王总', ...SECRET_VALUES, ...env }, codexCommand: '/opt/v/tools/codex/bin/codex', claudeCommand: '/opt/v/tools/claude-code-2.1.280/node_modules/@anthropic-ai/claude-code-linux-x64/claude', ...extra });
 
 test('no secret value ever appears in the output, only ${NAME} references', () => {
   for (const cfg of [make({ FEISHU_APP_ID: 'cli_test', V_OWNER_FEISHU_OPEN_ID: 'ou_test' }), make({ V_MODEL_PRESET: 'vercel' }), make({}, { profile: 'sandbox' })]) {
@@ -148,8 +148,29 @@ test('vercel preset runs DeepSeek through the Worker pool only', () => {
   assert.equal(cfg.models.providers.deepseek, undefined);
   assert.equal(cfg.models.providers.aigw.apiKey, '${AI_GATEWAY_API_KEY}');
   assert.match(cfg.agents.defaults.model.primary, /^aigw\//);
-  assert.ok(!cfg.plugins.allow.includes('codex'));
+  assert.equal(cfg.agents.defaults.models['deepseek/vds-deepseek-flash'], undefined, 'no /vds without DeepSeek');
+  assert.ok(cfg.plugins.allow.includes('codex'), 'the Codex harness still carries /vcodex');
   assert.throws(() => make({ V_MODEL_PRESET: 'other' }), /V_MODEL_PRESET/);
+});
+
+test('/vcodex as on V: GPT-6.2 Sol on the Codex harness, the owner\'s own ChatGPT sign-in, priority tier; no /ds-pro or /v', () => {
+  const cfg = make({});
+  assert.deepEqual(cfg.agents.defaults.models['openai/gpt-6.2-sol'], { alias: 'vcodex', agentRuntime: { id: 'codex' }, params: { thinking: 'high' } });
+  const openai = cfg.models.providers.openai;
+  assert.deepEqual(Object.keys(openai), ['models'], 'no baseUrl or key: the sign-in is an OpenClaw auth profile');
+  const sol = openai.models.find((m) => m.id === 'gpt-6.2-sol');
+  assert.equal(sol.api, 'openai-chatgpt-responses');
+  assert.equal(sol.contextTokens, 272000);
+  assert.ok(cfg.plugins.allow.includes('openai'));
+  assert.deepEqual(cfg.plugins.entries.openai, { enabled: true });
+  assert.ok(cfg.agents.defaults.modelPolicy.allow.includes('openai/gpt-6.2-sol'));
+  assert.equal(cfg.plugins.entries.codex.config.appServer.serviceTier, 'priority');
+  assert.equal(make({}, { codexCommand: null }).models.providers.openai, undefined, 'no codex CLI, no /vcodex');
+  for (const c of [cfg, make({ V_MODEL_PRESET: 'vercel' })]) {
+    const aliases = Object.values(c.agents.defaults.models).map((m) => m.alias);
+    assert.ok(!aliases.includes('ds-pro') && !aliases.includes('v'), `aliases: ${aliases}`);
+    assert.equal(c.agents.defaults.models['deepseek/deepseek-v4-pro'], undefined);
+  }
 });
 
 test('codex home toml trusts the workspace and reads the DeepSeek key by name', () => {
@@ -175,7 +196,8 @@ test('desktop only with V_DESKTOP=1: host display, headed Chrome, takeover plugi
   const off = make({ FEISHU_APP_ID: 'cli_x', V_OWNER_FEISHU_OPEN_ID: 'ou_abc' });
   assert.equal(off.desktop, undefined);
   assert.equal(off.browser, undefined);
-  assert.ok(!off.plugins.allow.includes('cua-computer'));
+  assert.ok(!off.plugins.allow.includes('v-desktop-handoff'));
+  assert.ok(off.plugins.allow.includes('cua-computer'), 'on in standalone as on V: a node\'s screen');
   const on = make({ FEISHU_APP_ID: 'cli_x', V_OWNER_FEISHU_OPEN_ID: 'ou_abc', V_DESKTOP: '1' });
   assert.deepEqual(on.desktop.host, { enabled: true, port: 5900, passwordFile: '/home/openclaw/.openclaw/desktop/vnc-password.txt' });
   assert.equal(on.browser.headless, false);
@@ -246,4 +268,85 @@ test('V_UNREACHABLE: a key for a service preflight could not reach is left unuse
   assert.equal(off.memory.search.provider, 'none');
   assert.ok(!off.models.providers.xai);
   assert.ok(!JSON.stringify(off).includes('GOOGLE_API_KEY'));
+});
+
+test('V Browser only with V_BROWSER=1 (standalone): V\'s two plugins, 16 attach-only profiles through the facade, install page from V_PUBLIC_ORIGIN', async () => {
+  const off = make({ FEISHU_APP_ID: 'cli_x', V_OWNER_FEISHU_OPEN_ID: 'ou_abc' });
+  assert.ok(!off.plugins.allow.includes('v-browser-device'));
+  assert.equal(off.plugins.entries['v-browser-device'], undefined);
+  const on = make({ FEISHU_APP_ID: 'cli_x', V_OWNER_FEISHU_OPEN_ID: 'ou_abc', V_BROWSER: '1', V_PUBLIC_ORIGIN: 'https://v.example.com' });
+  for (const id of ['v-browser-device', 'v-browser-fill', 'browser']) assert.ok(on.plugins.allow.includes(id), id);
+  for (const p of ['/opt/v/current/plugins/v-browser-device', '/opt/v/current/plugins/v-browser-fill']) assert.ok(on.plugins.load.paths.includes(p), p);
+  const d = on.plugins.entries['v-browser-device'];
+  assert.deepEqual(d.hooks, { allowConversationAccess: true });
+  assert.deepEqual(d.config, { brokerUrl: 'http://127.0.0.1:23891', adminTokenFile: '/etc/v/vbrowser/broker-admin-token', profilePrefix: 'vbrowser-', leaseTtlMs: 300000, pairingTtlMs: 600000, installUrl: 'https://v.example.com/v-browser/', autoAcquireSingleDevice: false, pairPageUrl: 'https://vbrowser.tianyi.live/pair' });
+  assert.equal(Object.keys(on.browser.profiles).length, 16);
+  assert.deepEqual(on.browser.profiles['vbrowser-01'], { cdpUrl: 'http://vbrowser:${V_BROWSER_RELAY_TOKEN}@v-browser-cdp.localhost:24901', attachOnly: true });
+  assert.deepEqual(on.browser.profiles['vbrowser-16'].cdpUrl, 'http://vbrowser:${V_BROWSER_RELAY_TOKEN}@v-browser-cdp.localhost:24916');
+  assert.deepEqual(on.browser.ssrfPolicy.allowedHostnames, ['v-browser-cdp.localhost']);
+  assert.equal(on.browser.defaultProfile, undefined, 'without the desktop the default profile stays OpenClaw\'s');
+  // With the desktop: its headed Chrome stays the default, the facade name joins its allow-list.
+  const both = make({ V_BROWSER: '1', V_DESKTOP: '1' });
+  assert.equal(both.browser.defaultProfile, 'openclaw');
+  assert.deepEqual(both.browser.ssrfPolicy.allowedHostnames, ['localhost', '127.0.0.1', 'v-browser-cdp.localhost']);
+  assert.equal(both.plugins.entries['v-browser-device'].config.installUrl, 'http://127.0.0.1:23890/v-browser/', 'no public origin: this machine only');
+  // A sandbox has no trusted channel sender, so no V Browser there.
+  const sandbox = make({ V_BROWSER: '1' }, { profile: 'sandbox' });
+  assert.ok(!sandbox.plugins.allow.includes('v-browser-device'));
+  const { vbrowserLinks, VBROWSER } = await import('./openclaw-config.mjs');
+  assert.deepEqual(vbrowserLinks({ V_PUBLIC_ORIGIN: 'https://v.example.com' }), { public: true, installUrl: 'https://v.example.com/v-browser/', wsUrl: 'wss://v.example.com/v-browser' });
+  assert.deepEqual(vbrowserLinks({}), { public: false, installUrl: 'http://127.0.0.1:23890/v-browser/', wsUrl: 'ws://127.0.0.1:23890/v-browser' });
+  assert.throws(() => vbrowserLinks({ V_PUBLIC_ORIGIN: 'https://v.example.com/x' }), /no path/);
+  // Every sender is their own principal; aliases (any number of people) only when given.
+  assert.equal(on.plugins.entries['v-browser-device'].config.principalAliases, undefined);
+  const aliased = make({ V_BROWSER: '1', V_BROWSER_PRINCIPAL_ALIASES: JSON.stringify({ 'feishu:ou_a': 'feishu:ou_b', 'feishu:ou_c': 'feishu:ou_d' }) });
+  assert.deepEqual(aliased.plugins.entries['v-browser-device'].config.principalAliases, { 'feishu:ou_a': 'feishu:ou_b', 'feishu:ou_c': 'feishu:ou_d' });
+  assert.throws(() => make({ V_BROWSER: '1', V_BROWSER_PRINCIPAL_ALIASES: '["x"]' }), /JSON object/);
+  assert.throws(() => make({ V_BROWSER: '1', V_BROWSER_PRINCIPAL_ALIASES: '{"ou_a":"feishu:ou_b"}' }), /<channel>:<id>/);
+  // More slots for a bigger company; the central pairing page by default, empty turns it off.
+  const big = make({ V_BROWSER: '1', V_BROWSER_SLOTS: '32' });
+  assert.equal(Object.keys(big.browser.profiles).length, 32);
+  assert.equal(big.browser.profiles['vbrowser-32'].cdpUrl, 'http://vbrowser:${V_BROWSER_RELAY_TOKEN}@v-browser-cdp.localhost:24932');
+  assert.throws(() => make({ V_BROWSER: '1', V_BROWSER_SLOTS: '64' }), /1 to 48/);
+  assert.equal(on.plugins.entries['v-browser-device'].config.pairPageUrl, 'https://vbrowser.tianyi.live/pair');
+  assert.equal(make({ V_BROWSER: '1', V_BROWSER_PAIR_PAGE_URL: '' }).plugins.entries['v-browser-device'].config.pairPageUrl, undefined);
+  assert.equal(make({ V_BROWSER: '1', V_BROWSER_PAIR_PAGE_URL: 'https://pair.example.org/pair' }).plugins.entries['v-browser-device'].config.pairPageUrl, 'https://pair.example.org/pair');
+  // The installer's layout (lib/vbrowser.mjs) uses the same numbers.
+  const { VB } = await import('../lib/vbrowser.mjs');
+  for (const k of ['slots', 'cdpHost', 'facadePortBase', 'brokerPort', 'adminPort', 'pathPrefix', 'pairPageUrl']) assert.equal(VBROWSER[k], VB[k], k);
+});
+
+test('/vcc as on V: Claude Opus 5.5 on the claude-cli backend, anthropic plugin, no provider row; 900k compaction in Claude Code\'s settings', () => {
+  const cfg = make({});
+  assert.deepEqual(cfg.agents.defaults.models['anthropic/claude-opus-5-5'], { alias: 'vcc', agentRuntime: { id: 'claude-cli' }, params: { thinking: 'high' } });
+  assert.equal(cfg.models.providers.anthropic, undefined, 'a provider row (or contextTokens) cost Opus 5.5 its thinking metadata on V');
+  assert.ok(cfg.plugins.allow.includes('anthropic'));
+  assert.deepEqual(cfg.plugins.entries.anthropic, { enabled: true });
+  assert.ok(cfg.agents.defaults.modelPolicy.allow.includes('anthropic/claude-opus-5-5'));
+  assert.deepEqual(CLAUDE_CODE_SETTINGS_ENV, { CLAUDE_CODE_AUTO_COMPACT_WINDOW: '900000' });
+  assert.deepEqual(cfg.agents.defaults.heartbeat, { every: '0m', target: 'none' }, 'V\'s heartbeat: off, and nothing delivered to the owner');
+  assert.equal(make({}, { claudeCommand: null }).agents.defaults.models['anthropic/claude-opus-5-5'], undefined, 'no Claude Code, no /vcc');
+  assert.deepEqual(make({}).agents.defaults.model, { primary: 'deepseek/vds-deepseek-flash', fallbacks: ['deepseek/deepseek-flash'] }, 'the default model stays /vds');
+});
+
+test('nodes as on V (openclaw.json 2026-12-03): exec host auto, device-pair, cua-computer and computer, loopback trusted as the proxy', () => {
+  const cfg = make({});
+  assert.deepEqual(cfg.tools.exec, { host: 'auto', security: 'full', ask: 'off' }, 'a hard gateway refused host=node and hid node_exec');
+  for (const id of ['device-pair', 'cua-computer', 'file-transfer']) assert.ok(cfg.plugins.allow.includes(id), id);
+  assert.deepEqual(cfg.plugins.entries['cua-computer'], { enabled: true });
+  assert.deepEqual(cfg.plugins.entries['device-pair'], { enabled: true }, 'no public origin: join codes say loopback-only');
+  assert.deepEqual(cfg.tools.alsoAllow, ['computer']);
+  assert.deepEqual(cfg.gateway.trustedProxies, ['127.0.0.1/32']);
+  assert.equal(cfg.gateway.bind, 'loopback', 'the tunnel reaches it locally');
+  assert.equal(cfg.gateway.nodes, undefined, 'V sets no gateway.nodes browser or pairing policy');
+  const pub = make({ V_PUBLIC_ORIGIN: 'https://v.example.com' });
+  assert.deepEqual(pub.plugins.entries['device-pair'], { enabled: true, config: { publicUrl: 'wss://v.example.com/v-node' } });
+  assert.deepEqual(devicePairEntry({ V_PUBLIC_ORIGIN: 'http://v.example.com' }), { enabled: true }, 'plain http is no wss address');
+  const both = make({ V_DESKTOP: '1' });
+  assert.equal(both.plugins.allow.filter((x) => x === 'cua-computer').length, 1);
+  assert.deepEqual(both.tools.alsoAllow, ['computer']);
+  const sandbox = createConfig({ profile: 'sandbox', ...base, env: { ...SECRET_VALUES, V_PUBLIC_ORIGIN: 'https://v.example.com' } });
+  assert.equal(sandbox.plugins.allow.includes('device-pair'), false);
+  assert.equal(sandbox.gateway.trustedProxies, undefined);
+  assert.equal(sandbox.tools.alsoAllow, undefined);
 });

@@ -68,6 +68,14 @@ if grep -qx 'V_DESKTOP=1' /etc/v/install.env && ! command -v Xtigervnc >/dev/nul
   . "$PKG_DIR/install/lib/desktop-packages.sh"
   v_desktop_packages
 fi
+if grep -qx 'V_BROWSER=1' /etc/v/install.env; then
+  say "V Browser into $NEW (service keeps running)"
+  . "$PKG_DIR/install/lib/vbrowser-packages.sh"
+  v_vbrowser_packages
+  args=(install-vbrowser --release "$NEW")
+  [ -z "$REGISTRY" ] || args+=(--registry "$REGISTRY")
+  "${NEW_VCTL[@]}" "${args[@]}"
+fi
 
 say "Wait until no turn or scheduled run is in flight (at most ${V_UPDATE_IDLE_TIMEOUT_S:-900} s)"
 # Stopping mid-run interrupts it, and a Gateway still draining a run after 45 s is killed (TimeoutStopSec,
@@ -99,6 +107,8 @@ rollback() {
   "$NODE" "$PREFIX/current/install/lib/vctl.mjs" probe --check-history --history-only
   # Releases before the desktop part have no desktop-services; the units they wrote are enough then.
   "$NODE" "$PREFIX/current/install/lib/vctl.mjs" desktop-services 2>/dev/null || true
+  # A release before V Browser has no vbrowser-services; the new vctl then removes V Browser's units.
+  "$NODE" "$PREFIX/current/install/lib/vctl.mjs" vbrowser-services 2>/dev/null || "${NEW_VCTL[@]}" vbrowser-services || true
   # The snapshot brought the workspace back; record that it is the old release's again.
   "${NEW_VCTL[@]}" workspace-update --target "$PREFIX/current" >/dev/null 2>&1 || true
   # The failed release must not become the rollback target.
@@ -125,6 +135,7 @@ systemctl start openclaw-gateway.service || fail "start failed"
 # Test hook for the rollback path (distro/build/smoke): pretend the new release is unhealthy.
 [ "${V_DISTRO_TEST_FAIL:-}" != health ] || fail "injected failure (V_DISTRO_TEST_FAIL=health)"
 "${VCTL[@]}" desktop-services || fail "desktop services did not come back"
+"${VCTL[@]}" vbrowser-services || fail "V Browser did not come back"
 "${VCTL[@]}" probe --check-history --history-only || fail "earlier sessions are not readable"
 "${VCTL[@]}" fingerprint --compare "$SNAP/fingerprint.json" || fail "workspace or databases changed"
 # Then the workspace's system files follow the release (three-way; the owner's files and edits stay).

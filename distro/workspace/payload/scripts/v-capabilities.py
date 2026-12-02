@@ -29,6 +29,7 @@ OWNER_WORDS = {
     "staffAccess": "同事现在找不到我：只有你私聊我、或你在群里说话我才会回",
     "desktop": "我还不能替你操作电脑和浏览器（在网页上点、填表、下单）",
     "publicLinks": "我做的网页、演示稿还不能生成别人直接打开的链接，会先把文件发给你",
+    "vBrowser": "我还不能操作你自己电脑上的浏览器（要在你的浏览器里装一个扩展，需要部署的同事先开通）",
     "nightshift": "夜班（按流程批量生产内容）没开",
 }
 ORDER = list(OWNER_WORDS)
@@ -64,7 +65,8 @@ def main() -> None:
     print(json.dumps({
         "ok": True, "file": str(path), "at": data.get("at"), "on": on, "off": off, "unreachable": unreachable,
         "tellOwner": tell,
-        "forDeployer": [{"capability": k, "reason": caps[k].get("reason"), "howTo": caps[k].get("howTo")} for k in off],
+        "forDeployer": [{"capability": k, "reason": caps[k].get("reason"), "howTo": caps[k].get("howTo"),
+                         **({"localOnly": True} if caps[k].get("localOnly") else {})} for k in off],
     }, ensure_ascii=False))
 
 

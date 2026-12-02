@@ -99,6 +99,36 @@ export function applyRedactions(componentId, manifest, files, redactions) {
   return done;
 }
 
+/**
+ * V Browser as V runs it (distro/runtime/vbrowser): the Broker, the device plugin, the extension zip
+ * and its images, each checked against manifest.json; and the Browser Gateway's bytes over
+ * openclaw@<upstream>, in capture format (gateway/manifest.json + gateway/files/), packed as
+ * optional/vbrowser/gateway/{manifest.json,dist/} so the installer lays them over like core.
+ */
+export function vbrowserFiles(repo, sourceCommit, upstream) {
+  const base = 'distro/runtime/vbrowser';
+  if (!fileExists(repo, sourceCommit, `${base}/manifest.json`)) throw new Error(`no ${base}/manifest.json at ${sourceCommit}`);
+  const manifestBuf = readFile(repo, sourceCommit, `${base}/manifest.json`);
+  const manifest = JSON.parse(manifestBuf.toString('utf8'));
+  if (manifest.schema !== 'v-distro-vbrowser/1') throw new Error(`${base}/manifest.json: schema ${manifest.schema}`);
+  const want = new Map(manifest.files.map((f) => [f.path, f]));
+  const files = [{ rel: 'manifest.json', data: manifestBuf, mode: 0o644 }];
+  for (const f of filesUnder(repo, sourceCommit, `${base}/files`)) {
+    const entry = want.get(f.rel);
+    if (!entry) throw new Error(`${base}/files/${f.rel} is not in ${base}/manifest.json`);
+    if (sha256(f.data) !== entry.sha256) throw new Error(`${base}/files/${f.rel} sha256 differs from its manifest`);
+    want.delete(f.rel);
+    files.push(f);
+  }
+  if (want.size) throw new Error(`${base}/manifest.json lists files that are missing: ${[...want.keys()].slice(0, 5).join(', ')}`);
+  const gwManifest = JSON.parse(readFile(repo, sourceCommit, `${base}/gateway/manifest.json`).toString('utf8'));
+  const gw = captureFiles(repo, sourceCommit, null, gwManifest.release, { overlayDir: `${base}/gateway` });
+  if (gw.manifest.upstream !== upstream) throw new Error(`V Browser Gateway capture is over openclaw ${gw.manifest.upstream}, core over ${upstream}`);
+  files.push({ rel: 'gateway/manifest.json', data: gw.manifestBuf, mode: 0o644 });
+  for (const f of gw.files) files.push({ rel: `gateway/dist/${f.rel}`, data: f.data, mode: f.mode });
+  return { files, commit: manifest.source?.commit ?? null, gateway: { capture: gw.manifest.release, files: gw.files.length, base: `openclaw@${upstream}` } };
+}
+
 function filesUnder(repo, commit, dir, { exclude = () => false } = {}) {
   if (!treeSha(repo, commit, dir)) return [];
   const tree = listTree(repo, commit, dir).filter((f) => !exclude(f.path));
@@ -209,6 +239,9 @@ export function buildPackage(opts) {
   const desktopFiles = filesUnder(repo, sourceCommit, 'apps/v-desktop-handoff', { exclude: (p) => /(^|\/)(tests|node_modules)\//.test(p) });
   if (!desktopFiles.length) throw new Error('apps/v-desktop-handoff/ is missing at the source commit');
   for (const f of desktopFiles) add(`optional/desktop/${f.rel}`, f.data, f.mode);
+  // V Browser (the owner's own Chrome through the V Browser extension), installed only when V_BROWSER=1.
+  const vbrowser = vbrowserFiles(repo, sourceCommit, upstream);
+  for (const f of vbrowser.files) add(`optional/vbrowser/${f.rel}`, f.data, f.mode);
   // The usage page (V's apps/v-token-dashboard, local mode), installed only when V_USAGE=1. Tests and
   // the collection Mac's launchd installer stay in the repo.
   const usageFiles = filesUnder(repo, sourceCommit, 'apps/v-token-dashboard', {
@@ -221,8 +254,8 @@ export function buildPackage(opts) {
     note: 'Parts the installer adds only when the env file turns them on.',
     components: {
       desktop: { source: `${REPO_SLUG}:apps/v-desktop-handoff`, included: true, dir: 'optional/desktop', enable: 'V_DESKTOP=1' },
+      vbrowser: { source: `vegekyd-sys/v-browser@${vbrowser.commit} (bytes as on V; distro/runtime/vbrowser)`, included: true, dir: 'optional/vbrowser', enable: 'V_BROWSER=1', gateway: vbrowser.gateway },
       usage: { source: `${REPO_SLUG}:apps/v-token-dashboard`, included: true, dir: 'optional/usage', enable: 'V_USAGE=1' },
-      vbrowser: { source: 'vegekyd-sys/v-browser', included: false },
       voice: { source: `${REPO_SLUG}:lab/gpt-live-h5`, included: false },
     },
   }, null, 2)}\n`);
