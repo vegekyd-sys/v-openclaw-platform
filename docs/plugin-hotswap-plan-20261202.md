@@ -2,7 +2,7 @@
 
 日期：2026-12-02（CST）。状态：**计划，待 Tianyi 批准**。批准前不改 V，也不改各插件代码。
 
-起因：Tianyi 在 12-02 指出，改 V Browser 配对卡片的样式也要重启主 Gateway，「这个不合理」，并要求其他插件一起改成热换。V Browser 插件（`v-browser-device`）由 V Browser 线程（session vb-open-page-bug）改造，本计划覆盖其余插件、通用外壳库和发布脚本。官方飞书插件的补丁单独列在第 6 节。
+起因：Tianyi 在 12-02 指出，改 V Browser 配对卡片的样式也要重启主 Gateway，「这个不合理」，并要求其他插件一起改成热换。V Browser 插件（`v-browser-device`）由 V Browser 线程（session vb-pairing-card）改造，本计划覆盖其余插件、通用外壳库和发布脚本。官方飞书插件的补丁单独列在第 6 节。
 
 前置结论见 `docs/plugin-hot-update-91.md`（分支 `claude/plugin-hot-update`，2026-10-10 在 VLab candidate-06aa65ca 实测），要点如下：
 
@@ -138,7 +138,7 @@ export async function createImpl({ sdk, config, logger, store, paths, process })
   - 进程启动时不用再算哈希；
   - V 上能直接看出当前跑的是哪一版。
 - **10-10 探针的 `config.release` 写法**：不采用。它要改 `plugins.*`，会触发插件重载。
-- **V Browser 线程**：12-02 23:0x 已把上面的接口提议发给该线程（session vb-open-page-bug）。它还没有推送外壳分支，以它的回复为准：如果它先写好了，公共库按它的实现收进 platform，差异在这里改；如果没有，它直接用这个库。两边必须用同一份 `hotswap-shell.mjs`。
+- **V Browser 线程**：负责 V Browser 外壳的线程已改为 vb-pairing-card，12-02 23:2x 已把上面的接口提议发给它。它还没有推送外壳分支，以它的回复为准：如果它先写好了，公共库按它的实现收进 platform，差异在这里改；如果没有，它直接用这个库。两边必须用同一份 `hotswap-shell.mjs`。
 
 公共库的位置：platform 仓库 `platform/plugin-hotswap/hotswap-shell.mjs`，单文件、不依赖其他包，附单测。各插件 vendored 一份：v-browser 在另一个仓库，v-voice 也是。CI 校验 vendored 副本的文件头 sha256 和库版本一致，防止各改各的。
 
