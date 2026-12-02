@@ -280,6 +280,16 @@ node --test distro/build/build.test.mjs distro/install/lib/*.test.mjs distro/ins
 用包里的生成器出 sandbox 配置：`gateway.reload = {mode:"off"}`，`tools.deny` 含 `message`。
 Gateway 仍是 `/opt/v/node/v22.23.1`、进程环境无 nvm；4 个 `@openclaw/ai` 文件与 V 的哈希一致；两个服务 active，保留给飞书验收。
 
+### 正式版 `distro-2026.12.03-browser-attach.1`（2026-12-03 02:42–02:52 CST，dev 53ef579a，四项合一）
+
+tarSha256 `9da052864d78d42ea1d140bc959522f4a9733ee3cc3cb73f5708f44c423b1917`（本机 `release-build.sh --tag` 与 `build.mjs` 两次构建一致）。首尔测试机按已交付客户的路径：从 `2026.11.29-browser-attach.1` `update.sh --probe`，通过，989 个文件指纹不变。临时 quick tunnel + 本机路径分流（`/v-browser`、`/v-node`）当客户的公网入口，`V_BROWSER=1`、`V_AGENT_NAME=小顾测试`，测完还原 `install.env`、拆掉隧道、撤掉测试节点。飞书私聊 V Clone（Tianyi 的账号经 lark-cli 发消息）：
+
+- `/vds` 正常；`/vcodex`、`/vcc` 切换成功（真实账号回合见上面 12-03 的记录，要老板登录）；`/vds` 切回。
+- V Browser：插件直发卡片，卡片里是「小顾测试」；独立 Chromium 装安装页的 0.3.2，确认窗「连接到 小顾测试？」「配对给：Tianyi（蔡天懿）」，连上显示服务器 0.5.4；打开 https://example.org → `Example Domain`，新标签，已释放。
+- 节点：Mac 测试节点（一次性链接接入）上跑 `hostname` → `MacBook-Pro.local`，服务器 `VM-0-6-ubuntu`；不再出现「First heartbeat alert」。
+- 发现：回滚到 browser-attach.1（没有 `trustedProxies`）时，经隧道的节点被 Gateway 拒绝（`proxy_attribution_required`）并停止重连；回到新版后要在节点那边重启一次（`openclaw node restart`，或前台跑的重新 `node run`）。已写进 RUNBOOK N.6。
+- 没在这里验证：客户正式 Cloudflare 隧道的路径路由、Mac 的 OpenClaw.app、Windows 节点、真实 ChatGPT/Claude 账号。
+
 ### /vcodex、/vcc 对齐 V（2026-12-03 01:12–01:40 CST，候选 `2026.12.03-vcodex-vcc.1`，源码 `claude/distro-vcodex-vcc-20261202`）
 
 首尔测试机（拿锁，测完释放），从 `2026.11.29-browser-attach.1`（`V_DESKTOP=1`）`update.sh --probe`：
