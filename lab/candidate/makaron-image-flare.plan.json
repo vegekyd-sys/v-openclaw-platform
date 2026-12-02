@@ -1,0 +1,15 @@
+{
+  "support": [
+    "lab/candidate/makaron-image-flare.mjs",
+    "apps/makaron-image/plugin/index.js",
+    "apps/makaron-image/plugin/openclaw.plugin.json",
+    "apps/makaron-image/plugin/package.json",
+    "apps/makaron-image/plugin/core/model.js"
+  ],
+  "command": [
+    "/opt/vlab/node-v22.23.1-linux-x64/bin/node",
+    "lab/candidate/makaron-image-flare.mjs"
+  ],
+  "timeoutSeconds": 1200,
+  "user": "lab-db91-parity"
+}
