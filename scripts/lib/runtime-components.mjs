@@ -180,9 +180,20 @@ export const COMPONENTS = [
   //            new file core/device-protocol.js; VLab synced in place 13:13.
   //            Only broker/ is compared: package.json (brokerVersion) and the
   //            Broker's env (identity, pairing page, extension package) are not.
+  //            Broker 0.5.1 since 2026-12-02 20:30 on V (device reconnect grace,
+  //            v-browser #16 = 8a612da): release dir
+  //            /srv/vlab-browser/releases/v-browser-0.5.1-20261202/app via the later
+  //            drop-in zz-v-browser-051.conf (ExecStart only; 0.5.0's EnvironmentFile
+  //            still applies); rollback = v-production-broker-0.5.1.sh rollback-broker.
   //   Browser Gateway relay-server = the 2026-09-05 bundle + scripts/patch-openclaw-
   //            {target-enumeration-resilience, reattach-after-native-detach,
-  //            background-without-focus, stale-interception}.mjs, in that order.
+  //            background-without-focus, stale-interception,
+  //            stale-interception-fetch-lease, extension-command-timeout}.mjs, in that
+  //            order. The last two went on V and VLab on 2026-12-02 (17:18 and
+  //            20:30 CST; sha256 07c26738 -> e8b9d847 -> a9d31f99; backups beside the
+  //            runtime in relay-fetch-lease-20261202/ and relay-command-timeout-20261202/).
+  //            Only V's unit sets OPENCLAW_EXTENSION_COMMAND_TIMEOUT_MS (180000);
+  //            VLab's does not, so VLab keeps the 15 s default.
   {
     id: 'v-browser-plugin', kind: 'sidecar', label: 'V Browser plugin', blocking: true,
     install: 'v-browser repo: new /opt/v-browser/releases/<version>/openclaw-plugin + scripts/replace-openclaw-plugin-release.mjs on main and Worker config (Gateway stop/start)',
