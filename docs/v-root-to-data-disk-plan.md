@@ -1,6 +1,6 @@
 # V 系统盘大目录挪到数据盘：盘点与方案（2026-12-02）
 
-状态：**第一步（只读盘点）完成，待 Tianyi 批准后执行第二步**。本轮没有改 V 上任何文件、挂载、服务或配置。
+状态：第一批（D 类删除 + 模型缓存、output-alt、workspace/tmp 三项在线迁移）已于 2026-12-02 执行完，见文末「执行记录」。其余各批待 Tianyi 批准。
 
 数据来源：2026-12-02 20:30–21:00 CST 在 V 上只读测得。`df`/`findmnt`/`sar`；对具体目录做 `ionice -c3 nice -n19 du -xsh`，深度一到两层；用 `find -mtime -7` 统计 7 天新增；读一遍 `/proc/*/{fd,cwd,maps}`，看谁打开了哪个目录；参考 `/var/lib/v-storage-flow/history.jsonl`。G 指 GiB。
 
@@ -195,3 +195,50 @@ fio 的结果如果显示 vdb 的 4k 随机读延迟在业务时段明显劣化�
 7. `v-tmp-guard` 主动终止 agent-shell cgroup 里的整库复制进程：同意，还是只告警。
 8. 是否在 V 的 `AGENTS.md` 加「不要复制库」这条规则。
 9. 附件实测时，用哪个私聊让 V 发文件。
+
+---
+
+## 执行记录（2026-12-02 CST）
+
+Tianyi 批准的第一批：删除 D 类两份库副本，在线挪模型缓存、output-alt、workspace/tmp 三项，并同步更新 v-archive 和 v-storage-flow。工具是 `scripts/v-storage/bind_move.py`，代码在 PR #733，合并提交 c35d9407，用 `install-v-storage.sh` 从 dev 安装。V 上的字节与 dev 一致。
+
+| 时间 | 步骤 | 结果 |
+|---|---|---|
+| 20:54 | 删除 `/tmp/makaron-agent-copy.sqlite`、`/tmp/oc-state.db` | 删除前再次确认：没有进程打开，10 秒内大小不变。系统盘可用 18→23G。回执在 `storage-maintenance/tmp-dbcopy-prune-20261202T205408.tsv` |
+| 21:07–21:17 | 用 transient unit 在线预复制，两轮 rsync | huggingface 9.28 GB / 123 个文件；workspace-tmp 31.44 GB / 17130 个文件；output-alt 30.76 GB / 5145 个文件和 4517 个软链 |
+| 21:32 | 从 dev 安装 | 三个 timer 正常，v-archive 下一轮在 02:1x |
+| 21:32:40 | 切换 huggingface | 通过。44 个 snapshot 软链全部能解析；3.09 GB 的 `faster-whisper-large-v3/model.bin` 以 openclaw 身份读出，sha256 是 `69f74147…`，与 blob 名一致 |
+| 21:33 | 第一次切换 workspace-tmp | V 自己起的两个 `fcloud-republish.py`（`--wait-min 12`）一直开着 `tmp/republish/*.log`，重试 30 次后**中止，没有任何改动** |
+| 21:38:44 | 切换 output-alt | 通过。原目录和副本都是 5145 个文件、30.76 GB、4517 个软链，抽样 40 个 sha256 一致 |
+| 21:43:45 | 等两个任务退出后再次切换 workspace-tmp | 通过。17139 个文件、31.47 GB，抽样一致；`verify` 对账没有遗漏，trash 里没有残留的写入者 |
+
+附件验证没有发消息。做法是以 openclaw 身份调用生产 dist 的 `loadWebMediaRaw`（`web-media-BGCgwB8q.js` 里的 `r`），读同一批 17 个文件，每个文件分别用两种根目录设置：
+- 切换前后的 34 行结果逐行一致，包括 kind、type、字节数和 sha256，也包括原本就有的 `path-not-allowed`；
+- 切换后文件的设备号是 vdb。
+- 顺带确认了一个现有行为：`workspace/output/…` 本身是指向 output-alt 的软链，现在就会被拒（`path-not-allowed`）。迁移没有改变它。
+
+其他检查：
+- `findmnt --verify` 只报原有的 swapfile 警告；三个 `.mount` unit 都是 active。
+- tmpfiles 的 `cmBM:14d` 规则在挂载后的路径上仍然有效。
+- Gateway 的 PID 从 01:32 起没变过；21:32 之后的 journal 里没有涉及这几个路径的 EACCES、ENOENT、EPERM 报错。
+
+**v-archive dry-run**（部署后的代码，真实 state，不写任何东西）：
+- `output-alt: root is on the data disk already (bind mount), nothing to move`
+- `output-alt-bound` 没有要上传的；work 计划迁移 122 项，与 output-alt 无关。
+- 计划上传 22 项、删除 26 项，都是 `output-alt-cold`（数据盘上 `disk1/openclaw/output-alt` 里的）和 `media-inbound:2026-10`，属于正常的冷静期流程。
+- 和切换前那次私有 state 的 dry-run 相比，少了 50 项上传，这 50 项都已在 state 里等冷静期。
+- 错误 0 项。
+
+**空间**
+
+| | 迁移前 | 现在 | 删除 trash 后（预计） |
+|---|---|---|---|
+| 系统盘可用 | 18G（删副本前）/ 25.19 GB | 25.19 GB | 约 93.6 GB（+68.4 GB） |
+| 数据盘可用 | 约 817 GB（预复制前） | 745.2 GB | — |
+
+- huggingface 的 trash 里有 3.09 GB 与 `~/.cache/whisper` 是硬链接，删掉 trash 也释放不了这部分。
+- 旧目录在 `/var/lib/v-t0-trash/20261202/{huggingface,output-alt,workspace-tmp}`（root 700，仍在系统盘上，也就仍在每日镜像里）。**删除前要问 Tianyi。**
+
+**回滚**：在 V 上执行 `sudo /opt/v-storage/bind_move.py rollback <名字>`。它会把切换后写进副本的内容同步回 trash，然后 umount、删掉对应的 fstab 两行，再把 trash 改名回原路径。数据盘上的副本保留不删。
+
+**follow-up**：`ops/v-storage-governance/policy.json` 已把三个挂载加进 `mappings`。governance 每天 04:00 会校验挂载来源和 inode，挂载丢了就告警。已在 V 上用部署中的 `assertMappings` 对候选 policy 跑过，通过。
