@@ -98,7 +98,10 @@ export async function listHttpMcpTools(server, fetchImpl = fetch) {
     await fetchImpl(url, { method: 'POST', headers: { ...headers, ...(init.session ? { 'mcp-session-id': init.session } : {}) }, body: JSON.stringify({ jsonrpc: '2.0', method: 'notifications/initialized' }), signal: AbortSignal.timeout(10_000) }).then((r) => r.text()).catch(() => {});
     const list = await rpc({ jsonrpc: '2.0', id: 2, method: 'tools/list', params: {} }, init.session);
     listHttpMcpTools.lastError = list.json?.error ? JSON.stringify(list.json.error).slice(0, 200) : init.json?.error ? `init ${JSON.stringify(init.json.error).slice(0, 200)}` : undefined;
-    return (list.json?.result?.tools ?? []).map((t) => t.name).filter((n) => typeof n === 'string');
+    const tools = (list.json?.result?.tools ?? []).filter((t) => typeof t?.name === 'string');
+    // Schema sizes, so what the tool list costs every model call is visible in the log.
+    listHttpMcpTools.lastSizes = Object.fromEntries(tools.map((t) => [t.name, JSON.stringify(t).length]));
+    return tools.map((t) => t.name);
   } catch (error) {
     listHttpMcpTools.lastError = String(error?.message ?? error).slice(0, 120);
     return [];
@@ -193,7 +196,7 @@ function pruneRunDirs(runRoot, keep, now = Date.now()) {
   } catch {}
 }
 
-export async function prepareRunDir({ runRoot, systemPrompt, hostArgs, fetchImpl, conversation }) {
+export async function prepareRunDir({ runRoot, systemPrompt, hostArgs, fetchImpl, conversation, mcpTools }) {
   fs.mkdirSync(runRoot, { recursive: true, mode: 0o700 });
   let runDir = knownRunDir(runRoot, conversation);
   if (runDir) { const now = new Date(); fs.utimesSync(runDir, now, now); } else runDir = fs.mkdtempSync(path.join(runRoot, 'session-'));
@@ -205,8 +208,14 @@ export async function prepareRunDir({ runRoot, systemPrompt, hostArgs, fetchImpl
     const claude = JSON.parse(fs.readFileSync(hostArgs.mcpConfig, 'utf8'));
     const toolNames = {};
     for (const [name, server] of Object.entries(claude.mcpServers ?? {})) {
-      toolNames[name] = await listHttpMcpTools(server, fetchImpl);
-      process.stderr.write(`[v-antigravity] mcp server ${name}: ${server.url || server.serverUrl ? 'http' : 'stdio'} eagerTools=${toolNames[name].length}${listHttpMcpTools.lastError ? ` listError=${listHttpMcpTools.lastError}` : ''}\n`);
+      listHttpMcpTools.lastSizes = {};
+      const listed = await listHttpMcpTools(server, fetchImpl);
+      // mcpTools (plugin config): only these OpenClaw tools are declared to the model.
+      toolNames[name] = Array.isArray(mcpTools) ? listed.filter((t) => mcpTools.includes(t)) : listed;
+      const sizes = listHttpMcpTools.lastSizes ?? {};
+      const bytes = toolNames[name].reduce((n, t) => n + (sizes[t] ?? 0), 0);
+      const largest = Object.entries(sizes).sort((a, b) => b[1] - a[1]).slice(0, 8).map(([t, b]) => `${t}:${b}`).join(',');
+      process.stderr.write(`[v-antigravity] mcp server ${name}: ${server.url || server.serverUrl ? 'http' : 'stdio'} listed=${listed.length} eagerTools=${toolNames[name].length} schemaBytes=${bytes}/${Object.values(sizes).reduce((a, b) => a + b, 0)} largest=${largest}${listHttpMcpTools.lastError ? ` listError=${listHttpMcpTools.lastError}` : ''}\n`);
     }
     fs.writeFileSync(path.join(runDir, '.agents', 'mcp_config.json'), JSON.stringify(toAgyMcpConfig(claude, { disallowed: hostArgs.disallowed, toolNames }), null, 2), { mode: 0o600 });
   }
@@ -561,7 +570,7 @@ export function createAntigravityExecutor(config = {}, deps = {}) {
       if (ctx.abortSignal?.aborted) throw ctx.abortSignal.reason ?? new Error('Antigravity turn was aborted.');
       capability.activate?.(session.handle);
       if (fresh) {
-        const runDir = await prepareRunDir({ runRoot, systemPrompt: ctx.systemPrompt, hostArgs, fetchImpl, conversation });
+        const runDir = await prepareRunDir({ runRoot, systemPrompt: ctx.systemPrompt, hostArgs, fetchImpl, conversation, mcpTools: config.mcpTools });
         session.runRoot = runRoot;
         if (conversation) rememberRunDir(runRoot, conversation, runDir);
         turn.timing.prepped = Date.now();

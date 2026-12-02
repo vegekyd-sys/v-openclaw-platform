@@ -96,6 +96,32 @@ Google 的账号接口（relay 用的同一个）会精确匹配 OpenClaw 默认
 - **剩下的差距是模型：** 单独测 agy + Neon（5.3 万 token、无 MCP 工具）热回合首字 3.3–4.5 s；candidate 里真实会话是 4.3–7.6 s，多了 123 个 OpenClaw 工具和更长的历史。工具清单裁剪的效果还没测：测到一半 Tianyi 的 Google AI Pro 额度用完了（19:11 CST，「Individual quota reached … Resets in 2h36m」）。
 - 对比：/vds、/vcodex 热回合的 agent 段是 1.4–1.6 s。
 
+**12/03 跟进（Google 条款更新后，03:3x–03:46 CST）：**
+
+条款（官方原文）：
+- [FAQ](https://antigravity.google/docs/faq/)：明确允许「headless mode (`agy -p`)——including calling it as a tool or subagent from another harness」。[Terms §6](https://antigravity.google/terms) 也允许 custom agents、MCP、hooks 等扩展。`/neon` 现在走的就是这条被明确允许的路。
+- 仍然禁止：在官方 runtime 之外的第三方软件里直接用 Antigravity 的 OAuth 令牌（所以 relay 直连 `v1internal` 仍不行）、把 harness 当作 raw model proxy、共享或转售额度。要直连，官方推荐 AI Studio / Gemini Enterprise 的 API key，按 token 计费。
+- 违反条款只停 Antigravity 的访问，可以申诉，不影响 Google 账号。
+- 额度（[Plans](https://antigravity.google/docs/plans)）：Pro「every five hours until the weekly limit is reached」，用量「correlate with the amount of work done by the agent」，没有公布具体数字。
+- 三个页面都没有标日期。
+
+首句拦截还在：同一个 agent，正文以「You are a personal assistant running inside OpenClaw.」开头时，agy 重试 7 次后报 `429 RESOURCE_EXHAUSTED`；换成 V 的身份句一次成功。`v-identity-line-v1` 仍然需要。
+
+工具清单裁剪 A/B（candidate，RPC 口径，`AB_FIRSTTEXT`，三组各 1 冷 + 6 热）：
+
+| 组 | 工具 schema | 热回合首个模型调用 | 热回合首段文字中位（范围） |
+|---|---|---|---|
+| 全部工具 | 122 个 / 129 KB（最大：automations 13 KB、browser 8 KB、skill_workshop 7 KB） | ~2.5k 未缓存 + 45–47k 缓存 | 7.7 s（5.4–12.3） |
+| 不给 OpenClaw 工具 | 0 | ~2.5k 未缓存 + 22–24k 缓存 | 9.4 s（6.8–11.5） |
+| 全部工具（复测） | 同第一组 | 同第一组 | 9.6 s（5.6–12.4） |
+
+- 上下文减半没有让首字变快。首字是 Neon 自己的响应时间，和工具数量、上下文长度无关，波动很大，凌晨比 11/28 傍晚更慢。
+- 冷回合之后的第一个热回合仍然 cache=0：Google 的隐式缓存要到第二次请求才生效。
+- 飞书里答案要等这一步结束才推送：本轮从出第一段文字到这一步结束 0.3–3.5 s，中位约 1.6 s。这是区分「过程说明」和「答案」的代价，和 /vcc 一样。改成先流出答案，工具前的说明又会混进最终回复，这是产品取舍，未改。
+- 新增插件配置 `mcpTools`：只把列出的 OpenClaw 工具声明给模型，默认全部，行为不变。日志里记每次 tools/list 的 schema 大小。
+
+直连的估计：11/19 在 V 上直接重放同一条真实请求（5 万 token、129 个工具）到同一个模型端点，首字 medium 3.8–4.2 s、high 5.8 s，与 agy 热回合同一量级。agy 本身的开销很小（0.1 s 收下输入；冷启动约 2.3 s）。直连省不掉模型这一段，而且按条款要用付费 API key，没有再测。agy 最新版本是 1.5.22（我们固定在 1.5.18），没有升级测试。
+
 **首字为什么之前慢、现在为什么是这个数：**
 - 11/19 量到的 12–33 s，大部分来自测试隧道（VLab → 上海 → V）上传 188 KB 请求体的时间，不是 Google 慢。同一条真实请求（5 万 token、129 个工具）在 V 上直接重放，首字 medium 3.8–4.2 s，high 5.8 s。
 - agy 路线下，同一进程上的热回合首字 3.4–4.3 s，基本就是 Neon high 处理 5 万 token 上下文的时间。首轮多出约 2 s 的 agy 启动和冷缓存。

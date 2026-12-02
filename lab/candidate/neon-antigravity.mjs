@@ -174,6 +174,51 @@ async function finish(sessionKey, { r }, limitMs = 330_000) {
 }
 const turn = async (key, message, extra) => finish(key, await send(key, message, extra));
 
+// First-token A/B (AB_FIRSTTEXT=1): for each arm in AB_ARMS (all = every OpenClaw tool declared,
+// none = no OpenClaw tools, or a comma list after "only:" via AB_ONLY), restart the Gateway with that
+// plugin config, open a new /neon session and run one cold + AB_HOT hot short questions. Reports the
+// client-side first text and the runtime's own turn timing line for each turn.
+const SHORT = ["用一句话介绍一下你自己", "简单解释一下什么是向量数据库", "帮我把这句话翻译成英文：今天的会议改到下午三点",
+  "给我三个提高专注力的小建议", "1 到 100 的和是多少？说一下思路", "用两句话总结一下番茄工作法",
+  "推荐一个适合周末的短途出行方式，说明理由", "写一句适合朋友圈的中秋祝福"];
+if (process.env.AB_FIRSTTEXT) {
+  const arms = (process.env.AB_ARMS ?? "all,none").split(",");
+  const hot = Number(process.env.AB_HOT ?? 6);
+  const out = {};
+  try {
+    for (const arm of arms) {
+      const entry = config.plugins.entries["v-antigravity"].config;
+      if (arm === "all") delete entry.mcpTools; else if (arm === "none") entry.mcpTools = []; else entry.mcpTools = (process.env.AB_ONLY ?? "").split(",").filter(Boolean);
+      fs.writeFileSync(configPath, `${JSON.stringify(config, null, 2)}\n`, { mode: 0o600 });
+      const from = lines.length;
+      startGateway();
+      await connectGateway();
+      const deadline = Date.now() + 240_000;
+      while (Date.now() < deadline && !lines.slice(from).some((l) => l.line.includes("[worker-runtime-prewarm.3]"))) await sleep(500);
+      const key = `agent:makaron:explicit:neon-ab-${arm}-${Date.now()}`;
+      await turn(key, "/neon");
+      const rows = [];
+      for (let i = 0; i <= hot; i += 1) {
+        const mark = lines.length;
+        const r = await turn(key, SHORT[i % SHORT.length]);
+        await sleep(300);
+        const timing = lines.slice(mark).map((l) => l.line).find((l) => l.includes("[v-antigravity] turn timing"));
+        rows.push({ phase: i === 0 ? "cold" : "hot", terminal: r.terminal, provider: `${r.provider}/${r.model}`, firstTextMs: r.firstTextMs, totalMs: r.totalMs, ok: r.terminal === "final" && Boolean(r.text), timing: timing?.replace(/^.*turn timing: /u, "") });
+      }
+      const mcp = lines.slice(from).map((l) => l.line).find((l) => l.includes("[v-antigravity] mcp server"));
+      out[arm] = { mcp: mcp?.replace(/^.*\[v-antigravity\] /u, "").slice(0, 600), rows };
+      console.log(JSON.stringify({ arm, ...out[arm] }));
+      await stopGateway();
+      client?.stop();
+    }
+  } finally {
+    console.log(JSON.stringify({ ab: out }));
+    await stopGateway();
+    fs.rmSync(path.join(AGY_HOME, `openclaw-runs-${process.pid}`), { recursive: true, force: true });
+  }
+  process.exit(0);
+}
+
 const results = { neon: {}, deepseek: {}, identityPatched: null };
 try {
   results.identityPatched = fs.readFileSync(path.join(dist, "system-prompt-params-B645JcX8.js"), "utf8").includes("v-identity-line-v1");

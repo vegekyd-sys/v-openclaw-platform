@@ -289,3 +289,10 @@ test('a long silent step stays alive only while agy is still receiving its model
   assert.equal(status(quiet).length, 0, 'no incoming bytes: no keepalive, so the host watchdog still applies');
   const h2 = stalled.handles.get('k'); h2.close('test'); await h2.waitForExit();
 });
+
+test('mcpTools limits which OpenClaw tools are declared to the model', async (t) => {
+  const { ctx, run, logs, handles } = setup(t, { config: { mcpTools: ['memory_search'] } });
+  await run(ctx());
+  assert.deepEqual(logs()[0].mcp.mcpServers.openclaw.tools, { memory_search: { eager: true } });
+  const h = handles.get('k'); h.close('test'); await h.waitForExit();
+});
