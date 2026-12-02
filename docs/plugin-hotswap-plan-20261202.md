@@ -12,7 +12,7 @@
 
 ## 1. 结论先说
 
-- 9 个插件（不含 V Browser）中，推荐改造 6 个；worker 插件和 session-relay 这次不套外壳，理由见第 2 节。
+- 9 个插件（不含 V Browser）中，推荐改造 5 个（handoff、会议、fill、deepseek-web、语音）。respeaker 卸载，makaron-image 保留不改；worker 插件和 session-relay 这次不套外壳。理由见第 2 节。
 - 外壳首次装载必须重启一次。推荐分 **3 批，共 3 次重启**，每次都搭已经排进 `next-v-restart-queue` 的重启，不为此单独重启：
   - 第 1 批：v-desktop-handoff 试点，和 V Browser 外壳同一次重启；
   - 第 2 批：其余 5 个插件；
@@ -39,8 +39,8 @@
 | **v-browser-fill** | platform `apps/v-browser-fill/plugin` → `/opt/v-browser-fill/plugin`（root） | 273 行 | 1 个工具 `browser_fill_secret` | 2（0）：10-10、10-11 | 第 2 批。最简单，无状态 |
 | **v-deepseek-web** | platform `apps/v-deepseek-web/plugin` → `/opt/v-deepseek-web/plugin`（root） | 245 行 | web_search、web_fetch 两个 provider（`registerWebSearchProvider/WebFetchProvider`） | 1（0）：10-17 | 第 2 批。provider 对象做成代理即可 |
 | **v-voice-gpt-live** | **v-voice 仓库** `plugins/v-voice-gpt-live` → `/opt/openclaw-voice-h5/releases/<sha>/plugins/v-voice-gpt-live` | 291 行 | 8 个方法（`voice.product.*`）、1 个实时语音 provider | 至少 2：10-05 首装、12-02 01:14 换路径（随 #723 一起）。语音每次发版都换目录，所以插件一改就要改 `plugins.load.paths` 并重启 | 第 2 批，**要和 V-voice 线程一起做**。外壳装在一个固定路径，`current` 指向语音发布目录。通话进行中换代的处理要单独验证 |
-| **respeaker-agent-bridge** | 无仓库，V 工作区 `work/v-ha-xiaoai/…`，已被搬到 `/srv/openclaw-data/disk1/work-archive/`，靠软链加载 | 201 行 | 1 个 HTTP 路由 | 0（最后修改 10-09） | 第 2 批顺带做，或者不做。先把源码收进仓库，否则谈不上发布 |
-| **makaron-image** | 无仓库，V 工作区 `plugins/makaron-image` | 185 行 | 1 个图片生成 provider | 0（最后修改 07-19） | 第 2 批顺带做，或者不做。同上 |
+| **respeaker-agent-bridge** | 无仓库，V 工作区 `work/v-ha-xiaoai/…`，已被搬到 `/srv/openclaw-data/disk1/work-archive/`，靠软链加载 | 201 行 | 1 个 HTTP 路由 | 0（最后修改 10-09） | **建议卸载**。这是早期 v-ha-xiaoai 项目的 HTTP 桥（`/api/respeaker-agent`）；现在的 ReSpeaker 音箱走 `v-speaker.service`，用原生 V Talk，不调用这个接口。11-19 以来的日志只出现在启动时的插件清单里，没有一次真实请求。卸载要在 Gateway 停机期间改两份配置（去掉路径，或设 `enabled:false`），不能直接删目录 |
+| **makaron-image** | 无仓库，V 工作区 `plugins/makaron-image` | 185 行 | 1 个图片生成 provider | 0（最后修改 07-19） | **不能卸，也不改造**。它是 V 的默认图片模型（`agents.defaults.mediaModels.image.primary = makaron-image/gpt-image-2`），12-02 当天还在改图。隐患：它从旧目录 `/opt/openclaw-2026.7.1` 引用 SDK。建议把源码收进仓库，并去掉这个旧路径的引用 |
 | **v-session-relay** | platform `apps/v-session-relay/plugin` → `~/.openclaw/extensions/v-session-relay`（root） | 4.8k 行 | 方法 `vrelay.*`、钩子 `before_tool_call`、1 个服务（账本引擎，14 处定时器）；和 core 补丁通过 5 个 `globalThis[Symbol.for("openclaw.v.*")]` 接口互相调用 | 2（0）：10-26、10-27，均随飞书发版 | **暂不改造**。引擎里有队列、账本和重启恢复，换代时这些状态怎么交接，风险高；而且 10-27 之后就没再改过。真要改时单独立项 |
 | **worker（vlab-agent-worker-isolation）** | platform `experiments/agent-worker-isolation-v1` → `/opt/openclaw-experiments/db91-release-v2026.9.1-db91.6/worker` | 11.7k 行 | 12 个方法、`registerAgentHarness`、实时语音 provider、1 个服务（worker 池）、钩子 | 19（1）：只有 10-10 的 secret-egress-revert 是单独发版，其余都和 core 一起 | **不套外壳**。Gateway 侧的池管理器和 harness 正在持有子进程和在途回合，换代就等于换掉池子，正是 9-20 停摆的那类风险。子进程侧（`worker.mjs` 及其依赖）本来就能靠 `vlab.workers.roll` 不重启生效。改进是让 `promote-to-v` 自动判断：只改了子进程侧文件就 roll，不重启 |
 
@@ -140,6 +140,14 @@ export async function createImpl({ sdk, config, logger, store, paths, process })
 - **10-10 探针的 `config.release` 写法**：不采用。它要改 `plugins.*`，会触发插件重载。
 - **V Browser 线程**：负责 V Browser 外壳的线程已改为 vb-pairing-card，12-02 23:2x 已把上面的接口提议发给它。它还没有推送外壳分支，以它的回复为准：如果它先写好了，公共库按它的实现收进 platform，差异在这里改；如果没有，它直接用这个库。两边必须用同一份 `hotswap-shell.mjs`。
 
+**进展（12-02 23:5x）**：公共库已经由 vb-pairing-card 写出 v1.0.0（分支 `claude/vb-pairing-card-d18fd6`，提交 b770f98d，14 个单测），包括工具、钩子、方法、服务和两个内置方法，接口在上面的基础上多了 `host`（最近一次注册的 `api.runtime`、`config`、`registrationMode`）。review 提了 4 处要改：
+- 钩子路径上不能同步加载新版，否则可能超过 before_tool_call 的超时；
+- 新服务启动失败时，要把旧服务拉回来；
+- 等在途调用跑完再 dispose 旧版；
+- worker 进程里不启动服务。
+
+commands、routes、providers 由本线程在 1.1.0 补上。
+
 公共库的位置：platform 仓库 `platform/plugin-hotswap/hotswap-shell.mjs`，单文件、不依赖其他包，附单测。各插件 vendored 一份：v-browser 在另一个仓库，v-voice 也是。CI 校验 vendored 副本的文件头 sha256 和库版本一致，防止各改各的。
 
 ## 4. 发布脚本
@@ -172,7 +180,7 @@ export async function createImpl({ sdk, config, logger, store, paths, process })
 | 0 | 公共库 + 单测；发布脚本；探针插件在 VLab candidate 上跑通：Gateway 和 worker 两边换代、失败回滚、长工具调用中途换代；`promote-to-v` 识别「只改 worker 子进程文件 → roll」 | 0 | Tianyi 批准本计划；和 V Browser 线程对齐接口 |
 | 1 | **v-desktop-handoff 试点**：外壳 + 第一个 rev。和 V Browser 外壳（V Browser 线程）搭**同一次**重启 | 1（和 V Browser 共用） | candidate 上满足第 7 节的三项证明；重启前问 Tianyi，由监控 V 的协调 session 执行；事项写进 `next-v-restart-queue` |
 | 1.5 | 线上真实热发布一次：改一处接管卡片文案，走完整发布脚本，并演练一次回滚 | 0 | 第 1 批上线 |
-| 2 | v-meeting-bridge（迁移，`vmeeting.reload` 保留为别名）、v-browser-fill、v-deepseek-web、v-voice-gpt-live（和 V-voice 线程一起）。respeaker 和 makaron-image 等 Tianyi 决定：先收进仓库再一起做，还是不做 | 1 | 1.5 通过；搭下一次已排的重启 |
+| 2 | v-meeting-bridge（迁移，`vmeeting.reload` 保留为别名）、v-browser-fill、v-deepseek-web、v-voice-gpt-live（和 V-voice 线程一起）；同一次停机卸载 respeaker（等 Tianyi 确认后，也可以搭更早的一次重启） | 1 | 1.5 通过；搭下一次已排的重启 |
 | 3 | 飞书接缝第一段（第 6 节） | 1 | 同上；源码先进 openclaw-versa `versa/main` |
 | 暂缓 | v-session-relay；飞书接缝第二段；codex、钉钉、企微 | — | 单独立项 |
 
@@ -234,6 +242,6 @@ export async function createImpl({ sdk, config, logger, store, paths, process })
 ## 9. 需要 Tianyi 决定的
 
 1. 批准本计划，以及「3 批 3 次重启、试点用 v-desktop-handoff」这个推荐（另一个选项是合并成 2 次）。
-2. respeaker、makaron-image 是先收进仓库再改，还是这次不动。
+2. 是否卸载 respeaker。makaron-image 不能卸，因为 V 的原生生图在用它。
 3. 飞书接缝是否只先做第一段。
 4. session-relay 和 worker 插件不套外壳，是否同意。
