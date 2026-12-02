@@ -529,6 +529,19 @@ test('mergeSecrets: keys the customer wrote into secrets.env survive an env file
   assert.deepEqual(merged, ['XAI_API_KEY=new', 'DEEPSEEK_API_KEY=override', 'FEISHU_APP_SECRET=customer2', 'OPENCLAW_GATEWAY_TOKEN=gw']);
 });
 
+test('capabilities: staffAccess is on with the owner\'s open_id unless V_ACCESS=owner', async () => {
+  const { capabilities } = await import('./vctl.mjs');
+  const fs1 = { FEISHU_APP_ID: 'cli_x', FEISHU_APP_SECRET: 's' };
+  assert.equal(capabilities({ ...fs1, V_OWNER_FEISHU_OPEN_ID: 'ou_a' }).staffAccess.on, true);
+  assert.equal(capabilities({ ...fs1, V_OWNER_FEISHU_OPEN_ID: 'ou_a', V_ACCESS: 'open' }).staffAccess.on, true);
+  const owner = capabilities({ ...fs1, V_OWNER_FEISHU_OPEN_ID: 'ou_a', V_ACCESS: 'owner' }).staffAccess;
+  assert.equal(owner.on, false);
+  assert.match(owner.reason, /V_ACCESS=owner/);
+  const noOwner = capabilities(fs1).staffAccess;
+  assert.equal(noOwner.on, false);
+  assert.match(noOwner.howTo, /feishu-owner/);
+});
+
 test('capabilities: V\'s APIFY_TOKEN counts for social search', async () => {
   const { capabilities } = await import('./vctl.mjs');
   assert.equal(capabilities({ APIFY_TOKEN: 't' }).socialSearch.on, true);

@@ -24,6 +24,14 @@ Nothing here walks a large tree. Category sizes come from what the
 storage-lifecycle job already measures each morning, file sizes of the live
 databases, and one small `du` of yesterday's Codex rollout directory.
 
+Directories moved to the data disk keep their path (bind_move.py bind-mounts them back),
+so a path no longer says which disk it uses. Each record therefore carries `catTier`
+(T0, T1, or T0+T1 for a directory on the system disk with a data-disk mount inside) and
+`binds` (every data-disk bind mount with its size: from the inventory when it measures
+that path, else a `du` unless policy `bind_du_skip` lists it). The summary lists the
+system-disk and data-disk categories separately, and the system-disk alert only names
+system-disk categories as the fastest growers.
+
     flow.py            record today, alert on problems, weekly summary on Mondays
     flow.py --report   print the summary without sending or recording
     flow.py --send     record and send the summary now
@@ -48,6 +56,17 @@ POLICY_PATH = Path(os.environ.get("V_STORAGE_POLICY", "/etc/v-storage/policy.jso
 AUTOGROW_STATUS = Path("/var/lib/v-disk-autogrow/status.json")
 LIFECYCLE_EVIDENCE = HOME / ".openclaw/backups/storage-maintenance"
 WORK_ARCHIVE_RECEIPTS = HOME / "backups/storage-maintenance"
+T1_ROOT = os.environ.get("V_FLOW_T1_ROOT", "/srv/openclaw-data/disk1")
+MOUNTINFO = os.environ.get("V_FLOW_MOUNTINFO", "/proc/self/mountinfo")
+CAT_PATHS = {
+    "makaron-db": AGENT / "openclaw-agent.sqlite",
+    "codex-db": AGENT / "codex-home",
+    "codex-rollout-yesterday": AGENT / "codex-home/sessions",
+    "work": HOME / "makaron-openclaw/.openclaw-local/workspace/work",
+    "output-alt": Path("/srv/openclaw-data/output-alt"),
+    "agents": HOME / ".openclaw/agents",
+    "nightshift": HOME / ".openclaw/nightshift",
+}
 ARCHIVE_RECEIPTS = Path("/var/lib/v-archive/receipts.jsonl")   # v-archive writes one line per move
 COS_USAGE = Path("/var/lib/v-archive/cos-usage.json")           # {"STANDARD": bytes, "ARCHIVE": ..., "at": ts}
 GOVERNANCE_DELETIONS = Path("/var/lib/v-storage-governance/deletions.jsonl")
@@ -72,6 +91,8 @@ DEFAULTS = {
     "movers": {},                    # e.g. {"v-archive": {"unit": "v-archive.service"}}
     # Categories that should stop growing on T0 once their mover exists.
     "drain": {},                     # e.g. {"output-alt": "v-archive"}
+    # Data-disk bind mounts too big to `du` daily; they are still listed, without a size.
+    "bind_du_skip": [],
 }
 
 
@@ -116,12 +137,15 @@ def lifecycle_inventory():
         return {}, None
     names = {"/workspace/work": "work", "/srv/openclaw-data/output-alt": "output-alt",
              "/.openclaw/agents": "agents", "/.openclaw/nightshift": "nightshift"}
-    out = {}
+    out, paths = {}, {}
     for line in Path(files[-1]).read_text().splitlines():
         size, _, path = line.partition("\t")
+        if size.isdigit():
+            paths[path] = int(size)
         for suffix, name in names.items():
             if path.endswith(suffix):
                 out[name] = int(size)
+    out["_paths"] = paths
     return out, os.path.getmtime(files[-1])
 
 
@@ -176,7 +200,44 @@ def _iso(s):
         return None
 
 
-def measure(now):
+def t1_binds(mountinfo_text, t1_root=T1_ROOT):
+    """Mounts of the data disk other than its own mount point: [{"path", "src"}]."""
+    rows = []
+    for line in mountinfo_text.splitlines():
+        f = line.split()
+        if len(f) < 5:
+            continue
+        unesc = lambda x: x.replace("\\040", " ")  # noqa: E731
+        rows.append((f[2], unesc(f[3]), unesc(f[4])))
+    devs = {dev for dev, root, target in rows if target == t1_root}
+    return [{"path": target, "src": root} for dev, root, target in rows if dev in devs and target != t1_root]
+
+
+def tier_of_path(path, binds, root_dev=None):
+    """T0 / T1 / T0+T1 (on the system disk with a data-disk mount below it); None if missing."""
+    try:
+        dev = os.stat(path).st_dev
+    except OSError:
+        return None
+    root_dev = os.stat("/").st_dev if root_dev is None else root_dev
+    if dev != root_dev:
+        return "T1"
+    pre = str(path).rstrip("/") + "/"
+    return "T0+T1" if any(b["path"].startswith(pre) for b in binds) else "T0"
+
+
+def measure_binds(binds, inv_paths, skip):
+    out = []
+    for b in binds:
+        size = inv_paths.get(b["path"])
+        if size is None and b["path"] not in skip:
+            size = du_bytes(b["path"], timeout=300)
+        out.append(dict(b, bytes=size))
+    return out
+
+
+def measure(now, policy=None):
+    policy = policy or DEFAULTS
     t0 = fs_usage("/")
     t1 = fs_usage("/srv/openclaw-data/disk1") if os.path.ismount("/srv/openclaw-data/disk1") else None
     inv, inv_at = lifecycle_inventory()
@@ -187,10 +248,18 @@ def measure(now):
         "codex-db": file_size(*glob.glob(str(AGENT / "codex-home/*.sqlite*"))),
         "codex-rollout-yesterday": du_bytes(rollout_dir) if rollout_dir.exists() else 0,
     }
+    inv_paths = inv.pop("_paths", {})
     cats.update({k: v for k, v in inv.items()})
     cos = json.loads(COS_USAGE.read_text()) if COS_USAGE.exists() else None
+    try:
+        binds = t1_binds(Path(MOUNTINFO).read_text()) if t1 else []
+    except OSError:
+        binds = []
+    tiers = {c: tier_of_path(CAT_PATHS[c], binds) for c in cats if c in CAT_PATHS}
     return {"at": int(now), "day": datetime.datetime.fromtimestamp(now, TZ).strftime("%Y-%m-%d"),
-            "t0": t0, "t1": t1, "t2": cos, "cats": cats, "inventoryAt": inv_at}
+            "t0": t0, "t1": t1, "t2": cos, "cats": cats, "inventoryAt": inv_at,
+            "catTier": {c: t for c, t in tiers.items() if t},
+            "binds": measure_binds(binds, inv_paths, set(policy.get("bind_du_skip", [])))}
 
 
 # ---------- analysis (pure, tested) ----------
@@ -225,7 +294,7 @@ def problems(rec, history, autogrow, policy, now, cost, mover_status):
     if t0_rate and t0_rate > 0:
         days = rec["t0"]["free"] / t0_rate
         if days < policy["t0_full_days"]:
-            growers = top_growers(hist, now)
+            growers = top_growers(hist, now, tier="T0")
             out.append(("t0-full", "系统盘按近 7 天速度（每天 +%.1f GB）%.0f 天后写满，现在剩 %.0f GB。增长最快：%s"
                         % (t0_rate / GB, days, rec["t0"]["free"] / GB, growers or "无记录")))
     if rec.get("t1") and autogrow and autogrow.get("capGiB"):
@@ -254,10 +323,14 @@ def problems(rec, history, autogrow, policy, now, cost, mover_status):
     return out
 
 
-def top_growers(history, now, days=7, n=3):
+def top_growers(history, now, days=7, n=3, tier=None):
+    """Fastest-growing categories; with tier, only those that are on that disk now."""
     rates = []
+    tiers = history[-1].get("catTier") or {}
     for cat in history[-1]["cats"]:
         if cat.endswith("-yesterday"):
+            continue
+        if tier and tiers.get(cat, tier) != tier:
             continue
         r = rate_per_day(history, now, lambda x, c=cat: x["cats"].get(c), days=days)
         if r and r > 0.2 * GB:
@@ -287,6 +360,7 @@ def summary(rec, history, autogrow, cost, policy, now):
                                                if k in policy["cos_price"]))
     else:
         lines.append("冷 T2 COS：未启用")
+    lines += by_disk_lines(rec)
     if week:
         lines.append("近 7 天流转：" + "，".join("%s %s GB" % (k, gb(v)) for k, v in sorted(week.items())))
     else:
@@ -297,6 +371,37 @@ def summary(rec, history, autogrow, cost, policy, now):
     lines.append("存储月成本约 %.0f 元（盘 %.0f、COS %.0f、镜像 %.0f、备份 %.0f），预算 %d 元" % (
         cost["total"], cost["disk"], cost["cos"], cost["images"], cost["backup"], policy["budget_cny"]))
     return "\n".join(lines)
+
+
+def by_disk_lines(rec):
+    """Where each category and each data-disk bind mount actually sits."""
+    tiers = rec.get("catTier") or {}
+    if not tiers and not rec.get("binds"):
+        return []
+
+    def gb(b):
+        return "%.0f GB" % (b / GB) if b is not None else "?"
+
+    def label(p):
+        return p.replace(str(HOME) + "/makaron-openclaw/.openclaw-local/", "").replace(str(HOME) + "/", "~/")
+
+    out = []
+    groups = {"T0": [], "T1": [], "T0+T1": []}
+    for cat, size in sorted(rec["cats"].items(), key=lambda kv: -(kv[1] or 0)):
+        if cat.endswith("-yesterday") or cat not in tiers:
+            continue
+        groups[tiers[cat]].append("%s %s" % (cat, gb(size)))
+    if groups["T0"]:
+        out.append("  系统盘上：" + "、".join(groups["T0"]))
+    if groups["T1"]:
+        out.append("  数据盘上：" + "、".join(groups["T1"]))
+    if groups["T0+T1"]:
+        out.append("  跨两块盘（目录在系统盘、里面有数据盘挂载）：" + "、".join(groups["T0+T1"]))
+    binds = rec.get("binds") or []
+    if binds:
+        out.append("  挂到数据盘、路径不变的目录：" + "、".join(
+            "%s %s" % (label(b["path"]), gb(b.get("bytes"))) for b in sorted(binds, key=lambda b: -(b.get("bytes") or 0))))
+    return out
 
 
 # ---------- plumbing ----------
@@ -357,7 +462,7 @@ def main():
     STATE_DIR.mkdir(parents=True, exist_ok=True)
     state = json.loads(STATE.read_text()) if STATE.exists() else {}
     history = read_history()
-    rec = measure(now)
+    rec = measure(now, policy)
     autogrow = json.loads(AUTOGROW_STATUS.read_text()) if AUTOGROW_STATUS.exists() else None
     cost = monthly_cost(rec, autogrow, policy, image_count())
     rec["cost"] = cost

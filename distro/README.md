@@ -65,6 +65,7 @@ sudo v-distro-<ver>/install/install.sh --env-file ./v.env --probe
 | V Browser（V 操作主人自己电脑上的 Chrome） | `V_BROWSER=1`，加上 `V_PUBLIC_ORIGIN` 和隧道路由 `<域名>/v-browser` → `http://127.0.0.1:23890` | 约多 400 MB 内存、500 MB 磁盘（第二份 openclaw）；apt 能装 nginx | 没有公网地址时只有这台机器上的 Chrome 能连，能力清单 `vBrowser` 为 `on:false`、`localOnly:true`。步骤见 RUNBOOK「V Browser」 |
 | 语音消息转文字 | `VOLCENGINE_API_KEY` | 火山新版控制台的 key，并开通「录音文件识别极速版」；能访问 openspeech.bytedance.com | — |
 | VSync | `install.sh --vsync-env <file>` | Portal 签发的身份文件，由人带外交付；能用 HTTPS 访问 mirror-v-portal.vercel.app | 要等 Portal 那边启用；启用前 `mirror-vsync.py whoami` 返回 `VSYNC_DISABLED` |
+| Token 用量看板 | `V_USAGE=1` | 本机只读采集，不需要账号。发布需要客户的 Cloudflare 账号（Workers、R2）、一个在该账号下的域名，以及 `/etc/v/usage-cloudflare.env` 里的 API 令牌。安装时用 `npm ci` 按锁文件装 Wrangler 4.163.0（约 100 MB） | 时间按北京时间的自然日统计，与 V 的看板相同。只统计本机 OpenClaw 记录到的用量 |
 
 VSync 身份文件也可以直接放到 `/etc/v/vsync.env`（root 0600，只含 `NEXUS_VSYNC_URL`、`NEXUS_VSYNC_AGENT`、`NEXUS_VSYNC_TOKEN`），之后 `sudo systemctl restart openclaw-gateway` 才会进 agent 的环境。不要放进 `secrets.env`：那份文件只放以 `_KEY`、`_SECRET`、`_TOKEN` 结尾的密钥。验收：以 openclaw 用户、在网关环境里运行 `python3 <工作区>/scripts/mirror-vsync.py whoami`，应返回自己的 agent id 和 counterparts `["private-v"]`。
 
@@ -95,6 +96,7 @@ sudo v-ctl reconfigure
 | 夜班 | 一个在跑的夜班服务（`vegekyd-sys/v-nightshift`） | `install.env`：`V_NIGHTSHIFT_URL=http://127.0.0.1:24879` | 打开 workboard 和 nightshift-feishu 插件。夜班服务本身目前不在发行包里 |
 | VSync | Portal 签发的身份文件 | `sudo v-ctl vsync-env <文件>`，然后 `sudo v-ctl reconfigure` | 只用 HTTPS 访问 mirror-v-portal.vercel.app |
 | 记忆向量检索 | Google AI key | `secrets.env`：`GOOGLE_API_KEY` | 没有时只用关键词检索 |
+| Token 用量看板 | Cloudflare 账号（Workers + R2），域名在同一账号下 | `install.env`：`V_USAGE=1`，可选 `V_USAGE_DOMAIN`、`V_USAGE_ACCESS`；令牌用 `put-secrets.py --file /etc/v/usage-cloudflare.env` 写入，**不进 secrets.env** | 默认地址 `https://usage.<V_PUBLIC_ORIGIN 的域名>/`，公开且 noindex（与 V 相同），可改为 Cloudflare Access。每 15 分钟增量采集并发布，每天 4 点全量校正。RUNBOOK「用量看板」 |
 | 看图、生图 | xAI key | `secrets.env`：`XAI_API_KEY` | |
 | 创作、社媒检索等 skill | 各 skill 自己的 key，比如 `MAKARON_API_KEY`、`APIFY_API_KEY` | `secrets.env` | `secrets.env` 里的变量 agent 运行命令时都拿得到，skill 没有 key 时会如实说没开通 |
 | 把网页或应用部署到 Vercel | Vercel token | `secrets.env`：`VERCEL_TOKEN` | 包里没有任何 skill 依赖它（V 的 report-web 部署 skill 不带）；有了以后 agent 可以用 `npx vercel --token "$VERCEL_TOKEN"` |
@@ -151,8 +153,11 @@ PR #13 合并后要把 `manifest.json` 的提交换成合并后的 main 提交�
   原因：环境里有 `LARKSUITE_CLI_APP_*` 时，lark-cli 会禁用 auth 命令，也拿不到应用令牌；有 `OPENCLAW_*` 时，它会要求先 `config bind`，并把配置写到另一个 profile 目录，B 线的脚本读不到。
   `/opt/v/bin/lark-cli` 和 B 线的 `feishu-docs.py` 会去掉同一批变量。
 - B 线工作区靠 `LARKSUITE_CLI_APP_ID/SECRET/CONFIG_DIR` 判断有没有绑定飞书应用，由 `/etc/v/lark.env` 提供给 Gateway（agent 的 exec 会继承）。缺了这个文件，上手引导会说「接不上飞书」。
-- 群聊（主人的 task room）：填了 `V_OWNER_FEISHU_OPEN_ID` 时，群里只有主人的消息会进来，不用 @（`groupPolicy: open` + `groupSenderAllowFrom: [主人]` + `requireMention: false`）。
-  注意：这个插件里 `groupAllowFrom` 按群的 chat_id 放行、`groupSenderAllowFrom` 按发送人放行，把 open_id 写进 `groupAllowFrom` 会挡住所有群。没填主人时群聊关闭。
+- 谁能和它说话（`V_ACCESS`，要先填 `V_OWNER_FEISHU_OPEN_ID`；没填主人时私聊走配对码、群聊关闭）：
+  - `open`（默认，和 V 一样）：同事能私聊它（`dmPolicy: open` + `allowFrom: ["*"]`，每人一个独立会话），群里所有人的消息都进来、不用 @（`groupPolicy: open` + `groupAllowFrom: ["*"]` + `requireMention: false`）。群里什么时候开口、替同事做事时不用主人的飞书授权、不以主人名义发言、不给别人看主人的记忆和别的会话，靠工作区的 AGENTS.md / REDLINES.md（「主人以外的人」）和 lark-cli 的主人发言拦截；主人命令（`commands.ownerAllowFrom`）和 OpenClaw 的主人专用工具（定时任务、gateway、computer 等）仍只给主人，同事只能 `/new`、`/reset` 自己的会话。
+  - `owner`：只有主人。群里只有主人的消息进来，不用 @（`groupPolicy: open` + `groupSenderAllowFrom: [主人]`）。
+  - 注意：这个插件里 `groupAllowFrom` 按群的 chat_id 放行（`"*"` 放行所有群）、`groupSenderAllowFrom` 按发送人放行；把 open_id 写进 `groupAllowFrom` 会挡住所有群。
+  - 改了 `V_ACCESS` 跑 `sudo v-ctl reconfigure`；install、update 都按 install.env 重新生成。给已装客户机切换的步骤见 RUNBOOK 附录 B。
 - 卡片页脚显示的名字来自 `V_AGENT_NAME`（默认 `V`）。内部 agent id 仍是 makaron（见 CONTRACT 第 4 节）；`V_OWNER_NAME` 等配置不受影响。
 
 ## 备份与恢复
@@ -218,7 +223,7 @@ sudo v-ctl restore-backup /var/backups/v/archives/v-backup-….tar.gz --root /tm
 ## 测试
 
 ```bash
-node --test distro/build/build.test.mjs distro/install/lib/release.test.mjs distro/install/config/openclaw-config.test.mjs
+node --test distro/build/build.test.mjs distro/install/lib/*.test.mjs distro/install/config/openclaw-config.test.mjs
 ```
 
 在 `pnpm test` 里登记为 `v-distro` 套件（`platform/catalog.json`）。全部离线：临时 git 仓库 + 假捕获。

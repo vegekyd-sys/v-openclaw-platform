@@ -13,13 +13,17 @@
 //   vctl.mjs health [--deadline-ms N]
 //   vctl.mjs probe [--check-history] [--model ID]
 //   vctl.mjs snapshot <dir> | restore <dir>                 state copy (Gateway must be stopped)
-//   vctl.mjs overlay-plugins [--restart]                  V's bytes over OpenClaw-installed official plugins
+//   vctl.mjs peer-links [--dry-run]                         npm plugins' node_modules/openclaw -> this release's core (after a switch or restore)
+//   vctl.mjs evidence-trim <snapshotDir>                    probe records newer than a restored snapshot move aside
+//   vctl.mjs overlay-plugins [--restart]                  peer-links, then V's bytes over OpenClaw-installed official plugins
 //   vctl.mjs status
 //   vctl.mjs fingerprint <out.json> | fingerprint --compare <before.json>   workspace + databases kept?
 //   vctl.mjs desktop-pair [--deadline-ms N]                 approve the host cua node (V_DESKTOP=1)
 //   vctl.mjs desktop-services                               (re)start the desktop units on the current release, then pair
 //   vctl.mjs memory-check                                   rebuild a memory index built for another embedding provider
 //   vctl.mjs workspace-update [--target <releaseDir>] [--dry-run]   the workspace's system files to that release (three-way)
+//   vctl.mjs usage-services                                 the usage page's units (V_USAGE=1) on the current release, or removed when off
+//   vctl.mjs usage-deploy | usage-status | usage-refresh [--full]   deploy the page now / last collection and publication / a round now
 //   vctl.mjs backup [--out-dir DIR] [--keep N]            online backup archive (state, lark-cli, /etc/v), 0600
 //   vctl.mjs restore-backup <archive> --root DIR | --live   unpack and verify; --live replaces this machine's state
 //   vctl.mjs fetch-skill-sources --out DIR                 download the pinned GitHub skill sources (offline bundle)
@@ -34,6 +38,7 @@ import path from 'node:path';
 import os from 'node:os';
 import crypto from 'node:crypto';
 import net from 'node:net';
+import { USAGE, forbiddenSecret, tokenState, usageCapability, usageServices } from './usage.mjs';
 import { spawnSync } from 'node:child_process';
 import { fileURLToPath, pathToFileURL } from 'node:url';
 import { verifyPackage, installRelease, installTools, installLibs, readJson, copyTree, overlayStatePlugins } from './release.mjs';
@@ -175,6 +180,7 @@ export function splitEnv(text) {
     if (eq <= 0) throw new Error(`not KEY=VALUE: ${line.slice(0, 40)}`);
     const key = line.slice(0, eq).replace(/^export\s+/, '').trim();
     if (!/^[A-Z_][A-Z0-9_]*$/.test(key)) throw new Error(`bad variable name ${key}`);
+    if (forbiddenSecret(key)) throw new Error(forbiddenSecret(key));
     const value = line.slice(eq + 1).trim();
     if (!value) continue;
     (SECRET_KEY.test(key) ? secrets : install).push(`${key}=${value}`);
@@ -763,6 +769,8 @@ function backupTrees() {
     { from: P.state, to: rel(P.state), exclude: BACKUP_EXCLUDE },
     { from: path.join(P.home, '.lark-cli'), to: rel(path.join(P.home, '.lark-cli')) },
     { from: path.join(P.home, '.local', 'share', 'lark-cli'), to: rel(path.join(P.home, '.local', 'share', 'lark-cli')) },
+    // The usage page (V_USAGE=1): its public-ids.key keeps the published codes stable; the cache is rebuilt.
+    ...(fs.existsSync(USAGE.dir) ? [{ from: USAGE.dir, to: rel(USAGE.dir), exclude: ['stage/cache.pickle', 'stage/*.tmp', 'state/site', 'state/.config', 'state/.wrangler', 'state/*.tmp'] }] : []),
     { from: P.etc, to: rel(P.etc) },
     { from: VAR_LIB(), to: rel(VAR_LIB()), exclude: ['restore-*'] },
     // V Browser (when it was ever on): paired devices (Broker state) and the Browser Gateway's state.
@@ -822,10 +830,15 @@ async function cmdRestoreBackup(archive, opts) {
     run('cp', ['-a', `${src}/.`, `${t.from}/`]);
   }
   for (const x of ['npm', 'cache']) if (fs.existsSync(path.join(aside, x)) && !fs.existsSync(path.join(P.state, x))) fs.renameSync(path.join(aside, x), path.join(P.state, x));
+  // Probe records newer than the backup were merged back over it; their sessions are not in it.
+  const { trimEvidence } = await import('./peer-links.mjs');
+  const evidence = Number.isFinite(Date.parse(manifest.takenAt ?? ''))
+    ? trimEvidence({ evidenceDir: P.evidence, takenAt: manifest.takenAt, label: `backup-${manifest.takenAt.replace(/[:.]/g, '-')}` })
+    : { moved: [] };
   for (const d of [P.state, path.join(P.home, '.lark-cli'), path.join(P.home, '.local')]) if (fs.existsSync(d)) run('chown', ['-R', `${P.user}:${P.user}`, d]);
   if (fs.existsSync(secretsEnvFile())) fs.chmodSync(secretsEnvFile(), 0o600);
   fs.rmSync(root, { recursive: true, force: true });
-  out({ step: 'restore-backup', live: true, version: manifest.version, takenAt: manifest.takenAt, replacedStateKeptAt: aside, next: 'v-ctl reconfigure' });
+  out({ step: 'restore-backup', live: true, version: manifest.version, takenAt: manifest.takenAt, replacedStateKeptAt: aside, probesMovedAside: evidence.moved.length, next: 'v-ctl reconfigure' });
 }
 
 function readLink(link) {
@@ -886,7 +899,7 @@ async function cmdConfigure(opts) {
   const aliases = configureAliases(env);
   const runtime = configureRuntimeEnv();
   const { unreachableServices } = await import(path.join(fs.realpathSync(releaseDir), 'config/openclaw-config.mjs'));
-  const caps = capabilities(env, { unreachable: unreachableServices(env) });
+  const caps = capabilities(env, { unreachable: unreachableServices(env), usageToken: usageTokenState() });
   const capsFile = path.join(P.state, 'v-capabilities.json');
   fs.writeFileSync(capsFile, `${JSON.stringify({ at: new Date().toISOString(), ...caps }, null, 2)}\n`);
   run('chown', [`${P.user}:${P.user}`, capsFile]);
@@ -899,7 +912,7 @@ async function cmdConfigure(opts) {
  * configure, so the onboarding can tell the owner what is off (and what would turn it on).
  */
 export const VBROWSER_HOWTO = 'V_BROWSER=1 in install.env and a public origin: CLOUDFLARE_TUNNEL_TOKEN in secrets.env, V_PUBLIC_ORIGIN=https://<domain> in install.env, and in the Cloudflare tunnel a route <domain>/v-browser -> http://127.0.0.1:23890; then v-ctl reconfigure (RUNBOOK: V Browser)';
-export function capabilities(env, { unreachable = new Set() } = {}) {
+export function capabilities(env, { unreachable = new Set(), usageToken } = {}) {
   const has = (k) => typeof env[k] === 'string' && env[k].length > 0;
   const cap = (on, offReason, howTo) => (on ? { on: true } : { on: false, reason: offReason, howTo });
   const keyed = (keys, service, what) => {
@@ -915,6 +928,10 @@ export function capabilities(env, { unreachable = new Set() } = {}) {
     socialSearch: keyed(['APIFY_API_KEY', 'APIFY_TOKEN'], 'apify', 'social-media and image search skills'),
     voiceTranscription: keyed('VOLCENGINE_API_KEY', 'volcengine', 'voice messages to text'),
     feishu: cap(has('FEISHU_APP_ID') && has('FEISHU_APP_SECRET'), 'no Feishu app', 'FEISHU_APP_ID in install.env, FEISHU_APP_SECRET in secrets.env'),
+    // Colleagues in DMs and groups (V_ACCESS, default open as on V); needs the owner's open_id, else it pairs.
+    staffAccess: String(env.V_ACCESS ?? '').trim().toLowerCase() === 'owner'
+      ? cap(false, 'V_ACCESS=owner: only the owner can talk to V', 'remove V_ACCESS (or V_ACCESS=open) in install.env, then v-ctl reconfigure')
+      : cap(has('FEISHU_APP_ID') && has('V_OWNER_FEISHU_OPEN_ID'), 'owner open_id not set', 'v-ctl feishu-owner --mobile <phone> --write, then v-ctl reconfigure'),
     groupChats: cap(has('V_OWNER_FEISHU_OPEN_ID'), 'owner open_id not set', 'v-ctl feishu-owner --mobile <phone> --write, then v-ctl reconfigure'),
     desktop: cap(env.V_DESKTOP === '1', 'V_DESKTOP is off', 'V_DESKTOP=1 in install.env (amd64, about 1 GB more memory), then v-ctl reconfigure'),
     publicLinks: cap(has('V_PUBLIC_ORIGIN'), 'no V_PUBLIC_ORIGIN', 'a tunnel or reverse proxy (CLOUDFLARE_TUNNEL_TOKEN + V_PUBLIC_ORIGIN); takeover links open only on this machine until then'),
@@ -925,6 +942,7 @@ export function capabilities(env, { unreachable = new Set() } = {}) {
         ? { on: false, localOnly: true, reason: 'no V_PUBLIC_ORIGIN: V Browser runs, but only a Chrome on this machine can reach it; the extension on the owner\'s computer cannot', howTo: VBROWSER_HOWTO }
         : { on: true, installUrl: `${env.V_PUBLIC_ORIGIN}/v-browser/` },
     nightshift: cap(has('V_NIGHTSHIFT_URL'), 'no Night Shift service', 'V_NIGHTSHIFT_URL in install.env'),
+    usageDashboard: usageCapability(env, { token: usageToken }),
     unreachable: [...unreachable].sort(),
   };
 }
@@ -1116,6 +1134,49 @@ async function cmdSeedWorkspace() {
 function heapMb() {
   const mb = Math.floor(os.totalmem() / 1048576);
   return Math.max(2048, Math.min(12288, Math.floor(mb * 0.35)));
+}
+
+// ---- usage page (usage.mjs; apps/v-token-dashboard shipped as optional/usage) ----
+function usageTokenState() {
+  try { return tokenState(fs.readFileSync(USAGE.tokenFile(P.etc), 'utf8')); } catch { return undefined; }
+}
+
+function cmdUsageServices() {
+  const result = usageServices({
+    env: allEnv(), etc: P.etc, releaseDir: fs.realpathSync(P.current), prefix: PATHS.prefix, workspace: P.workspace,
+    user: P.user, unitsDir: P.units, run, log, noSystemctl: !!process.env.V_NO_SYSTEMCTL,
+    spawn: (cmd, args) => spawnSync(cmd, args, { stdio: ['ignore', 'inherit', 'inherit'] }),
+  });
+  out({ step: 'usage-services', ...result });
+}
+
+function usageInstaller(...args) {
+  const installer = path.join(fs.realpathSync(P.current), 'optional', 'usage', 'systemd', 'install.py');
+  if (!fs.existsSync(installer)) throw new Error('this release has no optional/usage');
+  return run('python3', [installer, ...args]);
+}
+
+function cmdUsage(sub, opts) {
+  if (sub === 'status') { process.stdout.write(usageInstaller('status', '--name', USAGE.name, '--dir', USAGE.dir)); return; }
+  if (!fs.existsSync(path.join(P.units, 'v-usage-publish.service'))) throw new Error('the usage page is not installed: V_USAGE=1 in install.env, then v-ctl reconfigure');
+  if (sub === 'deploy') {
+    if (!fs.existsSync(path.join(P.units, 'v-usage-deploy.service'))) throw new Error('not publishing (no Cloudflare token, account or domain): see v-capabilities.json usageDashboard.howTo');
+    const r = spawnSync('systemctl', ['start', 'v-usage-deploy.service'], { stdio: 'inherit' });
+    const logTail = spawnSync('journalctl', ['-u', 'v-usage-deploy.service', '-n', '12', '--no-pager', '-o', 'cat'], { encoding: 'utf8' }).stdout;
+    process.stderr.write(logTail);
+    out({ step: 'usage-deploy', ok: r.status === 0 });
+    if (r.status !== 0) process.exitCode = 1;
+    return;
+  }
+  if (sub === 'refresh') {
+    // A full run reads everything again (the collector removes the marker when done).
+    if (opts.full) { fs.writeFileSync(path.join(USAGE.dir, 'stage', 'full-requested'), ''); }
+    const r = spawnSync('systemctl', ['start', 'v-usage-publish.service'], { stdio: 'inherit' });
+    process.stdout.write(usageInstaller('status', '--name', USAGE.name, '--dir', USAGE.dir));
+    if (r.status !== 0) process.exitCode = 1;
+    return;
+  }
+  throw new Error('v-ctl usage-deploy | usage-status | usage-refresh [--full]');
 }
 
 function cmdUnits() {
@@ -1375,6 +1436,25 @@ function cmdRestore(src) {
   out({ step: 'restore', from: src, replacedStateKeptAt: aside });
 }
 
+/**
+ * After a switch or a snapshot restore (rollback.sh, update.sh's own rollback): OpenClaw's npm plugins
+ * must link node_modules/openclaw to the core of the release now current, else the Codex harness is
+ * unavailable (peer-links.mjs). Exit 1 when a link is still wrong (with --dry-run: when one is wrong).
+ */
+async function cmdPeerLinks(opts) {
+  const { relinkPeers } = await import('./peer-links.mjs');
+  const st = fs.existsSync(P.state) ? fs.statSync(P.state) : null;
+  const r = relinkPeers({ stateDir: P.state, hostRoot: path.join(P.current, 'core'), owner: st ? { uid: st.uid, gid: st.gid } : null, dryRun: !!opts['dry-run'] });
+  out({ step: 'peer-links', ok: r.problems.length === 0, dryRun: !!opts['dry-run'], host: r.host, packages: r.packages, relinked: r.relinked.length, problems: r.problems });
+  if (r.problems.length) process.exitCode = 1;
+}
+
+async function cmdEvidenceTrim(snapshotDir) {
+  const { trimEvidence } = await import('./peer-links.mjs');
+  if (!snapshotDir || !fs.existsSync(path.join(snapshotDir, 'state.tar'))) throw new Error(`${snapshotDir} is not a snapshot`);
+  out({ step: 'evidence-trim', ...trimEvidence({ evidenceDir: P.evidence, snapshotDir }) });
+}
+
 /** Workspace files (memory/ included) and agent databases, so update/rollback can prove nothing was lost. */
 export function fingerprint(workspace, stateDir) {
   const files = {};
@@ -1425,9 +1505,12 @@ function cmdFingerprint(file, opts) {
  * lay V's bytes over them; restart and wait for health again when anything changed.
  */
 async function cmdOverlayPlugins(opts) {
+  // install.sh / reconfigure.sh / update.sh all pass here: the npm plugins' openclaw links follow the current release too.
+  const { relinkPeers } = await import('./peer-links.mjs');
+  const links = relinkPeers({ stateDir: P.state, hostRoot: path.join(P.current, 'core') });
   const results = overlayStatePlugins(fs.realpathSync(P.current), P.state);
   chownState(path.join(P.state, 'npm'));
-  const changed = results.some((r) => r.written || r.removed);
+  const changed = links.relinked.length > 0 || results.some((r) => r.written || r.removed);
   let restarted = false;
   if (changed && opts.restart) {
     run('systemctl', ['restart', 'openclaw-gateway.service']);
@@ -1435,7 +1518,7 @@ async function cmdOverlayPlugins(opts) {
     await waitHealthy(gatewayOpts(), { deadlineMs: 600000, log });
     restarted = true;
   }
-  out({ step: 'overlay-plugins', results, changed, restarted });
+  out({ step: 'overlay-plugins', results, relinked: links.relinked.length, linkProblems: links.problems, changed, restarted });
 }
 
 function cmdStatus() {
@@ -1466,7 +1549,7 @@ function parseOpts(argv) {
   for (let i = 0; i < argv.length; i += 1) {
     const a = argv[i];
     if (a === '--check-history' || a === '--history-only' || a === '--skip-tools' || a === '--force' || a === '--restart') opts[a.slice(2).replace(/-([a-z])/g, (_, c) => c.toUpperCase())] = true;
-    else if (a === '--live' || a === '--dry-run' || a === '--write' || a === '--replace-dns') opts[a.slice(2)] = true;
+    else if (a === '--live' || a === '--dry-run' || a === '--write' || a === '--replace-dns' || a === '--full') opts[a.slice(2)] = true;
     else if (a.startsWith('--')) { opts[a.slice(2)] = argv[i + 1]; i += 1; }
     else opts._.push(a);
   }
@@ -1491,12 +1574,18 @@ async function main() {
     case 'wait-idle': await cmdWaitIdle(opts); break;
     case 'snapshot': cmdSnapshot(opts._[0]); break;
     case 'restore': cmdRestore(opts._[0]); break;
+    case 'peer-links': await cmdPeerLinks(opts); break;
+    case 'evidence-trim': await cmdEvidenceTrim(opts._[0]); break;
     case 'status': cmdStatus(); break;
     case 'overlay-plugins': await cmdOverlayPlugins(opts); break;
     case 'fingerprint': cmdFingerprint(opts._[0], opts); break;
     case 'rollback-check': cmdRollbackCheck(); break;
     case 'desktop-pair': await cmdDesktopPair(opts); break;
     case 'vsync-env': cmdVsyncEnv(opts._[0]); break;
+    case 'usage-services': cmdUsageServices(); break;
+    case 'usage-deploy': cmdUsage('deploy', opts); break;
+    case 'usage-status': cmdUsage('status', opts); break;
+    case 'usage-refresh': cmdUsage('refresh', opts); break;
     case 'install-skills': await cmdInstallSkills(); break;
     case 'fetch-skill-sources': await cmdFetchSkillSources(opts); break;
     case 'memory-check': cmdMemoryCheck(); break;

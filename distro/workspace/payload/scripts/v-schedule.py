@@ -1,12 +1,16 @@
 #!/usr/bin/env python3
 """Owner record and scheduled jobs for this V (OpenClaw cron).
 
-This machine serves one owner. Their Feishu open_id is not known at install
-time: the onboarding records it from the first trusted DM, and only then can
-the system jobs deliver to them.
+This machine serves one owner. The onboarding records their Feishu open_id from
+the first trusted DM, and only then can the system jobs deliver to them. When the
+installer knows it (V_OWNER_FEISHU_OPEN_ID in the service environment), colleagues
+may write to V too (V_ACCESS=open), so only that id can be recorded.
 
   owner                       print the recorded owner (exit 1 when none)
-  owner --set ou_...          record the owner (refuses to replace another one)
+  owner --set ou_...          record the owner (refuses to replace another one, or anyone but
+                              the installer's V_OWNER_FEISHU_OPEN_ID when that is set)
+  owner --is ou_...           exit 0 when that sender is the owner (the recorded one and the installer's,
+                              when both are known, must both be them), 4 when not (1: no owner known)
   install [--dry-run] [--base OLD]
                               register every job in schedules.json that is not registered yet; with
                               --base (the schedules.json before an update) also update or remove the
@@ -75,8 +79,22 @@ def target(owner: dict) -> list[str]:
     return ["--announce", "--channel", CHANNEL, "--to", f"user:{owner['open_id']}"]
 
 
+def configured_owner() -> str | None:
+    """The owner the installer was given (install.env V_OWNER_FEISHU_OPEN_ID, in the Gateway's environment)."""
+    v = (os.environ.get("V_OWNER_FEISHU_OPEN_ID") or "").strip()
+    return v if OPEN_ID.match(v) else None
+
+
 def cmd_owner(a) -> None:
     cur = read_owner()
+    if a.is_:
+        # Every known source must agree: the installer's owner wins over a stale onboarding record.
+        known = {x for x in ((cur or {}).get("open_id"), configured_owner()) if x}
+        if not known:
+            fail("no owner recorded yet", 1)
+        same = known == {a.is_}
+        print(json.dumps({"ok": True, "owner": same}, ensure_ascii=False))
+        sys.exit(0 if same else 4)
     if not a.set:
         if not cur:
             fail("no owner recorded yet", 1)
@@ -86,6 +104,10 @@ def cmd_owner(a) -> None:
         fail("expected a Feishu open_id like ou_...")
     if cur and cur["open_id"] != a.set:
         fail("another owner is already recorded; this V serves one owner. Changing it is an install-time decision, not a chat one.")
+    conf = configured_owner()
+    if conf and a.set != conf:
+        fail("this is not the owner set up at install; do not record them and do not start the onboarding with them. "
+             "They are someone else writing to V (AGENTS.md: people other than the owner).")
     rec = cur or {"open_id": a.set, "channel": CHANNEL,
                   "recorded_at": datetime.now(timezone.utc).isoformat(timespec="seconds")}
     OWNER_FILE.parent.mkdir(parents=True, exist_ok=True)
@@ -206,7 +228,7 @@ def cmd_list(_a) -> None:
 def main() -> None:
     ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     sub = ap.add_subparsers(dest="cmd", required=True)
-    o = sub.add_parser("owner"); o.add_argument("--set"); o.set_defaults(fn=cmd_owner)
+    o = sub.add_parser("owner"); o.add_argument("--set"); o.add_argument("--is", dest="is_"); o.set_defaults(fn=cmd_owner)
     i = sub.add_parser("install"); i.add_argument("--dry-run", action="store_true")
     i.add_argument("--base", help="schedules.json from before an update: update or remove jobs the owner has not changed")
     i.set_defaults(fn=cmd_install)

@@ -95,8 +95,12 @@ rollback() {
   systemctl stop openclaw-gateway.service
   "$NODE" "$PREFIX/releases/$OLD/install/lib/vctl.mjs" switch "$OLD"
   "$NODE" "$PREFIX/current/install/lib/vctl.mjs" restore "$SNAP"
+  # Same as rollback.sh: probe records newer than the snapshot move aside, and the npm plugins'
+  # node_modules/openclaw links go back to the old release's core (the older vctl does neither).
+  "${NEW_VCTL[@]}" evidence-trim "$SNAP"
   "$NODE" "$PREFIX/current/install/lib/vctl.mjs" configure
   "$NODE" "$PREFIX/current/install/lib/vctl.mjs" units
+  "${NEW_VCTL[@]}" peer-links
   systemctl start openclaw-gateway.service
   "$NODE" "$PREFIX/current/install/lib/vctl.mjs" health --deadline-ms 600000
   "${NEW_VCTL[@]}" overlay-plugins --restart
@@ -121,6 +125,8 @@ VCTL=("$NODE" "$PREFIX/current/install/lib/vctl.mjs")
 ln -sfn "$PREFIX/current/install/v-ctl" /usr/local/bin/v-ctl
 "${VCTL[@]}" configure || fail "configure failed"
 "${VCTL[@]}" units || fail "units failed"
+# The npm plugins (feishu, codex, providers) in the state dir still link the old release's core.
+"${VCTL[@]}" peer-links || fail "plugins could not be linked to $NEW"
 
 say "Start"
 systemctl start openclaw-gateway.service || fail "start failed"
@@ -140,5 +146,7 @@ systemctl start v-memory-indexer.service || echo "warning: memory indexer did no
 "${VCTL[@]}" memory-check || echo "warning: memory index not current; rerun: v-ctl memory-check" >&2
 "${VCTL[@]}" install-skills || echo "warning: global skills were not all installed; rerun: v-ctl install-skills" >&2
 if [ -f /etc/systemd/system/v-cloudflared.service ]; then systemctl enable -q v-cloudflared.service; systemctl restart v-cloudflared.service || echo "warning: Cloudflare tunnel did not start" >&2; fi
+# The usage page follows the release (collector code, page re-deployed); turned on here when V_USAGE=1 is new.
+"${VCTL[@]}" usage-services || echo "warning: usage page not brought in line; rerun: v-ctl usage-services" >&2
 "${VCTL[@]}" status
 say "Updated $OLD -> $NEW. Snapshot kept at $SNAP; rollback.sh goes back."

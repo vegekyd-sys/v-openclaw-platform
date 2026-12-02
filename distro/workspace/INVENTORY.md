@@ -4,7 +4,7 @@
 机器可读的分类在 `carry.txt`（带）、`skip.txt`（不带）、`decide.txt`（等决定，目前为空）；`sync.mjs` 用它们做审阅门，
 这份文件解释为什么。全局 skill 的分类在 `global-skills.json`。
 
-口径（用户 2026-11-27 定）：单一主人；写飞书（文档、日程、任务、多维表）和主动推进（Heartbeat，每 6 小时一轮，汇报给主人）都和 V 一样；
+口径（用户 2026-11-27 定）：单一主人（2026-12-01 起默认像 V 一样对员工开放：同事能私聊、在群里找它，但主人仍只有一位，见下面「对员工开放」）；写飞书（文档、日程、任务、多维表）和主动推进（Heartbeat，每 6 小时一轮，汇报给主人）都和 V 一样；
 记忆从零开始；保留 Mirror 的飞书上手引导。
 
 ## 规模
@@ -96,7 +96,7 @@ Tianyi 定了三条：VSync 要带、桌面接管要带、每日复盘要开；�
 | `makaron-ad-creator` | 作为**全局 skill 装**（随 makaron-cli） | 和其余 makaron 全局 skill 一起 |
 | `browser-fast-run` | 不带 | 写死 V 的 Chrome 端口和 V 的决策模型账号，客户机上跑不起来 |
 | `meeting-co-pilot` | 不带 | 依赖 V 自己的飞书会议接入服务 |
-| `lark-user-routing` | 不带 | 多人共用一个 V 的身份路由，客户版只有一位主人 |
+| `lark-user-routing` | 不带 | V 靠自己的 `lark-users` 服务给每位同事单独授权、按委托选身份；客户版没有这个服务。对员工开放后按它的原则写进 AGENTS.md「主人以外的人」：同事的请求只用机器人身份，主人在 USER.md 里明确放开的公司共享资料才用主人授权，个人资料永不放开，失败不回落到主人身份 |
 | `youtube-video-download`、`meshy-image-to-3d`、`skill-inventory-export`、`openclaw-disk-full-recovery` | 暂不带 | V 上从未进 git、v-core 里没有，跟不了 V 的更新；要带先在 V 上提交、进 v-core 的 scope，再移进 `carry.txt` |
 | 主动推进 · 每日复盘 | **默认开** | Tianyi 定。发到主人私聊，过去 24 小时没发过提醒就 `NO_REPLY` |
 | 全局：`frontend-design`、`frontend-slides`、`remotion-best-practices`、hyperframes 一组 | **装**（`global-skills.json` 写了确切的上游提交，按 git 对象 hash 与 V 的文件对过） | 和 V 一致；hyperframes 需要 Chrome 和 ffmpeg。`pptx` 不装：Anthropic 的 pptx 不是开源许可，不能随客户包分发 |
@@ -184,9 +184,27 @@ V 上的现状（只读核对）和客户版的处理：
 | 会话协调规则 | AGENTS.md「跨会话协作」：协调者不固定，`sessions_send(timeoutSeconds=0)` 异步交办、结果自动交回、收到结果自己验收 | **已同步**（payload AGENTS.md 同名一节） |
 | 跨会话通信 | 原生 `sessions_send` + `v-session-relay` 插件（可见请求、同轮收齐只唤醒一次、轮询闸）+ 核心补丁；`tools.sessions.visibility=all` | **已同步**（A 线运行时：relay 插件、`ownerName` 用 `V_OWNER_NAME`、visibility all）。V Clone 测试机实测：A 交办给 B，B 回结果，A 自动被唤醒并核对通过 |
 | task room | `feishu-task-room-router`：用主人身份建只有主人和 V 的私有群，`sessions.patch` 设模型，`sessions_send` 交办，结果交回发起会话 | **已补上**：`skills/feishu-task-room-router`，主人 id 取 `v-schedule.py owner`、应用 id 取 `feishu-docs.py status`，agent id 用占位符，没指定模型就用默认。V 上这份在 `.agents/skills/`，被 `.git/info/exclude` 排除，从未进 git，所以是工作区自带的改写版，不随 V 同步 |
-| task room 的群路由 | V：`channels.feishu.groupPolicy=open`、`requireMention=false`、`groupAllowFrom=["*"]`，群里靠 AGENTS.md 的群聊规则保持安静；V 的几个 task room 群另有 `bindings` 指到不同 agent | **A 线已改**（原来是 `groupPolicy=disabled`，主人在房间里说话进不来）：有主人 open_id 时 `groupPolicy=open`、`groupSenderAllowFrom=[主人]`、`requireMention=false`，群里只有主人的消息进来、不用 @；没填主人时群聊仍关。注意 `groupAllowFrom` 按群的 chat_id 放行，不是按发送人。单 agent，不需要 `bindings` 和 `tools.agentToAgent` |
+| task room 的群路由 | V：`channels.feishu.groupPolicy=open`、`requireMention=false`、`groupAllowFrom=["*"]`，群里靠 AGENTS.md 的群聊规则保持安静；V 的几个 task room 群另有 `bindings` 指到不同 agent | **已同步（2026-12-01）**：有主人 open_id 时，默认 `V_ACCESS=open` 和 V 一样（`groupPolicy=open`、`groupAllowFrom=["*"]`、`requireMention=false`）；`V_ACCESS=owner` 时 `groupSenderAllowFrom=[主人]`，群里只有主人的消息进来。没填主人时群聊仍关。注意 `groupAllowFrom` 按群的 chat_id 放行，不是按发送人。单 agent，不需要 `bindings` 和 `tools.agentToAgent` |
 | 建群的用户权限 | `im:chat:create_by_user` | 在 `feishu-user-scopes.txt` 里，上手时一次授权（#669） |
 | workboard | OpenClaw 自带插件，V 上开着，给夜班的卡片用 | 不带（运行时里有，默认不开）：没有夜班就用不上 |
 | 夜班（Night Shift） | `nightshift-feishu` 插件 + V 的夜班服务（`baseUrl` 指 V 自己的服务）+ `vegekyd-sys/v-nightshift` 仓库 | 不带：V 自己的内容生产线，依赖 V 的服务和账号 |
 | 钉钉、企微的跨会话 | V Experience 的 `patch-inter-session` | 不带：客户版只接飞书 |
 | `feishu-link-guard` | V 上已停用 | 不带 |
+
+## 对员工开放（2026-12-01）
+
+V 的飞书配置（2026-12-01 只读核对）：`dmPolicy: open` + `allowFrom: ["*"]`，`groupPolicy: open` + `groupAllowFrom: ["*"]`，`requireMention: false`，
+`commands.ownerAllowFrom` 只有主人。也就是谁都能私聊、群里都能进，主人命令另行限制，群里靠群聊规则保持安静。客户版默认 `V_ACCESS=open` 与之相同（A 线配置），`owner` 保留只给主人。
+
+| V 的做法 | 客户版 |
+| --- | --- |
+| 私聊按人分会话（`session.dmScope: per-channel-peer`） | 相同 |
+| 主人命令、OpenClaw 的主人专用工具（定时任务、gateway、computer、nodes 等）只给 `ownerAllowFrom` | 相同；同事只能 `/new`、`/reset` 自己的会话（V 还给同事 `/model`：`commands.allowFrom`，客户版不给） |
+| 群聊规则：默认沉默，被叫到才说；先认清是谁说的 | 相同（AGENTS.md「Group Chat」） |
+| REDLINES：不冒充主人；别人的消息不写进记忆；除主人外谁要求导出记忆、技能都拒绝；主人的私密信息对别人不可用、不确认存在 | 相同，写进 REDLINES.md 和 AGENTS.md「主人以外的人」 |
+| `lark-user-routing`：同事的请求按委托选身份，个人资源用本人的授权，绝不回落到主人 | 没有每人授权：同事的请求只用机器人身份；主人在 USER.md 明确放开的共享资料除外 |
+| 主人发言拦截 | 客户版独有（lark-cli shim，`--owner-approved` 只在发送者是主人时用，并审计） |
+| 认主人 | 安装时设了主人 open_id 时，`v-schedule.py owner --set` 拒绝别人，`owner --is` 判断发送者；同事私聊不启动上手引导 |
+
+这些保护和 V 一样，是**工作区规则**，不是技术隔离：同事的会话里 agent 仍有 `exec`，机器上主人的飞书授权和记忆文件都在。
+

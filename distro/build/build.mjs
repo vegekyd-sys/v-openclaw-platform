@@ -242,12 +242,20 @@ export function buildPackage(opts) {
   // V Browser (the owner's own Chrome through the V Browser extension), installed only when V_BROWSER=1.
   const vbrowser = vbrowserFiles(repo, sourceCommit, upstream);
   for (const f of vbrowser.files) add(`optional/vbrowser/${f.rel}`, f.data, f.mode);
+  // The usage page (V's apps/v-token-dashboard, local mode), installed only when V_USAGE=1. Tests and
+  // the collection Mac's launchd installer stay in the repo.
+  const usageFiles = filesUnder(repo, sourceCommit, 'apps/v-token-dashboard', {
+    exclude: (p) => /(^|\/)test_[^/]*\.py$|(^|\/)test\.mjs$|^edge\/install-agent\.py$|(^|\/)(node_modules|public|\.wrangler)\//.test(p),
+  });
+  if (!usageFiles.some((f) => f.rel === 'systemd/install.py')) throw new Error('apps/v-token-dashboard/systemd/install.py is missing at the source commit');
+  for (const f of usageFiles) add(`optional/usage/${f.rel}`, f.data, f.mode);
   add('optional/optional.json', `${JSON.stringify({
     schema: 'v-distro-optional/1',
     note: 'Parts the installer adds only when the env file turns them on.',
     components: {
       desktop: { source: `${REPO_SLUG}:apps/v-desktop-handoff`, included: true, dir: 'optional/desktop', enable: 'V_DESKTOP=1' },
       vbrowser: { source: `vegekyd-sys/v-browser@${vbrowser.commit} (bytes as on V; distro/runtime/vbrowser)`, included: true, dir: 'optional/vbrowser', enable: 'V_BROWSER=1', gateway: vbrowser.gateway },
+      usage: { source: `${REPO_SLUG}:apps/v-token-dashboard`, included: true, dir: 'optional/usage', enable: 'V_USAGE=1' },
       voice: { source: `${REPO_SLUG}:lab/gpt-live-h5`, included: false },
     },
   }, null, 2)}\n`);

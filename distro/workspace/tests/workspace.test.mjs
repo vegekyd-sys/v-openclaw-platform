@@ -349,6 +349,24 @@ test("v-schedule owner: records one owner and refuses a second", () => {
   assert.equal((fs.statSync(path.join(ws, "onboarding/owner.json")).mode & 0o777), 0o600);
 });
 
+test("v-schedule owner: with the installer's owner set (V_ACCESS=open), nobody else can be recorded; --is tells the owner apart", () => {
+  const ws = renderedWorkspace();
+  const conf = { V_OWNER_FEISHU_OPEN_ID: "ou_aaaaaaaaaaaaaaaa" };
+  assert.equal(py(ws, "v-schedule.py", ["owner", "--is", "ou_aaaaaaaaaaaaaaaa"]).status, 1, "nothing known yet");
+  assert.equal(py(ws, "v-schedule.py", ["owner", "--is", "ou_aaaaaaaaaaaaaaaa"], conf).status, 0, "the installer's owner counts before the onboarding records them");
+  const colleague = py(ws, "v-schedule.py", ["owner", "--set", "ou_cccccccccccccccc"], conf);
+  assert.equal(colleague.status, 2, "a colleague who writes first is not recorded");
+  assert.match(colleague.stdout, /not the owner set up at install/);
+  assert.equal(py(ws, "v-schedule.py", ["owner"]).status, 1);
+  assert.equal(py(ws, "v-schedule.py", ["owner", "--set", "ou_aaaaaaaaaaaaaaaa"], conf).status, 0);
+  assert.equal(py(ws, "v-schedule.py", ["owner", "--is", "ou_aaaaaaaaaaaaaaaa"]).status, 0);
+  const other = py(ws, "v-schedule.py", ["owner", "--is", "ou_cccccccccccccccc"]);
+  assert.equal(other.status, 4);
+  assert.deepEqual(JSON.parse(other.stdout), { ok: true, owner: false });
+  // The installer's owner was changed after the onboarding: nobody passes until they agree (RUNBOOK 6.1).
+  assert.equal(py(ws, "v-schedule.py", ["owner", "--is", "ou_aaaaaaaaaaaaaaaa"], { V_OWNER_FEISHU_OPEN_ID: "ou_dddddddddddddddd" }).status, 4);
+});
+
 test("update policy: every payload file is system, sectioned or the owner's; the system ones stay managed; sections are well formed", () => {
   const pol = JSON.parse(fs.readFileSync(path.join(WS, "update-policy.json"), "utf8"));
   assert.equal(pol.schema, "v-distro-workspace-policy/1");

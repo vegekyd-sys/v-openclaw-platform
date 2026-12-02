@@ -15,6 +15,8 @@
 #   --keep-backups  keep /var/backups/v (update snapshots and earlier v-ctl backup archives)
 # V Browser (when it was on): its units, /var/lib/v-browser (paired devices, its Gateway's state), the
 # vbrowser user, and the v-browser-cdp.localhost line it may have added to /etc/hosts.
+# The usage page (when it was on): its units, /var/lib/v-usage and the v-usage user. Its Worker, R2 bucket
+# and Access application stay in the customer's Cloudflare account (RUNBOOK: 用量看板, 关闭).
 # Left in place: system packages it added (TigerVNC, XFCE, Google Chrome, cloudflared, nginx, git ...),
 # /etc/default/google-chrome, deployment kits under /opt/v-kit, the Feishu app (nothing to do there),
 # and everything on the machine that is not V's.
@@ -45,6 +47,10 @@ PATHS=("$PREFIX" /var/lib/v-distro /var/lib/v-desktop-handoff /var/lib/v-browser
 [ "$KEEP_CONFIG" -eq 1 ] || PATHS+=(/etc/v)
 [ "$KEEP_BACKUPS" -eq 1 ] || PATHS+=(/var/backups/v)
 for u in $UNITS; do PATHS+=("/etc/systemd/system/$u"); done
+USAGE_UNITS="v-usage.timer v-usage-publish.service v-usage-collect.service v-usage-deploy.service"
+UNITS="$UNITS $USAGE_UNITS"
+for u in $USAGE_UNITS; do PATHS+=("/etc/systemd/system/$u"); done
+PATHS+=(/var/lib/v-usage)
 PATHS+=(/etc/systemd/system/openclaw-gateway.service.d)
 case "$BACKUP_DIR" in "$PREFIX"*|/var/lib/v-distro*|/etc/v*|/var/backups/v*|"${V_HOME:-/nonexistent}"*) echo "uninstall: --backup-dir must be outside what is removed" >&2; exit 2 ;; esac
 
@@ -54,6 +60,7 @@ for p in "${PATHS[@]}"; do [ -e "$p" ] || [ -L "$p" ] && echo "remove   $p"; don
 [ -n "$V_HOME" ] && echo "remove   user $V_USER and its home $V_HOME (workspace, memory, sessions, Feishu login)"
 id "$VB_USER" >/dev/null 2>&1 && echo "remove   user $VB_USER (V Browser)"
 grep -q '# v-distro V Browser CDP facade$' /etc/hosts 2>/dev/null && echo "remove   the v-browser-cdp.localhost line in /etc/hosts"
+id v-usage >/dev/null 2>&1 && echo "remove   user v-usage (usage page publisher; its Cloudflare Worker and bucket stay in the customer's account)"
 [ "$KEEP_CONFIG" -eq 1 ] && echo "keep     /etc/v"
 # A kept vsync.env is read by the next install's Gateway: say so, so a reinstall without VSync moves it first.
 [ "$KEEP_CONFIG" -eq 1 ] && [ -f /etc/v/vsync.env ] && echo "note     /etc/v/vsync.env is kept and the next install joins VSync with it; to reinstall without VSync, move it out of /etc/v before installing"
@@ -75,6 +82,8 @@ if [ "$BACKUP" -eq 1 ]; then
 fi
 
 say "Stop units"
+# One at a time first: a unit file that is not there must not keep the others running.
+for u in $USAGE_UNITS; do systemctl disable --now "$u" 2>/dev/null || true; done
 systemctl disable --now $UNITS 2>/dev/null || true
 for u in $UNITS; do rm -f "/etc/systemd/system/$u"; done
 rm -rf /etc/systemd/system/openclaw-gateway.service.d
@@ -104,6 +113,7 @@ fi
 [ -n "$V_HOME" ] && [ "$V_HOME" != / ] && rm -rf "$V_HOME" || true
 id "$VB_USER" >/dev/null 2>&1 && { userdel "$VB_USER" 2>/dev/null || true; }
 sed -i '/# v-distro V Browser CDP facade$/d' /etc/hosts 2>/dev/null || true
+if id v-usage >/dev/null 2>&1; then pkill -KILL -u v-usage 2>/dev/null || true; userdel v-usage 2>/dev/null || true; fi
 
 say "Check"
 left=0

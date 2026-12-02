@@ -88,6 +88,11 @@ function fixtureRepo(t) {
   write(repo, 'apps/v-desktop-handoff/desktop/start-desktop.sh', '#!/bin/sh\n', 0o755);
   write(repo, 'apps/v-desktop-handoff/service/tests/server.test.mjs', 'not shipped\n');
   writeVBrowser(repo);
+  write(repo, 'apps/v-token-dashboard/systemd/install.py', '#!/usr/bin/env python3\n', 0o755);
+  write(repo, 'apps/v-token-dashboard/local_snapshot.py', '# collector\n');
+  write(repo, 'apps/v-token-dashboard/test_local.py', 'not shipped\n');
+  write(repo, 'apps/v-token-dashboard/edge/test.mjs', 'not shipped\n');
+  write(repo, 'apps/v-token-dashboard/edge/install-agent.py', 'macOS only\n');
   git(repo, 'add', '-A');
   git(repo, 'commit', '-qm', 'main');
   return repo;
@@ -145,6 +150,8 @@ test('manifest records sources, components and every file; system tar unpacks it
     'runtime/locks/core-openclaw/package-lock.json', 'install/install.sh', 'install/lib/vctl.mjs', 'config/openclaw-config.mjs',
     'workspace/AGENTS.md', 'optional/optional.json', 'optional/desktop/plugin/index.js', 'optional/desktop/desktop/start-desktop.sh', 'vplugins/deepseek-web/index.js']) assert.ok(paths.includes(p), p);
   assert.ok(!paths.some((p) => p.includes('/tests/')), 'desktop tests stay in the repo');
+  assert.ok(paths.includes('optional/usage/systemd/install.py') && paths.includes('optional/usage/local_snapshot.py'));
+  assert.ok(!paths.some((p) => /optional\/usage\/(test_|edge\/test\.mjs|edge\/install-agent)/.test(p)), 'usage tests and the Mac installer stay in the repo');
   assert.ok(!paths.includes('install/lib/vctl.test.mjs'));
   const dir = untar(t, built.tgz);
   const pkg = path.join(dir, 'v-distro-0.1.0-test');

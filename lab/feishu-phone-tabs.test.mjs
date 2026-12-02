@@ -11,13 +11,16 @@ const url = 'https://voice.example/voice/feishu';
 const event = {chat_id:'oc_private',operator_id:{open_id:'ou_alice'}};
 const settings = {enabled:true,appId:account.appId,url,allowedOpenIds:['ou_alice']};
 const baseTab = {tab_id:'messages',tab_type:'message'};
+const sidebar = page => 'https://applink.feishu.cn/client/web_url/open?mode=sidebar-semi&url='+encodeURIComponent(page);
+const unwrap = link => new URL(link).searchParams.get('url') ?? link;
 
 test('conversation mode automatically creates distinct public entries for new DMs and groups',async()=>{
   for(const [chat,mode,operator] of [['oc_dmA','p2p','ou_alice'],['oc_dmB','p2p','ou_bob'],['oc_groupA','group','ou_alice'],['oc_groupB','group','ou_bob']]){
     const f=fixture({mode}),h=createPhoneTabHandler({account,getSettings:async()=>({...settings,conversations:true,allowedOpenIds:[]}),api:f.api,cacheMs:0});
     const entered={header:{event_type:mode==='group'?'im.chat.member.bot.added_v1':'im.chat.access_event.bot_p2p_chat_entered_v1'},event:{chat_id:chat,operator_id:{open_id:operator}}};
     assert.equal((await h.run(entered)).created,true);
-    const entry=mode==='group'?f.menus[0].chat_menu_item.redirect_link.common_url:f.tabs[1].tab_content.url;
+    const entry=mode==='group'?f.menus[0].chat_menu_item.redirect_link.common_url:unwrap(f.tabs[1].tab_content.url);
+    if(mode!=='group'){assert.equal(f.tabs[1].tab_content.url,sidebar(entry));assert.equal(f.tabs[1].tab_config.is_built_in,false);}
     assert.equal(f.tabs.length,mode==='group'?1:2);
     const phone=new URL(entry).searchParams.get('phone');
     assert.deepEqual(JSON.parse(Buffer.from(phone.slice(7),'base64url').toString()),[account.accountId,chat]);
@@ -68,7 +71,7 @@ test('first private-chat entry creates one top tab and repeated entry preserves 
   const f=fixture();const h=createPhoneTabHandler({account,getSettings:async()=>settings,api:f.api,cacheMs:0});
   const first=await h.run(event);assert.equal(first.created,true);assert.equal(first.status,'verified');
   assert.equal((await h.run(event)).created,false);assert.equal(f.writes,1);assert.deepEqual(f.tabs[0],baseTab);
-  assert.equal(f.tabs[1].tab_content.url,url);assert.equal(f.tabs[1].tab_config.is_built_in,true);
+  assert.equal(f.tabs[1].tab_content.url,sidebar(url));assert.equal(f.tabs[1].tab_config.is_built_in,false);
 });
 
 test('a lost successful POST response is reconciled without a second write',async()=>{
@@ -214,7 +217,7 @@ test('DM inventory aliases migrate the existing tab without duplicates or unrela
   assert.equal(f.writes,0);
   const args={api:f.api,chat:'oc_private',url:target,legacyPhoneIds:['feishu-dm-owner']};
   assert.equal((await ensurePhoneTab(args)).updated,true);assert.equal(f.tabs.length,2);assert.deepEqual(f.tabs[0],baseTab);
-  assert.equal(f.tabs[1].tab_content.url,target);assert.deepEqual(f.tabs[1].tab_config,{is_built_in:true,icon_key:'existing'});
+  assert.equal(f.tabs[1].tab_content.url,sidebar(target));assert.deepEqual(f.tabs[1].tab_config,{is_built_in:false,icon_key:'existing'});
   assert.equal((await ensurePhoneTab(args)).updated,undefined);assert.equal(f.writes,1);
 });
 
@@ -242,5 +245,19 @@ test('the original queryless DM pilot migrates only with a private legacy DM bin
  assert.equal(managedPhoneUrl(url,{url:canonical,chat:event.chat_id,legacyPhoneIds:['feishu-dm-fixture']}),true);
  const f=fixture();f.tabs.push({tab_id:'pilot',tab_name:'📞 打给 V',tab_type:'url',tab_content:{url},tab_config:{is_built_in:false}});
  const result=await ensurePhoneTab({api:f.api,chat:event.chat_id,url:canonical,legacyPhoneIds:['feishu-dm-fixture']});
- assert.equal(result.updated,true);assert.equal(f.tabs[1].tab_id,'pilot');assert.equal(f.tabs[1].tab_content.url,canonical);
+ assert.equal(result.updated,true);assert.equal(f.tabs[1].tab_id,'pilot');assert.equal(f.tabs[1].tab_content.url,sidebar(canonical));
+});
+
+test('embedded DM tabs from the previous release move to the sidebar link and then stay put',async()=>{
+ const canonical=conversationPhoneUrl(url,account.accountId,event.chat_id);
+ const f=fixture();f.tabs.push({tab_id:'phone',tab_name:'📞 打给 V',tab_type:'url',tab_content:{url:canonical},tab_config:{is_built_in:true,icon_key:'kept'}});
+ const result=await ensurePhoneTab({api:f.api,chat:event.chat_id,url:canonical});
+ assert.equal(result.updated,true);assert.equal(f.tabs.length,2);assert.equal(f.tabs[1].tab_id,'phone');
+ assert.equal(f.tabs[1].tab_content.url,sidebar(canonical));assert.deepEqual(f.tabs[1].tab_config,{is_built_in:false,icon_key:'kept'});
+ assert.equal((await ensurePhoneTab({api:f.api,chat:event.chat_id,url:canonical})).updated,undefined);assert.equal(f.writes,1);
+ // A sidebar link still embedded, or pointing at another chat, is not accepted as is.
+ f.tabs[1].tab_config.is_built_in=true;
+ assert.equal((await ensurePhoneTab({api:f.api,chat:event.chat_id,url:canonical})).updated,true);assert.equal(f.tabs[1].tab_config.is_built_in,false);
+ f.tabs[1].tab_content.url=sidebar(conversationPhoneUrl(url,account.accountId,'oc_other'));
+ await assert.rejects(ensurePhoneTab({api:f.api,chat:event.chat_id,url:canonical}),/tab_conflict/);
 });
