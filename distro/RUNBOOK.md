@@ -562,7 +562,7 @@ sudo v-ctl as-agent python3 scripts/v-capabilities.py
 | 16 | V Browser（开了才测） | 按「V Browser」一节的 B.5、B.6：配对确认页显示的是这位客户的 Agent 名和老板称呼（只显示地址的版本上，地址是客户的子域名）；老板在私聊让 Agent 用他的 Chrome 打开 https://example.com 并读标题；再看 Broker 审计 | 确认页对；回复标题 `Example Domain`；审计里 `lease_released` 与 `lease_acquired` 一样多。没开时：`v-capabilities.json` 里 `vBrowser` 是 `on:false`，老板问「你能操作我电脑上的 Chrome 吗」，Agent 答不能 |
 | 17 | 用量看板（开了才测） | 「用量看板」一节的第 4 步 | `sudo v-ctl usage-status` 显示 `timer` 为 `active`，`lastCollection.seconds` 有值。页面「数据截至」距现在不超过 30 分钟，排行中显示姓名而不是 `ou_…`。只采集不发布时，看 `lastCollection` 和能力清单的 `localOnly` |
 | 18 | /vcodex 和 /vcc（老板登录后） | 「/vcodex 和 /vcc」一节的 C.4、C.5 | 两个都已登录；三次切换都有回复，/vcodex、/vcc 下能列出工作区文件 |
-| 19 | 老板的其他电脑（接了才测） | 「老板的其他电脑」一节的 N.5：老板让 Agent 列在线电脑、在他电脑上跑 `hostname`、截一张屏 | 列出老板的电脑；`hostname` 是老板电脑的名字；收到截图（只接了命令的电脑不测） |
+| 19 | 老板的其他电脑（接了才测） | 「老板的其他电脑」一节的 N.4、N.5：`nodes status` 核对；老板让 Agent 列在线电脑、在他电脑上跑 `hostname`、说出他屏幕上开着什么 | 只有老板的电脑、没有 `browser.proxy`；`hostname` 是老板电脑的名字；屏幕描述对（只接了命令的电脑不测） |
 
 升级和回滚**不在当场测**：它们已经在测试机上验过。部署当天不要对客户机做升级或回滚。
 
@@ -891,11 +891,11 @@ sudo v-ctl reconfigure
 
 | 老板的电脑 | 装法 | 跑命令、传文件 | 看屏幕、点鼠标 |
 | --- | --- | --- | --- |
-| Mac | 终端一行命令（N.3-A） | 有 | 没有（macOS 上屏幕控制只在 OpenClaw.app 里，见 N.3-C） |
-| Windows 10/11 | PowerShell 两行（N.3-B） | 有 | 有（实验功能，只控主屏） |
-| Linux（带桌面，X11） | 终端两行（N.3-B） | 有 | 有（同上；Wayland 不行） |
+| Mac | 终端两行命令（N.3-A） | 有 | 没有（macOS 上屏幕控制只在 OpenClaw.app 里，见 N.3-C） |
+| Windows 10/11 | PowerShell 三行（N.3-B） | 有 | 有（实验功能，只控主屏） |
+| Linux（带桌面，X11） | 终端三行（N.3-B） | 有 | 有（同上；Wayland 不行） |
 
-电脑合盖睡眠、关机、断网就掉线，醒来自动连回，不用重新配对。
+和 V 一样**不能传文件**：`file_fetch` / `file_write` 这类工具被 OpenClaw 的节点命令白名单挡下（V 的配置也没开）。小的文本文件 Agent 可以用命令读出来；要原文件或截图原图，请老板自己发到飞书。电脑合盖睡眠、关机、断网就掉线，醒来自动连回，不用重新配对。
 
 ### N.0 要客户提供的
 
@@ -929,6 +929,8 @@ sudo v-ctl reconfigure
     }
 ```
 
+外面确认路由（你自己的电脑上）：`curl -s -o /dev/null -w '%{http_code}\n' https://<子域名>/v-node` 回 `200`（到了 Gateway）；回 Cloudflare 的错误页或 404 说明路由没加上。
+
 核对（客户机上）：`sudo python3 -c "import json;print(json.load(open('/home/openclaw/.openclaw/openclaw.json'))['plugins']['entries']['device-pair'])"` 显示 `'publicUrl': 'wss://<子域名>/v-node'`。没有 publicUrl 说明 `V_PUBLIC_ORIGIN` 没写或不是 https，补上后 `sudo v-ctl reconfigure`。
 
 ### N.2 生成一次性接入链接
@@ -937,45 +939,44 @@ sudo v-ctl reconfigure
 sudo v-ctl openclaw devices join-code
 ```
 
-它打印一个 `https://<子域名>/v-node/j/<码>` 链接和一行 `npx openclaw connect …`。链接约 10 分钟有效、只能用一次、只能当节点（没有管理权限）。**只私下给老板本人**（飞书私聊，或远程桌面时你来粘贴），不发群、不贴进文档和交接记录。过期或用过了就再生成一个。
+它打印一个 `https://<子域名>/v-node/j/<码>` 链接和一行 `npx openclaw connect …`。链接约 10 分钟有效、只能用一次、只能当节点（没有管理权限）。**谁拿到链接谁就能把自己的电脑接进来，而且不用你再批**（OpenClaw 把管理员发的链接当作批准，设备和它的命令一起放行），所以：只私下给老板本人（飞书私聊，或远程桌面时你来粘贴），不发群、不贴进文档和交接记录；过期或用过了再生成一个。
 
 给老板的命令不用它打印的那行，用下面钉住版本的写法（版本 = 客户机的 OpenClaw：`sudo v-ctl openclaw --version`，例如 `2026.9.1`）。
 
 ### N.3 老板的电脑连上来
 
-**A. Mac（终端）**：打开「终端」，粘贴：
+**A. Mac（终端）**：打开「终端」，依次粘贴：
 
 ```bash
+npx -y openclaw@<版本> config set nodeHost.browserProxy.enabled false
 npx -y openclaw@<版本> connect '<接入链接>' --service --display-name 'Boss-MacBook'
 ```
 
-装成老板账户下的后台服务，登录后自动连。
+**第一行不能省**：不关的话，这台电脑会把自己的浏览器交给 Agent，而客户机上没指定目标的浏览器操作都会转到老板电脑上去开 Chrome（测试机上实测如此；客户机自己的桌面节点也是这样关掉的）。第二行装成老板账户下的后台服务，登录后自动连。
 
 **B. Windows / Linux**：在老板**自己登录的桌面里**打开 PowerShell（Windows）或终端（Linux），依次粘贴：
 
 ```bash
+npx -y openclaw@<版本> config set nodeHost.browserProxy.enabled false
 npx -y openclaw@<版本> plugins enable cua-computer
 npx -y openclaw@<版本> connect '<接入链接>' --service --display-name 'Boss-PC'
 ```
 
-第一行打开屏幕控制。Linux 的后台服务不在图形会话里时看不到屏幕：那就在桌面终端里去掉 `--service` 前台跑着用。
+第二行打开屏幕控制。Linux 的后台服务不在图形会话里时看不到屏幕：那就在桌面终端里去掉 `--service` 前台跑着用。
 
 **C. Mac 要看屏幕**：要用 OpenClaw.app（Settings → General → Remote → Direct，Gateway URL 填 `wss://<子域名>/v-node`，还要填客户机的 Gateway 令牌，等于这台客户机的管理钥匙）。这条**没有在测试机上验证**，令牌也不应放到客户电脑上，第一次要做时先问 Tianyi。
 
-### N.4 批准（两步：设备，再命令）
+### N.4 核对
 
-老板那边命令跑起来后 5 分钟内，在客户机上：
+用链接接入的电脑不用再批：老板那边显示 `node host gateway connected: wss://<子域名>:443/v-node` 后，在客户机上看：
 
 ```bash
-sudo v-ctl openclaw devices list           # pending 里 displayName 是 Boss-MacBook 的那条，记下 requestId
-sudo v-ctl openclaw devices approve <requestId>
-sudo v-ctl openclaw nodes pending          # 再出现一条同名的，是它要的命令（跑命令、看屏幕）
-sudo v-ctl openclaw nodes approve <requestId>
-sudo v-ctl openclaw nodes status           # Boss-MacBook connected，commands 里有 system.run（看屏幕的还有 computer.act、screen.snapshot）
+sudo v-ctl openclaw nodes status
 ```
 
-- 只批**名字对、而且只有一条**的申请。同名的有两条，可能是别人拿到了链接：两条都 `reject`，重新生成链接。
-- 看屏幕的命令有时晚一点才申请：`nodes status` 里没有 `computer.act` 时，过一会儿再看 `nodes pending`。
+- `Boss-MacBook` 是 connected，`commands` 里有 `system.run`（Windows/Linux 还有 `computer.act`、`screen.snapshot`），**没有 `browser.proxy`**（有的话是 N.3 第一行漏了：让老板补跑那一行，再 `npx -y openclaw@<版本> node restart`）。
+- 名单里出现你不认识的电脑：立刻按 N.6 撤掉，再告诉 Tianyi。
+- 以后用 `devices join-code` 以外的方式（`openclaw node run --host …`）连进来的电脑会停在待批准：`sudo v-ctl openclaw devices list` 看 pending，确认是老板的再 `devices approve <requestId>`、`nodes pending` / `nodes approve <requestId>`。
 
 ### N.5 验收（第 7 步第 19 项）
 
@@ -983,17 +984,15 @@ sudo v-ctl openclaw nodes status           # Boss-MacBook connected，commands �
 
 1. 「看看我哪些电脑在线」→ Agent 列出 `Boss-MacBook`（还有 `V host desktop` 的话，那是客户机自己的桌面）。
 2. 「在我的 MacBook 上跑一下 hostname，告诉我结果」→ 回复的是老板电脑的名字，不是客户机的。
-3. 「截一张我电脑屏幕的图发给我」（能看屏幕的才测）→ 收到截图。
+3. 「看一下我电脑屏幕上现在开着什么」（能看屏幕的才测）→ Agent 截屏后描述的内容和老板屏幕一致。截图只给 Agent 自己看，不会作为图片发到飞书。
 
 ### N.6 撤掉一台电脑
 
 ```bash
 sudo v-ctl openclaw nodes remove --node 'Boss-MacBook'
-sudo v-ctl openclaw devices list                     # 找到它的 deviceId
-sudo v-ctl openclaw devices remove <deviceId>
 ```
 
-老板电脑上停掉服务：`npx -y openclaw@<版本> node uninstall`。
+只当节点的电脑，这一步就连设备记录一起删了，它会立刻断开（`device token mismatch`），用旧状态也连不回来；`sudo v-ctl openclaw devices list` 里不再有它。老板电脑上停掉服务：`npx -y openclaw@<版本> node uninstall`。
 
 ## 用量看板（V_USAGE，可选）
 

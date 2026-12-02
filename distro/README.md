@@ -337,3 +337,19 @@ Gateway 仍是 `/opt/v/node/v22.23.1`、进程环境无 nvm；4 个 `@openclaw/a
 - 飞书私聊：打开 https://example.com → `Example Domain`，在新标签页打开、已 release；Broker 审计 `pairing_issued 1 / device_connected 1 / lease_acquired 1 / lease_renewed 2 / lease_released 1`，设备 `vbrowser-01`、`consentScope browser`、协议 1、非旧版扩展。
 - `rollback.sh` 回到 browser-attach.1；删除候选版本目录、`previous`、`vbrowser` 用户、`/var/lib/v-browser`、测试 Chrome 配置；`/etc/v` 与测试前逐字节一致（sha256 与权限）；五个服务 active，`v-ctl health`、`v-ctl probe` 通过。
 
+
+### 老板的其他电脑（OpenClaw 节点，与 V 对齐）（2026-12-03 01:38–01:55 CST，候选 `2026.12.03-nodes.3`，源码 f86971ac）
+
+首尔测试机（拿锁，测完释放），从主会话的 `2026.12.03-vcodex-vcc.1` 升级：
+
+- `update.sh --probe`：通过（快照 → 切换 → 健康 → 真实回合）。生成的配置：`tools.exec.host: auto`，`plugins.allow` 含 `device-pair`、`cua-computer`、`file-transfer`，`tools.alsoAllow: [computer]`，`gateway.trustedProxies: ["127.0.0.1/32"]`，`bind` 仍是 loopback，`gateway.nodes` 不设（同 V）。
+- 公网入口：测试机没有客户的 Cloudflare 隧道，用测试机上 cloudflared 2026.7.2（包里钉的版本）的临时 quick tunnel 指向 Gateway，临时写 `V_PUBLIC_ORIGIN=https://<随机>.trycloudflare.com` 后 `reconfigure`：`device-pair.publicUrl` = `wss://<随机>/v-node`；`v-ctl openclaw devices join-code` 打出 `https://<随机>/v-node/j/<码>`。quick tunnel 不按路径过滤，**正式隧道的 `^/v-node(?:/j/…)?$` 路由规则只有单测，没在 Cloudflare 上验证**。
+- 节点 1：本机 Mac，独立的 `OPENCLAW_STATE_DIR`/`HOME`、Node 24.23、`openclaw@2026.9.1`，前台 `connect --target-file`（没装成服务，没碰本机的 OpenClaw.app 和连生产 V 的节点）。连上 `wss://<随机>:443/v-node`；Gateway 记录的 `remoteIp` 是 Mac 的公网地址（隧道连接被认作远程，不是本机）。**用一次性链接接入时，设备和命令面都被自动批准**（`approvedVia: bootstrap`，日志 `security audit: node capability surface bootstrap auto-approve`），不用手动 approve；手册据此把「批准」改为「核对」，并强调链接只给老板本人。
+- 真实回合（`v-ctl openclaw agent`，`/vds` Codex harness）：`exec host=node node=Nodes-Test-Mac` 跑 `hostname` → `MacBook-Pro.local`（Gateway 机器是 `VM-0-6-ubuntu`）。
+- 节点 2：测试机桌面 :99 上另起一个 Linux 节点（openclaw 用户、独立状态，`plugins enable cua-computer`、`nodeHost.browserProxy.enabled=false`），同样经隧道用新链接接入：`computer.act`、`screen.snapshot` 有，`browser.proxy` 没有。真实回合 `computer` `node=Nodes-Test-Linux` `screenshot`：1200x750，Agent 描述的窗口与桌面内容正确。
+- 发现：Mac 节点不关 `browserProxy` 时，Agent 不指定目标的 `browser` 调用被转到 Mac 上开了 Chrome（Gateway 没设 `gateway.nodes.browser.mode`，和 V 一样）。手册里老板电脑的命令第一行改成 `config set nodeHost.browserProxy.enabled false`；关掉后 Mac 节点重连（用保存的状态，没用新链接）不再上报 `browser.proxy`。
+- 发现：`file_fetch` 被挡：`node command not allowed: "file.fetch" is not in the allowlist for platform "linux"`（V 的 `gateway.nodes.commands.allow` 也只有 `codex.exec-server.stdio.v1`）。对齐 V 不开；手册和 TOOLS.md 写明不能传文件、截图不能作为图片发出。
+- 撤销：`nodes remove --node Nodes-Test-Linux` 连设备记录一起删，节点立刻断开（`device token mismatch`）；`devices remove <deviceId>` 对 Mac 节点同样有效。
+- 收尾：停掉两个测试节点和 quick tunnel，`install.env` 换回原文件；`rollback.sh` 回到 `2026.12.03-vcodex-vcc.1`；`/etc/v` 与测试前逐字节一致（7 个文件 sha256）；`previous` 指回 `2026.11.29-browser-attach.1`，删除候选版本目录和它的快照；五个服务 active，`v-ctl health`、`v-ctl probe` 通过；节点只剩 `V host desktop`。
+
+没验证：正式 Cloudflare 隧道的路径路由（A1 手加、A2 `cloudflare-tunnel`）和 nginx 方案；Mac 的 OpenClaw.app（看屏幕）；Windows；`--service` 装成服务（测的是前台）；飞书里老板本人说话的回合（测的是 CLI 回合）；同事让 Agent 动老板电脑时被拒（只有 TOOLS.md 规则，和 V 一样没有系统拦截）；Tailscale（本机到测试机的 tailnet IPv4 不通，没测）。
