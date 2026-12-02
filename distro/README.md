@@ -280,6 +280,18 @@ node --test distro/build/build.test.mjs distro/install/lib/*.test.mjs distro/ins
 用包里的生成器出 sandbox 配置：`gateway.reload = {mode:"off"}`，`tools.deny` 含 `message`。
 Gateway 仍是 `/opt/v/node/v22.23.1`、进程环境无 nvm；4 个 `@openclaw/ai` 文件与 V 的哈希一致；两个服务 active，保留给飞书验收。
 
+### /vcodex、/vcc 对齐 V（2026-12-03 01:12–01:40 CST，候选 `2026.12.03-vcodex-vcc.1`，源码 `claude/distro-vcodex-vcc-20261202`）
+
+首尔测试机（拿锁，测完释放），从 `2026.11.29-browser-attach.1`（`V_DESKTOP=1`）`update.sh --probe`：
+
+- 升级通过：默认 `/vds` 真实回合通过，987 个文件指纹不变，工作区系统文件按三方比较更新。
+- Claude Code 2.1.280 装在 `/opt/v/tools/claude-code-2.1.280`（441 MB，含 glibc 和 musl 两个原生包），`/opt/v/bin/claude` 指向它；Gateway 的 PATH 先找到它，机器上没有别的 claude。
+- 模型：`/deepseek`、`/vds`（默认）、`/vcodex`、`/vcc`；没有 `/ds-pro`。服务用户的 `~/.claude/settings.json` 只有 `CLAUDE_CODE_AUTO_COMPACT_WINDOW=900000`（0600）。
+- 与生产 V 的配置逐项比对（键排序后）：`/vcodex`、`/vcc`、`/vds` 的模型条目，`gpt-6.2-sol` 模型行，`openai`/`anthropic` 插件条目，Codex 插件配置（含 `serviceTier: priority`，不比命令路径），Claude Code 设置文件，全部相同。唯一差别：包把 `openai/gpt-6.2-sol` 写进了 `modelPolicy.allow`（包的 allow 由模型表生成；V 上没写也能用）。
+- 没登录时：`/vcc` 真起了 Claude Code，停在 `Not logged in · Please run /login`；`/vcodex` 走到 Codex，停在 `No route-compatible authentication source is configured for openai.`。都只差账号。
+- `/vcc` 真实回合（临时把服务用户的 Claude Code 指向 DeepSeek 的 Anthropic 兼容接口，测完还原并确认 `loggedIn: false`）：Claude Code 用自己的 Bash 工具执行命令、核对输出、回复标记；再经 MCP 回环调用 OpenClaw 的 `session_status`，返回当前会话 key 和 `anthropic/claude-opus-5-5`。
+- 没验证：用真实 ChatGPT 账号的 `/vcodex` 回合和用真实 Claude 账号的 `/vcc` 回合（要老板本人登录，RUNBOOK「/vcodex 和 /vcc」C.2–C.5；VLab 的候选同样不跑 /vcodex）；飞书里的 `/vcodex`、`/vcc` 切换。
+
 ### V Browser（2026-11-30，候选 `2026.11.30-v-browser.2`）
 
 首尔测试机，在 `2026.11.29-browser-attach.1` 上加 `V_BROWSER=1`（无公网地址，本机验收）：
@@ -290,7 +302,7 @@ Gateway 仍是 `/opt/v/node/v22.23.1`、进程环境无 nvm；4 个 `@openclaw/a
 - 没有公网地址时问「能不能操作我电脑上的 Chrome」，V 答「不能」。
 - `rollback.sh` 回到 browser-attach.1：健康、探针、指纹通过，V Browser 单元撤掉；再 `update.sh --probe` 回到候选。
 
-没验证：真实公网（Cloudflare 路由 + wss）与主人 Mac 上的 Chrome；Worker、vcodex、vcc 三种 harness（只测了 vds）；从零 `install.sh`（测的是升级路径）；机器上没有 nginx 时的安装（测试机已有 nginx）。
+没验证：真实公网（Cloudflare 路由 + wss）与主人 Mac 上的 Chrome；Worker、vcodex、vcc 三种 harness（只测了 vds；vcodex/vcc 见上面 12-03 的记录）；从零 `install.sh`（测的是升级路径）；机器上没有 nginx 时的安装（测试机已有 nginx）。
 
 ### V Browser 0.3.0 / Broker 0.5.0（2026-12-01，候选 `2026.12.01-v-browser.1`，v-browser PR #13 头 a84ece59）
 
