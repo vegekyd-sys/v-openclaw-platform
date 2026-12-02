@@ -379,3 +379,14 @@ test('session relay parity: absent on both hosts is aligned; on VLab only is dri
   // Removed from V by hand (or by promote --undo) while VLab keeps it: drift, so a rollback that forgot VLab shows.
   assert.equal(evaluateParity({ pairs, trees: [core, { v: null, vlab: plugin }] }).state, 'DIVERGED');
 });
+
+test('v-browser-plugin: the 0.7.0 hot-swap shell path and the older release paths, never v-browser-fill', () => {
+  const plugin = COMPONENTS.find((c) => c.id === 'v-browser-plugin');
+  for (const side of [plugin.v, plugin.vlab]) {
+    assert.ok(side.loadPath.test('/opt/v-browser/plugin'));
+    assert.ok(side.loadPath.test('/srv/i/capability-alignment-20260911/plugin-sources/opt/v-browser/plugin/'));
+    assert.ok(side.loadPath.test('/opt/v-browser/releases/0.6.0-20261202/openclaw-plugin'));
+    assert.equal(side.loadPath.test('/opt/v-browser-fill/plugin'), false);
+    assert.equal(side.loadPath.test('/opt/v-browser/plugin/releases/0.7.0-e1eec371'), false);
+  }
+});
