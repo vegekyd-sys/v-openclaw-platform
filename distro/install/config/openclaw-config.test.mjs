@@ -3,7 +3,7 @@
 
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { createConfig, codexHomeToml, parseEnvFile, accessMode, feishuAccess } from './openclaw-config.mjs';
+import { createConfig, codexHomeToml, parseEnvFile, accessMode, feishuAccess, CLAUDE_CODE_SETTINGS_ENV } from './openclaw-config.mjs';
 
 const SECRET_VALUES = {
   DEEPSEEK_API_KEY: 'sk-deepseek-test-value-0001',
@@ -14,7 +14,7 @@ const SECRET_VALUES = {
   OPENCLAW_GATEWAY_TOKEN: 'gateway-token-test-0006',
 };
 const base = { releaseDir: '/opt/v/current', stateDir: '/home/openclaw/.openclaw', workspace: '/home/openclaw/.openclaw/workspace' };
-const make = (env, extra = {}) => createConfig({ profile: 'standalone', ...base, env: { V_OWNER_NAME: '王总', ...SECRET_VALUES, ...env }, codexCommand: '/opt/v/tools/codex/bin/codex', ...extra });
+const make = (env, extra = {}) => createConfig({ profile: 'standalone', ...base, env: { V_OWNER_NAME: '王总', ...SECRET_VALUES, ...env }, codexCommand: '/opt/v/tools/codex/bin/codex', claudeCommand: '/opt/v/tools/claude-code-2.1.280/node_modules/@anthropic-ai/claude-code-linux-x64/claude', ...extra });
 
 test('no secret value ever appears in the output, only ${NAME} references', () => {
   for (const cfg of [make({ FEISHU_APP_ID: 'cli_test', V_OWNER_FEISHU_OPEN_ID: 'ou_test' }), make({ V_MODEL_PRESET: 'vercel' }), make({}, { profile: 'sandbox' })]) {
@@ -320,4 +320,22 @@ test('V Browser only with V_BROWSER=1 (standalone): V\'s two plugins, 16 attach-
   // The installer's layout (lib/vbrowser.mjs) uses the same numbers.
   const { VB } = await import('../lib/vbrowser.mjs');
   for (const k of ['slots', 'cdpHost', 'facadePortBase', 'brokerPort', 'adminPort', 'pathPrefix', 'pairPageUrl']) assert.equal(VBROWSER[k], VB[k], k);
+});
+
+test('/vcc as on V: Claude Opus 5.5 on the claude-cli backend, anthropic plugin, no provider row; 900k compaction in Claude Code\'s settings', () => {
+  const cfg = make({});
+  assert.deepEqual(cfg.agents.defaults.models['anthropic/claude-opus-5-5'], { alias: 'vcc', agentRuntime: { id: 'claude-cli' }, params: { thinking: 'high' } });
+  assert.equal(cfg.models.providers.anthropic, undefined, 'a provider row (or contextTokens) cost Opus 5.5 its thinking metadata on V');
+  assert.ok(cfg.plugins.allow.includes('anthropic'));
+  assert.deepEqual(cfg.plugins.entries.anthropic, { enabled: true });
+  assert.ok(cfg.agents.defaults.modelPolicy.allow.includes('anthropic/claude-opus-5-5'));
+  assert.deepEqual(CLAUDE_CODE_SETTINGS_ENV, { CLAUDE_CODE_AUTO_COMPACT_WINDOW: '900000', DISABLE_AUTOUPDATER: '1' });
+  assert.equal(make({ V_VCC: '0' }).agents.defaults.models['anthropic/claude-opus-5-5'], undefined);
+  assert.ok(!make({ V_VCC: '0' }).plugins.allow.includes('anthropic'));
+  assert.equal(make({}, { claudeCommand: null }).agents.defaults.models['anthropic/claude-opus-5-5'], undefined, 'no Claude Code, no /vcc');
+  const blocked = make({ V_UNREACHABLE: 'openai,anthropic' });
+  assert.equal(blocked.agents.defaults.models['anthropic/claude-opus-5-5'], undefined);
+  assert.equal(blocked.agents.defaults.models['openai/gpt-6.2-sol'], undefined);
+  assert.ok(blocked.plugins.allow.includes('codex'), '/vds still runs on the Codex harness');
+  assert.deepEqual(make({}).agents.defaults.model, { primary: 'deepseek/vds-deepseek-flash', fallbacks: ['deepseek/deepseek-flash'] }, 'the default model stays /vds');
 });

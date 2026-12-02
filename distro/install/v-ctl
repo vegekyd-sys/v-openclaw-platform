@@ -11,6 +11,10 @@
 #   v-ctl as-agent <cmd...>       run a command as the service user in the Gateway's environment, in the workspace
 #   v-ctl workspace-update [--dry-run]   bring the workspace's system files to this release
 #   v-ctl backup [--keep N]       online backup to /var/backups/v/archives (0600); restore-backup <archive> --root DIR | --live
+#   v-ctl login openai            /vcodex: the owner signs in to their own ChatGPT account (device code, any browser)
+#   v-ctl login claude            /vcc: the owner signs in to their own Claude account (link, then paste the code back)
+#   v-ctl login claude --api-key  /vcc on an Anthropic API key instead, read from stdin (never echoed)
+#   v-ctl login status            which of the two are signed in
 set -euo pipefail
 PREFIX="${V_PREFIX:-/opt/v}"
 NODE="$PREFIX/node/current/bin/node"
@@ -20,6 +24,45 @@ case "${1:-}" in
     sub="$1"; shift
     [ "$sub" = pair ] && set -- pairing approve feishu "$@"
     exec python3 "$PREFIX/current/runtime/ops/v-memory-indexer-run.py" --cli "$@" ;;
+  login)
+    [ "$(id -u)" -eq 0 ] || { echo "v-ctl login: run as root" >&2; exit 1; }
+    shift
+    u="$(systemctl show openclaw-gateway.service -p User --value 2>/dev/null)"; u="${u:-openclaw}"; h="$(getent passwd "$u" | cut -d: -f6)"
+    claude_as() { runuser -u "$u" -- env -i HOME="$h" USER="$u" LOGNAME="$u" PATH="$PREFIX/bin:/usr/bin:/bin" LANG=C.UTF-8 TERM="${TERM:-xterm-256color}" "$PREFIX/bin/claude" "$@"; }
+    case "${1:-}" in
+      openai)
+        shift
+        agent="$(python3 -c 'import json,sys; print(json.load(open(sys.argv[1])).get("agentId") or "makaron")' "$PREFIX/current/manifest.json")"
+        # OpenClaw's own sign-in (an auth profile the codex plugin hands to the app-server), not `codex login`.
+        "$0" openclaw models auth login --provider openai --method device-code --agent "$agent" "$@"
+        echo "Signed in. Run: sudo v-ctl reconfigure   (then /vcodex in Feishu)" ;;
+      claude)
+        shift
+        [ -x "$PREFIX/bin/claude" ] || { echo "v-ctl login claude: Claude Code is not installed in this release" >&2; exit 1; }
+        if [ "${1:-}" = --api-key ]; then
+          shift
+          [ -t 0 ] && { printf 'Anthropic API key (not shown): ' >&2; IFS= read -rs key; echo >&2; printf '%s' "$key" | "$NODE" "$PREFIX/current/install/lib/vctl.mjs" login-claude-key; unset key; } \
+            || "$NODE" "$PREFIX/current/install/lib/vctl.mjs" login-claude-key
+        elif [ "${1:-}" = --remove-api-key ]; then
+          "$NODE" "$PREFIX/current/install/lib/vctl.mjs" login-claude-key --remove
+        else
+          # Claude Code's own subscription sign-in: it prints a link, the owner signs in anywhere and pastes the code back here.
+          claude_as auth login --claudeai "$@"
+        fi
+        claude_as auth status --text || true
+        echo "Then: sudo v-ctl reconfigure   (then /vcc in Feishu)" ;;
+      status)
+        python3 - "$h/.openclaw/openclaw.json" <<'PY' || true
+import json, sys
+try:
+    order = (json.load(open(sys.argv[1])).get("auth") or {}).get("order") or {}
+    print("openai (/vcodex):", "signed in" if order.get("openai") else "not signed in")
+except Exception as e:
+    print("openai (/vcodex): unknown", type(e).__name__)
+PY
+        printf 'claude (/vcc): '; claude_as auth status --json 2>/dev/null | python3 -c 'import json,sys; d=json.load(sys.stdin); print("signed in ("+str(d.get("authMethod"))+")" if d.get("loggedIn") else "not signed in")' 2>/dev/null || echo "not installed or unknown" ;;
+      *) echo "usage: v-ctl login openai | claude [--api-key | --remove-api-key] | status" >&2; exit 2 ;;
+    esac ;;
   reconfigure) shift; exec bash "$(readlink -f "$PREFIX/current")/install/reconfigure.sh" "$@" ;;
   uninstall) shift; exec bash "$(readlink -f "$PREFIX/current")/install/uninstall.sh" "$@" ;;
   put-secrets) shift; exec python3 "$(readlink -f "$PREFIX/current")/install/put-secrets.py" "$@" ;;
@@ -33,6 +76,6 @@ case "${1:-}" in
     u="$(systemctl show openclaw-gateway.service -p User --value)"; h="$(getent passwd "$u" | cut -d: -f6)"
     # systemd-run looks a bare command up on its own PATH, not the Gateway's (/opt/v/bin ...): go through env.
     exec systemd-run --quiet --wait --pipe --collect --uid="$u" --gid="$u" -p WorkingDirectory="$h/.openclaw/workspace" "${props[@]}" -- /usr/bin/env "$@" ;;
-  ""|-h|--help) sed -n '2,13p' "$0" ;;
+  ""|-h|--help) sed -n '2,17p' "$0" ;;
   *) exec "$NODE" "$PREFIX/current/install/lib/vctl.mjs" "$@" ;;
 esac

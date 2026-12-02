@@ -8,7 +8,7 @@ import os from 'node:os';
 import path from 'node:path';
 import { createHash } from 'node:crypto';
 import { applyOverlay, replacePackage, verifyCapture, verifyPackage, linkNpmProjects, overlayStatePlugins, installRelease, installTools, installLibs } from './release.mjs';
-import { keptFromLiveConfig, busyReasons, splitEnv, schemaCompatible, fingerprintLoss, toolShim, openclawShim, larkCliInitArgs, parseVsyncEnv, desktopHandoffConfig, cuaNodeConfig, cuaPendingRequests, CUA_NODE_NAME, larkEnvFile, keyAliases, memoryNeedsRebuild, parseCliJson, larkInitNeeded, runtimeEnv, setEnvLine, mergeSecrets } from './vctl.mjs';
+import { keptFromLiveConfig, mergeClaudeSettings, signInCapability, capabilities, busyReasons, splitEnv, schemaCompatible, fingerprintLoss, toolShim, openclawShim, larkCliInitArgs, parseVsyncEnv, desktopHandoffConfig, cuaNodeConfig, cuaPendingRequests, CUA_NODE_NAME, larkEnvFile, keyAliases, memoryNeedsRebuild, parseCliJson, larkInitNeeded, runtimeEnv, setEnvLine, mergeSecrets } from './vctl.mjs';
 import { spawnSync, execFileSync } from 'node:child_process';
 import { fileURLToPath } from 'node:url';
 
@@ -584,4 +584,25 @@ test('configure keeps the sign-ins OpenClaw wrote (auth), and nothing else, from
   assert.deepEqual(keptFromLiveConfig({ auth, gateway: { bind: 'lan' } }), { auth });
   assert.deepEqual(keptFromLiveConfig({ auth: {} }), {});
   assert.deepEqual(keptFromLiveConfig(null), {});
+});
+
+test('Claude Code settings: env keys merged in, the owner\'s own keys kept; apiKeyHelper set and removed', () => {
+  const mine = { model: 'opus', env: { FOO: '1', CLAUDE_CODE_AUTO_COMPACT_WINDOW: '1' }, permissions: { allow: ['x'] } };
+  const next = mergeClaudeSettings(mine, { env: { CLAUDE_CODE_AUTO_COMPACT_WINDOW: '900000' } });
+  assert.deepEqual(next, { model: 'opus', env: { FOO: '1', CLAUDE_CODE_AUTO_COMPACT_WINDOW: '900000' }, permissions: { allow: ['x'] } });
+  assert.equal(mergeClaudeSettings(null, { apiKeyHelper: 'cat /k' }).apiKeyHelper, 'cat /k');
+  assert.equal(mergeClaudeSettings({ apiKeyHelper: 'cat /k' }, { apiKeyHelper: null }).apiKeyHelper, undefined);
+  assert.deepEqual(mergeClaudeSettings([], {}), { env: {} });
+});
+
+test('capabilities: /vcodex and /vcc are on only with the alias and the owner\'s sign-in, and say how to sign in', () => {
+  const base = { alias: 'vcc', flag: 'V_VCC', service: 'anthropic', unreachable: new Set(), account: 'Claude', login: 'sudo v-ctl login claude' };
+  assert.deepEqual(signInCapability({ ...base, models: ['vcc'], signedIn: true }), { on: true });
+  assert.match(signInCapability({ ...base, models: ['vcc'], signedIn: false }).howTo, /v-ctl login claude/);
+  assert.match(signInCapability({ ...base, models: ['vcc'], signedIn: null }).reason, /could not tell/);
+  assert.match(signInCapability({ ...base, models: [], signedIn: false, unreachable: new Set(['anthropic']) }).reason, /unreachable/);
+  assert.match(signInCapability({ ...base, models: [], signedIn: false }).reason, /V_VCC=0/);
+  const caps = capabilities({}, { models: ['vds', 'vcodex', 'vcc'], signIns: { openai: true, claude: false } });
+  assert.equal(caps.vcodex.on, true);
+  assert.equal(caps.vcc.on, false);
 });

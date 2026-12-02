@@ -60,6 +60,8 @@ probe lark https://open.larksuite.com/ && lark=1 || lark=0
 probe makaron https://www.makaron.app/ && makaron=1 || makaron=0
 probe volcengine-asr https://openspeech.bytedance.com/ && volc=1 || volc=0
 probe apify https://api.apify.com/ && apify=1 || apify=0
+probe openai https://chatgpt.com/backend-api/codex/ && openai=1 || openai=0
+probe anthropic https://api.anthropic.com/ && anthropic=1 || anthropic=0
 apt_host="$(awk '/^URIs:|^deb / {for (i=1;i<=NF;i++) if ($i ~ /^https?:\/\//) {sub(/^https?:\/\//, "", $i); sub(/\/.*/, "", $i); print $i; exit}}' /etc/apt/sources.list.d/ubuntu.sources /etc/apt/sources.list 2>/dev/null | head -1)"
 if [ -n "$apt_host" ]; then probe ubuntu-apt "http://$apt_host/" && apt=1 || apt=0; else line WARN net:ubuntu-apt "no apt source configured"; apt=0; fi
 
@@ -87,11 +89,15 @@ if { [ "$nodejs" = 0 ] || [ "$mainland" = 1 ]; } && [ "$nodemirror" = 1 ]; then 
 [ "$makaron" = 0 ] && unreach+=(makaron)
 [ "$volc" = 0 ] && unreach+=(volcengine)
 [ "$apify" = 0 ] && unreach+=(apify)
+[ "$openai" = 0 ] && unreach+=(openai)
+[ "$anthropic" = 0 ] && unreach+=(anthropic)
 [ "$googleapi" = 0 ] && off+=("GOOGLE_API_KEY: generativelanguage.googleapis.com unreachable -> leave it out; memory search stays keyword-only")
 [ "$xai" = 0 ] && off+=("XAI_API_KEY: api.x.ai unreachable -> leave it out; image understanding stays on DeepSeek Flash")
 [ "$makaron" = 0 ] && off+=("MAKARON_API_KEY: www.makaron.app unreachable -> creation skills will say they are not connected")
 [ "$volc" = 0 ] && off+=("VOLCENGINE_API_KEY: openspeech.bytedance.com unreachable -> voice messages are not transcribed")
 [ "$apify" = 0 ] && off+=("APIFY_API_KEY: api.apify.com unreachable -> social and image search skills say they are not connected")
+[ "$openai" = 0 ] && off+=("/vcodex: chatgpt.com unreachable -> the alias is left out (V_UNREACHABLE=openai)")
+[ "$anthropic" = 0 ] && off+=("/vcc: api.anthropic.com unreachable -> the alias is left out (V_UNREACHABLE=anthropic)")
 
 echo
 echo "== summary"

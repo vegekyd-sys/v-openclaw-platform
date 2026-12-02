@@ -151,10 +151,29 @@ export function feishuAccess(ownerOpenId, mode = 'open') {
  * @param {string} o.workspace
  * @param {Record<string,string>} o.env  install.env + secrets.env merged; values are only tested for presence
  * @param {string|null} [o.codexCommand] native codex binary, when the codex CLI is installed
+ * @param {string|null} [o.claudeCommand] Claude Code, when the release installed it (/vcc)
  * @param {string} [o.etcDir]     /etc/v (desktop handoff admin token)
  */
 /** install.env V_UNREACHABLE: comma-separated service names preflight could not reach. */
 export const unreachableServices = (env) => new Set(String(env?.V_UNREACHABLE ?? '').split(',').map((x) => x.trim().toLowerCase()).filter(Boolean));
+
+/** install.env V_VCC: /vcc (Claude Opus through Claude Code, the customer's own Claude sign-in). On unless 0. */
+export const vccEnabled = (env) => String(env?.V_VCC ?? '1').trim() !== '0';
+
+// V's /vcc (openclaw.json on V, 2026-12-02): Claude Opus 5.5 through OpenClaw's claude-cli backend
+// (Claude Code, found on PATH as /opt/v/bin/claude), thinking high. No anthropic provider row and no
+// contextTokens: with either, Opus 5.5 lost its thinking metadata (docs/experiments/vcc-compact-window.md).
+// The sign-in belongs to Claude Code itself (`v-ctl login claude`), not to OpenClaw.
+export const VCC_MODEL = 'anthropic/claude-opus-5-5';
+export const vccModels = () => ({ [VCC_MODEL]: { alias: 'vcc', agentRuntime: { id: 'claude-cli' }, params: { thinking: 'high' } } });
+
+/**
+ * Claude Code's own user settings for the service user (~/.claude/settings.json, env keys merged in).
+ * OpenClaw clears these names from the claude process's environment, so a Gateway env line would not
+ * reach it; Claude Code reads its settings file itself. V: the 900k compaction window (#341).
+ * DISABLE_AUTOUPDATER: the CLI is the release's pinned copy, not one that updates itself.
+ */
+export const CLAUDE_CODE_SETTINGS_ENV = { CLAUDE_CODE_AUTO_COMPACT_WINDOW: '900000', DISABLE_AUTOUPDATER: '1' };
 
 export function createConfig(o) {
   if (!PROFILES.includes(o.profile)) throw new Error(`profile must be one of ${PROFILES.join(', ')}`);
@@ -163,7 +182,10 @@ export function createConfig(o) {
   const preset = env.V_MODEL_PRESET || 'deepseek';
   // The Codex harness carries /vds (DeepSeek preset) and /vcodex (the owner's ChatGPT login).
   const vds = preset === 'deepseek' && !!o.codexCommand;
-  const vcodex = !!o.codexCommand && vcodexEnabled(env);
+  // A service preflight found unreachable (V_UNREACHABLE=openai,anthropic) leaves its alias out.
+  const unreachableEarly = unreachableServices(env);
+  const vcodex = !!o.codexCommand && vcodexEnabled(env) && !unreachableEarly.has('openai');
+  const vcc = !!o.claudeCommand && vccEnabled(env) && !unreachableEarly.has('anthropic');
   const codex = vds || vcodex;
   const m = modelSetup(preset, env, vds);
   if (vcodex) {
@@ -171,6 +193,10 @@ export function createConfig(o) {
     m.providers.openai = vc.provider;
     Object.assign(m.models, vc.models);
     m.pluginIds = [...m.pluginIds, 'openai'];
+  }
+  if (vcc) {
+    Object.assign(m.models, vccModels());
+    m.pluginIds = [...m.pluginIds, 'anthropic'];
   }
   const standalone = o.profile === 'standalone';
   const feishu = standalone && has('FEISHU_APP_ID') && has('FEISHU_APP_SECRET');
