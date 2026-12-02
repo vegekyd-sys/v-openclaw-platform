@@ -1,4 +1,4 @@
-// hotswap-shell v1.0.0 — the stable outer layer of a V plugin on OpenClaw 9.1.
+// hotswap-shell v1.0.1 — the stable outer layer of a V plugin on OpenClaw 9.1.
 //
 // OpenClaw 9.1 caches a plugin's entry module for the life of the process, and
 // a `plugins.*` reload only re-runs register() on the cached module, so new
@@ -33,8 +33,14 @@
 //   - Every proxied call checks `current` first (one statSync) and swaps before
 //     running; a 2 s unref timer covers idle processes. Calls already running
 //     finish on the implementation they started with.
-//   - A hook never fails the caller because of the shell: a missing or failing
-//     implementation returns undefined. A tool returns an error result instead.
+//   - A hook never fails the caller because of the shell and never loads a
+//     rev on its own path (9.1 hooks have short fail-closed timeouts): it runs
+//     on the implementation already active, starts any pending swap in the
+//     background, and returns undefined when nothing is active or it throws.
+//     Tools and methods wait for a pending swap; a tool reports errors.
+//   - A replaced implementation's dispose() runs once its last in-flight call
+//     ends (at most 5 min later). A failed service hand-over restarts the old
+//     service. With nothing active, a failed rev is retried every 30 s.
 //   - `store` (one per process and plugin) survives swaps: keep in-memory state
 //     there, as plain data the next rev can read.
 //   - Each process follows `current` itself: Gateway and agent workers alike, no
@@ -46,9 +52,11 @@ import os from "node:os";
 import path from "node:path";
 import { pathToFileURL } from "node:url";
 
-export const HOTSWAP_SHELL_VERSION = "1.0.0";
+export const HOTSWAP_SHELL_VERSION = "1.0.1";
 const CHECK_INTERVAL_MS = 2_000;
 const SERVICE_STOP_TIMEOUT_MS = 10_000;
+const DISPOSE_WAIT_MS = 5 * 60_000;
+const FIRST_LOAD_RETRY_MS = 30_000;
 const REV_PATTERN = /^[A-Za-z0-9][A-Za-z0-9._-]{0,80}$/u;
 
 function canonical(value) {
@@ -111,7 +119,8 @@ export function createController({ id, pluginRoot, sdk = {}, stateDir = defaultS
   const history = [];
   let currentSeen = { stamp: null, rev: null };
   let lastError = null;
-  let service = null; // { ctx, startedRev } while the Gateway runs the service
+  let service = null; // { ctx, startedImpl } while the Gateway runs the service
+  let swappedAt = null;
 
   const readCurrent = () => {
     let stat;
@@ -163,39 +172,79 @@ export function createController({ id, pluginRoot, sdk = {}, stateDir = defaultS
     return impl;
   }
 
-  async function swapService(previous, next) {
+  // Service hand-over (Gateway only). If the new service fails to start, or
+  // the old one does not stop in time (it may be half stopped), the old
+  // service is started again and the swap fails: never zero services.
+  async function swapService(next) {
     if (!service || role !== "gateway") return;
-    if (previous?.service?.stop) await withTimeout(previous.service.stop({ reason: "hotswap" }), SERVICE_STOP_TIMEOUT_MS, "service stop");
-    if (next?.service?.start) await next.service.start(service.ctx);
+    const running = service.startedImpl;
+    try {
+      if (running?.service?.stop) await withTimeout(running.service.stop({ reason: "hotswap" }), SERVICE_STOP_TIMEOUT_MS, "service stop");
+      service.startedImpl = null;
+      if (next?.service?.start) await next.service.start(service.ctx);
+      service.startedImpl = next;
+    } catch (error) {
+      if (running?.service?.start) {
+        try {
+          await running.service.start(service.ctx);
+          service.startedImpl = running;
+          record({ event: "service-restored", error: errorText(error) });
+        } catch (restartError) {
+          record({ event: "service-lost", error: errorText(restartError) });
+        }
+      }
+      throw error;
+    }
   }
 
-  /** The implementation to use now for this config; swaps first if `current` moved. */
-  async function ensure(signature) {
+  // A replaced implementation is disposed once no call still runs on it
+  // (at most DISPOSE_WAIT_MS later), never under a call in flight.
+  function retire(entry) {
+    entry.retired = true;
+    const dispose = () => {
+      if (entry.disposed) return;
+      entry.disposed = true;
+      clearTimeout(entry.disposeTimer);
+      if (typeof entry.impl.dispose === "function") Promise.resolve().then(() => entry.impl.dispose()).catch(() => {});
+    };
+    entry.dispose = dispose;
+    if (entry.inflight === 0) dispose();
+    else {
+      entry.disposeTimer = setTimeout(dispose, DISPOSE_WAIT_MS);
+      entry.disposeTimer.unref?.();
+    }
+  }
+
+  /** The active entry for this config; loads and swaps first if `current` moved. */
+  async function ensureEntry(signature) {
     const domain = domains.get(signature);
     const { rev, error } = readCurrent();
     if (!rev) {
       lastError = error;
-      if (domain.active) return domain.active.impl;
+      if (domain.active) return domain.active;
       throw new Error(`${id}: ${error}`);
     }
-    if (domain.active?.rev === rev) return domain.active.impl;
-    if (domain.failed?.rev === rev) {
-      if (domain.active) return domain.active.impl;
+    if (domain.active?.rev === rev) return domain.active;
+    // A failed rev is not retried while `current` names it, except when
+    // nothing is running at all (say a transient disk error at startup).
+    if (domain.failed?.rev === rev && (domain.active || now() - domain.failed.at < FIRST_LOAD_RETRY_MS)) {
+      if (domain.active) return domain.active;
       throw new Error(`${id}: rev ${rev} failed to load: ${domain.failed.error}`);
     }
     domain.loading ??= (async () => {
       const previous = domain.active;
       try {
         const impl = await load(rev, domain);
-        if (domains.size === 1 || domain === domains.values().next().value) await swapService(previous?.impl, impl);
-        domain.active = { rev, impl, loadedAt: now() };
+        if (domains.size === 1 || domain === domains.values().next().value) await swapService(impl);
+        domain.active = { rev, impl, loadedAt: now(), inflight: 0, retired: false };
         domain.failed = null;
         lastError = null;
+        swappedAt = now();
         record({ event: "swapped", from: previous?.rev ?? null, to: rev });
         logger.info?.(`${id}: running rev ${rev}${previous ? ` (was ${previous.rev})` : ""}`);
-        if (previous?.impl?.dispose) Promise.resolve().then(() => previous.impl.dispose()).catch(() => {});
+        if (previous) retire(previous);
       } catch (loadError) {
-        domain.failed = { rev, error: errorText(loadError) };
+        domain.failed = { rev, error: errorText(loadError), at: now() };
         lastError = `rev ${rev}: ${domain.failed.error}`;
         record({ event: "failed", rev, error: domain.failed.error });
         logger.warn?.(`${id}: rev ${rev} not loaded, staying on ${previous?.rev ?? "nothing"}: ${domain.failed.error}`);
@@ -205,8 +254,44 @@ export function createController({ id, pluginRoot, sdk = {}, stateDir = defaultS
       }
     })();
     await domain.loading;
-    if (domain.active) return domain.active.impl;
+    if (domain.active) return domain.active;
     throw new Error(`${id}: rev ${rev} failed to load: ${domain.failed?.error}`);
+  }
+
+  async function ensure(signature) {
+    return (await ensureEntry(signature)).impl;
+  }
+
+  /** Run `fn(impl)` on the implementation current at the start; it finishes there. */
+  async function run(signature, fn) {
+    const entry = await ensureEntry(signature);
+    entry.inflight += 1;
+    try {
+      return await fn(entry.impl);
+    } finally {
+      entry.inflight -= 1;
+      if (entry.retired && entry.inflight === 0) entry.dispose?.();
+    }
+  }
+
+  /**
+   * For hooks: the implementation already running, never a load on the hook's
+   * path (9.1 hooks have short, fail-closed timeouts). A moved `current` is
+   * picked up in the background; with no implementation yet, undefined.
+   */
+  async function runActive(signature, fn) {
+    const domain = domains.get(signature);
+    const { rev } = readCurrent();
+    if (rev && domain.active?.rev !== rev && !domain.loading) void ensureEntry(signature).catch(() => {});
+    const entry = domain.active;
+    if (!entry) return undefined;
+    entry.inflight += 1;
+    try {
+      return await fn(entry.impl);
+    } finally {
+      entry.inflight -= 1;
+      if (entry.retired && entry.inflight === 0) entry.dispose?.();
+    }
   }
 
   /** `api` fields an implementation may read; the latest registration's values win. */
@@ -229,13 +314,15 @@ export function createController({ id, pluginRoot, sdk = {}, stateDir = defaultS
 
   function status() {
     const { rev } = readCurrent();
+    const first = domains.values().next().value;
     return {
-      id, shellVersion: HOTSWAP_SHELL_VERSION, surfaceSha, pid: process.pid, role,
+      id, pid: process.pid, process: role, shellVersion: HOTSWAP_SHELL_VERSION, surfaceSha256: surfaceSha,
+      rev: first?.active?.rev ?? null, swappedAt, lastError, heapUsed: process.memoryUsage().heapUsed,
       current: rev, currentError: currentSeen.error ?? null,
       active: [...domains.values()].map((domain) => ({
-        rev: domain.active?.rev ?? null, loadedAt: domain.active?.loadedAt ?? null, failed: domain.failed,
+        rev: domain.active?.rev ?? null, loadedAt: domain.active?.loadedAt ?? null, inflight: domain.active?.inflight ?? 0, failed: domain.failed,
       })),
-      lastError, history, at: now(),
+      history, at: now(),
     };
   }
 
@@ -248,24 +335,33 @@ export function createController({ id, pluginRoot, sdk = {}, stateDir = defaultS
   const startTimer = () => {
     if (timer) return;
     timer = setInterval(() => {
-      if (readCurrent().rev !== null && [...domains.values()].some((d) => d.active?.rev !== currentSeen.rev && d.failed?.rev !== currentSeen.rev)) void checkAll();
+      const { rev } = readCurrent();
+      if (rev === null) return;
+      const due = [...domains.values()].some((d) => d.active?.rev !== rev && (d.failed?.rev !== rev || (!d.active && now() - d.failed.at >= FIRST_LOAD_RETRY_MS)));
+      if (due) void checkAll();
     }, CHECK_INTERVAL_MS);
     timer.unref?.();
   };
 
   return {
-    surface, surfaceSha, store, status, checkAll, domainFor, ensure,
+    surface, surfaceSha, store, status, checkAll, domainFor, ensure, run, runActive,
     startTimer,
     stop() { clearInterval(timer); timer = null; },
     async startService(ctx, signature) {
-      service = { ctx };
+      if (role !== "gateway") return; // one service per Gateway, none per worker
+      service = { ctx, startedImpl: null };
       const impl = await ensure(signature).catch(() => null);
-      await impl?.service?.start?.(ctx);
+      // A swap that finished meanwhile may have started it already.
+      if (impl && service?.startedImpl !== impl) {
+        await impl.service?.start?.(ctx);
+        service.startedImpl = impl;
+      }
     },
     async stopService(signature, reason = "stop") {
-      const active = domains.get(signature)?.active;
+      if (role !== "gateway") return;
+      const running = service?.startedImpl;
       service = null;
-      await active?.impl?.service?.stop?.({ reason });
+      await running?.service?.stop?.({ reason });
     },
   };
 }
@@ -303,11 +399,12 @@ export function createHotswapShell({ id, name, description, pluginRoot, sdk = {}
             label: tool.label ?? tool.name,
             description: tool.description,
             parameters: tool.parameters ?? { type: "object", properties: {} },
-            async execute(toolCallId, params, signal, onUpdate) {
-              const impl = await controller.ensure(signature);
-              const run = impl.tools?.[tool.name];
-              if (typeof run !== "function") throw new Error(`${id}: this rev has no implementation for ${tool.name}`);
-              return run(ctx, toolCallId, params, signal, onUpdate);
+            execute(toolCallId, params, signal, onUpdate) {
+              return controller.run(signature, (impl) => {
+                const handler = impl.tools?.[tool.name];
+                if (typeof handler !== "function") throw new Error(`${id}: this rev has no implementation for ${tool.name}`);
+                return handler(ctx, toolCallId, params, signal, onUpdate);
+              });
             },
           }),
           { name: tool.name },
@@ -319,9 +416,10 @@ export function createHotswapShell({ id, name, description, pluginRoot, sdk = {}
           hook.name,
           async (event, ctx) => {
             try {
-              const impl = await controller.ensure(signature);
-              const run = impl.hooks?.[hook.name];
-              return typeof run === "function" ? await run(event, ctx) : undefined;
+              return await controller.runActive(signature, (impl) => {
+                const handler = impl.hooks?.[hook.name];
+                return typeof handler === "function" ? handler(event, ctx) : undefined;
+              });
             } catch (error) {
               logger.warn?.(`${id}: ${hook.name} hook failed: ${errorText(error)}`);
               return undefined;
@@ -333,13 +431,20 @@ export function createHotswapShell({ id, name, description, pluginRoot, sdk = {}
 
       for (const method of surface.methods) {
         api.registerGatewayMethod?.(method.name, async (options) => {
+          let responded = false;
+          const respond = (...args) => {
+            responded = true;
+            return options.respond?.(...args);
+          };
           try {
-            const impl = await controller.ensure(signature);
-            const run = impl.methods?.[method.name];
-            if (typeof run !== "function") throw new Error(`this rev has no implementation for ${method.name}`);
-            return await run(options);
+            return await controller.run(signature, (impl) => {
+              const handler = impl.methods?.[method.name];
+              if (typeof handler !== "function") throw new Error(`this rev has no implementation for ${method.name}`);
+              return handler({ ...options, respond });
+            });
           } catch (error) {
-            options.respond?.(false, undefined, { code: "UNAVAILABLE", message: `${id}: ${errorText(error)}` });
+            if (responded) logger.warn?.(`${id}: ${method.name} failed after responding: ${errorText(error)}`);
+            else respond(false, undefined, { code: "UNAVAILABLE", message: `${id}: ${errorText(error)}` });
             return undefined;
           }
         }, { scope: method.scope ?? "operator.write" });

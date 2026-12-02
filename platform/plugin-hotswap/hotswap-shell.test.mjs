@@ -4,7 +4,7 @@ import os from "node:os";
 import path from "node:path";
 import test from "node:test";
 
-import { createHotswapShell, surfaceDigest } from "./hotswap-shell.mjs";
+import { createController, createHotswapShell, readSurface, surfaceDigest } from "./hotswap-shell.mjs";
 
 const SURFACE = {
   tools: [{ name: "probe_tool", label: "Probe", description: "Test tool", parameters: { type: "object", properties: { x: { type: "string" } } } }],
@@ -166,6 +166,7 @@ test("a failing hook implementation returns undefined instead of throwing", asyn
   writeRelease(root, "r1", { label: "one" });
   setCurrent(root, "r1");
   const shell = register(t, root);
+  await shell.call("probe_tool", { x: "warm" });
   const hook = shell.hooks.get("before_tool_call").handler;
   assert.deepEqual(await hook({}, {}), { label: "one" });
   assert.equal(await hook({ fail: true }, {}), undefined);
@@ -219,4 +220,138 @@ test("the implementation sees the latest registration's api.runtime and api.conf
     });
   }
   assert.equal((await factory({}).execute("c", {})).text, "second:cfg-second:full");
+});
+
+const sleep = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
+
+test("a hook never waits for a load: it runs on the active rev and the swap happens in the background", async (t) => {
+  const root = pluginDir(t);
+  writeRelease(root, "r1", { label: "one" });
+  writeRelease(root, "slow", { body: `
+await new Promise((r) => setTimeout(r, 300));
+export async function createImpl() { return { hooks: { before_tool_call: async () => ({ label: "slow" }) } }; }
+` });
+  setCurrent(root, "r1");
+  const shell = register(t, root);
+  const hook = shell.hooks.get("before_tool_call").handler;
+  assert.equal(await hook({}, {}), undefined, "nothing active yet: allow, do not load inline");
+  await shell.call("probe_tool", { x: "warm" });
+  setCurrent(root, "slow");
+  const started = Date.now();
+  assert.deepEqual(await hook({}, {}), { label: "one" });
+  assert.ok(Date.now() - started < 100, "the hook did not wait for the 300 ms import");
+  await sleep(450);
+  assert.deepEqual(await hook({}, {}), { label: "slow" });
+});
+
+test("a replaced implementation is disposed only after its last in-flight call", async (t) => {
+  const root = pluginDir(t);
+  const body = (label) => `
+export async function createImpl({ store }) {
+  return {
+    tools: { probe_tool: async (ctx, id, params) => {
+      if (params.delayMs) await new Promise((r) => setTimeout(r, params.delayMs));
+      return { text: ${JSON.stringify(label)} + ":" + String(store.disposed ?? []) };
+    } },
+    dispose: async () => { (store.disposed ??= []).push(${JSON.stringify(label)}); },
+  };
+}`;
+  writeRelease(root, "r1", { body: body("one") });
+  writeRelease(root, "r2", { body: body("two") });
+  setCurrent(root, "r1");
+  const shell = register(t, root);
+  const slow = shell.call("probe_tool", { x: "", delayMs: 200 });
+  await sleep(30);
+  setCurrent(root, "r2");
+  assert.equal((await shell.call("probe_tool", { x: "" })).text, "two:", "not disposed while r1 still runs a call");
+  assert.equal((await slow).text, "one:");
+  await sleep(20);
+  assert.equal((await shell.call("probe_tool", { x: "" })).text, "two:one");
+});
+
+test("a method that already responded and then throws is not answered twice", async (t) => {
+  const root = pluginDir(t);
+  writeRelease(root, "r1", { body: `
+export async function createImpl() {
+  return { methods: { "probe.version": ({ respond }) => { respond(true, { ok: 1 }); throw new Error("after"); } } };
+}` });
+  setCurrent(root, "r1");
+  const shell = register(t, root);
+  const answers = [];
+  await shell.methods.get("probe.version").handler({ params: {}, respond: (...args) => answers.push(args) });
+  assert.equal(answers.length, 1);
+  assert.equal(answers[0][0], true);
+  assert.ok(shell.logs.some((line) => /failed after responding/u.test(line)));
+});
+
+function serviceRelease(root, rev, { startFails = false, stopHangs = false } = {}) {
+  writeRelease(root, rev, { surface: { ...SURFACE, service: { id: "svc" } }, body: `
+export async function createImpl({ store }) {
+  return {
+    tools: { probe_tool: async () => ({ text: ${JSON.stringify(rev)} }) },
+    service: {
+      start: async () => { if (${startFails}) throw new Error("start failed"); (store.events ??= []).push("start:${rev}"); },
+      stop: async () => { if (${stopHangs}) await new Promise(() => {}); (store.events ??= []).push("stop:${rev}"); },
+    },
+  };
+}` });
+}
+
+test("a new service that fails to start brings the old service back", async (t) => {
+  const root = pluginDir(t);
+  fs.writeFileSync(path.join(root, "surface.json"), JSON.stringify({ ...SURFACE, service: { id: "svc" } }));
+  serviceRelease(root, "good");
+  serviceRelease(root, "bad", { startFails: true });
+  setCurrent(root, "good");
+  const id = `probe-svc-${(counter += 1)}`;
+  const entry = createHotswapShell({ id, name: "Probe", description: "", pluginRoot: root, stateDir: path.join(root, "state") });
+  let service; let factory; const methods = new Map();
+  entry.register({ pluginConfig: {}, logger: {}, registerTool: (f) => { factory = f; }, registerService: (s) => { service = s; },
+    registerGatewayMethod: (name, handler) => methods.set(name, handler) });
+  await service.start({});
+  setCurrent(root, "bad");
+  assert.equal((await factory({}).execute("c", {})).text, "good");
+  const store = globalThis[Symbol.for(`openclaw.v.hotswap.${id}`)].store;
+  assert.deepEqual(store.events, ["start:good", "stop:good", "start:good"]);
+  const status = await new Promise((resolve) => methods.get(`${id}.hotswap.status`)({ respond: (ok, payload) => resolve(payload) }));
+  assert.ok(status.history.some((h) => h.event === "service-restored"));
+});
+
+test("worker processes never start the service", async (t) => {
+  const root = pluginDir(t);
+  fs.writeFileSync(path.join(root, "surface.json"), JSON.stringify({ ...SURFACE, service: { id: "svc" } }));
+  serviceRelease(root, "good");
+  setCurrent(root, "good");
+  const controller = createController({ id: `probe-w-${(counter += 1)}`, pluginRoot: root, role: "worker", stateDir: path.join(root, "state"), surface: readSurface(path.join(root, "surface.json")), logger: {} });
+  const signature = controller.domainFor({});
+  await controller.startService({}, signature);
+  assert.equal(controller.store.events, undefined);
+});
+
+test("with nothing active, a failed first load is retried after 30 s", async (t) => {
+  const root = pluginDir(t);
+  setCurrent(root, "r1"); // the release is not there yet (a transient error)
+  let clock = 1_000_000;
+  const controller = createController({ id: `probe-retry-${(counter += 1)}`, pluginRoot: root, stateDir: path.join(root, "state"), surface: SURFACE, logger: {}, now: () => clock });
+  const signature = controller.domainFor({});
+  await assert.rejects(controller.ensure(signature));
+  writeRelease(root, "r1", { label: "one" });
+  await assert.rejects(controller.ensure(signature), /failed to load/u, "not retried at once");
+  clock += 30_000;
+  assert.equal(typeof (await controller.ensure(signature)).tools.probe_tool, "function");
+});
+
+test("status carries the fields the publish script checks", async (t) => {
+  const root = pluginDir(t);
+  writeRelease(root, "r1");
+  setCurrent(root, "r1");
+  const shell = register(t, root);
+  await shell.call("probe_tool", { x: "a" });
+  const status = (await shell.method(`${shell.id}.hotswap.status`)).payload;
+  for (const key of ["pid", "process", "shellVersion", "surfaceSha256", "rev", "swappedAt", "lastError", "heapUsed"]) {
+    assert.ok(key in status, key);
+  }
+  assert.equal(status.process, "gateway");
+  assert.equal(status.rev, "r1");
+  assert.equal(status.surfaceSha256, surfaceDigest(SURFACE));
 });
