@@ -841,6 +841,10 @@ export function capabilities(env, { unreachable = new Set(), usageToken } = {}) 
     socialSearch: keyed(['APIFY_API_KEY', 'APIFY_TOKEN'], 'apify', 'social-media and image search skills'),
     voiceTranscription: keyed('VOLCENGINE_API_KEY', 'volcengine', 'voice messages to text'),
     feishu: cap(has('FEISHU_APP_ID') && has('FEISHU_APP_SECRET'), 'no Feishu app', 'FEISHU_APP_ID in install.env, FEISHU_APP_SECRET in secrets.env'),
+    // Colleagues in DMs and groups (V_ACCESS, default open as on V); needs the owner's open_id, else it pairs.
+    staffAccess: String(env.V_ACCESS ?? '').trim().toLowerCase() === 'owner'
+      ? cap(false, 'V_ACCESS=owner: only the owner can talk to V', 'remove V_ACCESS (or V_ACCESS=open) in install.env, then v-ctl reconfigure')
+      : cap(has('FEISHU_APP_ID') && has('V_OWNER_FEISHU_OPEN_ID'), 'owner open_id not set', 'v-ctl feishu-owner --mobile <phone> --write, then v-ctl reconfigure'),
     groupChats: cap(has('V_OWNER_FEISHU_OPEN_ID'), 'owner open_id not set', 'v-ctl feishu-owner --mobile <phone> --write, then v-ctl reconfigure'),
     desktop: cap(env.V_DESKTOP === '1', 'V_DESKTOP is off', 'V_DESKTOP=1 in install.env (amd64, about 1 GB more memory), then v-ctl reconfigure'),
     publicLinks: cap(has('V_PUBLIC_ORIGIN'), 'no V_PUBLIC_ORIGIN', 'a tunnel or reverse proxy (CLOUDFLARE_TUNNEL_TOKEN + V_PUBLIC_ORIGIN); takeover links open only on this machine until then'),

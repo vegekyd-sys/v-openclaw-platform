@@ -141,7 +141,8 @@ node_modules，换完逐文件核对），然后重启一次。版本不是捕�
 | `DEEPSEEK_API_KEY` / `AI_GATEWAY_API_KEY` | 按 preset 二选一 | 模型 key（secrets.env） |
 | `OPENCLAW_GATEWAY_TOKEN` | 安装器生成 | Gateway 鉴权（secrets.env） |
 | `FEISHU_APP_ID` + `FEISHU_APP_SECRET` | 否 | 有就开原生飞书通道（websocket 长连接）；没有就不开 |
-| `V_OWNER_FEISHU_OPEN_ID` | 否 | 有：私聊白名单 + owner；没有：私聊走 pairing，老板第一次发消息后 `v-ctl pair <code>` |
+| `V_OWNER_FEISHU_OPEN_ID` | 否 | 有：`commands.ownerAllowFrom` = 主人，按 `V_ACCESS` 打开私聊和群；没有：私聊走 pairing（老板第一次发消息后 `v-ctl pair <code>`），群关闭，`V_ACCESS` 不起作用 |
+| `V_ACCESS` | 否，默认 `open` | 谁能和机器人说话（要先有主人 open_id）。`open`：同 V，私聊 `dmPolicy: open` + `allowFrom: ["*"]`，群 `groupPolicy: open` + `groupAllowFrom: ["*"]`、不用 @，群里何时开口和不给别人用主人授权靠工作区规则；`owner`：只有主人（私聊 allowlist、群里 `groupSenderAllowFrom: [主人]`）。两种模式下主人命令和 OpenClaw 的主人专用工具（cron、gateway、computer 等）都只给主人；别的值 configure 报错（2026-12-01 加，之前的版本只有 `owner` 的行为） |
 | `GOOGLE_API_KEY` | 否 | 记忆向量检索（gemini-embedding）；没有就只用关键词（trigram FTS） |
 | `XAI_API_KEY` | 否 | 看图/生图模型 |
 | `V_WORKERS_MAX` | 否，默认 4 | Worker 池上限（V 是 24，一人用的机器 4 够） |

@@ -12,7 +12,7 @@ RESTORE=""
 while [ $# -gt 0 ]; do
   case "$1" in
     --restore-state) RESTORE="$2"; shift 2 ;;
-    --latest-snapshot) RESTORE="$(ls -1d /var/backups/v/*/ 2>/dev/null | sort | tail -1)"; RESTORE="${RESTORE%/}"; [ -n "$RESTORE" ] || { echo "no snapshot under /var/backups/v" >&2; exit 1; }; shift ;;
+    --latest-snapshot) RESTORE="$(ls -1d /var/backups/v/[0-9]*/ 2>/dev/null | sort | tail -1)"; RESTORE="${RESTORE%/}"; [ -n "$RESTORE" ] || { echo "no snapshot under /var/backups/v" >&2; exit 1; }; shift ;;
     -h|--help) sed -n '2,9p' "${BASH_SOURCE[0]}"; exit 0 ;;
     *) echo "unknown option $1" >&2; exit 2 ;;
   esac
