@@ -352,4 +352,6 @@ Gateway 仍是 `/opt/v/node/v22.23.1`、进程环境无 nvm；4 个 `@openclaw/a
 - 撤销：`nodes remove --node Nodes-Test-Linux` 连设备记录一起删，节点立刻断开（`device token mismatch`）；`devices remove <deviceId>` 对 Mac 节点同样有效。
 - 收尾：停掉两个测试节点和 quick tunnel，`install.env` 换回原文件；`rollback.sh` 回到 `2026.12.03-vcodex-vcc.1`；`/etc/v` 与测试前逐字节一致（7 个文件 sha256）；`previous` 指回 `2026.11.29-browser-attach.1`，删除候选版本目录和它的快照；五个服务 active，`v-ctl health`、`v-ctl probe` 通过；节点只剩 `V host desktop`。
 
+复测（2026-12-03 01:54–02:00 CST，rebase 到 #740 的 e7dd5594 后的候选 `2026.12.03-nodes.4`）：从 `2026.12.03-vcodex-vcc.1` `update.sh --probe` 通过，配置同上；临时隧道 + Linux 节点（关 browserProxy、开 cua-computer）用新链接接入，`commands` 有 `system.run`、`computer.act`、`screen.snapshot`，没有 `browser.proxy`；真实回合 `exec host=node` 的 `echo $HOME` 输出节点进程的 `/tmp/nodes-e2e-linux`（不是 Gateway 的 `/home/openclaw`），`computer` 截屏 1200x750、描述正确；回滚后 `/etc/v` 逐字节一致，health、probe 通过，锁已释放。
+
 没验证：正式 Cloudflare 隧道的路径路由（A1 手加、A2 `cloudflare-tunnel`）和 nginx 方案；Mac 的 OpenClaw.app（看屏幕）；Windows；`--service` 装成服务（测的是前台）；飞书里老板本人说话的回合（测的是 CLI 回合）；同事让 Agent 动老板电脑时被拒（只有 TOOLS.md 规则，和 V 一样没有系统拦截）；Tailscale（本机到测试机的 tailnet IPv4 不通，没测）。
