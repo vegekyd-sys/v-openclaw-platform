@@ -1008,6 +1008,8 @@ sudo v-ctl openclaw nodes remove --node 'Boss-MacBook'
 
 只当节点的电脑，这一步就连设备记录一起删了，它会立刻断开（`device token mismatch`），用旧状态也连不回来；`sudo v-ctl openclaw devices list` 里不再有它。老板电脑上停掉服务：`npx -y openclaw@<版本> node uninstall`。
 
+回滚（`rollback.sh`）到 2026-12-03 之前的版本时，老板电脑会被 Gateway 拒绝（日志 `proxy_attribution_required`）并停止重连；再升级回来后，请老板在那台电脑上跑一次 `npx -y openclaw@<版本> node restart`（前台跑的就关掉重开）。
+
 ## 用量看板（V_USAGE，可选）
 
 这是客户自己的 Token 用量看板，与 V 的 https://v-usage.tianyi.live/ 使用同一套代码（`apps/v-token-dashboard` 的本机模式，包内位于 `optional/usage`）。客户机每 15 分钟在本机只读采集一次（增量），每天 4 点全量校正，然后发布到**客户自己的** Cloudflare 账号。页面上的名字和头像取客户 Agent 自己的，不会出现 V。
