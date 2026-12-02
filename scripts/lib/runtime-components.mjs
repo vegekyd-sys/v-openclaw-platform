@@ -185,6 +185,16 @@ export const COMPONENTS = [
   //            /srv/vlab-browser/releases/v-browser-0.5.1-20261202/app via the later
   //            drop-in zz-v-browser-051.conf (ExecStart only; 0.5.0's EnvironmentFile
   //            still applies); rollback = v-production-broker-0.5.1.sh rollback-broker.
+  //            Broker 0.5.2 since 2026-12-02 23:24:52 on V (a hello rejected for the
+  //            per-person device limit no longer burns the pairing code; a new pairing
+  //            replaces the person's longest-offline device, audited device_evicted;
+  //            v-browser #17 = f14e4300; broker/server.js sha256 5108dfe6): release dir
+  //            /srv/vlab-browser/releases/v-browser-0.5.2-20261202/app via drop-in
+  //            zz-v-browser-052.conf (ExecStart + its own EnvironmentFile, which moves
+  //            the download to extension 0.3.1, zip sha256 f5b77a24); rollback =
+  //            that dir's v-production-broker-0.5.2.sh rollback-broker (back to 0.5.1).
+  //            VLab: same bytes since 23:2x, drop-in zzzz-v-browser-release-052.conf
+  //            (after zzz-v-browser-release-051.conf), VLab's own node v24.
   //   Browser Gateway relay-server = the 2026-09-05 bundle + scripts/patch-openclaw-
   //            {target-enumeration-resilience, reattach-after-native-detach,
   //            background-without-focus, stale-interception,
