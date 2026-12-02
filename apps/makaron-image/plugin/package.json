@@ -1,0 +1,13 @@
+{
+  "name": "openclaw-makaron-image-local",
+  "version": "0.2.0",
+  "type": "module",
+  "private": true,
+  "openclaw": {
+    "extensions": ["./index.js"],
+    "compat": {
+      "pluginApi": ">=2026.6.5",
+      "minGatewayVersion": "2026.6.5"
+    }
+  }
+}

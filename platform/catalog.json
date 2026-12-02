@@ -198,6 +198,7 @@
         "scripts/configure-v-luna-context.test.mjs",
         "scripts/align-vlab-model-config.test.mjs",
         "scripts/configure-v-announce-timeout.test.mjs",
+        "scripts/switch-makaron-image-flare.test.mjs",
         "scripts/gpt62-aliases.test.mjs"
       ]
     },
@@ -212,7 +213,8 @@
       "id": "platform-contracts",
       "purpose": "发行清单、防漏、版本边界和严格验收入口自身的回归",
       "files": [
-        "platform/platform.test.mjs"
+        "platform/platform.test.mjs",
+        "platform/plugin-hotswap/hotswap-shell.test.mjs"
       ]
     },
     {
