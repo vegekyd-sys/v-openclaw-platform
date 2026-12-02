@@ -3,10 +3,13 @@ import os from 'node:os';
 import path from 'node:path';
 import { spawn } from 'node:child_process';
 import { randomUUID } from 'node:crypto';
-import { definePluginEntry } from '/opt/openclaw-2026.7.1/node_modules/openclaw/dist/plugin-sdk/plugin-entry.js';
+import { definePluginEntry } from 'openclaw/plugin-sdk/plugin-entry';
+
+import { DEFAULT_MODEL, MODELS, cliModel, editArgs } from './core/model.js';
 
 const DEFAULT_NODE = '/usr/local/bin/node';
-const DEFAULT_CLI = '/opt/makaron-cli-0.13.0/lib/node_modules/makaron-cli/bin/makaron.mjs';
+// /opt/makaron-cli-current follows the latest makaron-cli installed on V.
+const DEFAULT_CLI = '/opt/makaron-cli-current/lib/node_modules/makaron-cli/bin/makaron.mjs';
 const DEFAULT_WORKSPACE = '/home/openclaw/makaron-openclaw/.openclaw-local/workspace';
 const OUTPUT_RE = /(?:^|\s)([^\s]+\.(?:png|jpg|jpeg|webp))(?:\s|$)/ig;
 
@@ -122,7 +125,7 @@ async function generateViaMakaronCli(req, api) {
   const tempDir = path.join(c.workspace, 'tmp', 'makaron-image-bridge');
   fs.mkdirSync(tempDir, { recursive: true });
 
-  const args = [c.cliPath, 'edit'];
+  const model = cliModel(req.model);
   let tempInput = '';
   const inputs = Array.isArray(req.inputImages) ? req.inputImages : [];
   if (inputs.length > 0) {
@@ -130,12 +133,11 @@ async function generateViaMakaronCli(req, api) {
     const ext = extensionForMime(first.mimeType);
     tempInput = path.join(tempDir, `${Date.now()}-${randomUUID()}.${ext}`);
     fs.writeFileSync(tempInput, first.buffer);
-    args.push('--image', tempInput);
   }
-  args.push(String(req.prompt || '').trim() || 'Edit this image naturally.');
+  const args = [c.cliPath, ...editArgs({ model, inputImage: tempInput, prompt: req.prompt })];
 
   const startMs = Date.now();
-  api.logger.info?.(`makaron-image: running ${shellQuoteForLog([c.command, c.cliPath, 'edit', ...(tempInput ? ['--image', tempInput] : []), '<prompt>'])}`);
+  api.logger.info?.(`makaron-image: running ${shellQuoteForLog([c.command, ...args.slice(0, -1), '<prompt>'])}`);
   const { stdout, stderr } = await runProcess(c.command, args, {
     cwd: c.workspace,
     timeoutMs: req.timeoutMs || 300000,
@@ -153,10 +155,10 @@ async function generateViaMakaronCli(req, api) {
       buffer,
       mimeType: mimeForPath(outputPath),
       fileName: path.basename(outputPath),
-      metadata: { provider: 'makaron-image', source: 'makaron-cli edit', outputPath },
+      metadata: { provider: 'makaron-image', source: 'makaron-cli edit', model, outputPath },
     }],
-    model: req.model || 'gpt-image-2',
-    metadata: { provider: 'makaron-image', source: 'makaron-cli edit', outputPath },
+    model,
+    metadata: { provider: 'makaron-image', source: 'makaron-cli edit', model, outputPath },
   };
 }
 
@@ -169,9 +171,9 @@ export default definePluginEntry({
       id: 'makaron-image',
       aliases: ['makaron'],
       label: 'Makaron Image',
-      defaultModel: 'gpt-image-2',
+      defaultModel: DEFAULT_MODEL,
       defaultTimeoutMs: 300000,
-      models: ['gpt-image-2', 'gemini'],
+      models: [...MODELS, 'gpt-image-2'],
       capabilities: {
         generate: { maxCount: 1, supportsSize: false, supportsAspectRatio: false, supportsResolution: false },
         edit: { enabled: true, maxCount: 1, maxInputImages: 1, supportsSize: false, supportsAspectRatio: false, supportsResolution: false },

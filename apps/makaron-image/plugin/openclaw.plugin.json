@@ -22,7 +22,7 @@
     "properties": {
       "enabled": { "type": "boolean", "default": true },
       "command": { "type": "string", "default": "/opt/node-v22.23.1/bin/node" },
-      "cliPath": { "type": "string", "default": "/opt/makaron-cli-0.13.0/lib/node_modules/makaron-cli/bin/makaron.mjs" },
+      "cliPath": { "type": "string", "default": "/opt/makaron-cli-current/lib/node_modules/makaron-cli/bin/makaron.mjs" },
       "workspace": { "type": "string", "default": "/home/openclaw/makaron-openclaw/.openclaw-local/workspace" }
     }
   }
