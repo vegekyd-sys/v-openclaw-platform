@@ -36,13 +36,21 @@ FP="/var/lib/v-distro/rollback-fingerprint.json"
 "$NODE" "$PREFIX/releases/$PREV/install/lib/vctl.mjs" switch "$PREV"
 VCTL=("$NODE" "$PREFIX/current/install/lib/vctl.mjs")
 [ -z "$RESTORE" ] || "${VCTL[@]}" restore "$RESTORE"
+# Probes run after the snapshot name sessions the snapshot does not have: move their records aside.
+[ -z "$RESTORE" ] || "$NODE" "$SELF_VCTL" evidence-trim "$RESTORE"
 "${VCTL[@]}" configure
 "${VCTL[@]}" units
+# OpenClaw's npm plugins (feishu, codex, providers) link node_modules/openclaw to a release's core and are
+# not in snapshots; after a restore the older Gateway does not repoint them, and Codex is then unavailable.
+"$NODE" "$SELF_VCTL" peer-links
 ln -sfn "$PREFIX/current/install/v-ctl" /usr/local/bin/v-ctl
 systemctl start openclaw-gateway.service
 "${VCTL[@]}" health --deadline-ms 600000
 "$NODE" "$SELF_VCTL" overlay-plugins --restart
+"$NODE" "$SELF_VCTL" peer-links --dry-run
 "${VCTL[@]}" probe --check-history --history-only
+# One real turn on the release rolled back to (the history check alone passed with Codex unavailable).
+PROBE_OK=1; "${VCTL[@]}" probe || PROBE_OK=0
 [ -n "$RESTORE" ] || "$NODE" "$SELF_VCTL" fingerprint --compare "$FP"
 # The workspace's system files go back with the code (the newer vctl knows how; the older may not).
 "$NODE" "$SELF_VCTL" workspace-update --target "$PREFIX/current" || echo "warning: workspace not rolled back; run: v-ctl workspace-update" >&2
@@ -51,4 +59,5 @@ systemctl start v-memory-indexer.service || true
 # The usage page follows the code: the older release's own, or its units removed (data kept) when it has none.
 "${VCTL[@]}" usage-services 2>/dev/null || "$NODE" "$SELF_VCTL" usage-services || echo "warning: usage page not brought in line; run: v-ctl usage-services" >&2
 "${VCTL[@]}" status
+[ "$PROBE_OK" -eq 1 ] || die "rolled back to $PREV, but the probe turn failed: journalctl -u openclaw-gateway --since -10min"
 echo "rolled back to $PREV"

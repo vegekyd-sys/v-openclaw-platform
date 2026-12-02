@@ -571,7 +571,8 @@
         "distro/install/lib/v-asr-volcengine.test.mjs",
         "distro/install/lib/skills.test.mjs",
         "distro/install/lib/workspace-update.test.mjs",
-        "distro/install/lib/backup.test.mjs"
+        "distro/install/lib/backup.test.mjs",
+        "distro/install/lib/peer-links.test.mjs"
       ]
     }
   ],
