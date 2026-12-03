@@ -1,0 +1,19 @@
+{
+  "support": [
+    "lab/candidate/db91-bounded-admission.mjs",
+    "lab/release-files/db91-lifecycle-proof/db91-integrity-bootstrap.mjs",
+    "lab/release-files/db91-lifecycle-proof/db91-restart-carry.mjs",
+    "lab/release-files/db91-lifecycle-proof/db91-integrity-gate.mjs",
+    "lab/release-files/db91-bounded-admission/before/db91-read-ahead.mjs",
+    "lab/release-files/db91-bounded-admission/before/openclaw-database-verify-a3Yme38Y.js",
+    "lab/release-files/db91-bounded-admission/db91-integrity-bootstrap.mjs",
+    "lab/release-files/db91-bounded-admission/db91-restart-carry.mjs",
+    "lab/release-files/db91-bounded-admission/db91-integrity-gate.mjs",
+    "lab/release-files/db91-bounded-admission/db91-read-ahead.mjs",
+    "lab/release-files/db91-bounded-admission/openclaw-database-verify-a3Yme38Y.js"
+  ],
+  "command": ["/opt/vlab/node-v22.23.1-linux-x64/bin/node", "lab/candidate/db91-bounded-admission.mjs"],
+  "timeoutSeconds": 14400,
+  "user": "lab-db91-parity",
+  "env": {"ROUNDS": "baseline,fixed", "PHASES": "clean-hot,clean-cold,crash-hot,crash-cold"}
+}
