@@ -206,9 +206,13 @@ export const COMPONENTS = [
   //            VLab's does not, so VLab keeps the 15 s default.
   {
     id: 'v-browser-plugin', kind: 'sidecar', label: 'V Browser plugin', blocking: true,
-    install: 'v-browser repo: new /opt/v-browser/releases/<version>/openclaw-plugin + scripts/replace-openclaw-plugin-release.mjs on main and Worker config (Gateway stop/start)',
-    v: { loadPath: /\/v-browser\/releases\/[^/]+\/openclaw-plugin\/?$/ },
-    vlab: { loadPath: /\/v-browser\/releases\/[^/]+\/openclaw-plugin\/?$/ },
+    // Since 2026-12-02 23:49 (v-browser 0.7.0) V loads the hot-swap shell from the
+    // fixed /opt/v-browser/plugin (shell + releases/<rev>/ + current; new revs via
+    // v-browser scripts/v-production-plugin-0.7.0.sh publish, no restart). The whole
+    // directory is compared, so every installed rev and `current` must match too.
+    install: 'v-browser repo: /opt/v-browser/plugin (0.7.0+ shell): new rev = scripts/v-production-plugin-0.7.0.sh publish, no restart; up to 0.6.0: /opt/v-browser/releases/<version>/openclaw-plugin on main and Worker config (Gateway stop/start)',
+    v: { loadPath: /\/v-browser\/(?:releases\/[^/]+\/openclaw-plugin|plugin)\/?$/ },
+    vlab: { loadPath: /\/v-browser\/(?:releases\/[^/]+\/openclaw-plugin|plugin)\/?$/ },
     subdirs: [''],
   },
   {
