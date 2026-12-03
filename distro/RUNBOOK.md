@@ -320,6 +320,8 @@ grep -E '^(V_UNREACHABLE|V_NPM_REGISTRY)=' /root/v.env
 
 `V_UNREACHABLE` 里的服务，即使 secrets.env 里有它的 key，配置也不会用它：`google` 关掉记忆向量检索，`xai` 关掉 xAI 看图和生图。这样 V 不会一直撞不通的接口。
 
+例外：Google 不给这台机器服务、但客户有 Gemini 中转时，在 `install.env` 写 `V_GEMINI_BASE_URL=https://<中转>/v1beta`（必须是 https），记忆向量检索就走中转，`V_UNREACHABLE` 里的 google 不再关掉它。确认：`sudo v-ctl memory-check` 返回 `"ok":true`，`openclaw.json` 的 `memory.search.remote.baseUrl` 是中转地址。中转地址里如果带令牌，它和 install.env 一样不能贴进聊天或交接记录。
+
 ### 4.2 安装
 
 ```bash
@@ -652,6 +654,25 @@ sudo /opt/v/current/install/rollback.sh
 7. **验收**：第 7 步第 1–5、15、16、18、19 项；第 18 项在老板登录后补测。把结果写进交接记录发给 Tianyi。
 
 出问题：update 会自己回到旧版本；之后的步骤失败时按各节的「不通过」处理，不要在客户机上手改 `openclaw.json`（下次 reconfigure 会被覆盖）。
+
+### 8.5b 已升级到 2026-12-03 版的客户升级到 `2026.12.03-browser-attach.2`（修复包）
+
+适用：客户机现在是 `2026.12.03-browser-attach.1`。这一版只修车脉升级时暴露的三处，不加功能：
+
+- **V Browser 起不来**：CDP 门面（`v-browser-cdp-proxy`）报 `mkdir() "/var/lib/nginx/fastcgi" failed (30: Read-only file system)`。机器预装了 nginx 但从没启动过时就会这样。这一版把 nginx 的五个临时目录都放进服务自己的运行目录。
+- **用量看板被拒**：`secrets.env` 里已经有 Agent 自己的 `CLOUDFLARE_API_TOKEN`（客户给 Agent 发网页、改 DNS 用）时，安装器报错拒绝。这一版不再拒绝。看板仍然只用 `/etc/v/usage-cloudflare.env` 里自己的令牌，不读 secrets.env。
+- **Gemini 中转**：`V_GEMINI_BASE_URL` 成为正式设置（见「4.1 写 v.env」里 `V_UNREACHABLE` 下面的例外）。以前手打在旧版本上的补丁，换到这一版后不用再打。
+
+老板不用做任何事，登录、配对、授权、数据都保留。顺序做：
+
+1. **拿包**：同 8.5a 第 1 步，换成新的 tag 和 tarSha256。
+2. **升级**（选没人跟 Agent 说话的时候）：`sudo /tmp/v-distro-2026.12.03-browser-attach.2/install/update.sh --probe 2>&1 | sudo tee /root/v-update-2026.12.03-browser-attach.2.log`。通过：最后是 `Updated 2026.12.03-browser-attach.1 -> 2026.12.03-browser-attach.2`，退出码 0。
+3. **Gemini 中转**（有中转的客户）：`grep -c '^V_GEMINI_BASE_URL=' /etc/v/install.env` 是 1；`sudo v-ctl memory-check` 返回 `"ok":true`；`openclaw.json` 里 `memory.search.remote.baseUrl` 是中转地址。
+4. **V Browser**：`install.env` 写 `V_BROWSER=1` 后 `sudo v-ctl reconfigure`（8.5a 第 3 步），`systemctl is-active v-browser-cdp-proxy v-browser-broker v-browser-gateway` 三个都是 active，再做 8.5a 第 4 步。
+5. **用量看板**：`V_USAGE=1` 后 reconfigure，日志里有 `"step":"usage-services","ok":true`；发布时 `"publish":true` 和 `usage.<域名>` 能打开（RUNBOOK「用量看板」）。
+6. **验收**：第 7 步第 1–5、15、16 项。
+
+出问题：update 会自己回到 `2026.12.03-browser-attach.1`；不要在客户机上手改。
 
 ### 8.6 之后换成客户自己的 key
 
