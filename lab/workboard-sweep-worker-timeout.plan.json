@@ -1,0 +1,22 @@
+{
+  "files": [
+    {
+      "source": "lab/release-files/workboard-sweep-worker-timeout/combined-store-gateway-BwDhjbIt.js",
+      "target": "openclaw/dist/combined-store-gateway-BwDhjbIt.js",
+      "before": "f229061cc8867982dc0ae9b24847b9bf85780ae7857107ce2e29fe8ceeacce36",
+      "after": "06cedb0d7252769fe900ec79f9fd99cfd0ed8187c7d663ea75d7f5228f4b4446"
+    },
+    {
+      "source": "lab/release-files/workboard-sweep-worker-timeout/sessions-read-C6mAMxyQ.js",
+      "target": "openclaw/dist/sessions-read-C6mAMxyQ.js",
+      "before": "25d353a318419bc69d3b81a8065c0070c6cf7063a7a1d6faef00461d7cf0174d",
+      "after": "496c3f4c64f00333309b13972022c31ee58fc381ea71fa43daa223de7136ef74"
+    },
+    {
+      "source": "lab/release-files/workboard-sweep-worker-timeout/v-session-entries-matching.mjs",
+      "target": "openclaw/dist/v-session-entries-matching.mjs",
+      "before": "3e5671e2cec4eb82fe670fc4bc5f3fab82006ecc3e3ee182e7bbc7e146999a88",
+      "after": "6deffe6234e9356db4510281c4b8291b932c22e53b86183eccb291d185ac3813"
+    }
+  ]
+}

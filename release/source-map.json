@@ -2443,6 +2443,27 @@
       "sha256": "81bb9a6867a14374433443c926c34cc0fa7194a6885324fe6884134e9afaa2be",
       "source": "versa:0e6c09a37c2",
       "note": "session-delete-stall (2026-12-03): cron-reaper deletions froze V's Gateway 33-48 s; the reference index's fingerprint pass reads updated_at from idx_agent_session_nodes_updated_at instead of walking every row's entry_json overflow chain, deletions prewarm before projecting and inside the commit lane, the prewarm waits out a transaction; cron-reaper passes skipEntryCounts and removes at most 8 runs per sweep; prewarm pages are 500 rows (versa/port-session-delete-stall-20261203, on ffd654e6b17); not on V until promoted"
+    },
+    {
+      "layer": "core",
+      "path": "combined-store-gateway-BwDhjbIt.js",
+      "sha256": "06cedb0d7252769fe900ec79f9fd99cfd0ed8187c7d663ea75d7f5228f4b4446",
+      "source": "versa:6dd5959fbc2",
+      "note": "workboard-sweep-worker-timeout (2026-12-03): V froze ~80 s at 14:39-14:40 CST when the Workboard full sweep's lifecycle snapshot worker timed out (120 s, saturated host) and the fallback read every makaron row on the main thread (55 s); a failed snapshot worker (lifecycle or ordinary list) now fails the listing instead of reading on the main thread, a snapshot for other targets throws, the lifecycle worker gets 300 s, and the full lifecycle listing without `archived` reads only unarchived and unvalidated rows (keys from idx_agent_session_nodes_archived_at and the primary key; OPENCLAW_V_WORKBOARD_SWEEP_UNARCHIVED=0 reads every row) (versa/port-workboard-sweep-worker-timeout-20261203, on 2a8b2869974); not on V until promoted"
+    },
+    {
+      "layer": "core",
+      "path": "sessions-read-C6mAMxyQ.js",
+      "sha256": "496c3f4c64f00333309b13972022c31ee58fc381ea71fa43daa223de7136ef74",
+      "source": "versa:6dd5959fbc2",
+      "note": "workboard-sweep-worker-timeout (2026-12-03): V froze ~80 s at 14:39-14:40 CST when the Workboard full sweep's lifecycle snapshot worker timed out (120 s, saturated host) and the fallback read every makaron row on the main thread (55 s); a failed snapshot worker (lifecycle or ordinary list) now fails the listing instead of reading on the main thread, a snapshot for other targets throws, the lifecycle worker gets 300 s, and the full lifecycle listing without `archived` reads only unarchived and unvalidated rows (keys from idx_agent_session_nodes_archived_at and the primary key; OPENCLAW_V_WORKBOARD_SWEEP_UNARCHIVED=0 reads every row) (versa/port-workboard-sweep-worker-timeout-20261203, on 2a8b2869974); not on V until promoted"
+    },
+    {
+      "layer": "core",
+      "path": "v-session-entries-matching.mjs",
+      "sha256": "6deffe6234e9356db4510281c4b8291b932c22e53b86183eccb291d185ac3813",
+      "source": "versa:6dd5959fbc2",
+      "note": "workboard-sweep-worker-timeout (2026-12-03): V froze ~80 s at 14:39-14:40 CST when the Workboard full sweep's lifecycle snapshot worker timed out (120 s, saturated host) and the fallback read every makaron row on the main thread (55 s); a failed snapshot worker (lifecycle or ordinary list) now fails the listing instead of reading on the main thread, a snapshot for other targets throws, the lifecycle worker gets 300 s, and the full lifecycle listing without `archived` reads only unarchived and unvalidated rows (keys from idx_agent_session_nodes_archived_at and the primary key; OPENCLAW_V_WORKBOARD_SWEEP_UNARCHIVED=0 reads every row) (versa/port-workboard-sweep-worker-timeout-20261203, on 2a8b2869974); not on V until promoted"
     }
   ]
 }

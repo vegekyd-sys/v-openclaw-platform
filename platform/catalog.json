@@ -564,7 +564,8 @@
         "lab/state-startup-admission.test.mjs",
         "lab/sessions-list-snapshot.test.mjs",
         "lab/sqlite-in-chunks.test.mjs",
-        "lab/session-delete-stall.test.mjs"
+        "lab/session-delete-stall.test.mjs",
+        "lab/workboard-sweep-worker-timeout.test.mjs"
       ]
     },
     {

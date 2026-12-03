@@ -1,0 +1,22 @@
+{
+  "support": [
+    "lab/candidate/workboard-sweep-worker-timeout-ab.mjs",
+    "lab/candidate/v-scale-session-fixture.mjs",
+    "lab/workboard-sweep-worker-timeout.plan.json",
+    "lab/release-files/workboard-sweep-worker-timeout/combined-store-gateway-BwDhjbIt.js",
+    "lab/release-files/workboard-sweep-worker-timeout/sessions-read-C6mAMxyQ.js",
+    "lab/release-files/workboard-sweep-worker-timeout/v-session-entries-matching.mjs"
+  ],
+  "command": [
+    "/opt/vlab/node-v22.23.1-linux-x64/bin/node",
+    "--expose-gc",
+    "--max-old-space-size=7168",
+    "lab/candidate/workboard-sweep-worker-timeout-ab.mjs"
+  ],
+  "timeoutSeconds": 7200,
+  "user": "lab-db91-parity",
+  "env": {
+    "ARMS": "A,B,At,Bt",
+    "PLAN": "lab/workboard-sweep-worker-timeout.plan.json"
+  }
+}
