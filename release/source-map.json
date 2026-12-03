@@ -2429,6 +2429,20 @@
       "sha256": "ee7d94d91f2ecd94ccd125933ecbddbd588977874410419f52fb413600157fad",
       "source": "platform:lab/feishu-phone-tabs.mjs",
       "note": "feishu-phone-tab-applink (2026-12-02): verbatim copy of lab/feishu-phone-tabs.mjs; the private-chat phone tab opens through the sidebar-semi AppLink like the group menu's pc_url and is not built in (is_built_in:false), because Mac Feishu's embedded chat tab has no JSSDK and no microphone; PR #729; on V since feishu-phone-tab-applink-20261202"
+    },
+    {
+      "layer": "core",
+      "path": "session-accessor.sqlite-entry-store-VfW3gyuj.js",
+      "sha256": "d989625c727dedd7ab59adbb8cf1a4a54adffd4f12234259c38253e6d0a6d98a",
+      "source": "versa:3f606c907f3",
+      "note": "session-delete-stall (2026-12-03): cron-reaper deletions froze V's Gateway 33-48 s; the reference index's fingerprint pass reads updated_at from idx_agent_session_nodes_updated_at instead of walking every row's entry_json overflow chain, deletions prewarm before projecting and inside the commit lane, the prewarm waits out a transaction; cron-reaper passes skipEntryCounts and removes at most 8 runs per sweep; prewarm pages are 500 rows (versa/port-session-delete-stall-20261203, on ffd654e6b17); not on V until promoted"
+    },
+    {
+      "layer": "core",
+      "path": "service-CzmmKrEg.js",
+      "sha256": "81bb9a6867a14374433443c926c34cc0fa7194a6885324fe6884134e9afaa2be",
+      "source": "versa:0e6c09a37c2",
+      "note": "session-delete-stall (2026-12-03): cron-reaper deletions froze V's Gateway 33-48 s; the reference index's fingerprint pass reads updated_at from idx_agent_session_nodes_updated_at instead of walking every row's entry_json overflow chain, deletions prewarm before projecting and inside the commit lane, the prewarm waits out a transaction; cron-reaper passes skipEntryCounts and removes at most 8 runs per sweep; prewarm pages are 500 rows (versa/port-session-delete-stall-20261203, on ffd654e6b17); not on V until promoted"
     }
   ]
 }
