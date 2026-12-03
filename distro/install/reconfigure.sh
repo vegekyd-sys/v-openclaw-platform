@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # Apply what was added to /etc/v/install.env or /etc/v/secrets.env after the install
-# (a model key, the Feishu app, V_DESKTOP=1, V_PUBLIC_ORIGIN, CLOUDFLARE_TUNNEL_TOKEN,
+# (a model key, the Feishu app, V_DESKTOP=1, V_BROWSER=1, V_PUBLIC_ORIGIN, CLOUDFLARE_TUNNEL_TOKEN,
 # V_NIGHTSHIFT_URL, VOLCENGINE_API_KEY ...):
 #
 #   sudo v-ctl reconfigure
@@ -28,6 +28,11 @@ if [ "$TUNNEL" -eq 1 ]; then
   say "cloudflared"
   . "$PKG/install/lib/cloudflared-package.sh"; v_cloudflared_package "$PKG"
 fi
+if grep -qx 'V_BROWSER=1' /etc/v/install.env; then
+  say "V Browser (nginx, its Gateway, Broker and plugin)"
+  . "$PKG/install/lib/vbrowser-packages.sh"; v_vbrowser_packages
+  "${VCTL[@]}" install-vbrowser
+fi
 
 say "Configure and units"
 "${VCTL[@]}" configure
@@ -39,6 +44,8 @@ systemctl restart openclaw-gateway.service
 "${VCTL[@]}" health --deadline-ms 600000
 "${VCTL[@]}" overlay-plugins --restart
 "${VCTL[@]}" desktop-services
+# Starts V Browser when it is on; removes its units when it was turned off.
+"${VCTL[@]}" vbrowser-services
 if [ "$TUNNEL" -eq 1 ]; then systemctl enable -q v-cloudflared.service; systemctl restart v-cloudflared.service; fi
 "${VCTL[@]}" install-skills || echo "warning: global skills were not all installed; rerun: v-ctl install-skills" >&2
 # The usage page: on, published, its domain or Access changed, or turned off (units removed, data kept).

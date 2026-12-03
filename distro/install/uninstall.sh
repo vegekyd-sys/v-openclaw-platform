@@ -13,9 +13,11 @@
 #   --keep-config   keep /etc/v (install.env, secrets.env, vsync.env ...) for a reinstall; check the
 #                   secrets again before reusing them (RUNBOOK, 3.4)
 #   --keep-backups  keep /var/backups/v (update snapshots and earlier v-ctl backup archives)
+# V Browser (when it was on): its units, /var/lib/v-browser (paired devices, its Gateway's state), the
+# vbrowser user, and the v-browser-cdp.localhost line it may have added to /etc/hosts.
 # The usage page (when it was on): its units, /var/lib/v-usage and the v-usage user. Its Worker, R2 bucket
 # and Access application stay in the customer's Cloudflare account (RUNBOOK: 用量看板, 关闭).
-# Left in place: system packages it added (TigerVNC, XFCE, Google Chrome, cloudflared, git ...),
+# Left in place: system packages it added (TigerVNC, XFCE, Google Chrome, cloudflared, nginx, git ...),
 # /etc/default/google-chrome, deployment kits under /opt/v-kit, the Feishu app (nothing to do there),
 # and everything on the machine that is not V's.
 set -euo pipefail
@@ -37,10 +39,11 @@ done
 [ "$(id -u)" -eq 0 ] || { echo "uninstall: run as root (sudo)" >&2; exit 1; }
 [ "$YES" -eq 1 ] || [ "$DRY" -eq 1 ] || { echo "uninstall: pass --dry-run to see the plan, or --yes to remove V" >&2; exit 2; }
 
-UNITS="openclaw-gateway.service v-memory-indexer.service openclaw-desktop.service v-desktop-handoff.service openclaw-cua-node.service v-cloudflared.service"
+UNITS="openclaw-gateway.service v-memory-indexer.service openclaw-desktop.service v-desktop-handoff.service openclaw-cua-node.service v-cloudflared.service v-browser-gateway.service v-browser-broker.service v-browser-cdp-proxy.service"
+VB_USER=vbrowser
 V_HOME="$(getent passwd "$V_USER" | cut -d: -f6 || true)"
 PORT="$(sed -n 's/^V_GATEWAY_PORT=//p' /etc/v/install.env 2>/dev/null | tail -1)"; PORT="${PORT:-18789}"
-PATHS=("$PREFIX" /var/lib/v-distro /var/lib/v-desktop-handoff /tmp/.v-desktop-99 /usr/local/bin/v-ctl /etc/tmpfiles.d/v-x11-unix.conf /etc/cron.d/v-backup)
+PATHS=("$PREFIX" /var/lib/v-distro /var/lib/v-desktop-handoff /var/lib/v-browser /tmp/.v-desktop-99 /usr/local/bin/v-ctl /etc/tmpfiles.d/v-x11-unix.conf /etc/cron.d/v-backup)
 [ "$KEEP_CONFIG" -eq 1 ] || PATHS+=(/etc/v)
 [ "$KEEP_BACKUPS" -eq 1 ] || PATHS+=(/var/backups/v)
 for u in $UNITS; do PATHS+=("/etc/systemd/system/$u"); done
@@ -55,6 +58,8 @@ say() { printf '\n== %s\n' "$*"; }
 say "Plan"
 for p in "${PATHS[@]}"; do [ -e "$p" ] || [ -L "$p" ] && echo "remove   $p"; done
 [ -n "$V_HOME" ] && echo "remove   user $V_USER and its home $V_HOME (workspace, memory, sessions, Feishu login)"
+id "$VB_USER" >/dev/null 2>&1 && echo "remove   user $VB_USER (V Browser)"
+grep -q '# v-distro V Browser CDP facade$' /etc/hosts 2>/dev/null && echo "remove   the v-browser-cdp.localhost line in /etc/hosts"
 id v-usage >/dev/null 2>&1 && echo "remove   user v-usage (usage page publisher; its Cloudflare Worker and bucket stay in the customer's account)"
 [ "$KEEP_CONFIG" -eq 1 ] && echo "keep     /etc/v"
 # A kept vsync.env is read by the next install's Gateway: say so, so a reinstall without VSync moves it first.
@@ -93,6 +98,11 @@ if id "$V_USER" >/dev/null 2>&1; then
   for _ in 1 2 3 4 5 6 7 8 9 10; do pgrep -u "$V_USER" >/dev/null || break; sleep 1; done
   pkill -KILL -u "$V_USER" 2>/dev/null || true
 fi
+if id "$VB_USER" >/dev/null 2>&1; then
+  pkill -TERM -u "$VB_USER" 2>/dev/null || true
+  for _ in 1 2 3 4 5; do pgrep -u "$VB_USER" >/dev/null || break; sleep 1; done
+  pkill -KILL -u "$VB_USER" 2>/dev/null || true
+fi
 
 say "Remove files"
 for p in "${PATHS[@]}"; do rm -rf "$p"; done
@@ -101,13 +111,16 @@ if id "$V_USER" >/dev/null 2>&1; then
   userdel -r "$V_USER" 2>/dev/null || userdel "$V_USER"
 fi
 [ -n "$V_HOME" ] && [ "$V_HOME" != / ] && rm -rf "$V_HOME" || true
+id "$VB_USER" >/dev/null 2>&1 && { userdel "$VB_USER" 2>/dev/null || true; }
+sed -i '/# v-distro V Browser CDP facade$/d' /etc/hosts 2>/dev/null || true
 if id v-usage >/dev/null 2>&1; then pkill -KILL -u v-usage 2>/dev/null || true; userdel v-usage 2>/dev/null || true; fi
 
 say "Check"
 left=0
 id "$V_USER" >/dev/null 2>&1 && { echo "LEFT user $V_USER"; left=1; }
 for u in $UNITS; do systemctl is-active -q "$u" 2>/dev/null && { echo "LEFT unit $u active"; left=1; }; done
-for p in "$PORT" 23950; do ss -ltn "sport = :$p" 2>/dev/null | grep -q LISTEN && { echo "LEFT port $p still listening"; left=1; }; done
+id "$VB_USER" >/dev/null 2>&1 && { echo "LEFT user $VB_USER"; left=1; }
+for p in "$PORT" 23950 23793 23890 23891 24901; do ss -ltn "sport = :$p" 2>/dev/null | grep -q LISTEN && { echo "LEFT port $p still listening"; left=1; }; done
 for p in "${PATHS[@]}"; do [ -e "$p" ] && { echo "LEFT $p"; left=1; }; done
 [ -z "$V_HOME" ] || [ ! -e "$V_HOME" ] || { echo "LEFT $V_HOME"; left=1; }
 if [ "$left" -eq 0 ]; then echo "V removed"; [ "$BACKUP" -eq 0 ] || echo "backup: $BACKUP_DIR"; else exit 1; fi

@@ -55,6 +55,8 @@ PROBE_OK=1; "${VCTL[@]}" probe || PROBE_OK=0
 # The workspace's system files go back with the code (the newer vctl knows how; the older may not).
 "$NODE" "$SELF_VCTL" workspace-update --target "$PREFIX/current" || echo "warning: workspace not rolled back; run: v-ctl workspace-update" >&2
 "${VCTL[@]}" desktop-services 2>/dev/null || "$NODE" "$SELF_VCTL" desktop-services || true
+# V Browser follows the code: the older release's own (installed into it if needed), or removed when it has none.
+"${VCTL[@]}" vbrowser-services 2>/dev/null || "$NODE" "$SELF_VCTL" vbrowser-services || echo "warning: V Browser not brought in line; run: v-ctl vbrowser-services" >&2
 systemctl start v-memory-indexer.service || true
 # The usage page follows the code: the older release's own, or its units removed (data kept) when it has none.
 "${VCTL[@]}" usage-services 2>/dev/null || "$NODE" "$SELF_VCTL" usage-services || echo "warning: usage page not brought in line; run: v-ctl usage-services" >&2

@@ -1,0 +1,70 @@
+{
+  "schema": "2.0",
+  "config": {
+    "update_multi": true,
+    "width_mode": "default",
+    "summary": { "content": "连接你的 Chrome" }
+  },
+  "header": {
+    "title": { "tag": "plain_text", "content": "连接你的 Chrome" },
+    "subtitle": { "tag": "plain_text", "content": "{{minutes}} 分钟内有效 · 只能用一次" },
+    "template": "indigo",
+    "padding": "12px 12px 12px 12px"
+  },
+  "body": {
+    "padding": "12px 12px 20px 12px",
+    "vertical_spacing": "12px",
+    "elements": [
+      {
+        "tag": "markdown",
+        "content": "连上后，V 可以在你授权的范围内使用这台电脑上的 Chrome，随时可以在插件里断开。",
+        "margin": "0px"
+      },
+      {
+        "tag": "column_set",
+        "flex_mode": "none",
+        "columns": [
+          {
+            "tag": "column",
+            "width": "weighted",
+            "weight": 1,
+            "background_style": "grey-50",
+            "padding": "12px 12px 12px 12px",
+            "vertical_spacing": "4px",
+            "elements": [
+              { "tag": "markdown", "content": "**1**　在电脑上点下面的按钮，用 Chrome 打开" },
+              { "tag": "markdown", "content": "**2**　按页面提示装好 V Browser 插件" },
+              { "tag": "markdown", "content": "**3**　在插件里确认，点「连接」" }
+            ]
+          }
+        ]
+      },
+      {
+        "tag": "button",
+        "text": { "tag": "plain_text", "content": "在 Chrome 中打开" },
+        "type": "primary_filled",
+        "size": "large",
+        "width": "fill",
+        "behaviors": [
+          { "type": "open_url", "default_url": "{{pairingUrl}}", "pc_url": "{{pairingUrl}}", "android_url": "{{pairingUrl}}", "ios_url": "{{pairingUrl}}" }
+        ]
+      },
+      {
+        "tag": "collapsible_panel",
+        "expanded": false,
+        "header": {
+          "title": { "tag": "markdown", "content": "<font color='grey'>打不开？</font>" },
+          "icon_position": "right",
+          "icon_expanded_angle": -180
+        },
+        "vertical_spacing": "4px",
+        "elements": [
+          { "tag": "markdown", "content": "<font color='grey'>把这个链接复制到电脑上的 Chrome 里打开：</font>", "text_size": "notation" },
+          { "tag": "markdown", "content": "```\n{{pairingUrl}}\n```" },
+          { "$if": "manualPairingString", "tag": "markdown", "content": "<font color='grey'>或者在 V Browser 插件里粘贴配对码：</font>", "text_size": "notation" },
+          { "$if": "manualPairingString", "tag": "markdown", "content": "```\n{{manualPairingString}}\n```" }
+        ]
+      }
+    ]
+  }
+}

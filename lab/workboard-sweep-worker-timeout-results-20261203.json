@@ -1,0 +1,265 @@
+{
+ "candidate": "candidate-69b21a8a-d3c4-4cc6-92b4-096b87b8cec4",
+ "baseRelease": "neon-delete-stall-20261203b",
+ "runtimeSha": "cbd739fc0e766b182937b446fea74d303eb5860149747f050e58d9b336d31382",
+ "sourceCommit": "2481f7f34522d626d28a3fb84d0c70c0554f6871",
+ "dirty": true,
+ "inputSha256": "84a95dc5b031daede60b6d35f1620e30947892e0aa85f52526ef60bff6281d7d",
+ "fixture": {
+  "templates": 3,
+  "cloned": 32881,
+  "sessions": 36690,
+  "entryMb": 3419,
+  "avgEntryKb": 95,
+  "orphanWindows": 8,
+  "orphanEvents": 0,
+  "transcriptMb": 0,
+  "dbMb": 3780,
+  "variety": {
+   "archived": 24346,
+   "aborted": 339,
+   "abortedFalse": 2530,
+   "failed": 370,
+   "pinned": 17,
+   "running": 11,
+   "recent": 9,
+   "unvalidated": 2,
+   "archivedRows": 27820,
+   "total": 36690
+  },
+  "runs": {
+   "ok": 21325,
+   "error": 593,
+   "running": 105,
+   "total": 22033
+  },
+  "needles": 16,
+  "fixtureMb": 3780
+ },
+ "arms": {
+  "A": {
+   "ops": [
+    {
+     "kind": "full-cold",
+     "wallMs": 257790,
+     "maxBlockMs": 137767,
+     "worker": true,
+     "mainThreadStoreReads": 1,
+     "rows": 8870,
+     "totalCount": 8870,
+     "warning": "sessions.list lifecycle snapshot worker failed; reading on the main thread: lifecycle snapshot worker timed out after 120000 ms"
+    },
+    {
+     "kind": "full-warm",
+     "wallMs": 129467,
+     "maxBlockMs": 9459,
+     "worker": true,
+     "mainThreadStoreReads": 0,
+     "rows": 8870,
+     "totalCount": 8870,
+     "warning": "sessions.list lifecycle snapshot worker failed; reading on the main thread: lifecycle snapshot worker timed out after 120000 ms"
+    },
+    {
+     "kind": "full-warm",
+     "wallMs": 129747,
+     "maxBlockMs": 9748,
+     "worker": true,
+     "mainThreadStoreReads": 0,
+     "rows": 8870,
+     "totalCount": 8870,
+     "warning": "sessions.list lifecycle snapshot worker failed; reading on the main thread: lifecycle snapshot worker timed out after 120000 ms"
+    },
+    {
+     "kind": "partial",
+     "wallMs": 69,
+     "maxBlockMs": 69,
+     "worker": false,
+     "mainThreadStoreReads": 1,
+     "rows": 0,
+     "totalCount": 0
+    },
+    {
+     "kind": "full-main-thread-every-row",
+     "wallMs": 1766,
+     "maxBlockMs": 1766,
+     "worker": false,
+     "mainThreadStoreReads": 0,
+     "rows": 8870,
+     "totalCount": 8870
+    },
+    {
+     "kind": "sessions_search",
+     "wallMs": 32885,
+     "maxBlockMs": 19063,
+     "worker": false,
+     "mainThreadStoreReads": 132
+    }
+   ],
+   "digests": {
+    "full": "2f46e6d7c87de2bad4507950ff5aaa88e1e1c5944b4ca12fb5ecb0a2bb9b4e90",
+    "partial": "b1b5a24563082304e54ae0a127774d32b0b717afdf5ba49cda2717f173e8de8b",
+    "fullVSemantics": "2f46e6d7c87de2bad4507950ff5aaa88e1e1c5944b4ca12fb5ecb0a2bb9b4e90",
+    "search": "4019bc7e817f82871f9e027cb45e427cd605ab68c9b4958d1fbb579853ac4481"
+   },
+   "warnings": [
+    "sessions.list lifecycle snapshot worker failed; reading on the main thread: lifecycle snapshot worker timed out after 120000 ms",
+    "sessions.list lifecycle snapshot worker failed; reading on the main thread: lifecycle snapshot worker timed out after 120000 ms",
+    "sessions.list lifecycle snapshot worker failed; reading on the main thread: lifecycle snapshot worker timed out after 120000 ms"
+   ],
+   "searchHits": 16
+  },
+  "B": {
+   "ops": [
+    {
+     "kind": "full-cold",
+     "wallMs": 32284,
+     "maxBlockMs": 666,
+     "worker": true,
+     "mainThreadStoreReads": 0,
+     "rows": 8870,
+     "totalCount": 8870
+    },
+    {
+     "kind": "full-warm",
+     "wallMs": 5417,
+     "maxBlockMs": 476,
+     "worker": true,
+     "mainThreadStoreReads": 0,
+     "rows": 8870,
+     "totalCount": 8870
+    },
+    {
+     "kind": "full-warm",
+     "wallMs": 5411,
+     "maxBlockMs": 515,
+     "worker": true,
+     "mainThreadStoreReads": 0,
+     "rows": 8870,
+     "totalCount": 8870
+    },
+    {
+     "kind": "partial",
+     "wallMs": 78,
+     "maxBlockMs": 79,
+     "worker": false,
+     "mainThreadStoreReads": 1,
+     "rows": 0,
+     "totalCount": 0
+    },
+    {
+     "kind": "full-main-thread-every-row",
+     "wallMs": 93908,
+     "maxBlockMs": 93910,
+     "worker": false,
+     "mainThreadStoreReads": 1,
+     "rows": 8870,
+     "totalCount": 8870
+    },
+    {
+     "kind": "full-main-thread-unarchived",
+     "wallMs": 3435,
+     "maxBlockMs": 3435,
+     "worker": false,
+     "mainThreadStoreReads": 3,
+     "rows": 8870,
+     "totalCount": 8870
+    },
+    {
+     "kind": "sessions_search",
+     "wallMs": 24259,
+     "maxBlockMs": 10873,
+     "worker": false,
+     "mainThreadStoreReads": 132
+    }
+   ],
+   "digests": {
+    "full": "2f46e6d7c87de2bad4507950ff5aaa88e1e1c5944b4ca12fb5ecb0a2bb9b4e90",
+    "partial": "b1b5a24563082304e54ae0a127774d32b0b717afdf5ba49cda2717f173e8de8b",
+    "fullVSemantics": "2f46e6d7c87de2bad4507950ff5aaa88e1e1c5944b4ca12fb5ecb0a2bb9b4e90",
+    "fullMainThreadUnarchived": "2f46e6d7c87de2bad4507950ff5aaa88e1e1c5944b4ca12fb5ecb0a2bb9b4e90",
+    "search": "4019bc7e817f82871f9e027cb45e427cd605ab68c9b4958d1fbb579853ac4481"
+   },
+   "warnings": [],
+   "searchHits": 16
+  },
+  "At": {
+   "ops": [
+    {
+     "kind": "full-cold",
+     "wallMs": 159325,
+     "maxBlockMs": 159304,
+     "worker": true,
+     "mainThreadStoreReads": 1,
+     "rows": 8870,
+     "totalCount": 8870,
+     "warning": "sessions.list lifecycle snapshot worker failed; reading on the main thread: lifecycle snapshot worker timed out after 1 ms"
+    },
+    {
+     "kind": "full-warm",
+     "wallMs": 2051,
+     "maxBlockMs": 2052,
+     "worker": true,
+     "mainThreadStoreReads": 0,
+     "rows": 8870,
+     "totalCount": 8870,
+     "warning": "sessions.list lifecycle snapshot worker failed; reading on the main thread: lifecycle snapshot worker timed out after 1 ms"
+    },
+    {
+     "kind": "full-warm",
+     "wallMs": 2172,
+     "maxBlockMs": 2173,
+     "worker": true,
+     "mainThreadStoreReads": 0,
+     "rows": 8870,
+     "totalCount": 8870,
+     "warning": "sessions.list lifecycle snapshot worker failed; reading on the main thread: lifecycle snapshot worker timed out after 1 ms"
+    }
+   ],
+   "digests": {},
+   "warnings": [
+    "sessions.list lifecycle snapshot worker failed; reading on the main thread: lifecycle snapshot worker timed out after 1 ms",
+    "sessions.list lifecycle snapshot worker failed; reading on the main thread: lifecycle snapshot worker timed out after 1 ms",
+    "sessions.list lifecycle snapshot worker failed; reading on the main thread: lifecycle snapshot worker timed out after 1 ms"
+   ],
+   "searchHits": 0
+  },
+  "Bt": {
+   "ops": [
+    {
+     "kind": "full-cold",
+     "wallMs": 23,
+     "maxBlockMs": 22,
+     "worker": true,
+     "mainThreadStoreReads": 0,
+     "error": "lifecycle snapshot worker timed out after 1 ms",
+     "warning": "sessions.list lifecycle snapshot worker failed; not reading on the main thread: lifecycle snapshot worker timed out after 1 ms"
+    },
+    {
+     "kind": "full-warm",
+     "wallMs": 6,
+     "maxBlockMs": 6,
+     "worker": true,
+     "mainThreadStoreReads": 0,
+     "error": "lifecycle snapshot worker timed out after 1 ms",
+     "warning": "sessions.list lifecycle snapshot worker failed; not reading on the main thread: lifecycle snapshot worker timed out after 1 ms"
+    },
+    {
+     "kind": "full-warm",
+     "wallMs": 3,
+     "maxBlockMs": 7,
+     "worker": true,
+     "mainThreadStoreReads": 0,
+     "error": "lifecycle snapshot worker timed out after 1 ms",
+     "warning": "sessions.list lifecycle snapshot worker failed; not reading on the main thread: lifecycle snapshot worker timed out after 1 ms"
+    }
+   ],
+   "digests": {},
+   "warnings": [
+    "sessions.list lifecycle snapshot worker failed; not reading on the main thread: lifecycle snapshot worker timed out after 1 ms",
+    "sessions.list lifecycle snapshot worker failed; not reading on the main thread: lifecycle snapshot worker timed out after 1 ms",
+    "sessions.list lifecycle snapshot worker failed; not reading on the main thread: lifecycle snapshot worker timed out after 1 ms"
+   ],
+   "searchHits": 0
+  }
+ }
+}

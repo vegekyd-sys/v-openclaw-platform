@@ -95,6 +95,17 @@
         "review-command.js": "1428feb4a9ba175287879cd8dc8a5228a5d3a62d695ae75f60dee8a2efb11fed"
       },
       "note": "Night Shift's Feishu review-card commands, 0.1.4. Source is this repository before Night Shift moved to vegekyd-sys/v-nightshift (2026-10-02); neither repository carries it now. These four files equal V's ~/.openclaw/extensions/nightshift-feishu (2026-11-28). Loaded only when V_NIGHTSHIFT_URL is set."
+    },
+    "v-browser-fill": {
+      "dir": "apps/v-browser-fill/plugin",
+      "sha256": {
+        "core/fill.js": "042ff4e3eb1b8334a61e98b1da46c9f7aa5e5abb044d1d46f7a0719773b03160",
+        "core/native.js": "658640e968c2daeb6041cfc9a811fd0404f71256687aa847398db5982ae88448",
+        "index.js": "260ee8a62d05efe5454fb81fc33987612ffce4610698a54a7d66db2c3da010bb",
+        "openclaw.plugin.json": "8cf23ae4d54202db08ad3a01837eabfc9874b704ca380292290cca243298b1fd",
+        "package.json": "8873a6608475eb8409aa4f47d37b51d33d933e51b0ecf8c9b200cf6690454ae7"
+      },
+      "note": "browser_fill_secret: types a LOGIN_* secret from a credential card into the page V drives (openclaw or vbrowser-* profile). These five files equal V's /opt/v-browser-fill/plugin (2026-11-30); typebox is linked from core, as on V. Loaded only when V_BROWSER=1."
     }
   }
 }
