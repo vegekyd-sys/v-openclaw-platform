@@ -28,6 +28,11 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { execFileSync } from 'node:child_process';
 
+// Key order is not meaning: `openclaw config set` writes objects back in its own order.
+const canon = (v) => (Array.isArray(v) ? v.map(canon) : v && typeof v === 'object'
+  ? Object.fromEntries(Object.keys(v).sort().map((k) => [k, canon(v[k])])) : v);
+const same = (a, b) => JSON.stringify(canon(a)) === JSON.stringify(canon(b));
+
 export const PLUGIN_ID = 'v-antigravity';
 export const PROVIDER = 'antigravity';
 export const RUNTIME = 'antigravity-cli';
@@ -83,15 +88,15 @@ export function plan(config, opts = {}) {
   const allowPlugins = config.plugins?.allow;
   if (Array.isArray(allowPlugins) && allowPlugins.length && !allowPlugins.includes(PLUGIN_ID)) sets.push({ path: 'plugins.allow', value: [...allowPlugins, PLUGIN_ID] });
   const entry = pluginEntry(o);
-  if (JSON.stringify(config.plugins?.entries?.[PLUGIN_ID]) !== JSON.stringify(entry)) sets.push({ path: `plugins.entries.${PLUGIN_ID}`, value: entry });
-  if (JSON.stringify(config.models?.providers?.[PROVIDER]) !== JSON.stringify(providerBlock())) sets.push({ path: `models.providers.${PROVIDER}`, value: providerBlock() });
+  if (!same(config.plugins?.entries?.[PLUGIN_ID], entry)) sets.push({ path: `plugins.entries.${PLUGIN_ID}`, value: entry });
+  if (!same(config.models?.providers?.[PROVIDER], providerBlock())) sets.push({ path: `models.providers.${PROVIDER}`, value: providerBlock() });
   const allow = config.agents?.defaults?.modelPolicy?.allow;
   if (Array.isArray(allow) && !allow.includes(`${PROVIDER}/*`)) sets.push({ path: 'agents.defaults.modelPolicy.allow', value: [...allow, `${PROVIDER}/*`] });
   for (const [where, map] of scopeMaps(config)) {
     const owner = Object.entries(map).find(([, v]) => lower(v?.alias) === ALIAS);
     if (owner && owner[0] !== REF) throw new Error(`${where}: /${ALIAS} already points at ${owner[0]}`);
     const want = { alias: ALIAS, agentRuntime: { id: RUNTIME }, params: { thinking: THINKING } };
-    if (JSON.stringify(map[REF]) !== JSON.stringify(want)) sets.push({ path: where, value: { [REF]: want } });
+    if (!same(map[REF], want)) sets.push({ path: where, value: { [REF]: want } });
   }
   if (config.channels?.feishu && !feishuProgress(config).includes(RUNTIME)) sets.push({ path: FEISHU_PROGRESS_PATH, value: [...feishuProgress(config), RUNTIME] });
   return { sets };
@@ -122,10 +127,10 @@ export function verify(config, opts = {}) {
   const o = { ...DEFAULTS, ...opts };
   const problems = [];
   if (!(config.plugins?.load?.paths ?? []).some((p) => norm(p) === norm(o.pluginDir))) problems.push('plugin load path missing');
-  if (JSON.stringify(config.plugins?.entries?.[PLUGIN_ID]) !== JSON.stringify(pluginEntry(o))) problems.push('plugin entry differs');
+  if (!same(config.plugins?.entries?.[PLUGIN_ID], pluginEntry(o))) problems.push('plugin entry differs');
   const allowPlugins = config.plugins?.allow;
   if (Array.isArray(allowPlugins) && allowPlugins.length && !allowPlugins.includes(PLUGIN_ID)) problems.push('plugins.allow lacks the plugin');
-  if (JSON.stringify(config.models?.providers?.[PROVIDER]) !== JSON.stringify(providerBlock())) problems.push('model provider differs');
+  if (!same(config.models?.providers?.[PROVIDER], providerBlock())) problems.push('model provider differs');
   if (!config.agents?.defaults?.modelPolicy?.allow?.includes(`${PROVIDER}/*`)) problems.push('modelPolicy.allow lacks the provider');
   if (config.channels?.feishu && !feishuProgress(config).includes(RUNTIME)) problems.push('Feishu visibleProgressRuntimes lacks the runtime');
   const aliases = {};
@@ -142,7 +147,9 @@ export function apply(file, { cli, ...opts }) {
   const { sets } = plan(JSON.parse(fs.readFileSync(file, 'utf8')), opts);
   for (const s of sets) {
     const t = Date.now();
-    const out = execFileSync(process.execPath, [cli, 'config', 'set', s.path, JSON.stringify(s.value), '--strict-json', '--merge'], {
+    // The CLI merges objects but refuses to merge an array: a list is set whole with --replace.
+    const mode = Array.isArray(s.value) ? '--replace' : '--merge';
+    const out = execFileSync(process.execPath, [cli, 'config', 'set', s.path, JSON.stringify(s.value), '--strict-json', mode], {
       env: { ...process.env, OPENCLAW_CONFIG_PATH: file }, encoding: 'utf8', stdio: ['ignore', 'pipe', 'pipe'],
     }).trim().split('\n').at(-1)?.slice(0, 160);
     console.log('SET', s.path, `${Date.now() - t}ms`, out);

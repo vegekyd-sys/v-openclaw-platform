@@ -1,6 +1,9 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { plan, verify, revert, REF, PROVIDER, PLUGIN_ID, RUNTIME } from './gemini-neon-alias.mjs';
+import fs from 'node:fs';
+import os from 'node:os';
+import path from 'node:path';
+import { plan, verify, revert, apply, REF, PROVIDER, PLUGIN_ID, RUNTIME } from './gemini-neon-alias.mjs';
 
 function config() {
   return {
@@ -93,4 +96,36 @@ test('an existing Feishu progress list is extended and restored, and no Feishu m
   delete noFeishu.channels;
   assert.equal(plan(noFeishu).sets.some((s) => s.path.startsWith('channels.')), false);
   assert.equal(verify(applySets(noFeishu, plan(noFeishu).sets)).ok, true);
+});
+
+test('apply sets lists with --replace and objects with --merge, and verify ignores key order, as with the real CLI', () => {
+  // A stand-in for `openclaw config set` with the 9.1 CLI's rule: an array cannot be merged.
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'neon-apply-'));
+  const cli = path.join(dir, 'cli.mjs');
+  fs.writeFileSync(cli, `import fs from 'node:fs';
+const [, , cmd, sub, key, raw, , mode] = process.argv;
+if (cmd !== 'config' || sub !== 'set') process.exit(2);
+const value = JSON.parse(raw);
+if (Array.isArray(value) && mode !== '--replace') { console.error('Cannot merge ' + key + '; use --replace to replace intentionally.'); process.exit(1); }
+const file = process.env.OPENCLAW_CONFIG_PATH, cfg = JSON.parse(fs.readFileSync(file, 'utf8'));
+const merge = (a, b) => (b && typeof b === 'object' && !Array.isArray(b) && a && typeof a === 'object' && !Array.isArray(a)
+  ? Object.fromEntries([...new Set([...Object.keys(a), ...Object.keys(b)])].map((k) => [k, k in b ? merge(a[k], b[k]) : a[k]]))
+  : b);
+const keys = key.split('.'); let node = cfg;
+for (const k of keys.slice(0, -1)) node = node[k] ??= {};
+// Like the real CLI, objects come back with their keys in another order.
+const flip = (v) => (v && typeof v === 'object' && !Array.isArray(v) ? Object.fromEntries(Object.entries(v).reverse().map(([k, x]) => [k, flip(x)])) : v);
+node[keys.at(-1)] = flip(mode === '--merge' ? merge(node[keys.at(-1)], value) : value);
+fs.writeFileSync(file, JSON.stringify(cfg));
+console.log('ok');
+`);
+  const file = path.join(dir, 'openclaw.json');
+  fs.writeFileSync(file, JSON.stringify(config()));
+  const log = console.log;
+  console.log = () => {};
+  try { assert.equal(apply(file, { cli }).ok, true); } finally { console.log = log; }
+  const cfg = JSON.parse(fs.readFileSync(file, 'utf8'));
+  assert.deepEqual(cfg.plugins.allow, ['feishu', 'codex', PLUGIN_ID]);
+  assert.equal(cfg.agents.entries['v-codex'].models['openai/gpt-6.2-astra'].alias, 'astra', 'other aliases are kept');
+  fs.rmSync(dir, { recursive: true, force: true });
 });
