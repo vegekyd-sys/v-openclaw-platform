@@ -158,7 +158,11 @@ export function usageServices({ env, etc, releaseDir, prefix, workspace, user, u
     }
     return { skipped: !usageEnabled(env) ? 'V_USAGE is not 1' : 'the current release has no optional/usage', removed: present, kept: fs.existsSync(USAGE.dir) ? USAGE.dir : null };
   }
-  if (env.CLOUDFLARE_API_TOKEN) throw new Error(forbiddenSecret('CLOUDFLARE_API_TOKEN') + '; remove it from /etc/v/secrets.env first');
+  // A CLOUDFLARE_API_TOKEN already in secrets.env is the agent's own Cloudflare access (a customer
+  // gave it one to publish pages and edit DNS; 车脉, 2026-12-03). The usage units never read it: they
+  // use only /etc/v/usage-cloudflare.env. So it does not block the page; the env file still refuses
+  // to take the key (forbiddenSecret), so the usage token cannot land there by mistake.
+  if (env.CLOUDFLARE_API_TOKEN) log('secrets.env has a CLOUDFLARE_API_TOKEN (the agent\'s own); the usage page uses only ' + USAGE.tokenFile(etc));
   let tokenText = '';
   try { tokenText = fs.readFileSync(USAGE.tokenFile(etc), 'utf8'); } catch { /* not yet */ }
   const cap = usageCapability(env, { token: tokenState(tokenText) });

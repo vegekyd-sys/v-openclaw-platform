@@ -953,7 +953,9 @@ export function capabilities(env, { unreachable = new Set(), usageToken } = {}) 
   const keyed = (keys, service, what) => {
     const names = [keys].flat();
     const present = names.some(has);
-    if (present && unreachable.has(service)) return cap(false, `${service} is unreachable from this machine (preflight)`, `${what}: needs a network path to ${service}; then remove ${service} from V_UNREACHABLE and run v-ctl reconfigure`);
+    // google behind a relay (V_GEMINI_BASE_URL) is reachable through it, as openclaw-config uses it.
+    const relayed = service === 'google' && has('V_GEMINI_BASE_URL');
+    if (present && unreachable.has(service) && !relayed) return cap(false, `${service} is unreachable from this machine (preflight)`, `${what}: needs a network path to ${service}; then remove ${service} from V_UNREACHABLE and run v-ctl reconfigure`);
     return cap(present, `no ${names.join(' or ')}`, `${what}: put ${names[0]} into /etc/v/secrets.env (sudo v-ctl put-secrets), then v-ctl reconfigure`);
   };
   return {

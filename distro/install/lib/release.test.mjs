@@ -520,6 +520,9 @@ test('capabilities: off with a reason and how to turn it on; an unreachable serv
   assert.equal(c.feishu.on, true);
   assert.equal(c.groupChats.on, false);
   assert.deepEqual(c.unreachable, ['xai']);
+  const relayed = capabilities({ GOOGLE_API_KEY: 'k', V_GEMINI_BASE_URL: 'https://relay.example.com/v1beta' }, { unreachable: new Set(['google']) });
+  assert.equal(relayed.memoryVectorSearch.on, true);
+  assert.equal(capabilities({ GOOGLE_API_KEY: 'k' }, { unreachable: new Set(['google']) }).memoryVectorSearch.on, false);
   assert.ok(!JSON.stringify(c).includes('"k"'), 'no key values');
 });
 

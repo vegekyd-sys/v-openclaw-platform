@@ -121,7 +121,10 @@ test('services: installed while on, removed (data kept) when off or the release 
     assert.equal(on.publish, false);
     assert.equal(on.localOnly, true);
     assert.ok(calls[0].includes('--no-publish') && calls[0].includes('--no-systemctl'));
-    assert.throws(() => usageServices({ ...common, env: { V_USAGE: '1', CLOUDFLARE_API_TOKEN: 'x' } }), /remove it from \/etc\/v\/secrets\.env/);
+    // The agent's own Cloudflare token in secrets.env does not block the page (车脉 2026-12-03).
+    const logs = [];
+    assert.equal(usageServices({ ...common, env: { V_USAGE: '1', CLOUDFLARE_API_TOKEN: 'x' }, log: (m) => logs.push(m) }).ok, true);
+    assert.match(logs.join('\n'), /usage-cloudflare\.env/);
     const off = usageServices({ ...common, env: {} });
     assert.deepEqual(off.removed.sort(), USAGE.units.slice(0, 3).sort());
     assert.equal(fs.readdirSync(units).length, 0);
