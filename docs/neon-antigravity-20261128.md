@@ -129,6 +129,45 @@ Google 的账号接口（relay 用的同一个）会精确匹配 OpenClaw 默认
 
 单元测试：`tests/v-antigravity.test.mjs` 10 个，用一个模拟 agy 常驻模式的假 agy，覆盖 live 进程、跨轮复用、steer 并进同一条回复、续接、进程中途退出、指纹变化重启；另用 agy 1.5.18 在 VLab 上的真实工具回合检查转换结果：commentary、工具、回复各归其位，工具 `ERROR` 和失败的结果也覆盖到。同一份真实记录也直接喂给 VLab 的 core 解析器（`createCliJsonlStreamingParser`）核对过：设了 `onCommentaryText` 时两句说明成为 commentary，回复只有最后一行；没设时（非飞书渠道）整段拼在一起，和 `/vcc` 一致。`scripts/gemini-neon-alias.test.mjs` 5 个；`lab/v-identity-line.test.mjs` 4 个。
 
+**12/03 卡片对齐 /vcodex（09:3x–10:07 CST）：** Tianyi 要求和 /vcc、/vcodex 一样：文字一出来就流式显示；结果出来后整张卡片刷新成最终答案，过程不留在最终回复里。
+
+先查了两者实际的样子：
+- **/vcodex**（VLab，每 1.5 秒读一次卡片）：过程文字逐字流出（带工具的回合 10.5 s 出第一句），答案接在后面流出，最后整张卡片刷新成只有答案。短回复 4.9 s 出第一个字。
+- **/vcc**：VLab 的 claude-cli 登录已过期，没法跑。V 上真实回合的 `[firsttext-e2e.1]`（只读）显示：过程文字每段写完才出现（首次推送中位约 6 s），答案在最后一次性出现。
+
+core 对 Claude stream-json 的规则是：文字先攒着，下一个块开始时才放出去。/neon 原来每段文字要等 agy 把这一步做完才上卡片：中位 1.9 s，最多 4 s。
+
+改法：translator 每收到一段 agy 文字，就立刻开一个新的文字块，core 当场把这段放出去。中间文字和答案都流式出现；结束时卡片照常刷新成最终答案（result 仍是最后一个工具之后的文字）。已用 9.1 core 的真实解析器（`createCliJsonlStreamingParser`）验证：每段文字在 agy 发出后当即成为 answer delta，最终输出不变。
+
+live candidate 上读到的卡片（VLab 飞书，VLab 压测 20）：
+- 短回复：冷启动 19.0 s 出「番茄工作」，21 s 出整段，最后是答案本身。
+- 要求先说再做的工具回合：12.8 s 出第一句过程，每步之后追加一句，33.4 s 开始流答案，35.2 s 刷新成只有「汇总：…」。
+- 普通工具任务（没要求讲过程）：10.6 s 出工具行「🧩 Run Command」，27.6 s 开始流答案，最后只剩答案。
+
+和 /vcodex 的差别：飞书插件对非 codex 的 runtime，第一段答案文字一出来就收起过程区，之后的工具行不再更新。所以 Neon 如果在工具之间写了文字，后面的工具行就不显示了；Neon 平时调用工具前很少写文字，影响不大。答案流式期间，工具行有约 2 s 贴在答案末尾（「79🧩 Run Command」），最终卡片没有。要完全一样得改飞书插件，没做。
+
+同口径首字（飞书 create_time→卡片首段正文，按会话库核对，15/15 成功）：
+
+| | 冷 | 热·短 | 热·工具 首段答案 / 首次可见 |
+|---|---|---|---|
+| 11/28 改前 | 11.4 s | 7.0 s | 10.6 / 6.2 s |
+| 12/03 本次 | 11.8 s | 8.9 s | 13.0 / 6.7 s |
+
+中位数没有变好，原因有两个：
+- 今天飞书投递有 4 次慢了 3.7–18.7 s（发送→Gateway 收到），与 /neon 无关。
+- Neon 本身在 4–12 s 之间波动。
+
+单看 agent 段，每一轮卡片首字都在 agy 出第一段文字后约 0.1 s；改前要等这一步做完，这批短回复会再晚 0.2–2.0 s（中位约 0.6 s）。RPC 口径（答案更长）省 1.6–1.9 s。
+
+**agy 1.5.22（12/03 09:47–09:54 CST，RPC candidate，1.5.18/1.5.22 交替两轮，各 1 冷 + 4 热）：**
+
+| agy | 冷 首段文字 | 热 首段文字中位（n=8） |
+|---|---|---|
+| 1.5.18 | 21.9 s | 6.8 s |
+| 1.5.22 | 23.3 s | 8.3 s |
+
+1.5.22 没有变快，差别在模型波动范围内；进程启动 2.1–2.4 s，1.5.18 是 2.6 s。20/20 成功，同一个登录目录两版来回切换没有问题。上线仍用 1.5.18；要换版本就把 `AGY_BIN` 指向新目录，重跑 `lab/candidate/neon-agy-version-ab.plan.json`。VLab 上的 1.5.22 在 `/opt/agy-lab/1.5.22/agy`，sha512 与官方 manifest 一致。
+
 ## 配置改动（`scripts/gemini-neon-alias.mjs`）
 
 改的是 Gateway 的 `openclaw.json`；Worker 配置由它派生，保持 `antigravity-cli` 不变，这个 runtime 只在 Gateway 里跑。
