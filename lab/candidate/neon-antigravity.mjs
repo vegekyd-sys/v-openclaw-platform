@@ -175,7 +175,8 @@ async function finish(sessionKey, { r }, limitMs = 330_000) {
 const turn = async (key, message, extra) => finish(key, await send(key, message, extra));
 
 // First-token A/B (AB_FIRSTTEXT=1): for each arm in AB_ARMS (all = every OpenClaw tool declared,
-// none = no OpenClaw tools, or a comma list after "only:" via AB_ONLY), restart the Gateway with that
+// none = no OpenClaw tools, or a comma list after "only:" via AB_ONLY; agy=<path> = every tool, that
+// agy binary, so two CLI versions can alternate), restart the Gateway with that
 // plugin config, open a new /neon session and run one cold + AB_HOT hot short questions. Reports the
 // client-side first text and the runtime's own turn timing line for each turn.
 const SHORT = ["用一句话介绍一下你自己", "简单解释一下什么是向量数据库", "帮我把这句话翻译成英文：今天的会议改到下午三点",
@@ -188,14 +189,15 @@ if (process.env.AB_FIRSTTEXT) {
   try {
     for (const arm of arms) {
       const entry = config.plugins.entries["v-antigravity"].config;
-      if (arm === "all") delete entry.mcpTools; else if (arm === "none") entry.mcpTools = []; else entry.mcpTools = (process.env.AB_ONLY ?? "").split(",").filter(Boolean);
+      entry.agyBin = arm.startsWith("agy=") ? arm.slice(4) : AGY_BIN;
+      if (arm === "all" || arm.startsWith("agy=")) delete entry.mcpTools; else if (arm === "none") entry.mcpTools = []; else entry.mcpTools = (process.env.AB_ONLY ?? "").split(",").filter(Boolean);
       fs.writeFileSync(configPath, `${JSON.stringify(config, null, 2)}\n`, { mode: 0o600 });
       const from = lines.length;
       startGateway();
       await connectGateway();
       const deadline = Date.now() + 240_000;
       while (Date.now() < deadline && !lines.slice(from).some((l) => l.line.includes("[worker-runtime-prewarm.3]"))) await sleep(500);
-      const key = `agent:makaron:explicit:neon-ab-${arm}-${Date.now()}`;
+      const key = `agent:makaron:explicit:neon-ab-${arm.replace(/[^a-z0-9.]+/giu, "-")}-${Date.now()}`;
       await turn(key, "/neon");
       const rows = [];
       for (let i = 0; i <= hot; i += 1) {
@@ -206,8 +208,9 @@ if (process.env.AB_FIRSTTEXT) {
         rows.push({ phase: i === 0 ? "cold" : "hot", terminal: r.terminal, provider: `${r.provider}/${r.model}`, firstTextMs: r.firstTextMs, totalMs: r.totalMs, ok: r.terminal === "final" && Boolean(r.text), timing: timing?.replace(/^.*turn timing: /u, "") });
       }
       const mcp = lines.slice(from).map((l) => l.line).find((l) => l.includes("[v-antigravity] mcp server"));
-      out[arm] = { mcp: mcp?.replace(/^.*\[v-antigravity\] /u, "").slice(0, 600), rows };
-      console.log(JSON.stringify({ arm, ...out[arm] }));
+      const armKey = out[arm] ? `${arm}#${Object.keys(out).filter((k) => k.split("#")[0] === arm).length + 1}` : arm;
+      out[armKey] = { mcp: mcp?.replace(/^.*\[v-antigravity\] /u, "").slice(0, 600), rows };
+      console.log(JSON.stringify({ arm: armKey, ...out[armKey] }));
       await stopGateway();
       client?.stop();
     }

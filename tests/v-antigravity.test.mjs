@@ -83,10 +83,12 @@ const view = (records) => ({
 
 // The rule core applies to Claude stream-json when the channel shows progress
 // (2026.9.1 createCliJsonlStreamingParser, classifyClaudeCommentary): text still
-// pending when a tool_use block starts is commentary; text pending at
-// message_stop or result is the reply.
+// pending when a tool_use block starts is commentary; text pending when any
+// other block starts, at message_stop or at result is streamed reply text.
+// `partials` is what the card shows as each piece is released.
 function classify(records) {
-  const commentary = []; const tools = []; const toolResults = []; let pending = ''; let reply = '';
+  const commentary = []; const tools = []; const toolResults = []; const partials = []; let pending = ''; let reply = '';
+  const release = () => { if (pending) { reply += pending; partials.push(reply); } pending = ''; };
   for (const r of records) {
     if (r.type === 'stream_event') {
       const e = r.event;
@@ -95,11 +97,11 @@ function classify(records) {
         if (pending.trim()) commentary.push(pending.trim());
         pending = '';
         tools.push([e.content_block.name, e.content_block.input]);
-      } else if (e.type === 'message_stop') { reply += pending; pending = ''; }
+      } else if (e.type === 'content_block_start' || e.type === 'message_stop') release();
     } else if (r.type === 'user') toolResults.push(r.message.content.map((c) => [c.tool_use_id, c.is_error]));
-    else if (r.type === 'result') { reply += pending; pending = ''; }
+    else if (r.type === 'result') release();
   }
-  return { commentary, tools, toolResults: toolResults.flat(), reply: reply.trim() };
+  return { commentary, tools, toolResults: toolResults.flat(), partials, streamed: reply, pending };
 }
 
 test('a turn runs in a live agy with V\'s prompt as the agent and OpenClaw tools over MCP', async (t) => {
@@ -236,15 +238,17 @@ function agyEvents(list) {
   });
 }
 
-test('agy text before a tool call becomes commentary and the reply is the text after the last tool', () => {
+test('every agy text piece reaches the card as it arrives; the reply is the text after the last tool', () => {
   const tr = createClaudeStreamTranslator();
   const records = agyEvents(TOOL_TURN).flatMap((e) => tr.translate(e));
   assert(records.every((r) => typeof r.type === 'string'));
   const c = classify(records);
-  assert.deepEqual(c.commentary, ['I will run `hostname` first, then `date`.', 'I will now run `date`.'], 'the card shows the process');
+  assert.deepEqual(c.partials.slice(0, 2), ['I will run `hostname` first, ', 'I will run `hostname` first, then `date`.'], 'each piece is released by the block that follows it, not held to the end of the step');
+  assert.equal(c.pending, '', 'nothing is held back');
+  assert.deepEqual(c.commentary, [], 'all text is already shown when a tool starts');
+  assert.equal(c.streamed, 'I will run `hostname` first, then `date`.\n\nI will now run `date`.\n\nHostname: `VM-0-4-ubuntu`, Date: `Sat Nov 28`.\n', 'segments are separated by one blank line');
   assert.deepEqual(c.tools, [['run_command', { CommandLine: 'hostname' }], ['run_command', { CommandLine: 'date' }]]);
   assert.deepEqual(c.toolResults, [['agy-c-3', false], ['agy-c-5', false]]);
-  assert.equal(c.reply, 'Hostname: `VM-0-4-ubuntu`, Date: `Sat Nov 28`.');
   const result = records.at(-1);
   assert.equal(result.result, 'Hostname: `VM-0-4-ubuntu`, Date: `Sat Nov 28`.', 'not agy\'s response, which repeats the commentary');
   assert.deepEqual(result.usage, { input_tokens: 7, output_tokens: 5, cache_read_input_tokens: 0 });

@@ -233,15 +233,20 @@ export function buildAgyArgv({ model, effort, conversation, workspaceDir, runDir
 
 /**
  * agy events -> Claude Code stream-json records, so OpenClaw's own Claude parser
- * (backend jsonlDialect "claude-stream-json") handles the turn exactly as it
- * handles /vcc: text written before a tool call becomes channel commentary (the
- * Feishu card's process), tool calls become tool events, and the reply is the
- * text after the last tool. agy itself reports every text segment of the turn,
- * commentary included, in result.response, so that field is not used.
+ * (backend jsonlDialect "claude-stream-json") handles the turn as it handles
+ * /vcc: tool calls become tool events and the reply is the text after the last
+ * tool. agy itself reports every text segment of the turn in result.response,
+ * so that field is not used.
+ *
+ * Text streams the way /vcodex shows it: every piece goes to the card as it
+ * arrives (each delta is followed by a new text block, the point at which core
+ * releases text it holds), and when the turn ends the card is replaced by the
+ * final reply, so process text never stays in the answer. Core would otherwise
+ * hold each segment until agy finishes the step (median 1.9 s, up to 4 s).
  *
  *   agy                                        Claude Code record
  *   init                                       system/init (session_id)
- *   agent_response text_delta                  stream_event text block (message_start on a new message)
+ *   agent_response text_delta                  stream_event text delta, then a new text block (message_start on a new message)
  *   tool step (first update)                   stream_event tool_use block (start + stop, input = parameters)
  *   tool step DONE / ERROR                     user tool_result
  *   agent_response after a tool                message_stop, then a new message
@@ -249,8 +254,12 @@ export function buildAgyArgv({ model, effort, conversation, workspaceDir, runDir
  *   result                                     message_stop, result (text after the last tool)
  */
 export function createClaudeStreamTranslator() {
-  const s = { conv: undefined, open: false, seq: 0, index: 0, textIndex: null, afterTool: false, tools: new Set(), done: new Set(), segment: '' };
+  const s = { conv: undefined, open: false, seq: 0, index: 0, textIndex: null, afterTool: false, tools: new Set(), done: new Set(), segment: '', shown: false, trail: 0 };
   const evt = (event) => ({ type: 'stream_event', event });
+  const openText = () => {
+    s.textIndex = s.index++;
+    return [evt({ type: 'content_block_start', index: s.textIndex, content_block: { type: 'text', text: '' } })];
+  };
   const start = () => {
     s.seq += 1; s.open = true; s.index = 0; s.textIndex = null; s.afterTool = false;
     return [evt({ type: 'message_start', message: { id: `agy-${s.conv ?? 'turn'}-${s.seq}`, role: 'assistant' } })];
@@ -288,7 +297,7 @@ export function createClaudeStreamTranslator() {
           const message = `Antigravity CLI ${String(result.status ?? 'ERROR').toLowerCase()}: ${result.error ?? 'no response'}`;
           record.result = message; record.errors = [message];
         }
-        s.segment = '';
+        s.segment = ''; s.shown = false; s.trail = 0;
         out.push(record);
         return out;
       }
@@ -303,12 +312,17 @@ export function createClaudeStreamTranslator() {
           out.push(evt({ type: 'content_block_delta', index: s.textIndex ?? s.index, delta: { type: 'thinking_delta', thinking: step.thinking_delta } }));
         }
         if (typeof step.text_delta === 'string' && step.text_delta) {
-          if (s.textIndex === null) {
-            s.textIndex = s.index++;
-            out.push(evt({ type: 'content_block_start', index: s.textIndex, content_block: { type: 'text', text: '' } }));
-          }
-          out.push(evt({ type: 'content_block_delta', index: s.textIndex, delta: { type: 'text_delta', text: step.text_delta } }));
+          if (s.textIndex === null) out.push(...openText());
+          // A new segment after text already shown this turn starts on its own paragraph.
+          const gap = s.shown && !s.segment ? '\n\n'.slice(Math.min(2, s.trail)) : '';
+          const text = `${gap}${step.text_delta}`;
+          out.push(evt({ type: 'content_block_delta', index: s.textIndex, delta: { type: 'text_delta', text } }));
+          // Core holds text until the next block starts, so open one now: the piece
+          // reaches the card as it arrives instead of when agy finishes the step.
+          out.push(...stopText(), ...openText());
           s.segment += step.text_delta;
+          s.shown = true;
+          s.trail = /^\n*$/u.test(text) ? s.trail + text.length : /\n*$/u.exec(text)[0].length;
         }
         return out;
       }
