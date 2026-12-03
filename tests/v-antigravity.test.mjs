@@ -84,11 +84,15 @@ const view = (records) => ({
 // The rule core applies to Claude stream-json when the channel shows progress
 // (2026.9.1 createCliJsonlStreamingParser, classifyClaudeCommentary): text still
 // pending when a tool_use block starts is commentary; text pending when any
-// other block starts, at message_stop or at result is streamed reply text.
-// `partials` is what the card shows as each piece is released.
+// other block starts, at message_stop or at result is reply text (a partial).
+// Then the Feishu card on V (monitor.account, vlab91CommentaryRetiresOnFinal):
+// for a runtime outside ['codex', 'vlab-worker'] the first reply partial closes
+// the process area, and tool lines after it are no longer drawn. `toolLines`
+// is how many tool starts the card actually shows.
 function classify(records) {
   const commentary = []; const tools = []; const toolResults = []; const partials = []; let pending = ''; let reply = '';
-  const release = () => { if (pending) { reply += pending; partials.push(reply); } pending = ''; };
+  let closed = false; let toolLines = 0;
+  const release = () => { if (pending) { reply += pending; partials.push(reply); closed = true; } pending = ''; };
   for (const r of records) {
     if (r.type === 'stream_event') {
       const e = r.event;
@@ -97,11 +101,12 @@ function classify(records) {
         if (pending.trim()) commentary.push(pending.trim());
         pending = '';
         tools.push([e.content_block.name, e.content_block.input]);
+        if (!closed) toolLines += 1;
       } else if (e.type === 'content_block_start' || e.type === 'message_stop') release();
     } else if (r.type === 'user') toolResults.push(r.message.content.map((c) => [c.tool_use_id, c.is_error]));
     else if (r.type === 'result') release();
   }
-  return { commentary, tools, toolResults: toolResults.flat(), partials, streamed: reply, pending };
+  return { commentary, tools, toolResults: toolResults.flat(), partials, reply: reply.trim(), toolLines };
 }
 
 test('a turn runs in a live agy with V\'s prompt as the agent and OpenClaw tools over MCP', async (t) => {
@@ -238,21 +243,43 @@ function agyEvents(list) {
   });
 }
 
-test('every agy text piece reaches the card as it arrives; the reply is the text after the last tool', () => {
+test('agy text before a tool call becomes commentary and the reply is the text after the last tool', () => {
   const tr = createClaudeStreamTranslator();
   const records = agyEvents(TOOL_TURN).flatMap((e) => tr.translate(e));
   assert(records.every((r) => typeof r.type === 'string'));
   const c = classify(records);
-  assert.deepEqual(c.partials.slice(0, 2), ['I will run `hostname` first, ', 'I will run `hostname` first, then `date`.'], 'each piece is released by the block that follows it, not held to the end of the step');
-  assert.equal(c.pending, '', 'nothing is held back');
-  assert.deepEqual(c.commentary, [], 'all text is already shown when a tool starts');
-  assert.equal(c.streamed, 'I will run `hostname` first, then `date`.\n\nI will now run `date`.\n\nHostname: `VM-0-4-ubuntu`, Date: `Sat Nov 28`.\n', 'segments are separated by one blank line');
+  assert.deepEqual(c.commentary, ['I will run `hostname` first, then `date`.', 'I will now run `date`.'], 'the card shows the process');
   assert.deepEqual(c.tools, [['run_command', { CommandLine: 'hostname' }], ['run_command', { CommandLine: 'date' }]]);
+  assert.equal(c.toolLines, 2, 'every tool line reaches the card');
   assert.deepEqual(c.toolResults, [['agy-c-3', false], ['agy-c-5', false]]);
+  assert.equal(c.reply, 'Hostname: `VM-0-4-ubuntu`, Date: `Sat Nov 28`.');
   const result = records.at(-1);
   assert.equal(result.result, 'Hostname: `VM-0-4-ubuntu`, Date: `Sat Nov 28`.', 'not agy\'s response, which repeats the commentary');
   assert.deepEqual(result.usage, { input_tokens: 7, output_tokens: 5, cache_read_input_tokens: 0 });
   assert.equal(records.filter((r) => r.type === 'stream_event' && r.event.type === 'message_start').length, 3, 'one message per model call, as Claude Code reports');
+});
+
+// V 2026-12-04 02:45 CST, Tianyi's DM: one opening sentence, then 15 tools with no
+// text between them, then the answer. With every piece released as reply text the
+// card showed that sentence and nothing else for 5 minutes.
+test('an opening sentence does not hide the tools that follow it', () => {
+  const tools = Array.from({ length: 15 }, (_, i) => [
+    ['tool', 'ACTIVE', { name: i % 2 ? 'run_command' : 'mcp_openclaw_memory_search', parameters: { i } }],
+    ['tool', 'DONE', { name: i % 2 ? 'run_command' : 'mcp_openclaw_memory_search', parameters: { i }, output: 'ok' }],
+  ]).flat();
+  const turn = [
+    { event: 'init', conversation_id: 'c' },
+    ['user_input', 'DONE'],
+    ['agent_response', 'ACTIVE', '我先看一下星擎 release '], ['agent_response', 'ACTIVE', '和 CLI 的变化。'], ['agent_response', 'DONE', '\n'],
+    ...tools,
+    ['agent_response', 'ACTIVE', '报告在这里。'], ['agent_response', 'DONE', '\n'],
+    { event: 'result', result: { conversation_id: 'c', status: 'SUCCESS', usage: {} } },
+  ];
+  const tr = createClaudeStreamTranslator();
+  const c = classify(agyEvents(turn).flatMap((e) => tr.translate(e)));
+  assert.deepEqual(c.commentary, ['我先看一下星擎 release 和 CLI 的变化。']);
+  assert.equal(c.toolLines, 15, 'the card keeps drawing tool lines until the answer');
+  assert.deepEqual(c.partials, ['报告在这里。\n'], 'only the answer is reply text');
 });
 
 test('a tool step that fails, and a failed result', () => {
