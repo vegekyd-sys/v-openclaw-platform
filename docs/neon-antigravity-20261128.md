@@ -159,6 +159,12 @@ live candidate 上读到的卡片（VLab 飞书，VLab 压测 20）：
 
 单看 agent 段，每一轮卡片首字都在 agy 出第一段文字后约 0.1 s；改前要等这一步做完，这批短回复会再晚 0.2–2.0 s（中位约 0.6 s）。RPC 口径（答案更长）省 1.6–1.9 s。
 
+**12/04 撤回逐字流（生产 V 私聊）：** 上线后 Tianyi 在私聊里跑了一个 5 分钟的任务（「做个 report web 看下星擎 release 以及 cli 这一路的变化」）：Neon 先写一句，再连续调了约 15 个工具，中间不写字，最后给答案。卡片从 02:45:40 到 02:50:24 一直只有开头那一句，看不到任何工具行，`partial-update-queue` 一次都没进。原因就是上面那条「和 /vcodex 的差别」：逐字流把开头那句当成答案放出去，飞书插件（`vlab91CommentaryRetiresOnFinal`，codex、vlab-worker 以外的 runtime）随即收起过程区，`updateStreamingStatusLine` 之后全部返回，工具行不再画。12/03 判断「影响不大」是错的：问题不在工具之间写字，而在**任何**工具之前写了字，后面整轮的工具都看不到；VLab 的几次验收要么很短，要么每步之间都写了字，所以没暴露。和私聊/群、首轮/续接都无关。
+
+改回按段判定（和 /vcc 一样）：一段文字后面跟工具就是过程说明，留在过程区，工具行照常更新；最后一段是答案，在回合结束时出现。用 V 同字节的 core 解析器（`cli-live-session-registry-Bux1JHPe.js` 83fe2b9f…，在 VLab 上直接调用，不碰 Gateway）喂同样形状的回合：改前开头那句是 answer delta、排在 15 个工具之前；改后它是 commentary，第一个 answer delta 在最后一个工具之后，最终输出不变。代价是每段文字要等 agy 把这一步做完才出现（中位约 0.6 s，最多约 2 s），答案不再逐字流出。要两者兼得，得改飞书插件，让 antigravity-cli 像 codex 一样在答案开始后仍保留过程区，这是 dist 改动，没做。
+
+同一回合跑的是 `gemini-4-neon-low`：这个私聊会话的 `thinkingLevel` 存的是 `low`（会话级设置，优先于模型配置的 `thinking: high`，/vcc 等也一样）。在那个私聊里发 `/think high` 即可。
+
 **agy 1.5.22（12/03 09:47–09:54 CST，RPC candidate，1.5.18/1.5.22 交替两轮，各 1 冷 + 4 热）：**
 
 | agy | 冷 首段文字 | 热 首段文字中位（n=8） |

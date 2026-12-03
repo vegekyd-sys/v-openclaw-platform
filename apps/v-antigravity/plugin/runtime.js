@@ -238,15 +238,16 @@ export function buildAgyArgv({ model, effort, conversation, workspaceDir, runDir
  * tool. agy itself reports every text segment of the turn in result.response,
  * so that field is not used.
  *
- * Text streams the way /vcodex shows it: every piece goes to the card as it
- * arrives (each delta is followed by a new text block, the point at which core
- * releases text it holds), and when the turn ends the card is replaced by the
- * final reply, so process text never stays in the answer. Core would otherwise
- * hold each segment until agy finishes the step (median 1.9 s, up to 4 s).
+ * Text is held per segment, as core does for /vcc: a segment followed by a tool
+ * call is commentary (the Feishu card's process), the segment at the end of the
+ * turn is the reply. Text must not be released as reply before agy has decided
+ * whether a tool follows: the Feishu card stops updating its process and tool
+ * lines at the first reply text of a non-codex runtime (2026-12-04 V, a DM turn
+ * with one opening sentence and 15 tools showed that sentence for 5 minutes).
  *
  *   agy                                        Claude Code record
  *   init                                       system/init (session_id)
- *   agent_response text_delta                  stream_event text delta, then a new text block (message_start on a new message)
+ *   agent_response text_delta                  stream_event text delta in one text block per segment (message_start on a new message)
  *   tool step (first update)                   stream_event tool_use block (start + stop, input = parameters)
  *   tool step DONE / ERROR                     user tool_result
  *   agent_response after a tool                message_stop, then a new message
@@ -254,7 +255,7 @@ export function buildAgyArgv({ model, effort, conversation, workspaceDir, runDir
  *   result                                     message_stop, result (text after the last tool)
  */
 export function createClaudeStreamTranslator() {
-  const s = { conv: undefined, open: false, seq: 0, index: 0, textIndex: null, afterTool: false, tools: new Set(), done: new Set(), segment: '', shown: false, trail: 0 };
+  const s = { conv: undefined, open: false, seq: 0, index: 0, textIndex: null, afterTool: false, tools: new Set(), done: new Set(), segment: '' };
   const evt = (event) => ({ type: 'stream_event', event });
   const openText = () => {
     s.textIndex = s.index++;
@@ -297,7 +298,7 @@ export function createClaudeStreamTranslator() {
           const message = `Antigravity CLI ${String(result.status ?? 'ERROR').toLowerCase()}: ${result.error ?? 'no response'}`;
           record.result = message; record.errors = [message];
         }
-        s.segment = ''; s.shown = false; s.trail = 0;
+        s.segment = '';
         out.push(record);
         return out;
       }
@@ -313,16 +314,8 @@ export function createClaudeStreamTranslator() {
         }
         if (typeof step.text_delta === 'string' && step.text_delta) {
           if (s.textIndex === null) out.push(...openText());
-          // A new segment after text already shown this turn starts on its own paragraph.
-          const gap = s.shown && !s.segment ? '\n\n'.slice(Math.min(2, s.trail)) : '';
-          const text = `${gap}${step.text_delta}`;
-          out.push(evt({ type: 'content_block_delta', index: s.textIndex, delta: { type: 'text_delta', text } }));
-          // Core holds text until the next block starts, so open one now: the piece
-          // reaches the card as it arrives instead of when agy finishes the step.
-          out.push(...stopText(), ...openText());
+          out.push(evt({ type: 'content_block_delta', index: s.textIndex, delta: { type: 'text_delta', text: step.text_delta } }));
           s.segment += step.text_delta;
-          s.shown = true;
-          s.trail = /^\n*$/u.test(text) ? s.trail + text.length : /\n*$/u.exec(text)[0].length;
         }
         return out;
       }
