@@ -1,0 +1,17 @@
+{
+  "baseRelease": "REPLACE_AT_STAGE",
+  "files": [
+    {
+      "source": "lab/release-files/session-delete-stall/session-accessor.sqlite-entry-store-VfW3gyuj.js",
+      "target": "openclaw/dist/session-accessor.sqlite-entry-store-VfW3gyuj.js",
+      "before": "6aa9f48818633ba024354e5bf1c838dd37e0690916cb6ae5dade5ce064c45ffd",
+      "after": "d989625c727dedd7ab59adbb8cf1a4a54adffd4f12234259c38253e6d0a6d98a"
+    },
+    {
+      "source": "lab/release-files/session-delete-stall/service-CzmmKrEg.js",
+      "target": "openclaw/dist/service-CzmmKrEg.js",
+      "before": "b9b76fc08f123317d43aba5071e2545408bfd937eb636d8b12aded07c55ebe90",
+      "after": "81bb9a6867a14374433443c926c34cc0fa7194a6885324fe6884134e9afaa2be"
+    }
+  ]
+}
