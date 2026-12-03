@@ -46,7 +46,6 @@ function modelSetup(preset, env, codex) {
   if (preset === 'deepseek') {
     const models = {
       'deepseek/deepseek-flash': { alias: 'deepseek', agentRuntime: { id: 'vlab-worker' }, params: { thinking: 'high' } },
-      'deepseek/deepseek-v4-pro': { alias: 'ds-pro', agentRuntime: { id: 'vlab-worker' } },
       ...(codex ? { 'deepseek/vds-deepseek-flash': { alias: 'vds', agentRuntime: { id: 'codex' }, params: { thinking: 'high', codexAppServerRuntimeModel: 'deepseek-flash' } } } : {}),
     };
     return {
@@ -56,7 +55,6 @@ function modelSetup(preset, env, codex) {
           agentRuntime: { id: 'vlab-worker' },
           models: [
             deepseekModel('deepseek-flash', 'DeepSeek V4.1 Flash'),
-            deepseekModel('deepseek-v4-pro', 'DeepSeek V4 Pro', ['text']),
             ...(codex ? [deepseekModel('vds-deepseek-flash', 'DeepSeek V4.1 Flash (Codex vds alias)')] : []),
           ],
         },
@@ -88,13 +86,58 @@ function modelSetup(preset, env, codex) {
         },
       },
       model: { primary: `aigw/${id}` },
-      models: { [`aigw/${id}`]: { alias: 'v', agentRuntime: { id: 'vlab-worker' }, params: { thinking: 'high' } } },
+      models: { [`aigw/${id}`]: { agentRuntime: { id: 'vlab-worker' }, params: { thinking: 'high' } } },
       fastModel: `aigw/${id}`,
       pluginIds: [],
       webProvider: null,
     };
   }
   throw new Error(`V_MODEL_PRESET must be one of ${MODEL_PRESETS.join(', ')}`);
+}
+
+// V's /vcodex (openclaw.json on V, 2026-12-02): GPT-6.2 Sol through the Codex app-server, thinking high.
+// The provider has no baseUrl or key: the owner's ChatGPT sign-in (`openclaw models auth login`) is an OpenClaw
+// auth profile, and the codex plugin hands its tokens to the app-server without writing them to disk.
+// 6.2 is not in the bundled catalogue, so the model row is written out as on V (docs/gpt62-sol-astra-20261118.md).
+export const VCODEX_MODEL = 'openai/gpt-6.2-sol';
+export function vcodexSetup() {
+  return {
+    provider: {
+      models: [{
+        id: 'gpt-6.2-sol', name: 'GPT-6.2 Sol', api: 'openai-chatgpt-responses', reasoning: true, input: ['text', 'image'],
+        cost: { input: 2, output: 10, cacheRead: 0.1, cacheWrite: 2.5 }, contextWindow: 500000, contextTokens: 272000, maxTokens: 128000,
+        compat: { supportsReasoningEffort: true, supportedReasoningEfforts: ['low', 'medium', 'high', 'xhigh', 'max'] },
+      }],
+    },
+    models: { [VCODEX_MODEL]: { alias: 'vcodex', agentRuntime: { id: 'codex' }, params: { thinking: 'high' } } },
+  };
+}
+
+// Who may talk to the bot (install.env V_ACCESS). Owner commands (commands.ownerAllowFrom) and the
+// owner-only core tools (cron, gateway, computer, ...) stay the owner's in every mode.
+export const ACCESS_MODES = ['open', 'owner'];
+
+/** V_ACCESS: open (default, as on V: colleagues may DM it and talk to it in groups) or owner (only the owner). */
+export function accessMode(env) {
+  const raw = String(env?.V_ACCESS ?? '').trim().toLowerCase();
+  if (!raw) return 'open';
+  if (!ACCESS_MODES.includes(raw)) throw new Error(`V_ACCESS must be one of ${ACCESS_MODES.join(', ')}`);
+  return raw;
+}
+
+/**
+ * channels.feishu access keys. Both modes need the owner's open_id: without it the first DM pairs
+ * (`v-ctl pair`) and groups stay off, so nobody else can become the owner by writing first.
+ *  - open: V's own policy (2026-12-01): DMs from anyone (dmPolicy open + allowFrom "*"), every group
+ *    and every sender in it without an @ (groupPolicy open + groupAllowFrom "*"); AGENTS.md's group
+ *    and "people other than the owner" rules decide when to answer and what never to use for them.
+ *  - owner: only the owner, in DMs and in groups. In this plugin groupAllowFrom gates group chat ids
+ *    and groupSenderAllowFrom gates senders, so: groups open, senders = the owner.
+ */
+export function feishuAccess(ownerOpenId, mode = 'open') {
+  if (!ownerOpenId) return { dmPolicy: 'pairing', groupPolicy: 'disabled', requireMention: true };
+  if (mode === 'owner') return { dmPolicy: 'allowlist', allowFrom: [ownerOpenId], groupPolicy: 'open', groupSenderAllowFrom: [ownerOpenId], requireMention: false };
+  return { dmPolicy: 'open', allowFrom: ['*'], groupPolicy: 'open', groupAllowFrom: ['*'], requireMention: false };
 }
 
 /**
@@ -105,21 +148,59 @@ function modelSetup(preset, env, codex) {
  * @param {string} o.workspace
  * @param {Record<string,string>} o.env  install.env + secrets.env merged; values are only tested for presence
  * @param {string|null} [o.codexCommand] native codex binary, when the codex CLI is installed
+ * @param {string|null} [o.claudeCommand] Claude Code, when the release installed it (/vcc)
  * @param {string} [o.etcDir]     /etc/v (desktop handoff admin token)
  */
+/** install.env V_UNREACHABLE: comma-separated service names preflight could not reach. */
+export const unreachableServices = (env) => new Set(String(env?.V_UNREACHABLE ?? '').split(',').map((x) => x.trim().toLowerCase()).filter(Boolean));
+
+// V's /vcc (openclaw.json on V, 2026-12-02): Claude Opus 5.5 through OpenClaw's claude-cli backend
+// (Claude Code, found on PATH as /opt/v/bin/claude), thinking high. No anthropic provider row and no
+// contextTokens: with either, Opus 5.5 lost its thinking metadata (docs/experiments/vcc-compact-window.md).
+// The sign-in belongs to Claude Code itself (`claude auth login`), not to OpenClaw.
+export const VCC_MODEL = 'anthropic/claude-opus-5-5';
+export const vccModels = () => ({ [VCC_MODEL]: { alias: 'vcc', agentRuntime: { id: 'claude-cli' }, params: { thinking: 'high' } } });
+
+/**
+ * Claude Code's own user settings for the service user (~/.claude/settings.json, env keys merged in),
+ * as on V (scripts/configure-v-claude-code-compact-window.mjs, #341): the 900k compaction window.
+ * OpenClaw clears this name from the claude process's environment, so a Gateway env line would not
+ * reach it; Claude Code reads its settings file itself.
+ */
+export const CLAUDE_CODE_SETTINGS_ENV = { CLAUDE_CODE_AUTO_COMPACT_WINDOW: '900000' };
+
 export function createConfig(o) {
   if (!PROFILES.includes(o.profile)) throw new Error(`profile must be one of ${PROFILES.join(', ')}`);
   const env = o.env ?? {};
   const has = (k) => typeof env[k] === 'string' && env[k].length > 0;
   const preset = env.V_MODEL_PRESET || 'deepseek';
-  const codex = preset === 'deepseek' && !!o.codexCommand;
-  const m = modelSetup(preset, env, codex);
+  // The Codex harness carries /vds (DeepSeek preset) and /vcodex (the owner's ChatGPT login).
+  const vds = preset === 'deepseek' && !!o.codexCommand;
+  // As on V: /vcodex whenever the Codex CLI is there, /vcc whenever Claude Code is.
+  const vcodex = !!o.codexCommand;
+  const vcc = !!o.claudeCommand;
+  const codex = vds || vcodex;
+  const m = modelSetup(preset, env, vds);
+  if (vcodex) {
+    const vc = vcodexSetup();
+    m.providers.openai = vc.provider;
+    Object.assign(m.models, vc.models);
+    m.pluginIds = [...m.pluginIds, 'openai'];
+  }
+  if (vcc) {
+    Object.assign(m.models, vccModels());
+    m.pluginIds = [...m.pluginIds, 'anthropic'];
+  }
   const standalone = o.profile === 'standalone';
   const feishu = standalone && has('FEISHU_APP_ID') && has('FEISHU_APP_SECRET');
   const ownerOpenId = env.V_OWNER_FEISHU_OPEN_ID || '';
   if (ownerOpenId && !/^ou_[0-9a-zA-Z]+$/.test(ownerOpenId)) throw new Error('V_OWNER_FEISHU_OPEN_ID must look like ou_...');
-  const embeddings = has('GOOGLE_API_KEY');
-  const xai = has('XAI_API_KEY');
+  const access = accessMode(env);
+  // Services preflight found unreachable from this machine (install.env V_UNREACHABLE=google,xai):
+  // their key, if given, is left unused so V does not keep failing on them.
+  const unreachable = unreachableServices(env);
+  const embeddings = has('GOOGLE_API_KEY') && !unreachable.has('google');
+  const xai = has('XAI_API_KEY') && !unreachable.has('xai');
   const maxWorkers = Math.max(1, Math.min(48, Number(env.V_WORKERS_MAX || 4) || 4));
   const plugin = (p) => path.join(o.releaseDir, p);
 
@@ -134,6 +215,9 @@ export function createConfig(o) {
     'vlab-agent-worker-isolation', 'v-session-relay', 'memory-core', ...m.pluginIds,
     ...(codex ? ['codex'] : []), ...(feishu ? ['feishu'] : []), ...(embeddings ? ['google'] : []), ...(xai ? ['xai'] : []),
     'browser', 'document-extract', 'web-readability', 'file-transfer',
+    // As on V (openclaw.json, 2026-12-03): the owner's other computers join as OpenClaw nodes
+    // (device-pair: join codes and `openclaw connect`), and the computer tool drives a node's screen.
+    ...(standalone ? ['device-pair', 'cua-computer'] : []),
   ];
   // Only V's own plugins load by path. Official plugins (feishu, codex, providers) must
   // come from OpenClaw's own npm install: a path-loaded copy has origin "config" and the
@@ -144,6 +228,10 @@ export function createConfig(o) {
     gateway: {
       mode: 'local', bind: 'loopback', port: Number(env.V_GATEWAY_PORT || 18789),
       auth: { mode: 'token', token: ref('OPENCLAW_GATEWAY_TOKEN') },
+      // V's trustedProxies: cloudflared reaches the Gateway on 127.0.0.1 with X-Forwarded-For. Trusting it
+      // attributes those connections to the real client (remote, so a new node always waits for approval);
+      // without it the Gateway refuses them (proxy_attribution_required).
+      ...(standalone ? { trustedProxies: ['127.0.0.1/32'] } : {}),
       http: { endpoints: { responses: { enabled: true } } },
       // A sandbox never hot-reloads: the Portal rewrites the file and restarts on its own terms,
       // and a reload here closes the Worker pool for good (V, 2026-09-20).
@@ -156,12 +244,16 @@ export function createConfig(o) {
         model: m.model,
         models: m.models,
         modelPolicy: { allow: Object.keys(m.models) },
-        ...(xai ? { imageModel: { primary: 'xai/grok-4.7' } } : {}),
+        // Image understanding on DeepSeek Flash (Tianyi, 2026-11-28; V itself uses grok): no extra key needed.
+        // xAI, when its key is there, is only the fallback.
+        imageModel: { primary: m.fastModel, ...(xai ? { fallbacks: ['xai/grok-4.7'] } : {}) },
         thinkingDefault: 'high',
         typingMode: 'instant',
         reasoningDefault: 'off',
         maxConcurrent: 8,
-        heartbeat: { every: '0m' },
+        // As on V: no heartbeat runs, and heartbeat-delivered system events (a node command's completion
+        // receipt) stay internal instead of reaching the owner with OpenClaw's "First heartbeat alert" tip.
+        heartbeat: { every: '0m', target: 'none' },
         contextPruning: { mode: 'cache-ttl', ttl: '1m' },
         // V's compaction: the Worker plugin's quality-checked provider, one retry when the summary fails its check.
         compaction: { mode: 'safeguard', keepRecentTokens: 8000, recentTurnsPreserve: 3, midTurnPrecheck: { enabled: true }, timeoutSeconds: 360, model: m.fastModel, notifyUser: true, provider: 'versa-fast-quality-v1', qualityGuard: { enabled: true, maxRetries: 1 } },
@@ -197,14 +289,22 @@ export function createConfig(o) {
       // A sandbox has no channel to answer an approval or a detached result on (Mirror V's list).
       // `message` too: with no channel the agent's message tool posts to internal-ui and the
       // image or text is lost (Mirror V, 2026-11-27). Standalone has Feishu and keeps it.
-      deny: standalone ? [] : ['gateway', 'cron', 'ask_user', 'sessions_yield', 'message', 'image_generate', 'video_generate', 'music_generate'],
+      // portal (core) only mounts a local port into this machine's Control UI Portals: the owner never
+      // sees that page, and the agent took it for a shareable link. V does not use it either.
+      // terminal: a customer machine has no operator-opened shared terminal; the agent uses exec. A first
+      // call to terminal fails and the run is then recorded as failed although it recovered (2026-11-28 02:30, 20:00).
+      deny: standalone ? ['portal', 'terminal'] : ['gateway', 'cron', 'ask_user', 'sessions_yield', 'message', 'image_generate', 'video_generate', 'music_generate', 'portal'],
       sessions: { visibility: 'all' },
       web: m.webProvider ? { search: { enabled: true, provider: m.webProvider }, fetch: { provider: m.webProvider } } : { search: { enabled: true } },
       elevated: { enabled: false },
       // One owner's own machine: no approval prompt the channel could not answer.
-      exec: { host: 'gateway', security: 'full', ask: 'off' },
+      // host auto is V's (V leaves tools.exec unset): this machine unless a call names host=node, one of the
+      // owner's other computers; a hard 'gateway' refuses host=node and hides Codex's node_exec.
+      exec: { host: 'auto', security: 'full', ask: 'off' },
     },
-    skills: { install: { nodeManager: 'npm' } },
+    // As on V: Skill Workshop applies approved proposals itself, but never runs its own review on a
+    // timer (autonomous off); with it on, V Clone's reviews failed on over-long skill descriptions.
+    skills: { install: { nodeManager: 'npm' }, workshop: { approvalPolicy: 'auto', maxSkillBytes: 100000, autonomous: { mode: 'off' } } },
     plugins: {
       enabled: true,
       allow: pluginAllow,
@@ -215,7 +315,8 @@ export function createConfig(o) {
         ...(embeddings ? { google: { enabled: true } } : {}),
         ...(xai ? { xai: { enabled: true } } : {}),
         ...(feishu ? { feishu: { enabled: true } } : {}),
-        ...(codex ? { codex: { enabled: true, config: { codexPlugins: { enabled: false }, codexDynamicToolsLoading: 'searchable', codexDynamicToolsExclude: ['openclaw'], appServer: { mode: 'yolo', approvalPolicy: 'never', sandbox: 'danger-full-access', command: o.codexCommand } } } } : {}),
+        ...(standalone ? { 'cua-computer': { enabled: true }, 'device-pair': devicePairEntry(env) } : {}),
+        ...(codex ? { codex: { enabled: true, config: { codexPlugins: { enabled: false }, codexDynamicToolsLoading: 'searchable', codexDynamicToolsExclude: ['openclaw'], appServer: { mode: 'yolo', serviceTier: 'priority', approvalPolicy: 'never', sandbox: 'danger-full-access', command: o.codexCommand } } } } : {}),
         'v-session-relay': { enabled: true, config: { workerGuard: true, ...(env.V_OWNER_NAME ? { ownerName: env.V_OWNER_NAME } : {}) } },
         'vlab-agent-worker-isolation': {
           enabled: true,
@@ -233,20 +334,12 @@ export function createConfig(o) {
     },
   };
   if (feishu) {
-    // V's channels.feishu, one bot for one owner: websocket, streaming card, no tool groups.
+    // V's channels.feishu: one owner, websocket, streaming card, no tool groups; who may write: feishuAccess.
     cfg.channels = {
       feishu: {
         enabled: true, appId: ref('FEISHU_APP_ID'), appSecret: ref('FEISHU_APP_SECRET'),
         domain: env.FEISHU_DOMAIN === 'lark' ? 'lark' : 'feishu', connectionMode: 'websocket',
-        dmPolicy: ownerOpenId ? 'allowlist' : 'pairing',
-        ...(ownerOpenId ? { allowFrom: [ownerOpenId] } : {}),
-        // Groups (the owner's task rooms): only the owner's messages come in, without an @ (as on V,
-        // where AGENTS.md's group rules keep V quiet). In this plugin groupAllowFrom gates group
-        // chat ids and groupSenderAllowFrom gates senders, so: groups open, senders = the owner.
-        // Without a known owner, groups stay off.
-        ...(ownerOpenId
-          ? { groupPolicy: 'open', groupSenderAllowFrom: [ownerOpenId], requireMention: false }
-          : { groupPolicy: 'disabled', requireMention: true }),
+        ...feishuAccess(ownerOpenId, access),
         streaming: { mode: 'partial', block: { enabled: false } },
         reactionNotifications: 'own', typingIndicator: true, resolveSenderNames: true,
         capabilities: ['inlineButtons'], renderMode: 'auto',
@@ -266,6 +359,18 @@ export function createConfig(o) {
     };
   }
 
+  // Night Shift, only when its service is known: the Gateway's workboard (bundled with core) and
+  // V's nightshift-feishu plugin, which turns Feishu review-card clicks into calls to the service.
+  if (has('V_NIGHTSHIFT_URL')) {
+    let url;
+    try { url = new URL(env.V_NIGHTSHIFT_URL); } catch { throw new Error('V_NIGHTSHIFT_URL must be a URL such as http://127.0.0.1:24879'); }
+    if (!['http:', 'https:'].includes(url.protocol)) throw new Error('V_NIGHTSHIFT_URL must use http or https');
+    pluginAllow.push('workboard', 'nightshift-feishu');
+    loadPaths.push(plugin('plugins/nightshift-feishu'));
+    cfg.plugins.entries.workboard = { enabled: true };
+    cfg.plugins.entries['nightshift-feishu'] = { enabled: true, config: { baseUrl: env.V_NIGHTSHIFT_URL } };
+  }
+
   // Desktop takeover and computer use (V's v-desktop-handoff + cua node), only when asked for:
   // headed Chrome on the host display :99, the share-link plugin, and the computer tool.
   if (env.V_DESKTOP === '1') {
@@ -276,7 +381,8 @@ export function createConfig(o) {
       extraArgs: ['--window-position=0,0', '--window-size=1280,760'],
       ssrfPolicy: { allowedHostnames: ['localhost', '127.0.0.1'] },
     };
-    pluginAllow.push('v-desktop-handoff', 'cua-computer');
+    pluginAllow.push('v-desktop-handoff');
+    if (!pluginAllow.includes('cua-computer')) pluginAllow.push('cua-computer');
     loadPaths.push(plugin('plugins/desktop-handoff'));
     cfg.plugins.entries['cua-computer'] = { enabled: true };
     cfg.plugins.entries['v-desktop-handoff'] = {
@@ -290,9 +396,105 @@ export function createConfig(o) {
         ...(feishu && ownerOpenId ? { controlAnywhereActors: [`feishu:${ownerOpenId}`] } : {}),
       },
     };
-    cfg.tools.alsoAllow = ['computer'];
+  }
+  // computer as on V: V's own desktop (V_DESKTOP=1) or a node's screen; the tool shows up only when
+  // a connected node can take screenshots and act. Owner-only in core.
+  if (standalone || env.V_DESKTOP === '1') cfg.tools.alsoAllow = ['computer'];
+
+  // V Browser (V_BROWSER=1): the owner's own Chrome through the V Browser extension, the same plugins
+  // and profiles as V's openclaw.json (the Worker config is derived from this one). Standalone only:
+  // it needs a trusted channel sender, which a sandbox does not have.
+  if (standalone && env.V_BROWSER === '1') {
+    const links = vbrowserLinks(env);
+    cfg.browser = cfg.browser ?? {};
+    const allowed = new Set(cfg.browser.ssrfPolicy?.allowedHostnames ?? []);
+    allowed.add(VBROWSER.cdpHost);
+    cfg.browser.ssrfPolicy = { ...(cfg.browser.ssrfPolicy ?? {}), allowedHostnames: [...allowed] };
+    cfg.browser.profiles = { ...(cfg.browser.profiles ?? {}), ...vbrowserProfiles(vbrowserSlots(env)) };
+    pluginAllow.push('v-browser-device', 'v-browser-fill');
+    loadPaths.push(plugin('plugins/v-browser-device'), plugin('plugins/v-browser-fill'));
+    cfg.plugins.entries['v-browser-device'] = {
+      enabled: true, hooks: { allowConversationAccess: true },
+      config: {
+        brokerUrl: `http://127.0.0.1:${VBROWSER.adminPort}`,
+        adminTokenFile: path.join(o.etcDir ?? '/etc/v', 'vbrowser', 'broker-admin-token'),
+        profilePrefix: 'vbrowser-', leaseTtlMs: 300000, pairingTtlMs: 600000,
+        // Always set: the plugin's own default is V's install page.
+        installUrl: links.installUrl,
+        autoAcquireSingleDevice: false,
+        // Each channel sender is its own principal (feishu:<open_id>): everyone who can talk to this
+        // instance pairs their own Chrome. Aliases only join several identities of one person.
+        ...(vbrowserAliases(env) ? { principalAliases: vbrowserAliases(env) } : {}),
+        // One-click pairing links through the central page (default); V_BROWSER_PAIR_PAGE_URL= (empty)
+        // gives bare codes to paste. The plugin falls back to the Broker's pairingUrl, which is empty too then.
+        ...(vbrowserPairPage(env) ? { pairPageUrl: vbrowserPairPage(env) } : {}),
+      },
+    };
+    cfg.plugins.entries['v-browser-fill'] = { enabled: true };
   }
   return cfg;
+}
+
+/** The path a Cloudflare tunnel forwards to the Gateway for nodes (the WebSocket and one-time /j/<code> links). */
+export const NODES_PATH = '/v-node';
+
+/**
+ * device-pair as on V. V's Gateway listens on its LAN; a customer's stays on loopback behind the tunnel,
+ * so join links carry the public address: wss://<V_PUBLIC_ORIGIN host>/v-node. Without a public
+ * origin, `openclaw devices join-code` says the Gateway is loopback-only, and nothing else changes.
+ */
+export function devicePairEntry(env) {
+  const origin = env?.V_PUBLIC_ORIGIN || '';
+  if (!/^https:\/\/[^\s/]+$/.test(origin)) return { enabled: true };
+  return { enabled: true, config: { publicUrl: `wss://${new URL(origin).host}${NODES_PATH}` } };
+}
+
+/** V Browser's fixed layout (the installer's distro/install/lib/vbrowser.mjs uses the same numbers; a test keeps them equal). */
+export const VBROWSER = Object.freeze({ slots: 16, cdpHost: 'v-browser-cdp.localhost', facadePortBase: 24900, brokerPort: 23890, adminPort: 23891, pathPrefix: '/v-browser', pairPageUrl: 'https://vbrowser.tianyi.live/pair' });
+
+/** The central pairing page: the default unless V_BROWSER_PAIR_PAGE_URL is set (empty = off). Same rule as lib/vbrowser.mjs pairPageUrl. */
+function vbrowserPairPage(env) {
+  const v = env.V_BROWSER_PAIR_PAGE_URL;
+  return v === undefined ? VBROWSER.pairPageUrl : String(v).trim();
+}
+
+export function vbrowserLinks(env) {
+  const origin = env?.V_PUBLIC_ORIGIN || '';
+  if (origin) {
+    if (!/^https?:\/\/[^\s/]+$/.test(origin)) throw new Error('V_PUBLIC_ORIGIN must be an origin like https://v.example.com (no path)');
+    const u = new URL(origin);
+    return { public: true, installUrl: `${origin}${VBROWSER.pathPrefix}/`, wsUrl: `${u.protocol === 'https:' ? 'wss:' : 'ws:'}//${u.host}${VBROWSER.pathPrefix}` };
+  }
+  return { public: false, installUrl: `http://127.0.0.1:${VBROWSER.brokerPort}${VBROWSER.pathPrefix}/`, wsUrl: `ws://127.0.0.1:${VBROWSER.brokerPort}${VBROWSER.pathPrefix}` };
+}
+
+/** V_BROWSER_PRINCIPAL_ALIASES (install.env, optional): JSON {"<channel>:<id>": "<channel>:<id>", ...} for any number of people. */
+export function vbrowserAliases(env) {
+  const raw = env?.V_BROWSER_PRINCIPAL_ALIASES;
+  if (!raw) return null;
+  let map;
+  try { map = JSON.parse(raw); } catch { throw new Error('V_BROWSER_PRINCIPAL_ALIASES must be a JSON object'); }
+  if (!map || typeof map !== 'object' || Array.isArray(map)) throw new Error('V_BROWSER_PRINCIPAL_ALIASES must be a JSON object');
+  for (const [k, v] of Object.entries(map)) {
+    if (!/^[a-z0-9_-]+:[A-Za-z0-9_.@-]+$/.test(k) || typeof v !== 'string' || !/^[a-z0-9_-]+:[A-Za-z0-9_.@-]+$/.test(v)) throw new Error(`V_BROWSER_PRINCIPAL_ALIASES: "${k}" -> "${v}" must both look like <channel>:<id>`);
+  }
+  return Object.keys(map).length ? map : null;
+}
+
+/** V_BROWSER_SLOTS (default 16, 1-48): devices the whole deployment can have connected. */
+export function vbrowserSlots(env) {
+  const raw = env?.V_BROWSER_SLOTS;
+  if (raw === undefined || raw === '') return VBROWSER.slots;
+  const n = Number(raw);
+  if (!Number.isInteger(n) || n < 1 || n > 48) throw new Error('V_BROWSER_SLOTS must be a whole number from 1 to 48');
+  return n;
+}
+
+export function vbrowserProfiles(slots = VBROWSER.slots) {
+  return Object.fromEntries(Array.from({ length: slots }, (_, i) => [
+    `vbrowser-${String(i + 1).padStart(2, '0')}`,
+    { cdpUrl: `http://vbrowser:\${V_BROWSER_RELAY_TOKEN}@${VBROWSER.cdpHost}:${VBROWSER.facadePortBase + i + 1}`, attachOnly: true },
+  ]));
 }
 
 /** Codex's own config for the /vds harness (V's codex-home/config.toml, minus V's projects and plugins). */

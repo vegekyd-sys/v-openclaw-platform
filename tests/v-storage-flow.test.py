@@ -94,5 +94,59 @@ class Flow(unittest.TestCase):
             self.assertIn(word, text)
 
 
+MOUNTINFO = """\
+24 1 252:2 / / rw,relatime shared:1 - ext4 /dev/vda2 rw
+50 24 252:16 / /srv/openclaw-data/disk1 rw,relatime shared:30 - ext4 /dev/vdb rw
+51 24 252:16 /openclaw/nightshift-instances /home/openclaw/.openclaw/nightshift/instances rw,relatime shared:30 - ext4 /dev/vdb rw
+52 24 252:16 /openclaw/t0/output-alt /srv/openclaw-data/output-alt rw,relatime shared:30 - ext4 /dev/vdb rw
+53 24 252:16 /openclaw/t0/ws\\040tmp /home/openclaw/w\\040s/tmp rw,relatime shared:30 - ext4 /dev/vdb rw
+60 24 0:55 / /lhcos-data rw - fuse.cosfs cosfs rw
+"""
+
+
+class ByDisk(unittest.TestCase):
+    def test_binds_from_mountinfo(self):
+        b = f.t1_binds(MOUNTINFO, "/srv/openclaw-data/disk1")
+        self.assertEqual([x["path"] for x in b], ["/home/openclaw/.openclaw/nightshift/instances",
+                                                   "/srv/openclaw-data/output-alt", "/home/openclaw/w s/tmp"])
+        self.assertEqual(b[1]["src"], "/openclaw/t0/output-alt")
+
+    def test_tier_of_path(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            binds = [{"path": tmp + "/a/inner"}]
+            os.makedirs(tmp + "/a/inner")
+            os.makedirs(tmp + "/b")
+            dev = os.stat(tmp).st_dev
+            self.assertEqual(f.tier_of_path(tmp + "/a", binds, root_dev=dev), "T0+T1")
+            self.assertEqual(f.tier_of_path(tmp + "/b", binds, root_dev=dev), "T0")
+            self.assertEqual(f.tier_of_path(tmp + "/b", binds, root_dev=dev + 1), "T1")
+            self.assertIsNone(f.tier_of_path(tmp + "/missing", binds, root_dev=dev))
+
+    def test_summary_separates_the_disks(self):
+        cur = rec(0, 400 * GB, cats={"makaron-db": 57 * GB, "work": 83 * GB, "output-alt": 27 * GB,
+                                     "nightshift": 219 * GB, "codex-rollout-yesterday": 2 * GB})
+        cur["catTier"] = {"makaron-db": "T0", "work": "T0", "output-alt": "T1", "nightshift": "T0+T1",
+                          "codex-rollout-yesterday": "T0"}
+        cur["binds"] = [{"path": "/srv/openclaw-data/output-alt", "src": "/openclaw/t0/output-alt", "bytes": 27 * GB},
+                        {"path": "/home/openclaw/makaron-openclaw/.openclaw-local/workspace/tmp", "bytes": 30 * GB},
+                        {"path": "/home/openclaw/.openclaw/nightshift/instances", "bytes": None}]
+        with mock.patch.object(f, "receipts_since", return_value={}):
+            text = f.summary(cur, [], AUTOGROW, f.monthly_cost(cur, AUTOGROW, P), P, NOW)
+        self.assertIn("系统盘上：work 83 GB、makaron-db 57 GB", text)
+        self.assertIn("数据盘上：output-alt 27 GB", text)
+        self.assertIn("跨两块盘", text)
+        self.assertIn("workspace/tmp 30 GB", text)
+        self.assertIn("~/.openclaw/nightshift/instances ?", text)
+
+    def test_system_disk_alert_names_only_system_disk_growers(self):
+        hist = [rec(d, (400 + 10 * (7 - d)) * GB, cats={"work": (80 + 3 * (7 - d)) * GB,
+                                                         "output-alt": (20 + 5 * (7 - d)) * GB}) for d in range(7, 0, -1)]
+        cur = rec(0, 470 * GB, cats={"work": 101 * GB, "output-alt": 55 * GB})
+        cur["catTier"] = {"work": "T0", "output-alt": "T1"}
+        msg = dict(f.problems(cur, hist, AUTOGROW, P, NOW, f.monthly_cost(cur, AUTOGROW, P), {}))["t0-full"]
+        self.assertIn("work", msg)
+        self.assertNotIn("output-alt", msg)
+
+
 if __name__ == "__main__":
     unittest.main()

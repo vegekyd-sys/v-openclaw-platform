@@ -59,6 +59,7 @@ function fixtureRepo(t) {
       worker: { suffix: '.worker', install: 'plugin-dir', pluginId: 'w', target: 'plugins/worker' },
     },
     notIncluded: { '.dingtalk': 'not for customers' },
+    vplugins: { 'deepseek-web': { dir: 'apps/v-deepseek-web/plugin' } },
     ops: { 'scripts/op.py': 'an ops script' },
   }));
   const ai = [['transports.mjs', 'V ai\n', 'modified', 'npm ai\n']];
@@ -86,9 +87,25 @@ function fixtureRepo(t) {
   write(repo, 'apps/v-deepseek-web/plugin/tests/deepseek.test.mjs', 'not shipped\n');
   write(repo, 'apps/v-desktop-handoff/desktop/start-desktop.sh', '#!/bin/sh\n', 0o755);
   write(repo, 'apps/v-desktop-handoff/service/tests/server.test.mjs', 'not shipped\n');
+  writeVBrowser(repo);
+  write(repo, 'apps/v-token-dashboard/systemd/install.py', '#!/usr/bin/env python3\n', 0o755);
+  write(repo, 'apps/v-token-dashboard/local_snapshot.py', '# collector\n');
+  write(repo, 'apps/v-token-dashboard/test_local.py', 'not shipped\n');
+  write(repo, 'apps/v-token-dashboard/edge/test.mjs', 'not shipped\n');
+  write(repo, 'apps/v-token-dashboard/edge/install-agent.py', 'macOS only\n');
   git(repo, 'add', '-A');
   git(repo, 'commit', '-qm', 'main');
   return repo;
+}
+
+const VB_FILES = [['app/broker/main.mjs', 'broker\n'], ['plugin/index.js', 'plugin\n'], ['extension/v-browser-extension-0.3.0.zip', 'PK zip\n']];
+const VB_GW = [['relay-server-X.js', 'V relay\n', 'modified', 'npm relay\n']];
+function writeVBrowser(repo, { files = VB_FILES, listed = VB_FILES, upstream = '2026.9.1' } = {}) {
+  const base = 'distro/runtime/vbrowser';
+  write(repo, `${base}/manifest.json`, `${JSON.stringify({ schema: 'v-distro-vbrowser/1', source: { repo: 'vegekyd-sys/v-browser', commit: 'b'.repeat(40) }, files: listed.map(([p, d]) => ({ path: p, sha256: sha(Buffer.from(d)), bytes: Buffer.byteLength(d) })) }, null, 1)}\n`);
+  for (const [p, d] of files) write(repo, `${base}/files/${p}`, d);
+  write(repo, `${base}/gateway/manifest.json`, captureManifest('vbrowser-gateway-fixture', VB_GW, { upstream }));
+  for (const [p, d] of VB_GW) write(repo, `${base}/gateway/files/${p}`, d);
 }
 
 const build = (repo, extra = {}) => buildPackage({ repo, release: REL, version: '0.1.0-test', 'captured-ref': 'captured-store', ...extra });
@@ -133,6 +150,8 @@ test('manifest records sources, components and every file; system tar unpacks it
     'runtime/locks/core-openclaw/package-lock.json', 'install/install.sh', 'install/lib/vctl.mjs', 'config/openclaw-config.mjs',
     'workspace/AGENTS.md', 'optional/optional.json', 'optional/desktop/plugin/index.js', 'optional/desktop/desktop/start-desktop.sh', 'vplugins/deepseek-web/index.js']) assert.ok(paths.includes(p), p);
   assert.ok(!paths.some((p) => p.includes('/tests/')), 'desktop tests stay in the repo');
+  assert.ok(paths.includes('optional/usage/systemd/install.py') && paths.includes('optional/usage/local_snapshot.py'));
+  assert.ok(!paths.some((p) => /optional\/usage\/(test_|edge\/test\.mjs|edge\/install-agent)/.test(p)), 'usage tests and the Mac installer stay in the repo');
   assert.ok(!paths.includes('install/lib/vctl.test.mjs'));
   const dir = untar(t, built.tgz);
   const pkg = path.join(dir, 'v-distro-0.1.0-test');
@@ -222,4 +241,63 @@ test('distro overlays (V bytes outside platform captures) ship with their manife
   git(repo, 'mv', `distro/runtime/overlays/${REL}`, 'distro/runtime/overlays/other-release');
   git(repo, 'commit', '-qm', 'overlay for another release only');
   assert.throws(() => build(repo), /no distro\/runtime\/overlays\/fixture-rel-20261127\/core-ai\/manifest.json/);
+});
+
+test('a vplugin pinned to an older commit ships those bytes only when they match the pinned sha256s', (t) => {
+  const repo = fixtureRepo(t);
+  write(repo, 'extensions/old-plugin/index.js', 'export default 1;\n');
+  write(repo, 'extensions/old-plugin/index.test.mjs', 'not shipped\n');
+  git(repo, 'add', '-A');
+  git(repo, 'commit', '-qm', 'old plugin');
+  const old = git(repo, 'rev-parse', 'HEAD');
+  git(repo, 'rm', '-rq', 'extensions');
+  const setPin = (sha) => {
+    const c = JSON.parse(fs.readFileSync(path.join(repo, 'distro/runtime/components.json'), 'utf8'));
+    c.vplugins['old-plugin'] = { dir: 'extensions/old-plugin', commit: old, sha256: { 'index.js': sha } };
+    write(repo, 'distro/runtime/components.json', JSON.stringify(c));
+    git(repo, 'add', '-A');
+    git(repo, 'commit', '-qm', 'pin');
+  };
+  setPin(createHash('sha256').update('export default 1;\n').digest('hex'));
+  const paths = build(repo).manifest.files.map((f) => f.path);
+  assert.ok(paths.includes('vplugins/old-plugin/index.js'));
+  assert.ok(!paths.includes('vplugins/old-plugin/index.test.mjs'));
+  setPin('0'.repeat(64));
+  assert.throws(() => build(repo), /old-plugin: files differ from the pinned sha256s: index.js/);
+});
+
+test('release.json names a captured V release and a full captured-store commit; release-build.sh is valid bash', async () => {
+  const fsm = await import('node:fs');
+  const { spawnSync } = await import('node:child_process');
+  const rel = JSON.parse(fsm.readFileSync(new URL('../release.json', import.meta.url), 'utf8'));
+  assert.deepEqual(Object.keys(rel).sort(), ['capturedStore', 'release']);
+  assert.match(rel.capturedStore, /^[0-9a-f]{40}$/);
+  assert.ok(fsm.existsSync(new URL(`../../release/captured/${rel.release}/manifest.json`, import.meta.url)), `release/captured/${rel.release}/manifest.json`);
+  const sh = new URL('./release-build.sh', import.meta.url).pathname;
+  assert.equal(spawnSync('bash', ['-n', sh]).status, 0);
+});
+
+test('V Browser ships under optional/vbrowser with its Gateway overlay in capture format; bytes are checked against the manifests', (t) => {
+  const repo = fixtureRepo(t);
+  const m = build(repo).manifest;
+  const paths = m.files.map((f) => f.path);
+  for (const p of ['optional/vbrowser/manifest.json', 'optional/vbrowser/app/broker/main.mjs', 'optional/vbrowser/plugin/index.js',
+    'optional/vbrowser/extension/v-browser-extension-0.3.0.zip', 'optional/vbrowser/gateway/manifest.json', 'optional/vbrowser/gateway/dist/relay-server-X.js']) assert.ok(paths.includes(p), p);
+  const optional = JSON.parse(fs.readFileSync(path.join(untar(t, build(repo).tgz), 'v-distro-0.1.0-test/optional/optional.json'), 'utf8'));
+  assert.equal(optional.components.vbrowser.included, true);
+  assert.equal(optional.components.vbrowser.enable, 'V_BROWSER=1');
+  assert.deepEqual(optional.components.vbrowser.gateway, { capture: 'vbrowser-gateway-fixture', files: 1, base: 'openclaw@2026.9.1' });
+
+  write(repo, 'distro/runtime/vbrowser/files/plugin/index.js', 'tampered\n');
+  git(repo, 'commit', '-qam', 'tamper');
+  assert.throws(() => build(repo), /vbrowser\/files\/plugin\/index.js sha256 differs from its manifest/);
+  writeVBrowser(repo, { files: [...VB_FILES, ['plugin/extra.js', 'x\n']] });
+  git(repo, 'add', '-A');
+  git(repo, 'commit', '-qm', 'extra');
+  assert.throws(() => build(repo), /plugin\/extra.js is not in distro\/runtime\/vbrowser\/manifest.json/);
+  writeVBrowser(repo, { upstream: '2026.8.1' });
+  git(repo, 'rm', '-q', 'distro/runtime/vbrowser/files/plugin/extra.js');
+  git(repo, 'add', '-A');
+  git(repo, 'commit', '-qm', 'other upstream');
+  assert.throws(() => build(repo), /V Browser Gateway capture is over openclaw 2026.8.1, core over 2026.9.1/);
 });

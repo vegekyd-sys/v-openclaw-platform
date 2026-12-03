@@ -1,6 +1,7 @@
 """Enrich a usage snapshot on V using session metadata and the owning Feishu app."""
 import gzip
 import json
+import os
 import re
 import sqlite3
 import sys
@@ -13,6 +14,8 @@ from pathlib import Path
 
 ROOT = Path.home() / ".openclaw"
 NO_PERSON = {"未归属", "系统任务"}
+FEISHU_NAMES = ("飞书通讯录", "飞书群成员")
+BASES = {"feishu": "https://open.feishu.cn", "lark": "https://open.larksuite.com"}
 
 
 def display_name(value):
@@ -64,11 +67,33 @@ def session_labels(snapshot, root):
     return sessions, chats
 
 
-def api(path, token=None, payload=None):
+def feishu_app(root, environ=os.environ):
+    """App ID, secret and API origin for read-only name lookups.
+
+    The environment wins (V_USAGE_FEISHU_APP_ID/SECRET, or lark-cli's LARKSUITE_CLI_APP_ID/SECRET
+    as an installed Mirror V provides them); otherwise the plain values in openclaw.json, as on V.
+    A value that is not a plain string (a SecretRef) is not resolved here."""
+    try:
+        cfg = json.loads((root / "openclaw.json").read_text())["channels"]["feishu"]
+    except (OSError, ValueError, KeyError, TypeError):
+        cfg = {}
+    account = (cfg.get("accounts") or {}).get("default") or {}
+    domain = environ.get("V_USAGE_FEISHU_DOMAIN") or account.get("domain") or cfg.get("domain") or "feishu"
+    base = BASES.get(domain, BASES["feishu"])
+    for prefix in ("V_USAGE_FEISHU_APP_", "LARKSUITE_CLI_APP_"):
+        if environ.get(prefix + "ID") and environ.get(prefix + "SECRET"):
+            return environ[prefix + "ID"], environ[prefix + "SECRET"], base
+    app, secret = account.get("appId") or cfg.get("appId"), account.get("appSecret") or cfg.get("appSecret")
+    if isinstance(app, str) and isinstance(secret, str) and app and secret:
+        return app, secret, base
+    return None
+
+
+def api(path, token=None, payload=None, base=BASES["feishu"]):
     headers = {"Content-Type": "application/json"}
     if token:
         headers["Authorization"] = "Bearer " + token
-    req = urllib.request.Request("https://open.feishu.cn/open-apis/" + path, headers=headers,
+    req = urllib.request.Request(base + "/open-apis/" + path, headers=headers,
                                  data=json.dumps(payload).encode() if payload else None)
     with urllib.request.urlopen(req, timeout=12) as res:
         result = json.load(res)
@@ -126,34 +151,47 @@ def nightshift_sessions(snapshot, root):
             if len(matches) == 1 and next(iter(matches)) in cards}
 
 
-def enrich(snapshot, root=ROOT):
+def enrich(snapshot, root=ROOT, known=None):
+    """known (incremental runs): {identity: [name, source]} for every identity the previous run
+    had. Their Feishu names are kept and none of them is looked up again, so a round only asks
+    Feishu about identities that are new since then (each call is a network round trip; on V a
+    full lookup is ~460 calls). A full run passes None and checks everyone."""
     snapshot["nightshift"] = nightshift_sessions(snapshot, root)
     sessions, chats = session_labels(snapshot, root)
     snapshot["sessions"] = sessions
     people = {row[2] for row in snapshot["rows"] if row[2] not in NO_PERSON}
     names = {key: snapshot["names"][key] for key in people if display_name(snapshot["names"].get(key))}
+    source = {key: "会话发送人" for key in names}
+    lookup = people
+    if known is not None:
+        for key, (name, origin) in known.items():
+            if key in people and origin in FEISHU_NAMES and display_name(name):
+                names[key], source[key] = name, origin
+        lookup = people - set(known)
+        fresh = {row[3] for row in snapshot["rows"] if row[2] in lookup}
+        chats = {chat: refs for chat, refs in chats.items() if refs & fresh}
     by_id = {}
-    for key in people:
+    for key in lookup:
         channel, account, actor = json.loads(key)
         if channel == "feishu" and account in ("", "default") and actor.startswith("ou_"):
             by_id.setdefault(actor, []).append(key)
-    source = {key: "会话发送人" for key in names}
     def record(actor, name, origin):
         if display_name(name):
             for key in by_id.get(actor, ()):
                 if origin == "飞书通讯录" or key not in names:
                     names[key], source[key] = name.strip(), origin
     try:
-        cfg = json.loads((root / "openclaw.json").read_text())["channels"]["feishu"]
-        app = cfg.get("accounts", {}).get("default", {})
+        app = feishu_app(root)
+        if not app or not by_id:
+            raise KeyError("no lookup")
+        app_id, secret, base = app
         token = api("auth/v3/tenant_access_token/internal", payload={
-            "app_id": app.get("appId") or cfg["appId"], "app_secret": app.get("appSecret") or cfg["appSecret"]
-        })["tenant_access_token"]
+            "app_id": app_id, "app_secret": secret}, base=base)["tenant_access_token"]
         ids = sorted(by_id)
         for i in range(0,len(ids),30):
             params = urllib.parse.urlencode({"user_ids":ids[i:i+30],"user_id_type":"open_id"},doseq=True)
             try:
-                for person in api("contact/v3/users/batch?"+params,token)["data"].get("items", []):
+                for person in api("contact/v3/users/batch?"+params,token,base=base)["data"].get("items", []):
                     record(person.get("open_id"),person.get("name"),"飞书通讯录")
             except (OSError, ValueError, KeyError):
                 continue
@@ -166,7 +204,8 @@ def enrich(snapshot, root=ROOT):
                     params = {"member_id_type":"open_id","page_size":100}
                     if page:
                         params["page_token"] = page
-                    data = api("im/v1/chats/"+chat+"/members?"+urllib.parse.urlencode(params),token)["data"]
+                    data = api("im/v1/chats/"+chat+"/members?"+urllib.parse.urlencode(params),token,
+                               base=base)["data"]
                     for member in data.get("items", []):
                         record(member.get("member_id"),member.get("name"),"飞书群成员")
                     if not data.get("has_more") or not data.get("page_token"):

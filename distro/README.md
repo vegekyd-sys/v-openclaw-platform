@@ -44,6 +44,11 @@ sudo v-distro-<ver>/install/install.sh --env-file ./v.env --probe
 # 国内网络：--registry https://registry.npmmirror.com --node-mirror https://npmmirror.com/mirrors/node/v22.23.1/
 ```
 
+到客户现场部署按 [DEPLOY.md](DEPLOY.md)（总纲）和 [RUNBOOK.md](RUNBOOK.md)（逐步执行）做。装之前先跑 `install/preflight.sh`。
+连不上 GitHub、nodejs.org、dl.google.com 的机器：
+- 用 `distro/build/offline-kit.sh` 生成部署包，安装时加 `--kit`；
+- 连不上的服务写进 `V_UNREACHABLE`，它们的 key 不会被用上。
+
 装好后：`v-ctl status`、`v-ctl health`、`v-ctl probe`、`v-ctl openclaw <命令>`（以服务用户和服务环境跑 OpenClaw CLI）、
 `v-ctl pair <code>`（老板第一次私聊机器人时批准配对）。
 
@@ -57,11 +62,90 @@ sudo v-distro-<ver>/install/install.sh --env-file ./v.env --probe
 | 组件 | 打开方式 | 客户机需要 | 做不到的 |
 | --- | --- | --- | --- |
 | 桌面接管 + computer use | `V_DESKTOP=1` | amd64；约多占 0.5–1 GB 内存；能访问 dl.google.com 和 Ubuntu 软件源。显示器是 Xtigervnc，无界面机器不需要 Xvfb 或显卡 | 接管链接默认只在本机能打开（`http://127.0.0.1:23950`，可以用 `ssh -L 23950:127.0.0.1:23950` 访问）。要在内网或公网打开，需要客户自己的反向代理或隧道，再设 `V_PUBLIC_ORIGIN` |
+| V Browser（V 操作主人自己电脑上的 Chrome） | `V_BROWSER=1`，加上 `V_PUBLIC_ORIGIN` 和隧道路由 `<域名>/v-browser` → `http://127.0.0.1:23890` | 约多 400 MB 内存、500 MB 磁盘（第二份 openclaw）；apt 能装 nginx | 没有公网地址时只有这台机器上的 Chrome 能连，能力清单 `vBrowser` 为 `on:false`、`localOnly:true`。步骤见 RUNBOOK「V Browser」 |
 | 语音消息转文字 | `VOLCENGINE_API_KEY` | 火山新版控制台的 key，并开通「录音文件识别极速版」；能访问 openspeech.bytedance.com | — |
 | VSync | `install.sh --vsync-env <file>` | Portal 签发的身份文件，由人带外交付；能用 HTTPS 访问 mirror-v-portal.vercel.app | 要等 Portal 那边启用；启用前 `mirror-vsync.py whoami` 返回 `VSYNC_DISABLED` |
+| Token 用量看板 | `V_USAGE=1` | 本机只读采集，不需要账号。发布需要客户的 Cloudflare 账号（Workers、R2）、一个在该账号下的域名，以及 `/etc/v/usage-cloudflare.env` 里的 API 令牌。安装时用 `npm ci` 按锁文件装 Wrangler 4.163.0（约 100 MB） | 时间按北京时间的自然日统计，与 V 的看板相同。只统计本机 OpenClaw 记录到的用量 |
+
+VSync 身份文件也可以直接放到 `/etc/v/vsync.env`（root 0600，只含 `NEXUS_VSYNC_URL`、`NEXUS_VSYNC_AGENT`、`NEXUS_VSYNC_TOKEN`），之后 `sudo systemctl restart openclaw-gateway` 才会进 agent 的环境。不要放进 `secrets.env`：那份文件只放以 `_KEY`、`_SECRET`、`_TOKEN` 结尾的密钥。验收：以 openclaw 用户、在网关环境里运行 `python3 <工作区>/scripts/mirror-vsync.py whoami`，应返回自己的 agent id 和 counterparts `["private-v"]`。
 
 - 控制链接是不记名的，谁拿到都能接管桌面。所以客户版用 `controlAnywhere:false`：主人在群里要链接时，链接通过私聊发给他（V 本身是 true）。
 - Chrome 只从 Google 官方 apt 源装：先核对签名钥主指纹 `EB4C1BFD4F042F6DDDCCEC917721F63BD38B4796`，apt 用 `signed-by` 只信这把钥匙。机器上已有的 chromium 和 playwright 浏览器不会被用到。
+
+## 客户之后可以自己补的
+
+很多功能在 V 上依赖 Vercel、Cloudflare 或别的账号。安装器的原则是「有凭据就启用，没有就跳过」：缺了不会报错，补上之后跑一条命令就生效。
+
+做法都一样：把值写进 `/etc/v/install.env`（普通配置）或 `/etc/v/secrets.env`（以 `_KEY`、`_SECRET`、`_TOKEN` 结尾的密钥，root 0600），然后运行
+
+```bash
+sudo v-ctl reconfigure
+```
+
+它会补装新打开的组件需要的系统包，重新生成配置和 systemd 单元，只重启一次网关，再把可选服务拉起来。会话、记忆、工作区都不动。
+
+| 功能 | 要什么 | 写到哪 | 备注 |
+| --- | --- | --- | --- |
+| 模型（默认） | DeepSeek API key | `secrets.env`：`DEEPSEEK_API_KEY` | 主模型 vds 走 Codex，回落到 Worker |
+| 模型（Vercel AI Gateway） | Vercel 账号的 AI Gateway key | `install.env`：`V_MODEL_PRESET=vercel`；`secrets.env`：`AI_GATEWAY_API_KEY` | 可选，不是默认 |
+| 飞书 | 客户在飞书开发者后台自建的企业应用 | `install.env`：`FEISHU_APP_ID`、`V_OWNER_FEISHU_OPEN_ID`；`secrets.env`：`FEISHU_APP_SECRET` | 没填 open_id 时第一次私聊走配对码：`v-ctl pair <code>` |
+| 公网链接（Cloudflare 隧道） | Cloudflare 账号、一个域名、Zero Trust 里建的 tunnel 的 token | `secrets.env`：`CLOUDFLARE_TUNNEL_TOKEN`；`install.env`：`V_PUBLIC_ORIGIN=https://<域名>` | 在 Cloudflare 后台给 tunnel 加路由：`<域名>/desktop-handoff` → `http://127.0.0.1:23950`。cloudflared 用 V 上的版本（2026.7.2），按 sha256 校验。也可以用自己的反向代理，不用 Cloudflare，只设 `V_PUBLIC_ORIGIN` |
+| 桌面接管 + computer use | 无账号；amd64、多约 1 GB 内存 | `install.env`：`V_DESKTOP=1` | 接管链接要让外面能打开，需要上一行的公网链接 |
+| V Browser（主人自己的 Chrome） | 公网链接（上上行）；主人在自己的 Chrome 装扩展 | `install.env`：`V_BROWSER=1` | Cloudflare 后台给 tunnel 加路由 `<域名>/v-browser` → `http://127.0.0.1:23890`。Broker 0.5.0、插件 0.6.0、扩展 0.3.0（都来自 v-browser main 1006b9d6，即 PR #13、#14，2026-12-02 Tianyi 在 VLab 验收），见下「V Browser」 |
+| 语音消息转文字 | 火山引擎新版控制台的 key，开通「录音文件识别极速版」 | `secrets.env`：`VOLCENGINE_API_KEY` | |
+| 夜班 | 一个在跑的夜班服务（`vegekyd-sys/v-nightshift`） | `install.env`：`V_NIGHTSHIFT_URL=http://127.0.0.1:24879` | 打开 workboard 和 nightshift-feishu 插件。夜班服务本身目前不在发行包里 |
+| VSync | Portal 签发的身份文件 | `sudo v-ctl vsync-env <文件>`，然后 `sudo v-ctl reconfigure` | 只用 HTTPS 访问 mirror-v-portal.vercel.app |
+| 记忆向量检索 | Google AI key | `secrets.env`：`GOOGLE_API_KEY` | 没有时只用关键词检索 |
+| Token 用量看板 | Cloudflare 账号（Workers + R2），域名在同一账号下 | `install.env`：`V_USAGE=1`，可选 `V_USAGE_DOMAIN`、`V_USAGE_ACCESS`；令牌用 `put-secrets.py --file /etc/v/usage-cloudflare.env` 写入，**不进 secrets.env** | 默认地址 `https://usage.<V_PUBLIC_ORIGIN 的域名>/`，公开且 noindex（与 V 相同），可改为 Cloudflare Access。每 15 分钟增量采集并发布，每天 4 点全量校正。RUNBOOK「用量看板」 |
+| 看图、生图 | xAI key | `secrets.env`：`XAI_API_KEY` | |
+| 创作、社媒检索等 skill | 各 skill 自己的 key，比如 `MAKARON_API_KEY`、`APIFY_API_KEY` | `secrets.env` | `secrets.env` 里的变量 agent 运行命令时都拿得到，skill 没有 key 时会如实说没开通 |
+| 把网页或应用部署到 Vercel | Vercel token | `secrets.env`：`VERCEL_TOKEN` | 包里没有任何 skill 依赖它（V 的 report-web 部署 skill 不带）；有了以后 agent 可以用 `npx vercel --token "$VERCEL_TOKEN"` |
+
+V 上依赖 Cloudflare 或 Vercel、但不在客户版里的：
+- Control UI 和语音入口的公网地址（V 的 cloudflared）：客户版网关只听回环。
+- 夜班看板的公网地址加 basic auth（nightshift.tianyi.live）。
+- Mirror V 的 Portal（Vercel）：沙盒版用，客户单独部署不需要。
+
+## V Browser
+
+和生产 V 同一套架构（2026-11-30 只读盘点 V）；Broker、插件和扩展换成 v-browser PR #13（配对确认页显示 Agent 身份、协议版本协商、设备按人归属和公平分槽；与 V 现网的 0.2.6 扩展和 0.4.x Broker 互相兼容），Browser Gateway 与 V 同字节。字节在 `runtime/vbrowser/`（`manifest.json` 逐文件记 sha256 和 v-browser 仓库的来源提交），打包进 `optional/vbrowser/`，只在 `V_BROWSER=1` 时安装：
+
+| 部分 | V 上 | 发行包 |
+| --- | --- | --- |
+| Browser Gateway：单独一个 OpenClaw，跑扩展中继（16 个 profile，127.0.0.1:23901–23916） | `openclaw-vlab-browser.service`，`/srv/vlab-browser/releases/native-browser91-20260905/runtime/openclaw` = openclaw@2026.9.1 + 12 个改过的文件（`relay-server-CUTMohH9.js` 含 12-02/03 的六个中继补丁） | `v-browser-gateway.service`（用户 `vbrowser`），同一个 openclaw@2026.9.1 + 同样 12 个文件，字节与 V 2026-12-03 02:30 的现场相同 |
+| Broker：设备、配对、租约；公网 WS 与安装页 | `v-browser-broker.service`，`/srv/vlab-browser/releases/v-browser-0.5.4-20261203/app`（Broker 0.5.4 = v-browser main 8f29193），23890/23891 | `v-browser-broker.service`，同样的 Broker 0.5.4 字节，同端口、同环境变量 |
+| CDP 门面（nginx） | `v-browser-cdp-proxy.service`，tailnet 地址 24901–24916 → 239xx | `v-browser-cdp-proxy.service`，`v-browser-cdp.localhost:24901–24916`（回环；OpenClaw 只对非 `localhost` 字面的主机走远程 CDP 路径，V 用 tailnet 地址达到同样效果） |
+| 插件 `v-browser-device` 0.7.0 | `/opt/v-browser/plugin`：热换外壳（`index.js`、`hotswap-shell.mjs`、`surface.json`、`openclaw.plugin.json`）+ `releases/0.7.0-e1eec371/` + `current` | `plugins/v-browser-device`，同样的布局和字节（不带 V 的旧 rev）；没有 npm 依赖。`V_AGENT_NAME` 不是 V 时，`templates/` 里多三张把「V」换成 Agent 名的卡片（插件自己的覆盖目录） |
+| 插件 `v-browser-fill` | `/opt/v-browser-fill/plugin`（= 本仓库 `apps/v-browser-fill/plugin`） | `vplugins/v-browser-fill`，五个文件钉 sha256 |
+| 扩展 | V 的 Broker 提供 `v-browser-extension-0.3.2.zip`（自分发包，带商店公钥） | 同一个 0.3.2 包（sha256 与 V 相同），安装页 `/v-browser/download`；扩展 ID `ijmfpacelkpbhohdkfkjoicnaeigicpi` |
+| 主配置与 Worker 配置 | 两个 openclaw.json：两个插件、`vbrowser-01..16` profile（`attachOnly`，cdpUrl 带 `${V_BROWSER_RELAY_TOKEN}`）、ssrf 允许门面地址 | 生成器写同样的键；Worker 配置由 Worker 插件从主配置派生 |
+| 本机密钥 | admin token、relay token（各一份副本给不同读者）、Browser Gateway 的 token | `configure` 生成，每个读者一份 0600：`/etc/v/vbrowser/{relay.env,gateway.env,broker-admin-token}`、`/var/lib/v-browser/broker/{admin-token,upstream-relay-token}`、Browser Gateway 的 `credentials/browser-extension-relay.secret` |
+
+每个发消息的人是独立的身份（`feishu:<open_id>`），各自配对自己的 Chrome、互不影响；16 个槽位照 V 保留。V 的 `principalAliases`（把同一个人的另一个身份映射过去）不带，需要时用 `V_BROWSER_PRINCIPAL_ALIASES` 写任意多人的映射。员工要用，前提是 Agent 对员工开放（客户版飞书目前只放行主人，这个 PR 不改）。没带的 V 专属项：V 的 tailnet 地址、V 的安装页域名（插件里写死的默认值，发行包总是覆盖 `installUrl`）。
+
+PR #13 合并后要把 `manifest.json` 的提交换成合并后的 main 提交并重新核对 sha256。客户给的是 Cloudflare API token（不是 tunnel token）时，`v-ctl cloudflare-tunnel` 建隧道、路由和 DNS（RUNBOOK B.2）。
+
+`install-vbrowser` 把它装进当前版本（npm ci 第二份 openclaw、Broker 的 ws、插件的 typebox）；`vbrowser-services` 起停三个服务（关掉或回滚到没有 V Browser 的版本时撤掉单元，配对和密钥保留）。升级、回滚、卸载、备份都覆盖（备份含 `/var/lib/v-browser`）。
+
+## 客户自己建飞书应用
+
+安装器不建应用。客户在飞书开发者后台（open.feishu.cn）建一个企业自建应用，然后：
+
+1. **添加应用能力**：机器人。
+2. **事件与回调 → 事件配置**：订阅方式选「使用长连接接收事件」，订阅以下事件：
+   - 接收消息 `im.message.receive_v1`
+   - 用户进入与机器人的会话 `im.chat.access_event.bot_p2p_chat_entered_v1`
+   - 机器人进群 `im.chat.member.bot.added_v1`、机器人被移出群 `im.chat.member.bot.deleted_v1`
+   - 消息被添加、取消表情回复 `im.message.reaction.created_v1`、`im.message.reaction.deleted_v1`
+   - 云文档新增评论 `drive.notice.comment_add_v1`
+   - 审批评论新增、删除 `approval.instance.comment.created_v4`、`approval.instance.comment.deleted_v4`
+3. **事件与回调 → 回调配置**：同样用长连接，订阅卡片回传交互 `card.action.trigger`。
+4. **权限管理 → 批量处理 → 批量导入/导出权限**：导入包里的 `install/feishu-app-scopes.json`，一次开通应用身份 171 项、用户身份 257 项。
+   这份清单是 V 自己的应用（V - Makaron）2026-11-27 导出的权限，再加上两种身份的 `bitable:app`、`sheets:spreadsheet`。用户身份覆盖了 V 本人授权过的 245 项（B 线的 `distro/workspace/feishu-user-scopes.txt`），只有 `auth:user.id:read` 不在里面：它是 OAuth 登录时默认附带的，后台批量导入不认它，放进去会让整份导入卡住。
+   开齐之后，主人在上手引导里点一次授权，就能像 V 一样读写文档、日历、任务、多维表格和表格。应用上没有开通的权限，脚本不会去申请，也不会报错。
+5. **人事和薪酬类权限**（导入后会提示设置数据范围）：数据范围选「全部」。
+6. **版本管理与发布**：创建版本并发布（企业内部应用一般由管理员审核）。
+7. 把 App ID、App Secret 写进安装用的 env 文件（`FEISHU_APP_ID`、`FEISHU_APP_SECRET`）。主人的 open_id 不知道也没关系，私聊时会走配对码。
 
 ## 飞书、lark-cli 与 agent 名字
 
@@ -69,9 +153,45 @@ sudo v-distro-<ver>/install/install.sh --env-file ./v.env --probe
   原因：环境里有 `LARKSUITE_CLI_APP_*` 时，lark-cli 会禁用 auth 命令，也拿不到应用令牌；有 `OPENCLAW_*` 时，它会要求先 `config bind`，并把配置写到另一个 profile 目录，B 线的脚本读不到。
   `/opt/v/bin/lark-cli` 和 B 线的 `feishu-docs.py` 会去掉同一批变量。
 - B 线工作区靠 `LARKSUITE_CLI_APP_ID/SECRET/CONFIG_DIR` 判断有没有绑定飞书应用，由 `/etc/v/lark.env` 提供给 Gateway（agent 的 exec 会继承）。缺了这个文件，上手引导会说「接不上飞书」。
-- 群聊（主人的 task room）：填了 `V_OWNER_FEISHU_OPEN_ID` 时，群里只有主人的消息会进来，不用 @（`groupPolicy: open` + `groupSenderAllowFrom: [主人]` + `requireMention: false`）。
-  注意：这个插件里 `groupAllowFrom` 按群的 chat_id 放行、`groupSenderAllowFrom` 按发送人放行，把 open_id 写进 `groupAllowFrom` 会挡住所有群。没填主人时群聊关闭。
+- 谁能和它说话（`V_ACCESS`，要先填 `V_OWNER_FEISHU_OPEN_ID`；没填主人时私聊走配对码、群聊关闭）：
+  - `open`（默认，和 V 一样）：同事能私聊它（`dmPolicy: open` + `allowFrom: ["*"]`，每人一个独立会话），群里所有人的消息都进来、不用 @（`groupPolicy: open` + `groupAllowFrom: ["*"]` + `requireMention: false`）。群里什么时候开口、替同事做事时不用主人的飞书授权、不以主人名义发言、不给别人看主人的记忆和别的会话，靠工作区的 AGENTS.md / REDLINES.md（「主人以外的人」）和 lark-cli 的主人发言拦截；主人命令（`commands.ownerAllowFrom`）和 OpenClaw 的主人专用工具（定时任务、gateway、computer 等）仍只给主人，同事只能 `/new`、`/reset` 自己的会话。
+  - `owner`：只有主人。群里只有主人的消息进来，不用 @（`groupPolicy: open` + `groupSenderAllowFrom: [主人]`）。
+  - 注意：这个插件里 `groupAllowFrom` 按群的 chat_id 放行（`"*"` 放行所有群）、`groupSenderAllowFrom` 按发送人放行；把 open_id 写进 `groupAllowFrom` 会挡住所有群。
+  - 改了 `V_ACCESS` 跑 `sudo v-ctl reconfigure`；install、update 都按 install.env 重新生成。给已装客户机切换的步骤见 RUNBOOK 附录 B。
 - 卡片页脚显示的名字来自 `V_AGENT_NAME`（默认 `V`）。内部 agent id 仍是 makaron（见 CONTRACT 第 4 节）；`V_OWNER_NAME` 等配置不受影响。
+
+## 备份与恢复
+
+`sudo v-ctl backup` 在 V 运行中做一次完整备份，不停服务：
+
+- 内容：`~/.openclaw`（工作区和记忆、agent 与会话数据库、配置）、lark-cli 的配置和令牌（`~/.lark-cli`、`~/.local/share/lark-cli`）、`/etc/v`（包括 `secrets.env`）、`/var/lib/v-distro`。
+  不包括能重新生成的部分：OpenClaw 自己从 npm 装的插件、缓存、日志、临时锁，以及浏览器的缓存目录（浏览器的登录资料在备份里）。
+- 数据库用 SQLite 的在线备份复制，运行中的网关不会读到写了一半的文件；每个库都做 `integrity_check`，并记录各表行数。
+- 结果是一个文件 `/var/backups/v/archives/v-backup-<版本>-<时间>.tar.gz`，权限 0600 root，旁边有 `.sha256`。里面的 `v-backup-manifest.json` 记了每个文件的 sha256。
+  **这个文件包含密钥**，只存本机或客户自己的加密存储，不要发到聊天或公共位置。
+
+**定时备份**（例：每天 03:17，保留最近 7 份）：
+
+```bash
+echo '17 3 * * * root /usr/local/bin/v-ctl backup --keep 7 >> /var/log/v-backup.log 2>&1' | sudo tee /etc/cron.d/v-backup
+```
+
+想放到别的盘：`v-ctl backup --out-dir /mnt/backup/v --keep 14`。
+
+**核对一份备份**（不碰正在运行的 V）：
+
+```bash
+sudo v-ctl restore-backup /var/backups/v/archives/v-backup-….tar.gz --root /tmp/v-restore-check
+```
+
+它会把备份解到那个目录，逐个文件核对 sha256，每个数据库做 integrity_check 并核对行数，通过才算成功。
+
+**在新机器上恢复**：
+
+1. 用同一个版本的发行包装好 V：`install.sh --env-file <备份里的 etc/v/install.env 和 secrets.env 合在一起>`。新机器的 env 也可以重新填写。
+2. 停服务：`sudo systemctl stop openclaw-gateway v-memory-indexer`。
+3. 恢复：`sudo v-ctl restore-backup <备份文件> --live`。它先核对，再把现在的 `~/.openclaw` 移到 `~/.openclaw.replaced-<时间>`（不删除），然后放回备份里的所有内容。
+4. 让配置和服务对齐：`sudo v-ctl reconfigure`（会重新生成配置、启动网关、装回插件和技能、检查记忆索引）。
 
 ## 依赖与 V 一致的证据（2026-11-27）
 
@@ -103,7 +223,7 @@ sudo v-distro-<ver>/install/install.sh --env-file ./v.env --probe
 ## 测试
 
 ```bash
-node --test distro/build/build.test.mjs distro/install/lib/release.test.mjs distro/install/config/openclaw-config.test.mjs
+node --test distro/build/build.test.mjs distro/install/lib/*.test.mjs distro/install/config/openclaw-config.test.mjs
 ```
 
 在 `pnpm test` 里登记为 `v-distro` 套件（`platform/catalog.json`）。全部离线：临时 git 仓库 + 假捕获。
@@ -126,7 +246,7 @@ node --test distro/build/build.test.mjs distro/install/lib/release.test.mjs dist
 | 升级失败自动回退（`V_DISTRO_TEST_FAIL=health`） | 回到 r6 + 恢复快照 → 健康 → 历史在 → `previous` 恢复成升级前的目标 → 两个服务 active |
 
 没覆盖到的：`V_MODEL_PRESET=deepseek` 下的 /vds（Codex harness，需要 DeepSeek key，codex 官方插件的覆盖路径因此没在真机上走过）；
-真实飞书收发；国内网络下的 `--registry`/`--node-mirror`；可选组件（desktop、vbrowser、voice）。
+真实飞书收发；国内网络下的 `--registry`/`--node-mirror`；可选组件（desktop、vbrowser、voice）。V Browser 的验收见下方 2026-11-30 一节。
 
 ### 测试机说明与「没有借用旧环境」的证明（2026-11-27 18:08 CST，版本 `2026.11.27-db91-lifecycle-proof.1`，提交 f5818332）
 
@@ -159,3 +279,89 @@ node --test distro/build/build.test.mjs distro/install/lib/release.test.mjs dist
 种下的工作区 16 项，渲染了 12 个文件，剩下的 `@@X@@` 为 0，首个提交 `seed: v-distro …proof.3`。
 用包里的生成器出 sandbox 配置：`gateway.reload = {mode:"off"}`，`tools.deny` 含 `message`。
 Gateway 仍是 `/opt/v/node/v22.23.1`、进程环境无 nvm；4 个 `@openclaw/ai` 文件与 V 的哈希一致；两个服务 active，保留给飞书验收。
+
+### 正式版 `distro-2026.12.03-browser-attach.1`（2026-12-03 02:42–02:52 CST，dev 53ef579a，四项合一）
+
+tarSha256 `9da052864d78d42ea1d140bc959522f4a9733ee3cc3cb73f5708f44c423b1917`（本机 `release-build.sh --tag` 与 `build.mjs` 两次构建一致）。首尔测试机按已交付客户的路径：从 `2026.11.29-browser-attach.1` `update.sh --probe`，通过，989 个文件指纹不变。临时 quick tunnel + 本机路径分流（`/v-browser`、`/v-node`）当客户的公网入口，`V_BROWSER=1`、`V_AGENT_NAME=小顾测试`，测完还原 `install.env`、拆掉隧道、撤掉测试节点。飞书私聊 V Clone（Tianyi 的账号经 lark-cli 发消息）：
+
+- `/vds` 正常；`/vcodex`、`/vcc` 切换成功（真实账号回合见上面 12-03 的记录，要老板登录）；`/vds` 切回。
+- V Browser：插件直发卡片，卡片里是「小顾测试」；独立 Chromium 装安装页的 0.3.2，确认窗「连接到 小顾测试？」「配对给：Tianyi（蔡天懿）」，连上显示服务器 0.5.4；打开 https://example.org → `Example Domain`，新标签，已释放。
+- 节点：Mac 测试节点（一次性链接接入）上跑 `hostname` → `MacBook-Pro.local`，服务器 `VM-0-6-ubuntu`；不再出现「First heartbeat alert」。
+- 发现：回滚到 browser-attach.1（没有 `trustedProxies`）时，经隧道的节点被 Gateway 拒绝（`proxy_attribution_required`）并停止重连；回到新版后要在节点那边重启一次（`openclaw node restart`，或前台跑的重新 `node run`）。已写进 RUNBOOK N.6。
+- 没在这里验证：客户正式 Cloudflare 隧道的路径路由、Mac 的 OpenClaw.app、Windows 节点、真实 ChatGPT/Claude 账号。
+
+### /vcodex、/vcc 对齐 V（2026-12-03 01:12–01:40 CST，候选 `2026.12.03-vcodex-vcc.1`，源码 `claude/distro-vcodex-vcc-20261202`）
+
+首尔测试机（拿锁，测完释放），从 `2026.11.29-browser-attach.1`（`V_DESKTOP=1`）`update.sh --probe`：
+
+- 升级通过：默认 `/vds` 真实回合通过，987 个文件指纹不变，工作区系统文件按三方比较更新。
+- Claude Code 2.1.280 装在 `/opt/v/tools/claude-code-2.1.280`（441 MB，含 glibc 和 musl 两个原生包），`/opt/v/bin/claude` 指向它；Gateway 的 PATH 先找到它，机器上没有别的 claude。
+- 模型：`/deepseek`、`/vds`（默认）、`/vcodex`、`/vcc`；没有 `/ds-pro`。服务用户的 `~/.claude/settings.json` 只有 `CLAUDE_CODE_AUTO_COMPACT_WINDOW=900000`（0600）。
+- 与生产 V 的配置逐项比对（键排序后）：`/vcodex`、`/vcc`、`/vds` 的模型条目，`gpt-6.2-sol` 模型行，`openai`/`anthropic` 插件条目，Codex 插件配置（含 `serviceTier: priority`，不比命令路径），Claude Code 设置文件，全部相同。唯一差别：包把 `openai/gpt-6.2-sol` 写进了 `modelPolicy.allow`（包的 allow 由模型表生成；V 上没写也能用）。
+- 没登录时：`/vcc` 真起了 Claude Code，停在 `Not logged in · Please run /login`；`/vcodex` 走到 Codex，停在 `No route-compatible authentication source is configured for openai.`。都只差账号。
+- `/vcc` 真实回合（临时把服务用户的 Claude Code 指向 DeepSeek 的 Anthropic 兼容接口，测完还原并确认 `loggedIn: false`）：Claude Code 用自己的 Bash 工具执行命令、核对输出、回复标记；再经 MCP 回环调用 OpenClaw 的 `session_status`，返回当前会话 key 和 `anthropic/claude-opus-5-5`。
+- 没验证：用真实 ChatGPT 账号的 `/vcodex` 回合和用真实 Claude 账号的 `/vcc` 回合（要老板本人登录，RUNBOOK「/vcodex 和 /vcc」C.2–C.5；VLab 的候选同样不跑 /vcodex）；飞书里的 `/vcodex`、`/vcc` 切换。
+
+### V Browser（2026-11-30，候选 `2026.11.30-v-browser.2`）
+
+首尔测试机，在 `2026.11.29-browser-attach.1` 上加 `V_BROWSER=1`（无公网地址，本机验收）：
+
+- `update.sh`：装 V Browser（第二份 openclaw、Broker、插件）→ 停机快照 → 切换 → 三个服务起来 → 历史会话可读、工作区与库 771 个文件指纹不变。插件的 typebox、Broker 的 ws 依赖树与 V 的哈希相同。
+- 第一次候选（`.1`）在「等中继端口」一步失败（中继是第一个设备连上时才起），**自动回退**到旧版本和快照，并撤掉了 V Browser 的单元；修好后 `.2` 通过。
+- 真实链路（飞书私聊，Codex harness `/vds`）：V 发配对码 → 测试机桌面 Chrome 的扩展配对 → `v_browser_devices` → acquire（`vbrowser-01`）→ 打开 https://example.com → 回复标题 `Example Domain` → release；Broker 审计 `lease_acquired` 1 / `lease_released` 1。
+- 没有公网地址时问「能不能操作我电脑上的 Chrome」，V 答「不能」。
+- `rollback.sh` 回到 browser-attach.1：健康、探针、指纹通过，V Browser 单元撤掉；再 `update.sh --probe` 回到候选。
+
+没验证：真实公网（Cloudflare 路由 + wss）与主人 Mac 上的 Chrome；Worker、vcodex、vcc 三种 harness（只测了 vds；vcodex/vcc 见上面 12-03 的记录）；从零 `install.sh`（测的是升级路径）；机器上没有 nginx 时的安装（测试机已有 nginx）。
+
+### V Browser 0.3.0 / Broker 0.5.0（2026-12-01，候选 `2026.12.01-v-browser.1`，v-browser PR #13 头 a84ece59）
+
+首尔测试机按 RUNBOOK「V Browser」走已交付客户机的路径（无公网地址，本机验收，**公网未验证**）：
+
+- B.1 从 `2026.11.29-browser-attach.1` `update.sh --probe` 升级（V Browser 不开）：通过，948 个文件指纹不变，V Browser 没装、没有单元。
+- B.3 写 `V_BROWSER=1` 后 `v-ctl reconfigure`：装 V Browser、生成 6 份本机密钥（0600）、三个服务起来；Broker `/health` 报 `brokerVersion 0.5.0`、协议 v1；安装页只提供 0.3.0（29,344 字节）。
+- B.5 0.3.0 扩展走真实 popup：粘贴 → 「确认服务器」页显示 `127.0.0.1:23890`、「本机连接」、无未加密警告 → 确认 → 已连接，显示 `Protocol v1 · server 0.5.0`。配对码由 Agent 在飞书私聊发出（它还提醒核对服务器）。
+- B.6 飞书私聊：打开 https://example.com → 标题 `Example Domain`、`vbrowser-01`、已 release；Broker 审计 `lease_acquired 1 / lease_released 1`，设备协议 `version 1, legacy false, extensionVersion 0.3.0`。
+- B.7 `rollback.sh` 回到 browser-attach.1：指纹不变，三个单元撤掉。
+
+### 同步 v-browser #13 头 e0138247（2026-12-01 11:06–11:16 CST，候选 `2026.12.01-v-browser.2`）
+
+首尔测试机（拿锁，测完释放），本机验收，**公网未验证**：
+
+- 从 `2026.11.29-browser-attach.1` `update.sh --probe`（V Browser 不开）：通过，948 个文件指纹不变。
+- 加 `V_BROWSER=1`、`V_ORG_NAME=首尔测试机` 后 `reconfigure`：插件 0.5.0 进主配置（Worker 由它派生），Broker 0.5.0，`broker.env` 里 `V_BROWSER_PAIR_PAGE_URL=` 为空（Agent 给的是粘贴用的配对码），`/v-browser/v1/identity` 返回 Agent 名 `V`、组织名 `首尔测试机`。
+- 0.3.0 商店包（`externally_connectable` 只有产品站）在桌面 Chrome 走真实 popup：确认页「Connect to V?」+「V · 首尔测试机」；连接后显示 `V`、`首尔测试机`、`127.0.0.1:23890`、`Protocol v1 · server 0.5.0`。
+- 配对给谁：设备归发配对码时私聊的那个人（Broker 里 owner = 该飞书发送人）；但飞书（Codex harness）没有注入 `requesterSenderName`，设备的 `ownerLabel` 为空，确认页和已连接页都没有「为谁配对」这一行。
+- 飞书私聊：打开 https://example.com → `Example Domain`、`vbrowser-01`、已 release；审计 `lease_acquired 1 / lease_released 1`。
+- 头像：本机（http）时 Broker 不接受绝对 http 头像地址，确认页没显示头像；改成 Broker 自己的相对路径 `/v-browser/assets/v-avatar.jpg` 后（在测试机手动验证 identity 返回它、图片 200），任何源都显示。代码已改，未随这个候选包复测。
+- `rollback.sh` 回到 browser-attach.1：指纹不变，三个单元撤掉；测试状态、`vbrowser` 用户、候选版本目录全部删除，五个服务 active，health、probe 通过。
+
+### 同步 v-browser #13 头 6f985d84、带公钥的 0.3.0、一键配对默认开（2026-12-01 13:30–13:45 CST，候选 `2026.12.01-v-browser.3`，源码 0a07044b）
+
+首尔测试机（拿锁 `vbrowser-713`，测完释放），本机验收，**公网未验证**：
+
+- 从 `2026.11.29-browser-attach.1` `update.sh --probe`（V Browser 不开）：通过，948 个文件指纹不变。
+- 加 `V_BROWSER=1`、`V_ORG_NAME=首尔测试机` 后 `reconfigure`：Broker、插件来自 6f985d84；`broker.env` 和插件配置里 `V_BROWSER_PAIR_PAGE_URL` / `pairPageUrl` 都是 `https://vbrowser.tianyi.live/pair`；安装页 `/v-browser/download` 给的是 0.3.0 自分发包（36,087 字节，sha256 与 manifest 一致）。
+- 桌面 Chrome 158「加载已解压的扩展程序」加载下载的包：V Browser 0.3.0，扩展 ID `ijmfpacelkpbhohdkfkjoicnaeigicpi`（与商店版相同）。
+- 飞书私聊 V Clone 要配对链接：Agent 发的是 `https://vbrowser.tianyi.live/pair#pair=…` 一键链接。在测试机 Chrome 打开后，产品站配对页把配对码交给扩展，**确认窗口自动弹出**：头像、「Connect to V?」、「V · 首尔测试机」、「Paired for: Tianyi（蔡天懿）」；配对页地址栏里的配对码已清掉。点 Connect：已连接，显示 `Answers Tianyi（蔡天懿）'s requests only`、`127.0.0.1:23890`、`Protocol v1 · server 0.5.0`。
+- 飞书私聊：打开 https://example.com → `Example Domain`，在新标签页打开、已 release；Broker 审计 `pairing_issued 1 / device_connected 1 / lease_acquired 1 / lease_renewed 2 / lease_released 1`，设备 `vbrowser-01`、`consentScope browser`、协议 1、非旧版扩展。
+- `rollback.sh` 回到 browser-attach.1；删除候选版本目录、`previous`、`vbrowser` 用户、`/var/lib/v-browser`、测试 Chrome 配置；`/etc/v` 与测试前逐字节一致（sha256 与权限）；五个服务 active，`v-ctl health`、`v-ctl probe` 通过。
+
+
+### 老板的其他电脑（OpenClaw 节点，与 V 对齐）（2026-12-03 01:38–01:55 CST，候选 `2026.12.03-nodes.3`，源码 f86971ac）
+
+首尔测试机（拿锁，测完释放），从主会话的 `2026.12.03-vcodex-vcc.1` 升级：
+
+- `update.sh --probe`：通过（快照 → 切换 → 健康 → 真实回合）。生成的配置：`tools.exec.host: auto`，`plugins.allow` 含 `device-pair`、`cua-computer`、`file-transfer`，`tools.alsoAllow: [computer]`，`gateway.trustedProxies: ["127.0.0.1/32"]`，`bind` 仍是 loopback，`gateway.nodes` 不设（同 V）。
+- 公网入口：测试机没有客户的 Cloudflare 隧道，用测试机上 cloudflared 2026.7.2（包里钉的版本）的临时 quick tunnel 指向 Gateway，临时写 `V_PUBLIC_ORIGIN=https://<随机>.trycloudflare.com` 后 `reconfigure`：`device-pair.publicUrl` = `wss://<随机>/v-node`；`v-ctl openclaw devices join-code` 打出 `https://<随机>/v-node/j/<码>`。quick tunnel 不按路径过滤，**正式隧道的 `^/v-node(?:/j/…)?$` 路由规则只有单测，没在 Cloudflare 上验证**。
+- 节点 1：本机 Mac，独立的 `OPENCLAW_STATE_DIR`/`HOME`、Node 24.23、`openclaw@2026.9.1`，前台 `connect --target-file`（没装成服务，没碰本机的 OpenClaw.app 和连生产 V 的节点）。连上 `wss://<随机>:443/v-node`；Gateway 记录的 `remoteIp` 是 Mac 的公网地址（隧道连接被认作远程，不是本机）。**用一次性链接接入时，设备和命令面都被自动批准**（`approvedVia: bootstrap`，日志 `security audit: node capability surface bootstrap auto-approve`），不用手动 approve；手册据此把「批准」改为「核对」，并强调链接只给老板本人。
+- 真实回合（`v-ctl openclaw agent`，`/vds` Codex harness）：`exec host=node node=Nodes-Test-Mac` 跑 `hostname` → `MacBook-Pro.local`（Gateway 机器是 `VM-0-6-ubuntu`）。
+- 节点 2：测试机桌面 :99 上另起一个 Linux 节点（openclaw 用户、独立状态，`plugins enable cua-computer`、`nodeHost.browserProxy.enabled=false`），同样经隧道用新链接接入：`computer.act`、`screen.snapshot` 有，`browser.proxy` 没有。真实回合 `computer` `node=Nodes-Test-Linux` `screenshot`：1200x750，Agent 描述的窗口与桌面内容正确。
+- 发现：Mac 节点不关 `browserProxy` 时，Agent 不指定目标的 `browser` 调用被转到 Mac 上开了 Chrome（Gateway 没设 `gateway.nodes.browser.mode`，和 V 一样）。手册里老板电脑的命令第一行改成 `config set nodeHost.browserProxy.enabled false`；关掉后 Mac 节点重连（用保存的状态，没用新链接）不再上报 `browser.proxy`。
+- 发现：`file_fetch` 被挡：`node command not allowed: "file.fetch" is not in the allowlist for platform "linux"`（V 的 `gateway.nodes.commands.allow` 也只有 `codex.exec-server.stdio.v1`）。对齐 V 不开；手册和 TOOLS.md 写明不能传文件、截图不能作为图片发出。
+- 撤销：`nodes remove --node Nodes-Test-Linux` 连设备记录一起删，节点立刻断开（`device token mismatch`）；`devices remove <deviceId>` 对 Mac 节点同样有效。
+- 收尾：停掉两个测试节点和 quick tunnel，`install.env` 换回原文件；`rollback.sh` 回到 `2026.12.03-vcodex-vcc.1`；`/etc/v` 与测试前逐字节一致（7 个文件 sha256）；`previous` 指回 `2026.11.29-browser-attach.1`，删除候选版本目录和它的快照；五个服务 active，`v-ctl health`、`v-ctl probe` 通过；节点只剩 `V host desktop`。
+
+复测（2026-12-03 01:54–02:00 CST，rebase 到 #740 的 e7dd5594 后的候选 `2026.12.03-nodes.4`）：从 `2026.12.03-vcodex-vcc.1` `update.sh --probe` 通过，配置同上；临时隧道 + Linux 节点（关 browserProxy、开 cua-computer）用新链接接入，`commands` 有 `system.run`、`computer.act`、`screen.snapshot`，没有 `browser.proxy`；真实回合 `exec host=node` 的 `echo $HOME` 输出节点进程的 `/tmp/nodes-e2e-linux`（不是 Gateway 的 `/home/openclaw`），`computer` 截屏 1200x750、描述正确；回滚后 `/etc/v` 逐字节一致，health、probe 通过，锁已释放。
+
+没验证：正式 Cloudflare 隧道的路径路由（A1 手加、A2 `cloudflare-tunnel`）和 nginx 方案；Mac 的 OpenClaw.app（看屏幕）；Windows；`--service` 装成服务（测的是前台）；飞书里老板本人说话的回合（测的是 CLI 回合）；同事让 Agent 动老板电脑时被拒（只有 TOOLS.md 规则，和 V 一样没有系统拦截）；Tailscale（本机到测试机的 tailnet IPv4 不通，没测）。

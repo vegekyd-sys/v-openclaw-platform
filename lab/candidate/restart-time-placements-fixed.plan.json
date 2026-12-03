@@ -1,0 +1,29 @@
+{
+  "support": [
+    "lab/candidate/restart-time.mjs",
+    "lab/candidate/v-scale-session-fixture.mjs"
+  ],
+  "databases": [
+    "state/openclaw.sqlite"
+  ],
+  "command": [
+    "/opt/vlab/node-v22.23.1-linux-x64/bin/node",
+    "lab/candidate/restart-time.mjs"
+  ],
+  "timeoutSeconds": 3600,
+  "user": "lab-db91-parity",
+  "env": {
+    "LABEL": "placements-orphan-cleanup-owners",
+    "WORKERS": "2",
+    "WINDOW_SECONDS": "360",
+    "PLACEMENTS": "1"
+  },
+  "files": [
+    {
+      "source": "lab/release-files/placement-orphan-cleanup-owners/server-worker-placement-startup-BvPREvpr.js",
+      "target": "openclaw/dist/server-worker-placement-startup-BvPREvpr.js",
+      "before": "8e73e9eb1480777d59848279a864694dd11aabba84da49c1ac0dc27979ae10a8",
+      "after": "72d90b4aef8a9a517c7478d786301206f6f248d1652e195e068c0223a15627a7"
+    }
+  ]
+}

@@ -1,0 +1,17 @@
+{
+  "baseRelease": "plugin-retention-20261129",
+  "files": [
+    {
+      "source": "lab/release-files/sessions-list-snapshot/combined-store-gateway-BwDhjbIt.js",
+      "target": "openclaw/dist/combined-store-gateway-BwDhjbIt.js",
+      "before": "a2c37612e90669ee979eae0b55c0e44d5679a1af6a295cfc566dd2a4f80cfc9e",
+      "after": "f229061cc8867982dc0ae9b24847b9bf85780ae7857107ce2e29fe8ceeacce36"
+    },
+    {
+      "source": "lab/release-files/sessions-list-snapshot/sessions-read-C6mAMxyQ.js",
+      "target": "openclaw/dist/sessions-read-C6mAMxyQ.js",
+      "before": "153342c9b727b2f8727a2208f54048b55e81905583f22c6372d86f1af6e0f2e8",
+      "after": "25d353a318419bc69d3b81a8065c0070c6cf7063a7a1d6faef00461d7cf0174d"
+    }
+  ]
+}

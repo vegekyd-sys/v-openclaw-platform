@@ -9,7 +9,203 @@
 
 流程见 `docs/vlab-v-sync-flow.md`。
 
+## feishu-phone-tab-applink-20261202
+
+上线：2026-12-02 01:34 CST（promote-to-v 01:31 装入；v-self-restart 01:31:56 提交，V 空闲 2 s 后 01:32:34 停、01:34:20 就绪、01:34:40 稳定，Gateway pid 1098187 → 1125741；密钥解析到起 HTTP 57 s）  ·  tag `feishu-phone-tab-applink-20261202`
+
+**摘要**：#729 让飞书私聊里的「📞 打给 V」标签和群菜单一样，经 sidebar-semi AppLink 从右侧打开、不再内嵌（`is_built_in:false`）：Mac 飞书的内嵌会话标签没有 JSSDK、拿不到麦克风。Tianyi 12-01 在 Mac 和 iPhone 飞书真机验收。已有私聊标签在用户下次进入私聊或发消息时就地迁移（保留 tab_id），没有跑全量迁移脚本。同期 #730 修复 #723 合入后 dev CI 的目录计数（442 → 443）。
+
+相对上一版 `memory-path-keyword-20261202`：1 个文件变化。
+
+**经 VLab 发版 `feishu-phone-tab-applink-20261202`**（monitor-v-production-70a57a，dev `54018c47`）
+> 验收：Shared VLab: Feishu v-feishu-phone-tabs.mjs sha256 ee7d94d9… loaded after deploy, Gateway ready (01:23:52), no Feishu/import errors. Deployed module exercised in place (ensurePhoneTab, fake Feishu API, new p2p tab): status verified, created, tab_config.is_built_in=false, url = applink sidebar-semi. PR #729: feishu-phone-tabs 20/20, private-conversations 4/4; Tianyi real-device acceptance 2026-12-0…
+- `feishu` dist/v-feishu-phone-tabs.mjs  9544191e → ee7d94d9
+
+**这期间合入 dev 的 PR**（2 个）：
+- #729 fix(feishu): private-chat phone tab opens like the group menu
+- #730 test(platform): 目录测试文件数改为 443（#723 合入后 dev CI 变红）
+
 ---
+## memory-path-keyword-20261202
+
+上线：2026-12-02 01:17 CST（promote-to-v 01:10 装入；v-self-restart 01:10 提交，空闲门等 cron「F44实发链接与逐片数据回收」和 1 条群消息 211 s，01:14:54 停、01:17:09 就绪、01:17:34 稳定，Gateway pid 1697086 → 1098187；同一次停机把 plugins.load.paths 里的 v-voice-gpt-live 改指语音发布 `gpt-live-ef406fdd…`）  ·  tag `memory-path-keyword-20261202`
+
+**摘要**：#723 修每晚 22:00「Memory 整理」cron 造成的 Gateway 主线程 15–17 s 停顿：memory-core 的路径关键词检索原来先把每个命中路径 join 到第一个 chunk 再 LIMIT，查询含 `memory` 时把 4.8 万行（每行约 66 KB embedding）整表冷读；改为先在路径索引里排序，再按序取 chunk，凑满即停，结果和顺序不变（candidate-803d9fd1 108/108 一致，含 memory 的冷态查询 10.9–11.7 s → 2.6–3.5 s）。同一次重启上线 GPT Live 1.1 直接向 Gateway 取 ChatGPT 登录（`voice.product.gpt-live-auth`），语音服务改 `VOICE_GPT_LIVE_AUTH=gateway`、去掉拷贝的登录文件，两通合成电话无 401；委派任务提示词带上 `VOICE_MEDIA_ACCOUNT_POLICY`（语音生成的媒体走当前会话的 Makaron 账号）。启动阶段密钥解析到起 HTTP 空等 83 s（上次 64 s），原因未查。
+
+相对上一版 `knn-late-join-20261201`：1 个文件变化。
+
+**经 VLab 发版 `memory-path-keyword-20261202`**（monitor-v-production-70a57a，dev `998afb11`）
+> 验收：Shared VLab: manager-runtime.js sha256 5b06b1ed… loaded after deploy, Gateway ready, no new errors. Functional: candidate-803d9fd1 (same bytes, shared VLab index 32,174 chunks) 108/108 runs identical ids+scores, cold memory-keyword queries 10.9-11.7 s -> 2.6-3.5 s, plain queries unchanged. Shared-Gateway memory_search tool turn (vlab-dev-1796144384924) could not reach the keyword path: shared VLab…
+- `core` extensions/memory-core/manager-runtime.js  97812535 → 5b06b1ed
+
+**这期间合入 dev 的 PR**（3 个，不一定都部署到了 V；V 上实际变化以上面的文件为准）：
+- #723 perf(memory): 22:00 Gateway 停顿——路径关键词检索只回表保留的路径
+- #726 V Browser 0.5.0 上 V：发布记录（含 12:43 Broker 主机直改补记）、多人隔离 candidate、VLab release 模式（勿合并，待批准）
+- #720 v-token-dashboard: 本机采集 + 增量（近实时）+ systemd 定时，V 与安装版共用
+
+---
+## knn-late-join-20261201
+
+上线：2026-12-01 11:30 CST（promote-to-v 只换一个文件，未重启 Gateway：主进程只从该模块取 vectorToBlob/isVectorKnnRow，KNN 在每次搜索新起的子进程里跑）  ·  tag `knn-late-join-20261201`
+
+**摘要**：#719 让 memory_search 的 KNN 子进程只回表真正保留的候选。原来按 k = 8 × limit（最多 1,600）把候选整行（每行约 66 KB，在 55.7 GB 的库里大多是冷页）读出来再丢掉 7/8；/vds 一次要 8–20 条，是长尾的主要来源。VLab candidate（同字节）冷态 k=1536 p50 1324 → 791 ms，热态不变，16 个查询结果逐行一致。共享 VLab 的 Gemini key 无效（原有），真实回合走不到 KNN，所以 V 上用 `lab/memory-search-transcript-scan.py` 被动对比上线前后。
+
+相对上一版 `sqlite-chunks-20261201`：1 个文件变化。
+
+**经 VLab 发版 `knn-late-join-20261201`**（monitor-v-production-70a57a，dev `e764ee09`）
+> 验收：Shared VLab release knn-late-join-20261201 (PR #719, versa b7d0624182e: KNN child ranks inside vec0 and reads chunk rows in distance order until limit), dev e764ee09, on top of sqlite-chunks-20261201. Gateway pid 599082->881957, statePreserved. Real turn on deepseek-flash completed and called memory_search; shared VLab gemini key is invalid (pre-existing), so the KNN path is not reachable there. K…
+- `core` manager-search-knn-NiSMMJUM.js  a9bd4092 → 5ccf89f1
+
+**这期间合入 dev 的 PR**（1 个，不一定都部署到了 V；V 上实际变化以上面的文件为准）：
+- #719 perf(memory): memory_search 的 KNN 只回表保留的候选（冷态大窗口 −40%）+ 变慢调查
+
+---
+## sqlite-chunks-20261201
+
+上线：2026-12-01 03:14 CST（v-self-restart 03:10 提交，等 cron「F44实发链接与逐片数据回收」2 分钟后照常重启；同一次停机写入 #716 建议的 minWorkers 5→2、warmSpareWorkers 0、心跳模型 deepseek/vds-deepseek-flash）  ·  tag `sqlite-chunks-20261201`
+
+**摘要**：#717 修复 11-30 16:51 起 V 会话超过 SQLite 32,766 参数上限后所有整表读会话都报 `too many SQL variables`（Workboard 生命周期同步 459 次全失败、普通 sessions.list 5 次 UNAVAILABLE、#714 worker 也失效）；上线后 0 次。worker 池降到 2 个（每个约 0.5 GB），心跳改走 /vds。本次重启飞书 WS +89 s、ready +105 s，比上次（+52/+76）慢：密钥解析到起 HTTP 之间主线程空闲等待 64 s（上次 30 s），原因待查；ready 后主线程忙 101 s（上次 145 s），孤儿转录标记扫描不再出现，夜班全量快照仍约 39 s（v-nightshift#45）。
+
+相对上一版 `sessions-list-20261201`：1 个文件变化。
+
+**经 VLab 发版 `sqlite-chunks-20261201`**（monitor-v-production-70a57a，dev `c6d157c9`）
+> 验收：Shared VLab release sqlite-chunks-20261201 (PR #717, versa 994c05ea3c5: participantRecordsBySessionKey and readSessionEntriesByStatus bind at most 500 keys per statement), dev c6d157c9, on top of sessions-list-20261201. Gateway pid 562381->599082. Real turn on deepseek-flash: sessions_list limit 5 -> 5 rows, exec hostname ok, reply OK_CHUNKS_1201 VM-0-4-ubuntu; 0 "snapshot worker failed"/"too many…
+- `core` session-accessor.sqlite-transcript-state-Cz9g7S9v.js  42478a61 → 0436dce6
+
+**这期间合入 dev 的 PR**（2 个，不一定都部署到了 V；V 上实际变化以上面的文件为准）：
+- #717 fix(sessions): 会话超过 32,766 个后整表读全部报 too many SQL variables（Workboard 同步、sessions.list、两个快照 worker）
+- #715 release: capture state-cron-20261130 (#710 #711) + sessions-list-20261201 (#714)
+
+## sessions-list-20261201
+
+上线：2026-12-01 01:59 CST（与 state-cron-20261130 同一次重启）  ·  tag `sessions-list-20261201`
+
+**摘要**：#714 普通 sessions.list 的整表读挪到快照 worker（11-30 16:06 一次 `sessions_list` 搜索冻住 V 108 s）。上线后发现这条 worker（含 #614 的 Workboard 巡检）在 V 上自 11-30 16:51 起一直报 `too many SQL variables`（会话 33,665 行超过 SQLite 参数上限 32,766）并回退主线程，所以 V 上暂未生效；修复另开 PR。
+
+相对上一版 `state-cron-20261130`：2 个文件变化。
+
+**经 VLab 发版 `sessions-list-20261201`**（monitor-v-production-70a57a，dev `f2d6793c`）
+> 验收：Shared VLab release sessions-list-20261201 (PR #714 sessions.list snapshot worker, versa 2a8b2869974), dev f2d6793c, on top of state-cron-20261130 (#710/#711). Gateway pid 498850->562381, Started 01:36:21.7, Feishu WS +27.6 s, ready 01:37:26.6 (+65 s), no other candidate running. Real turn agent:makaron:explicit:vlab-dev-sessions-list-accept on deepseek-flash: sessions_list {search:康浩源,limit:8,act…
+- `core` combined-store-gateway-BwDhjbIt.js  a2c37612 → f229061c
+- `core` sessions-read-C6mAMxyQ.js  153342c9 → 25d353a3
+
+## state-cron-20261130
+
+上线：2026-12-01 01:59 CST（11-30 23:3x 装好；和 sessions-list-20261201 同一次重启生效，按 Tianyi 要求不等空闲）  ·  tag `state-cron-20261130`
+
+**摘要**：#710 启动时 state 库不再整库复制、完整性检查每进程只做一次（boot profile：listening 相对 preflight 64.6→38.8 s）；#711 定时任务结果发出后不再报 `payload.mediaUrls is not iterable`（11-19 起 176 次，消息其实已送达，但被记成投递出错、原会话没有镜像）。V 实测（从 Started 算）：飞书 WS +52 s、ready +76 s（上一次 +56/+77）；ready 后主线程又忙 121 s，大头是孤儿转录标记扫描 49 s 和夜班全量快照 30 s。
+
+相对上一版 `plugin-retention-20261129`：2 个文件变化。
+
+**经 VLab 发版 `state-cron-20261130`**（monitor-v-production-70a57a，dev `193d6cc7`）
+> 验收：Shared VLab release state-cron-20261130 (PR #710 state startup admission, versa 2d337e75514; PR #711 cron presentation mirror payloads, platform lab/feishu-task-presentation-cron.mjs), dev 193d6cc7, Gateway pid 3143038->498850 at 2026-11-30 23:26 CST, ready 23:29:02 (VLab was running two unrelated candidate A/B jobs at the same time, so restart timing here is not representative; #710 timing eviden…
+- `core` openclaw-state-db-Bh3Bq87y.js  0e366560 → 4d3e34c5
+- `core` v-feishu-task-presentation-cron.mjs  80071002 → 80c409a0
+
+**这期间合入 dev 的 PR**（4 个，不一定都部署到了 V；V 上实际变化以上面的文件为准）：
+- #714 perf(gateway): 普通 sessions.list 的整表读挪到 worker 线程（sessions_list 搜索冻住 V 108 秒）
+- #711 fix(feishu): 定时任务结果发出后不再报 payload.mediaUrls is not iterable
+- #710 perf(gateway): 启动时 state 库不再整库复制，完整性检查只做一次（listening 41→18 s）
+- #709 release: capture plugin-retention-20261129 (#707)
+
+## plugin-retention-20261129
+
+上线：2026-11-30 00:21 CST（23:12 装好，00:18 重启生效）  ·  tag `plugin-retention-20261129`
+
+**摘要**：重启后 ready 前后各少一段：placement 孤儿清理不再逐条读 3.2 万个会话（ready 后 41.8 s），夜班卡片和会议桥的子 agent 记录结束 24 h 后自动删掉（只删记录，会话和转录保留）。同一停机窗口里一次性清掉存量：33,392 行运行登记（384 MB）和 14,030 条 Codex 绑定（430 MB），先导出到 `backups/plugin-run-retention-20261130-0018`，可 `--restore`。实测：Started→飞书连上 56 s、→ready 77 s（上一版 76 s / 100 s）；ready 后主线程忙 83 s（上一版 115 s）；清理本身 78 s。Tianyi 原话：「合入上线，然后删」。
+
+相对上一版 `subagent-settled-20261129`：2 个文件变化。
+
+**经 VLab 发版 `plugin-retention-20261129`**（monitor-v-production-70a57a，dev `1d7b0b7e`）
+> 验收：Shared VLab release plugin-retention-20261129 (PR #707, dev 1d7b0b7e, versa 59c363e4a1a + 438dc285b59), Gateway pid 2688136->3143038 at 2026-11-29 22:54 CST, ready 22:54:18. Real turn agent:makaron:explicit:vlab-dev-plugin-retention-accept-1795964071 on deepseek-flash: sessions_spawn child (deepseek-flash) -> sessions_yield -> child completion announce woke parent, parent replied SUBAGENT_OK_1129C…
+- `core` server-worker-placement-startup-BvPREvpr.js  8e73e9eb → 72d90b4a
+- `core` subagent-registry-C24yr_PF.js  4b2d1abc → 0f684d51
+
+**这期间合入 dev 的 PR**（3 个，不一定都部署到了 V；V 上实际变化以上面的文件为准）：
+- #707 perf: 重启后 ready 后的 115 s 停顿（placement 清理）+ 夜班/会议桥记录不再永久保留
+- #708 fix(distro): 首尔演练发现的手册与安装问题
+- #706 release: capture subagent-settled-20261129 (#702)
+
+## subagent-settled-20261129
+
+上线：2026-11-29 11:46 CST（promote-to-v 11:4x 装好文件；v-self-restart 11:44:23 提交、2 s 判定空闲，11:44:30 停机，106 s 就绪，11:47:22 settled，workers 5/5、4 条渠道流全在；同次重启按 Tianyi 授权抓了启动 CPU profile）  ·  tag `subagent-settled-20261129`
+
+**摘要**：重启变慢（10/13 约 46 s 到 ready → 11/28 约 160 s）的主因之一：启动时 `activateRestoredRuns` 逐条读 3.37 万条早已结束的子 agent 会话（约 3.4 GB JSON，夜班 Workboard 卡与会议桥 run 都是 cleanup=keep 永不归档），读完什么也不做。#702 跳过这些「不会再处理」的行，其余照旧；`OPENCLAW_V_SUBAGENT_ACTIVATE_SETTLED=0` 可关。源码 versa `9dc9d2c5592`。
+
+V 验收（重启后，profile 目录 `/srv/openclaw-data/disk1/restart-profiles/20261129-114416/`）：
+- 启动阶段（相对 preflight）：config 31.8 s、listening 64.6 s、飞书长连接 76.4 s、outcomes 99.9 s、**ready 100.0 s**；outcomes→ready **67 s → 0.1 s**；v-self-restart ready 161 s → 106 s，stop→settled 约 4.9 min → 2.9 min。
+- ready 后主线程仍连续忙约 115 s（profile busy5，GC 15.9 s），liveness 只报 7.1 s、6.6 s（上一版 46/54 s）。Tianyi 11:45:50 的私聊到 11:48:28 才有第一条回复，体感仍慢；ready 后这段在继续查（session「V 重启变慢」）。
+- 子 agent 正常：VLab 真实回合 spawn→yield→子 agent 完成唤醒父会话通过。
+
+相对上一版 `browser-attach-20261128`：1 个文件变化。
+
+**经 VLab 发版 `subagent-settled-20261129`**（monitor-v-production-70a57a，dev `fb1cca79`）
+> 验收：Shared VLab release subagent-settled-20261129 (PR #702, dev fb1cca79, versa 9dc9d2c5592), Gateway pid 2325732->2688136 at 2026-11-29 11:32 CST. Real turn agent:makaron:explicit:vlab-dev-subagent-settled-accept-1795923214533 on deepseek-flash: sessions_spawn child (model deepseek-flash) -> sessions_yield -> child completion woke parent, parent replied SUBAGENT_OK_1129B + PARENT_DONE. Startup speedu…
+- `core` subagent-registry-C24yr_PF.js  52b3b571 → 4b2d1abc
+
+**这期间合入 dev 的 PR**（21 个，不一定都部署到了 V；V 上实际变化以上面的文件为准）：
+- #702 perf(gateway): 重启时不再逐条读取 3.4 万个已结束子 agent 的会话（ready 前 67 s）
+- #705 distro: 发行包改用 V 的 browser-attach-20261128
+- #704 distro: 观察期待办：默认禁用 terminal；升级前等任务跑完
+- #703 distro: 把 #698 #699 #700 合进 dev
+- #681 distro(workspace): 工作区升级清单、AGENTS/TOOLS 系统段标记、不许改系统文件
+- #695 发行包：给 Makaron 飞书卡片 runner 提供运行路径（distro A 线）
+- #691 发行包：lark-cli 不以主人名义发言（distro A 线）
+- #687 发行包：Skill Workshop 配置对齐 V；VSync 身份文件说明（distro A 线）
+- #686 发行包：v-ctl backup 和 restore-backup（distro A 线）
+- #683 发行包：configure 不再清掉主人的飞书登录（distro A 线）
+- #680 发行包：工作区随 update/rollback 升级（三方比较）（distro A 线）
+- #678 发行包：默认禁用 portal 工具（distro A 线）
+- #676 发行包：embedding 提供方变化时自动重建记忆索引（distro A 线）
+- #675 发行包：看图默认用 DeepSeek Flash；Apify key 两个名字都给（distro A 线）
+- #674 distro(workspace): 不带 Scene，带上夜班（通用版），标出需要 Vercel/Cloudflare 的功能
+- #673 发行包：去掉 Scene；夜班插件和 Cloudflare 隧道做成可选；v-ctl reconfigure（distro A 线）
+- #671 distro(workspace): 带上 task room 技能，盘点协作能力
+- #670 发行包：客户建飞书应用的步骤和可直接导入的权限清单（distro A 线）
+- #669 distro(workspace): 上手时一次申请全部飞书用户权限，和 V 对齐
+- #664 distro(workspace): 全局技能钉到 V 实际用的上游版本
+- #701 release: capture browser-attach-20261128 (#684, #697)
+
+## browser-attach-20261128
+
+上线：2026-11-28 23:46 CST（promote-to-v 23:3x 装好文件；v-self-restart 23:41:36 提交、按 Tianyi 要求跳过空闲等待，23:41:42 停机，161 s 就绪，workers 5/5、4 条渠道流全在）  ·  tag `browser-attach-20261128`
+
+**摘要**：两个用户可感知的修复一起上线，一次重启。
+- #684：Gateway 自管的 `openclaw` 浏览器 profile 有一个在途操作不响应中止时，整条 profile 永久卡死（11-27 17:56 起安全填密、browser 工具全部 45 s 超时，只能重启）。现在转换最多等 15 s 就继续，卡死自愈。源码 versa（见 PR）。
+- #697：飞书发不出附件，两处。① core 只放行临时目录里的 HTML，agent workspace 里的 HTML 一律 `Delivery failed`；按 Tianyi 选的方案 A 放行 agent 自己的 workspace（与上游 `0bed68a6009` 有意分歧，PR 里写了升级时的处理）。② 飞书插件在 `renderMode auto` + block 关时，把纯文本回复里 block 带的附件和文本一起留到 final，附件丢失（上游原有缺陷）；现在附件立即发出。
+
+V 验收（重启后）：
+- 飞书时间线：23:41:42 停机 → 23:42:50 长连接建好（68 s）→ 23:44:20 `[gateway] ready`（158 s）→ 就绪后主线程停顿 46 s、54 s → 23:46:34 settled。23:46:18 在 Tianyi 私聊发探测，1.7 s 收到、40 s 出回复（codex 冷启动，runStart 等了 30 s）。
+- #684：23:48–23:50 以 openclaw 身份 CLI 调 browser.request：status 245 ms、tabs []、open about:blank 1.8 s（拉起托管 Chrome）、snapshot 400 ms、status running/cdpReady/pageReady 全 true、close ok；重启以来 `browser.request … UNAVAILABLE` 0 条。卡死自愈由 candidate 证明（基线 45 s×3 卡死，补丁 17.7 s 自愈后安全填密登录成功）。
+- #697：23:48:51 Tianyi 私聊（codex / gpt-6.2-sol）请 V 用一句纯文本回复附 HTML + PNG，23:49:08 文本卡片、23:49:09 file、23:49:10 image 都收到（lark-cli 回读）；Gateway 日志 `Delivery failed` 0 条。测试文件留在 `workspace/tmp/attach-accept-20261128/`。
+
+相对上一版 `db91-lifecycle-proof-20261127`：3 个文件变化。
+
+**经 VLab 发版 `browser-attach-20261128`**（monitor-v-production-70a57a，dev `8a6c34cd`）
+> 验收：Shared VLab release browser-attach-20261128 (dev 8a6c34cd, PRs #684+#697), Gateway pid 2325732. #684: 2026-11-28 23:23 CST real CLI browser.request on openclaw profile: status 566ms, tabs [], open about:blank 8.3s (launched managed Chrome), snapshot 801ms ok, status running/cdpReady/pageReady true, close ok; no timeouts. Unwedge proven in candidate: base candidate-22091f5c wedged (45s x3), patched…
+- `core` server-context.lifecycle-D0RhNtWT.js  8f0cd4f4 → c67a6756
+- `core` web-media-BGCgwB8q.js  432442da → 5551c0b8
+- `feishu` dist/monitor.account-WFdlCDhR.js  46711745 → 1058bb83
+
+**这期间合入 dev 的 PR**（17 个，不一定都部署到了 V；V 上实际变化以上面的文件为准）：
+- #697 fix: deliver workspace HTML and block-borne reply attachments to Feishu
+- #684 fix(browser): a stuck operation no longer wedges a browser profile until restart
+- #689 storage: COS 冷归档（v-archive）+ 每晚分层流转
+- #693 egress: 腾讯内网流量（COS 内网）不再经过 55 Mbit 整形
+- #672 发行包：飞书群只收主人的消息，用于 task room（distro A 线）
+- #668 发行包全局 skill：frontend-slides 改用 V 实际用的提交；GitHub skill 只取清单列出的文件（distro A 线）
+- #667 发行包：安装 V 的全局 skill（distro A 线）
+- #666 发行包探针：读取 Codex harness 的工具结果（distro A 线）
+- #665 发行包：带上 V 的 v-deepseek-web 插件；接管链接服务用真实发行版路径启动（distro A 线）
+- #663 发行包可选组件：桌面接管与 computer use、语音转写、VSync，lark-cli 配置（distro A 线）
+- #662 distro(workspace): 客户版带上 VSync、A2A、桌面接管，每日复盘默认开
+- #661 可安装的 V 发行包：构建、一键安装、升级、回退（distro A 线）
+- #660 distro(workspace): installable V workspace — generic payload, v-core sync with review gate, generic Heartbeat V2
+- #659 fix(autogrow): 用 ext4 superblock 判断是否需要扩文件系统
+- #658 fix(storage): installer 用 sudo 清理临时目录
+- #657 storage: V 存储方案 + 数据盘自动扩容 v2 + 流转监控
+- #656 release: capture db91-lifecycle-proof-20261127 (#655)
+
 ## db91-lifecycle-proof-20261127
 
 上线：2026-11-27 00:51 CST（promote-to-v 00:4x 装好文件；v-self-restart 00:45:52 提交、00:48:38 判定空闲停机，201 s 就绪，清掉 2 个 Codex 孤儿登记，workers 5/5、4 条渠道流全在）  ·  tag `db91-lifecycle-proof-20261127`

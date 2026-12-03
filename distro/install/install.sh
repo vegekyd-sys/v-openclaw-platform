@@ -9,6 +9,8 @@
 #   --registry URL        npm registry, e.g. https://registry.npmmirror.com (mainland China)
 #   --node-mirror URL     base URL holding node-v<ver>-linux-<arch>.tar.xz (default: tools.json mirrors in order)
 #   --node-tarball FILE   use this Node tarball instead of downloading (checked against tools.json)
+#   --kit DIR             deployment kit from distro/build/offline-kit.sh: Node, GitHub skills, Chrome and
+#                         cloudflared from DIR instead of the internet (checked; recorded as V_KIT_DIR)
 #   --skip-apt            do not apt-get the system packages (already present)
 #   --skip-tools          do not install codex / makaron-cli / lark-cli
 #   --no-start            install and configure, but do not start the services
@@ -16,7 +18,10 @@
 #   --vsync-env FILE      the VSync identity file the Portal issued for this machine (NEXUS_VSYNC_*)
 #
 # Optional parts are switched on in the env file: V_DESKTOP=1 (desktop takeover and computer use),
-# VOLCENGINE_API_KEY (voice-message transcription). See install/v.env.example.
+# V_BROWSER=1 (the owner's own Chrome through the V Browser extension; needs V_PUBLIC_ORIGIN to reach it),
+# VOLCENGINE_API_KEY (voice-message transcription), CLOUDFLARE_TUNNEL_TOKEN (public links),
+# V_NIGHTSHIFT_URL (Night Shift), V_USAGE=1 (token-usage page; RUNBOOK). See install/v.env.example;
+# added later: sudo v-ctl reconfigure.
 #
 # Re-running is safe: an installed release is re-verified, never rebuilt, and an
 # existing workspace or state is never overwritten. To move to a new package, use
@@ -27,7 +32,7 @@ PKG_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 PREFIX="${V_PREFIX:-/opt/v}"
 V_USER="${V_USER:-openclaw}"
 V_HOME="${V_HOME:-/home/openclaw}"
-ENV_FILE="" REGISTRY="" NODE_MIRROR="" NODE_TARBALL="" SKIP_APT=0 SKIP_TOOLS=0 START=1 PROBE=0 VSYNC_ENV=""
+ENV_FILE="" REGISTRY="" NODE_MIRROR="" NODE_TARBALL="" KIT="" SKIP_APT=0 SKIP_TOOLS=0 START=1 PROBE=0 VSYNC_ENV=""
 
 while [ $# -gt 0 ]; do
   case "$1" in
@@ -35,6 +40,7 @@ while [ $# -gt 0 ]; do
     --registry) REGISTRY="$2"; shift 2 ;;
     --node-mirror) NODE_MIRROR="$2"; shift 2 ;;
     --node-tarball) NODE_TARBALL="$2"; shift 2 ;;
+    --kit) KIT="$(cd "$2" && pwd)"; shift 2 ;;
     --skip-apt) SKIP_APT=1; shift ;;
     --skip-tools) SKIP_TOOLS=1; shift ;;
     --no-start) START=0; shift ;;
@@ -72,6 +78,12 @@ if [ "$SKIP_APT" -eq 0 ]; then
 fi
 for bin in curl xz git python3 tar; do command -v "$bin" >/dev/null || die "$bin is missing"; done
 
+if [ -n "$KIT" ]; then
+  say "Deployment kit"
+  . "$PKG_DIR/install/lib/kit.sh"
+  v_use_kit "$KIT"
+fi
+
 say "Node"
 # tools.json is plain JSON; read the few fields with python3 (Node is not here yet).
 read -r NODE_VERSION NODE_FILE NODE_SHA < <(python3 - "$PKG_DIR/runtime/tools.json" "$NODE_ARCH" <<'PY'
@@ -84,6 +96,7 @@ PY
 NODE_DIR="$PREFIX/node/v$NODE_VERSION"
 if [ ! -x "$NODE_DIR/bin/node" ]; then
   tmp="$(mktemp -d)"; trap 'rm -rf "$tmp"' EXIT
+  if [ -z "$NODE_TARBALL" ] && [ -n "$KIT" ] && [ -f "$KIT/node/$NODE_FILE" ]; then NODE_TARBALL="$KIT/node/$NODE_FILE"; fi
   if [ -n "$NODE_TARBALL" ]; then
     cp "$NODE_TARBALL" "$tmp/$NODE_FILE"
   else
@@ -121,8 +134,23 @@ say "Inputs"
 if [ -n "$ENV_FILE" ]; then "${VCTL[@]}" split-env "$ENV_FILE"; fi
 # Agent-side npm installs (and OpenClaw's own plugin installs) use the same registry.
 if [ -n "$REGISTRY" ] && ! grep -q '^V_NPM_REGISTRY=' /etc/v/install.env; then echo "V_NPM_REGISTRY=$REGISTRY" >> /etc/v/install.env; fi
-if [ -n "$VSYNC_ENV" ]; then "${VCTL[@]}" vsync-env "$VSYNC_ENV"; fi
+if [ -n "$VSYNC_ENV" ]; then "${VCTL[@]}" vsync-env "$VSYNC_ENV"
+elif [ -f /etc/v/vsync.env ]; then echo "note: /etc/v/vsync.env is already here (kept from an earlier install); this V joins VSync with it"; fi
+# update.sh and reconfigure.sh use the same kit later (Chrome when V_DESKTOP is turned on, skills).
+if [ -n "$KIT" ]; then sed -i '/^V_KIT_DIR=/d' /etc/v/install.env; echo "V_KIT_DIR=$KIT" >> /etc/v/install.env; fi
 DESKTOP=0; grep -qx 'V_DESKTOP=1' /etc/v/install.env && DESKTOP=1
+TUNNEL=0; grep -q '^CLOUDFLARE_TUNNEL_TOKEN=.' /etc/v/secrets.env && TUNNEL=1
+VBROWSER=0; grep -qx 'V_BROWSER=1' /etc/v/install.env && VBROWSER=1
+if [ "$VBROWSER" -eq 1 ] && [ "$SKIP_APT" -eq 0 ]; then
+  say "V Browser package (nginx for its CDP facade)"
+  . "$PKG_DIR/install/lib/vbrowser-packages.sh"
+  v_vbrowser_packages
+fi
+if [ "$TUNNEL" -eq 1 ]; then
+  say "cloudflared (Cloudflare tunnel)"
+  . "$PKG_DIR/install/lib/cloudflared-package.sh"
+  v_cloudflared_package "$PKG_DIR"
+fi
 if [ "$DESKTOP" -eq 1 ] && [ "$SKIP_APT" -eq 0 ]; then
   say "Desktop packages (TigerVNC, XFCE, Google Chrome from Google's signed apt repository)"
   . "$PKG_DIR/install/lib/desktop-packages.sh"
@@ -137,6 +165,10 @@ args=(install-release "$PKG_DIR")
 "${VCTL[@]}" switch "$VERSION"
 VCTL=("$NODE" "$PREFIX/current/install/lib/vctl.mjs")
 ln -sfn "$PREFIX/current/install/v-ctl" /usr/local/bin/v-ctl
+if [ "$VBROWSER" -eq 1 ]; then
+  say "V Browser (its own Gateway, Broker and plugin; npm ci of a second openclaw)"
+  "${VCTL[@]}" install-vbrowser
+fi
 
 say "Configure"
 "${VCTL[@]}" configure
@@ -158,13 +190,22 @@ systemctl restart openclaw-gateway.service
 # The real-time indexer never runs a full index itself (V's rule); build the first one now.
 "$PREFIX/current/install/v-ctl" openclaw memory index --agent "$(python3 -c 'import json,sys; print(json.load(open(sys.argv[1]))["agentId"])' "$PREFIX/current/manifest.json")" || echo "warning: first memory index failed; run: v-ctl openclaw memory index --agent makaron" >&2
 systemctl restart v-memory-indexer.service || echo "warning: memory indexer did not start; memory_search still works, it just indexes later" >&2
+# An index built for another embedding provider pauses vector search; rebuild it here, never via the owner.
+"${VCTL[@]}" memory-check || echo "warning: memory index not current; rerun: v-ctl memory-check" >&2
 if [ "$DESKTOP" -eq 1 ]; then
   say "Desktop: share-link service and the host node for computer use"
   "${VCTL[@]}" desktop-services
 fi
-say "Global skills (lark-*, makaron, scene, pinned GitHub skills)"
+if [ "$TUNNEL" -eq 1 ]; then systemctl enable -q v-cloudflared.service; systemctl restart v-cloudflared.service; fi
+if [ "$VBROWSER" -eq 1 ]; then
+  say "V Browser: Gateway, CDP facade, Broker"
+  "${VCTL[@]}" vbrowser-services
+fi
+say "Global skills (lark-*, makaron, pinned GitHub skills)"
 # Needs GitHub and npm reachable; a skill that cannot be fetched is reported, not fatal.
 "${VCTL[@]}" install-skills || echo "warning: global skills were not all installed; rerun: v-ctl install-skills" >&2
+# The token-usage page (V_USAGE=1): read-only collector, publisher, timer; removed when off. Never fatal.
+"${VCTL[@]}" usage-services || echo "warning: usage page not set up; rerun: v-ctl usage-services" >&2
 if [ "$PROBE" -eq 1 ]; then
   say "Probe (real model -> exec -> final reply)"
   "${VCTL[@]}" probe

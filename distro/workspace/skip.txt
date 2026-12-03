@@ -78,9 +78,11 @@ skills/makaron-skill-homepage-ops     Makaron 产品运营
 skills/makaron-intermediate-continuation Makaron 产品内部流程
 skills/makaron-v1-9-*                 Makaron 产品内部流程
 skills/makaron-final-delivery-naming  依赖 V 的 Makaron 项目与交付命名规范
-skills/makaron/parts/feishu           V 的 Makaron 飞书卡片服务（依赖 V 的卡片 runner 与账号路由）
 skills/makaron/VERSION.md             V 的 Makaron 组合版本记录（客户版不带 parts/feishu）
-scripts/makaron-*                     V 的 Makaron 账号、key 与卡片 runner
+scripts/makaron-key-*                 V 的多账号 Makaron key 绑定（客户版只有主人一个 key）
+scripts/makaron-register.sh           V 的群账号自动注册（客户版不按群注册）
+scripts/makaron-native-subagent       V 的 Makaron 原生子 agent 实验
+scripts/makaron-default-key-guard.py  V 的全局 key 守护（cron）
 scripts/scene-*                       V 的 Scene 卡片与 key 路由
 scripts/skill-layer                   V 的技能分层实验
 scripts/apify-douyin-search.py        V 的抖音搜索包装（依赖 V 的 Apify actor 配额约定；通用搜索走 apify-search.mjs）
@@ -124,7 +126,7 @@ skills/max-qijian-*                   客户项目
 skills/s2-*                           客户项目
 skills/account-*                      客户账号运营
 skills/material-*                     客户素材库
-skills/night-shift-*                  V 夜班（广告社媒批量生产）
+skills/night-shift-*                  V 夜班的版本不随 V 同步（不在 v-core）：通用的 night-shift-operator 是工作区自带的改写版；night-shift-d 是 V 客户的开工入口
 skills/nightshift-*                   V 夜班
 skills/ai-video-brief                 V 夜班 brief 规范
 skills/remix-video-brief              V 夜班
@@ -190,16 +192,19 @@ skills/youtube-video-download         V 上从未进 git（v-core 没有），�
 skills/meshy-image-to-3d              V 上从未进 git（v-core 没有）；要客户自己的 Meshy key
 skills/makaron-ad-creator             随 makaron-cli 装成全局 skill（global-skills.json），工作区不另带
 skills/openclaw-disk-full-recovery    V 上从未进 git；自托管机器由部署方运维
-skills/scene-*                        V 的 Scene 搜索站卡片与产线；通用的 Scene CLI 用 scene-cli 自带的 skill（global-skills.json）
+skills/scene-*                        不带 Scene（Tianyi 2026-11-28 定）
 skills/meeting-co-pilot               依赖 V 自己的飞书会议接入服务
 skills/skill-inventory-export         V 上从未进 git；正文举例全是 V 的客户
-skills/lark-user-routing              多人共用一个 V 的身份路由（依赖 lark-users）；客户版只有一位主人
+skills/lark-user-routing              多人共用一个 V 的身份路由（依赖 V 的 lark-users 服务，每人单独授权）；客户版不做每人授权，同事的请求只用机器人身份，见 AGENTS.md「主人以外的人」
 
 # --- found on V 2026-11-27 after the first inventory ---
 skills/temeter-video                  V 的一个客户的固定节目形态
 skills/*.skill                        旧的单文件打包副本，正文已在对应 skill 目录里
 
 # --- single files inside carried directories ---
+skills/makaron/parts/feishu/VERSION.md V 的 Makaron 飞书部分版本记录（70 KB 历史），客户版不需要
+skills/makaron/parts/feishu/references/original-makaron-skill-* V 早期整份 skill 的存档
+scripts/makaron-card-runner/tests/** runner 的单元测试（依赖 V 的夹具，不在客户机上跑）
 skills/tiktok-publish-copy/references/cases.md 客户已发布的真实文案与账号；SKILL.md 在案例库为空时照常工作
 skills/feishu-channel-cards/references/nightshift-progress.md V 夜班的进度卡（依赖 V 的夜班仓库）
 skills/computer-use/references/session-evidence-2026-10-03.md  V 自己三次实测的记录（站点、账号、主人的 2FA），不是规则

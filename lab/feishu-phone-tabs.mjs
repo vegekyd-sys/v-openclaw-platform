@@ -159,8 +159,12 @@ export async function ensurePhoneTab({api, chat, url, allowGroup=false,accountAl
     if (!Array.isArray(result?.chat_tabs)) throw Error('unconfirmed_read');
     return result.chat_tabs;
   };
+  // Desktop Feishu gives an embedded (built-in) chat tab no JS bridge and no
+  // microphone. Like the group menu's pc_url, the tab opens the page through
+  // the sidebar AppLink in Feishu's own web container; mobile opens the page.
+  const link = sidebarUrl(url);
   const matches = tab => tab.tab_name === NAME && tab.tab_type === 'url' &&
-    tab.tab_content?.url === url && tab.tab_config?.is_built_in === true;
+    tab.tab_content?.url === link && tab.tab_config?.is_built_in !== true;
   const before = await read(), existing = before.filter(matches);
   const named=before.filter(tab=>tab.tab_name===NAME);
   if (existing.length === 1&&named.length===1) return {status:'verified', created:false, tabId:existing[0].tab_id};
@@ -168,7 +172,7 @@ export async function ensurePhoneTab({api, chat, url, allowGroup=false,accountAl
     const tab=named[0];
     if(named.length!==1||tab.tab_type!=='url'||!managedPhoneUrl(tab.tab_content?.url,{url,chat,accountAliases,legacyPhoneIds}))throw Error('tab_conflict');
     const expected=structuredClone(before),next=expected.find(value=>value.tab_id===tab.tab_id);
-    next.tab_content={...next.tab_content,url};next.tab_config={...next.tab_config,is_built_in:true};
+    next.tab_content={...next.tab_content,url:link};next.tab_config={...next.tab_config,is_built_in:false};
     let unknownWrite=false;
     try{await api('POST',path+'/chat_tabs/update_tabs',{chat_tabs:[{tab_id:tab.tab_id,tab_name:tab.tab_name,tab_type:'url',tab_content:next.tab_content,tab_config:next.tab_config}]});}
     catch{unknownWrite=true;}
@@ -179,7 +183,7 @@ export async function ensurePhoneTab({api, chat, url, allowGroup=false,accountAl
   let unknownWrite = false;
   try {
     await api('POST', path + '/chat_tabs', {chat_tabs:[{
-      tab_name:NAME, tab_type:'url', tab_content:{url}, tab_config:{is_built_in:true},
+      tab_name:NAME, tab_type:'url', tab_content:{url:link}, tab_config:{is_built_in:false},
     }]});
   } catch { unknownWrite = true; }
   // A lost POST response must not produce another tab. Always read the outcome.

@@ -1,0 +1,52 @@
+# v-distro (V_BROWSER=1): V Browser's multi-device Broker, as V's v-browser-broker.service with its
+# drop-ins (2026-11-30). The extension in the owner's Chrome connects to 127.0.0.1:23890 under
+# /v-browser (through the public origin: <V_PUBLIC_ORIGIN>/v-browser -> http://127.0.0.1:23890);
+# the device plugin talks to the admin port 23891. Secrets are files under /var/lib/v-browser/broker (0600).
+[Unit]
+Description=V Browser Broker (v-distro)
+After=network-online.target v-browser-gateway.service
+Wants=network-online.target v-browser-gateway.service
+
+[Service]
+Type=simple
+User=vbrowser
+Group=vbrowser
+WorkingDirectory=@PREFIX@/current/vbrowser/app
+Environment=HOME=/var/lib/v-browser
+Environment=PATH=@PREFIX@/node/current/bin:/usr/local/bin:/usr/bin:/bin
+Environment=V_BROWSER_BROKER_HOST=127.0.0.1
+Environment=V_BROWSER_BROKER_PORT=23890
+Environment=V_BROWSER_BROKER_ADMIN_HOST=127.0.0.1
+Environment=V_BROWSER_BROKER_ADMIN_PORT=23891
+Environment=V_BROWSER_BROKER_STATE_PATH=/var/lib/v-browser/broker/broker.json
+Environment=V_BROWSER_BROKER_ADMIN_TOKEN_FILE=/var/lib/v-browser/broker/admin-token
+Environment=V_BROWSER_UPSTREAM_RELAY_TOKEN_FILE=/var/lib/v-browser/broker/upstream-relay-token
+Environment=V_BROWSER_PUBLIC_PATH_PREFIX=/v-browser
+Environment=V_BROWSER_EXTENSION_PACKAGE_PATH=@PREFIX@/current/optional/vbrowser/extension/v-browser-extension-0.3.2.zip
+Environment=V_BROWSER_EXTENSION_VERSION=0.3.2
+Environment=V_BROWSER_AVATAR_PATH=@PREFIX@/current/optional/vbrowser/assets/v-avatar.jpg
+Environment=V_BROWSER_PREVIEW_IMAGE_PATH=@PREFIX@/current/optional/vbrowser/assets/v-browser-preview.png
+Environment=V_BROWSER_OPENCLAW_RELAY_MODULE_DIR=@PREFIX@/current/vbrowser/gateway/dist/extensions/browser/chrome-extension/modules
+# V_BROWSER_PUBLIC_WS_URL, V_BROWSER_UPSTREAM_BASE_URL, V_BROWSER_PROFILE_SLOTS (configure)
+EnvironmentFile=@ETC@/vbrowser/broker.env
+ExecStart=@PREFIX@/node/current/bin/node @PREFIX@/current/vbrowser/app/broker/main.mjs
+Restart=always
+RestartSec=3
+TimeoutStartSec=30
+TimeoutStopSec=30
+KillMode=control-group
+UMask=0077
+NoNewPrivileges=true
+PrivateTmp=true
+ProtectSystem=strict
+ProtectHome=true
+ReadWritePaths=/var/lib/v-browser/broker
+RestrictSUIDSGID=true
+RestrictRealtime=true
+LockPersonality=true
+MemoryHigh=256M
+MemoryMax=384M
+TasksMax=128
+
+[Install]
+WantedBy=multi-user.target

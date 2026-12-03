@@ -17,7 +17,7 @@
       "source": "lab/release-files/feishu-continuation-progress/v-feishu-task-presentation-cron.mjs",
       "target": "openclaw/dist/v-feishu-task-presentation-cron.mjs",
       "before": null,
-      "sha256": "80071002e00f987b87d29f237d5450cd98af5afdfce34f33f62b0b8e325c05ee"
+      "sha256": "80c409a035142f563f9b96528df016e9e2672e79193a8f302b2ed449498bdd51"
     },
     {
       "source": "lab/release-files/feishu-continuation-progress/v-feishu-task-presentation-runtime.mjs",

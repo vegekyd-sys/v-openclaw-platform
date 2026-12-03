@@ -2320,6 +2320,20 @@
     },
     {
       "layer": "core",
+      "path": "web-media-BGCgwB8q.js",
+      "sha256": "5551c0b8239713b3e004f1b50ee12132571133536cca5532e60946e4919c1fb0",
+      "source": "versa:3e59df1d46e",
+      "note": "workspace-html-attach-v1 (2026-11-28, Gateway + Worker): host-read HTML that the agent wrote into its own workspace is trusted as a reply attachment like temp-root output (a workspace that is / or contains the OpenClaw config dir vouches for nothing; links and paths outside stay refused); 2026-11-28 VLab /neon DM: makaron-deck.html in the workspace came back as 'Delivery failed' on every harness; versa/port-workspace-html-attach-20261128; not yet on V"
+    },
+    {
+      "layer": "feishu",
+      "path": "dist/monitor.account-WFdlCDhR.js",
+      "sha256": "1058bb83ce91d1a17d1f0f9ae679fd0babde1c33f17f30998679315bca090030",
+      "source": "versa:9d4e383b30c",
+      "note": "feishu-block-media-v1 (2026-11-28, Gateway): a reply block that carries media is sent at once when block streaming is off and its text is not a streaming card (core already counts that media as sent and drops it from the final); renderMode auto + streaming.block.enabled false on V lost the files of every plain-text reply with a MEDIA: line; versa/port-feishu-block-media-20261128 (on V's Feishu lineage f73ee277c7e); not yet on V"
+    },
+    {
+      "layer": "core",
       "path": "cli-live-session-registry-Bux1JHPe.js",
       "sha256": "83fe2b9f43ec2d5f98e95fe00db477e4f6a22e9f94e2ab5fed12cf2b301c9a98",
       "source": "versa:bfcb8cbe429",
@@ -2331,6 +2345,90 @@
       "sha256": "2cb9b0e9ba7706db85dd322a3b98e48740cfbe68c2db283a0046778ef6b419d5",
       "source": "versa:bfcb8cbe429",
       "note": "cli-subagent-progress-v1 (2026-11-25, Gateway): claude-cli turns report foreground Agent subagent activity (parent_tool_use_id records) as turn progress, so a /vcc turn waiting on working subagents is no longer reclaimed as stuck after the 900 s floor (2026-11-25 16:29 group oc_2ab0b5b3: two V Voice subagents killed mid-work); versa/port-cli-subagent-progress-20261125; PR #649; on V since v-batch-20261125"
+    },
+    {
+      "layer": "core",
+      "path": "server-context.lifecycle-D0RhNtWT.js",
+      "sha256": "c67a67568fab9b94f5f7946c464276904ebb62c68985ba23881afc0731bcd69c",
+      "source": "versa:9c0bc742323",
+      "note": "browser-lifecycle-unwedge-v1 (2026-11-28): every link of a browser profile's lifecycle tail settles on its own clock (a transition waits for aborted leases at most 15 s, a start owns the tail at most 120 s, cleanup and afterCleanup at most 60 s each), so one operation that ignores cancellation no longer blocks the profile until the Gateway restarts; 2026-11-27 ~17:56 the managed openclaw profile stopped answering for 8+ h (browser.request UNAVAILABLE 45 s, secret fill failed) while its Chrome answered CDP; versa/port-browser-lifecycle-unwedge-20261128; PR #684; on V since browser-attach-20261128"
+    },
+    {
+      "layer": "core",
+      "path": "subagent-registry-C24yr_PF.js",
+      "sha256": "4b2d1abcfa0b980353b428046e308bb56e0fb2d785079a90a3e3cdc59f73f418",
+      "source": "versa:9dc9d2c5592",
+      "note": "subagent-activate-settled-v1 (2026-11-29): activateRestoredRuns skips runs that are ended, cleaned up and owe nothing (no requester wake, kill bookkeeping, restart recovery or pending delivery) instead of reading each child session entry; V had 33,729 such runs (~3.4 GB JSON, outcomes->ready 67 s); OPENCLAW_V_SUBAGENT_ACTIVATE_SETTLED=0 disables; versa/port-subagent-activate-settled-20261129; PR #702; on V since subagent-settled-20261129"
+    },
+    {
+      "layer": "core",
+      "path": "subagent-registry-C24yr_PF.js",
+      "sha256": "0f684d51b0ec7cb3f5d62bba2809a599d0d04448517bab24c38c39b7bc407240",
+      "source": "versa:59c363e4a1a",
+      "note": "plugin-run-retention-v1 (2026-11-29): the sweeper forgets settled plugin:* keep runs 24 h after cleanupCompletedAt (record only; child session, transcript and attachments stay), skipping rows that still owe a requester wake, kill bookkeeping, restart recovery or delivery; at most 500 rows per sweep; OPENCLAW_V_PLUGIN_RUN_RETENTION_HOURS=0 disables; built on subagent-activate-settled-v1; versa/port-plugin-run-retention-20261129; PR #707; on V since plugin-retention-20261129"
+    },
+    {
+      "layer": "core",
+      "path": "server-worker-placement-startup-BvPREvpr.js",
+      "sha256": "72d90b4aef8a9a517c7478d786301206f6f248d1652e195e068c0223a15627a7",
+      "source": "versa:438dc285b59",
+      "note": "placement-orphan-cleanup-owners-v1 (2026-11-29): recoverPendingWorkspaceResults cleanupOrphans resolves only placements whose owner has a live session worktree (one registry read) and yields every 200, instead of reading 32k session entries in one microtask (41.8 s after ready on V); falls back to the old path if the filter fails; versa/port-placement-orphan-cleanup-owners-20261129; PR #707; on V since plugin-retention-20261129"
+    },
+    {
+      "layer": "core",
+      "path": "openclaw-state-db-Bh3Bq87y.js",
+      "sha256": "4d3e34c56952d8ca8fc6d7f687fb8913f3964e1bc31c59d5573097baf9054393",
+      "source": "versa:2d337e75514",
+      "note": "state-startup-admission (2026-11-30): ownership checks read the live state database instead of cloning it into a temp directory (only legacy crash residue still clones), and the full integrity_check runs once per process per file; listening 41->18 s in candidate; PR #710; on V since state-cron-20261130"
+    },
+    {
+      "layer": "core",
+      "path": "v-feishu-task-presentation-cron.mjs",
+      "sha256": "80c409a035142f563f9b96528df016e9e2672e79193a8f302b2ed449498bdd51",
+      "source": "platform:lab/feishu-task-presentation-cron.mjs",
+      "note": "cron-presentation-mirror (2026-11-30): deliverCronPresentation hands onPayload normalized payloads (mediaUrls list) so the direct-cron transcript mirror no longer throws 'payload.mediaUrls is not iterable' after a presented cron result was sent; PR #711; on V since state-cron-20261130"
+    },
+    {
+      "layer": "core",
+      "path": "combined-store-gateway-BwDhjbIt.js",
+      "sha256": "f229061cc8867982dc0ae9b24847b9bf85780ae7857107ce2e29fe8ceeacce36",
+      "source": "versa:2a8b2869974",
+      "note": "sessions-list-snapshot-worker (2026-11-30): readDurableLifecycleSnapshot allFields + per-call timeout so an ordinary sessions.list can read its durable stores on the one-shot snapshot worker; PR #714; on V since sessions-list-20261201"
+    },
+    {
+      "layer": "core",
+      "path": "sessions-read-C6mAMxyQ.js",
+      "sha256": "25d353a318419bc69d3b81a8065c0070c6cf7063a7a1d6faef00461d7cf0174d",
+      "source": "versa:2a8b2869974",
+      "note": "sessions-list-snapshot-worker (2026-11-30): an ordinary sessions.list (list projection, no lifecycle/visibility/excludedKeys) reads on the snapshot worker, one per (agentId, configuredAgentsOnly), 5 min timeout, falls back to the main thread on any failure; OPENCLAW_V_SESSIONS_LIST_SNAPSHOT_WORKER=0 disables; PR #714; on V since sessions-list-20261201"
+    },
+    {
+      "layer": "core",
+      "path": "session-accessor.sqlite-transcript-state-Cz9g7S9v.js",
+      "sha256": "0436dce6d665484df4cb98118bcefd69ae1e17b83588f1f6507372aa1c0e7f5a",
+      "source": "versa:994c05ea3c5",
+      "note": "sqlite-in-chunks (2026-12-01): participantRecordsBySessionKey and readSessionEntriesByStatus bind at most 500 keys per statement; V crossed SQLite's 32,766-variable limit at 11-30 16:51 (33,665 sessions) and every full session read (Workboard lifecycle worker, #714 list worker, main-thread fallback) failed with 'too many SQL variables'; PR #717; on V since sqlite-chunks-20261201"
+    },
+    {
+      "layer": "core",
+      "path": "manager-search-knn-NiSMMJUM.js",
+      "sha256": "5ccf89f19cffec33ac11699eabc46931cf0571e9d506fab18af3b30a3718d0fe",
+      "source": "versa:b7d0624182e",
+      "note": "memory-knn-late-join (2026-12-01): the KNN child ranks inside vec0 (k = 8 x limit) and reads memory_index_chunks rows in distance order only until limit rows pass the filter, instead of joining all k rows (66 KB each, mostly cold on V's 55.7 GB agent DB); cold k=1536 p50 1324->791 ms, rows identical; PR #719; on V since knn-late-join-20261201 (no Gateway restart: the main process only imports vectorToBlob/isVectorKnnRow from this module)"
+    },
+    {
+      "layer": "core",
+      "path": "extensions/memory-core/manager-runtime.js",
+      "sha256": "5b06b1edf09e3c80e395eea45ade4249e800cafa343f763c66effdf5ae530027",
+      "source": "versa:282690da6d0",
+      "note": "memory-keyword-late-join (2026-12-02): searchPathKeyword ranks inside the path index (rank, path, source) and joins each kept path to its first chunk only until n rows, instead of joining every matching path before LIMIT; a query containing 'memory' read 48,631 chunk rows (66 KB embeddings, mostly cold) on V's main thread, the 15-17 s stall of the 22:00 Memory Librarian cron; results and order unchanged (candidate-803d9fd1 108/108); PR #723; on V since memory-path-keyword-20261202"
+    },
+    {
+      "layer": "feishu",
+      "path": "dist/v-feishu-phone-tabs.mjs",
+      "sha256": "ee7d94d91f2ecd94ccd125933ecbddbd588977874410419f52fb413600157fad",
+      "source": "platform:lab/feishu-phone-tabs.mjs",
+      "note": "feishu-phone-tab-applink (2026-12-02): verbatim copy of lab/feishu-phone-tabs.mjs; the private-chat phone tab opens through the sidebar-semi AppLink like the group menu's pc_url and is not built in (is_built_in:false), because Mac Feishu's embedded chat tab has no JSSDK and no microphone; PR #729; on V since feishu-phone-tab-applink-20261202"
     }
   ]
 }

@@ -1,0 +1,412 @@
+{
+ "measuredAt": "2026-11-29 CST",
+ "script": "lab/candidate/restart-time.mjs",
+ "note": "VLab candidate; runtime already carries #702; V-scale fixture from VLab data only (33,900 sessions / 3.08 GB entries, 30,113 settled plugin keep runs, +30,658 state=local placements for the placement runs); marks are seconds after spawn",
+ "runs": {
+  "retention (#702 runtime + plugin-run-retention)": {
+   "candidate": "candidate-28561140-f091-4171-b118-a16f3f4bad06",
+   "files": [
+    "openclaw/dist/subagent-registry-C24yr_PF.js"
+   ],
+   "fixture": {
+    "sessions": {
+     "templates": 4,
+     "cloned": 30085,
+     "sessions": 33900,
+     "entryMb": 3082,
+     "avgEntryKb": 93,
+     "orphanWindows": 8,
+     "orphanEvents": 0,
+     "transcriptMb": 0,
+     "dbMb": 3399
+    },
+    "runs": {
+     "before": 24,
+     "rows": 30113,
+     "payloadMb": 241
+    }
+   },
+   "marksS": {
+    "spawn": 0,
+    "config": 15.1,
+    "starting": 15.2,
+    "http": 26.7,
+    "listening": 28.7,
+    "poolReady": 51.1,
+    "outcomes": 51.8,
+    "ready": 51.9
+   },
+   "pingMaxMs": 3177,
+   "peakRssMb": 1719,
+   "runCounts": [
+    {
+     "label": "running",
+     "atS": 52,
+     "rows": 29613
+    },
+    {
+     "label": "running",
+     "atS": 82,
+     "rows": 29113
+    },
+    {
+     "label": "running",
+     "atS": 112,
+     "rows": 29113
+    },
+    {
+     "label": "running",
+     "atS": 142,
+     "rows": 28613
+    },
+    {
+     "label": "running",
+     "atS": 172,
+     "rows": 28613
+    },
+    {
+     "label": "running",
+     "atS": 202,
+     "rows": 28113
+    },
+    {
+     "label": "running",
+     "atS": 232,
+     "rows": 28113
+    },
+    {
+     "label": "running",
+     "atS": 262,
+     "rows": 27613
+    },
+    {
+     "label": "running",
+     "atS": 292,
+     "rows": 27613
+    },
+    {
+     "label": "running",
+     "atS": 322,
+     "rows": 27113
+    },
+    {
+     "label": "running",
+     "atS": 352,
+     "rows": 27113
+    },
+    {
+     "label": "running",
+     "atS": 382,
+     "rows": 26613
+    },
+    {
+     "label": "running",
+     "atS": 412,
+     "rows": 26613
+    },
+    {
+     "label": "running",
+     "atS": 442,
+     "rows": 26113
+    },
+    {
+     "label": "running",
+     "atS": 472,
+     "rows": 26113
+    },
+    {
+     "label": "after-stop",
+     "atS": 482,
+     "rows": 25613
+    },
+    {
+     "label": "after-second-start",
+     "atS": 42,
+     "rows": 25613
+    }
+   ],
+   "windows": [
+    {
+     "name": "boot->listening",
+     "fromS": 0,
+     "lengthS": 28.7,
+     "busyMs": 23567,
+     "gcMs": 1035,
+     "top": [
+      "6199 executeSqliteQuerySync kysely-sync:174",
+      "6179 executeWithCachedStatement kysely-sync:99",
+      "6179 executeCompiledSqliteQuerySync kysely-sync:142",
+      "5686 withOpenClawAgentDatabaseReadOnly openclaw-agent-db-readonly:82",
+      "5404 runSessionStartupMigration startup-migration:117"
+     ]
+    },
+    {
+     "name": "listening->outcomes",
+     "fromS": 28.7,
+     "lengthS": 23.1,
+     "busyMs": 9226,
+     "gcMs": 173,
+     "top": [
+      "6763 createWorkerPlacementSessionEvidenceResolver server-worker-placement-startup:2958",
+      "6707 withOpenClawAgentDatabaseReadOnly openclaw-agent-db-readonly:82",
+      "6507 readSessionIdentityEvidenceBatch session-accessor:471",
+      "6474 readSessionIdentityAbsenceRows session-accessor:402",
+      "6453 assertCanonicalSqliteSessionKeysCurrent session-accessor.sqlite-transcript-state:442"
+     ]
+    },
+    {
+     "name": "outcomes->ready",
+     "fromS": 51.8,
+     "lengthS": 0.1,
+     "busyMs": 52,
+     "gcMs": 2,
+     "top": [
+      "39 activateSubagentRegistry subagent-registry:5543",
+      "22 activateRestoredRuns subagent-registry:3911",
+      "16 isSettledRunWithNothingToResume subagent-registry:3879",
+      "9 getGatewayContextResolver gateway-request-scope:11",
+      "2 detail server-startup-trace:89"
+     ]
+    },
+    {
+     "name": "ready->+90s",
+     "fromS": 51.9,
+     "lengthS": 90,
+     "busyMs": 7225,
+     "gcMs": 1189,
+     "top": [
+      "3389 resolveWorkspacePath server-worker-placement-startup:7386",
+      "3379 resolveWorkerPlacementSessionTarget server-worker-placement-startup:2554",
+      "2804 resolveGatewaySessionStoreTargetWithStore session-utils-store:311",
+      "2719 resolveGatewaySessionStoreLookup session-utils-store:165",
+      "2345 withOpenClawAgentDatabaseReadOnly openclaw-agent-db-readonly:82"
+     ]
+    },
+    {
+     "name": "stall1",
+     "fromS": 89.2,
+     "lengthS": 3.2,
+     "busyMs": 3177,
+     "gcMs": 139,
+     "top": [
+      "2971 resolveWorkspacePath server-worker-placement-startup:7386",
+      "2961 resolveWorkerPlacementSessionTarget server-worker-placement-startup:2554",
+      "2441 resolveGatewaySessionStoreTargetWithStore session-utils-store:311",
+      "2364 resolveGatewaySessionStoreLookup session-utils-store:165",
+      "2014 loadGatewaySessionLookupStoreUncached session-utils-store:137"
+     ]
+    }
+   ]
+  },
+  "placements-v702": {
+   "candidate": "candidate-dc30a1c4-51de-4bf9-a227-fc5181f8d8ff",
+   "files": [],
+   "fixture": {
+    "sessions": {
+     "templates": 4,
+     "cloned": 30085,
+     "sessions": 33900,
+     "entryMb": 3082,
+     "avgEntryKb": 93,
+     "orphanWindows": 8,
+     "orphanEvents": 0,
+     "transcriptMb": 0,
+     "dbMb": 3399
+    },
+    "runs": {
+     "before": 24,
+     "rows": 30113,
+     "payloadMb": 241
+    },
+    "placements": {
+     "before": 3327,
+     "rows": 33985
+    }
+   },
+   "marksS": {
+    "spawn": 0,
+    "config": 14.6,
+    "starting": 14.6,
+    "http": 26,
+    "listening": 29,
+    "poolReady": 53.7,
+    "outcomes": 54.6,
+    "ready": 54.6
+   },
+   "pingMaxMs": 30000,
+   "peakRssMb": 1871,
+   "runCounts": null,
+   "windows": [
+    {
+     "name": "boot->listening",
+     "fromS": 0,
+     "lengthS": 29,
+     "busyMs": 25248,
+     "gcMs": 1309,
+     "top": [
+      "6676 executeSqliteQuerySync kysely-sync:174",
+      "6659 executeWithCachedStatement kysely-sync:99",
+      "6659 executeCompiledSqliteQuerySync kysely-sync:142",
+      "5530 withOpenClawAgentDatabaseReadOnly openclaw-agent-db-readonly:82",
+      "5333 runWithOpenClawStateWriteAccess openclaw-state-db:3561"
+     ]
+    },
+    {
+     "name": "listening->outcomes",
+     "fromS": 29,
+     "lengthS": 25.6,
+     "busyMs": 10923,
+     "gcMs": 341,
+     "top": [
+      "7415 createWorkerPlacementSessionEvidenceResolver server-worker-placement-startup:2958",
+      "6954 readSessionIdentityEvidenceBatch session-accessor:471",
+      "6949 withOpenClawAgentDatabaseReadOnly openclaw-agent-db-readonly:82",
+      "6722 readSessionIdentityAbsenceRows session-accessor:402",
+      "6417 assertCanonicalSqliteSessionKeysCurrent session-accessor.sqlite-transcript-state:442"
+     ]
+    },
+    {
+     "name": "outcomes->ready",
+     "fromS": 54.6,
+     "lengthS": 0.1,
+     "busyMs": 51,
+     "gcMs": 6,
+     "top": [
+      "37 activateSubagentRegistry subagent-registry:5523",
+      "21 activateRestoredRuns subagent-registry:3911",
+      "18 isSettledRunWithNothingToResume subagent-registry:3879",
+      "6 (garbage collector) :0",
+      "5 getGatewayContextResolver gateway-request-scope:11"
+     ]
+    },
+    {
+     "name": "ready->+90s",
+     "fromS": 54.6,
+     "lengthS": 90,
+     "busyMs": 49339,
+     "gcMs": 2891,
+     "top": [
+      "43465 resolveWorkspacePath server-worker-placement-startup:7386",
+      "43423 resolveWorkerPlacementSessionTarget server-worker-placement-startup:2554",
+      "37835 resolveGatewaySessionStoreTargetWithStore session-utils-store:311",
+      "37397 resolveGatewaySessionStoreLookup session-utils-store:165",
+      "33831 loadStore session-utils-store:176"
+     ]
+    },
+    {
+     "name": "stall1",
+     "fromS": 89.8,
+     "lengthS": 46.9,
+     "busyMs": 46871,
+     "gcMs": 2612,
+     "top": [
+      "43417 resolveWorkspacePath server-worker-placement-startup:7386",
+      "43375 resolveWorkerPlacementSessionTarget server-worker-placement-startup:2554",
+      "37790 resolveGatewaySessionStoreTargetWithStore session-utils-store:311",
+      "37351 resolveGatewaySessionStoreLookup session-utils-store:165",
+      "33796 loadStore session-utils-store:176"
+     ]
+    }
+   ]
+  },
+  "placements-orphan-cleanup-owners": {
+   "candidate": "candidate-25d87fb5-bf83-428a-8175-360c1d6333e2",
+   "files": [
+    "openclaw/dist/server-worker-placement-startup-BvPREvpr.js"
+   ],
+   "fixture": {
+    "sessions": {
+     "templates": 4,
+     "cloned": 30085,
+     "sessions": 33900,
+     "entryMb": 3082,
+     "avgEntryKb": 93,
+     "orphanWindows": 8,
+     "orphanEvents": 0,
+     "transcriptMb": 0,
+     "dbMb": 3399
+    },
+    "runs": {
+     "before": 24,
+     "rows": 30113,
+     "payloadMb": 241
+    },
+    "placements": {
+     "before": 3327,
+     "rows": 33985
+    }
+   },
+   "marksS": {
+    "spawn": 0,
+    "config": 14.4,
+    "starting": 14.4,
+    "http": 26,
+    "listening": 29.8,
+    "poolReady": 56.7,
+    "outcomes": 57.8,
+    "ready": 57.8
+   },
+   "pingMaxMs": 892,
+   "peakRssMb": 1869,
+   "runCounts": null,
+   "windows": [
+    {
+     "name": "boot->listening",
+     "fromS": 0,
+     "lengthS": 29.8,
+     "busyMs": 25999,
+     "gcMs": 1325,
+     "top": [
+      "6816 executeSqliteQuerySync kysely-sync:174",
+      "6803 executeCompiledSqliteQuerySync kysely-sync:142",
+      "6801 executeWithCachedStatement kysely-sync:99",
+      "5634 withOpenClawAgentDatabaseReadOnly openclaw-agent-db-readonly:82",
+      "5343 runSessionStartupMigration startup-migration:117"
+     ]
+    },
+    {
+     "name": "listening->outcomes",
+     "fromS": 29.8,
+     "lengthS": 28,
+     "busyMs": 11864,
+     "gcMs": 401,
+     "top": [
+      "7688 createWorkerPlacementSessionEvidenceResolver server-worker-placement-startup:2958",
+      "7206 readSessionIdentityEvidenceBatch session-accessor:471",
+      "7184 withOpenClawAgentDatabaseReadOnly openclaw-agent-db-readonly:82",
+      "6952 readSessionIdentityAbsenceRows session-accessor:402",
+      "6655 assertCanonicalSqliteSessionKeysCurrent session-accessor.sqlite-transcript-state:442"
+     ]
+    },
+    {
+     "name": "outcomes->ready",
+     "fromS": 57.8,
+     "lengthS": 0.1,
+     "busyMs": 64,
+     "gcMs": 5,
+     "top": [
+      "48 activateSubagentRegistry subagent-registry:5523",
+      "23 activateRestoredRuns subagent-registry:3911",
+      "11 isSettledRunWithNothingToResume subagent-registry:3879",
+      "8 bindGatewayContextResolver gateway-request-scope:8",
+      "5 (garbage collector) :0"
+     ]
+    },
+    {
+     "name": "ready->+90s",
+     "fromS": 57.8,
+     "lengthS": 90,
+     "busyMs": 4964,
+     "gcMs": 1735,
+     "top": [
+      "1735 (garbage collector) :0",
+      "762 processTimers timers:506",
+      "746 executeSqliteQuerySync kysely-sync:174",
+      "734 executeWithCachedStatement kysely-sync:99",
+      "734 executeCompiledSqliteQuerySync kysely-sync:142"
+     ]
+    }
+   ]
+  }
+ }
+}

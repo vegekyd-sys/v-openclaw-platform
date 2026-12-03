@@ -1,0 +1,96 @@
+{
+  "tools": [
+    {
+      "name": "v_browser_pair",
+      "label": "V Browser Pair",
+      "description": "Send the user who is messaging you a personal V Browser connect link, so they can connect their own Chrome to you. Use it when that user asks you to connect or pair their Chrome. It works only in a direct/private conversation; in a group, ask the user to message you privately. The tool usually sends the link to them itself; follow the instruction it returns.",
+      "parameters": {
+        "type": "object",
+        "properties": {}
+      }
+    },
+    {
+      "name": "v_browser_devices",
+      "label": "V Browser Devices",
+      "description": "List remote Chrome devices that the current trusted user owns or has been granted. Use before v_browser_acquire.",
+      "parameters": {
+        "type": "object",
+        "properties": {}
+      }
+    },
+    {
+      "name": "v_browser_tabs",
+      "label": "V Browser Tabs",
+      "description": "List the ordinary Chrome tabs currently authorized on one V Browser device. Use this to select a specific tab before v_browser_acquire.",
+      "parameters": {
+        "type": "object",
+        "required": [
+          "deviceId"
+        ],
+        "properties": {
+          "deviceId": {
+            "type": "string",
+            "description": "Device ID returned by v_browser_devices"
+          }
+        }
+      }
+    },
+    {
+      "name": "v_browser_acquire",
+      "label": "V Browser Acquire",
+      "description": "Acquire exclusive control of one authorized remote Chrome tab for this Session. Omit tabId to use the active authorized tab, or choose one returned by v_browser_tabs. The result returns browserParams: pass them (profile and target) on every browser call until v_browser_release. Start with browser action=tabs and use its suggestedTargetId (preferred) or targetId for snapshot/actions. The extension tabId is not a Browser targetId.",
+      "parameters": {
+        "type": "object",
+        "required": [
+          "deviceId"
+        ],
+        "properties": {
+          "deviceId": {
+            "type": "string",
+            "description": "Device ID returned by v_browser_devices"
+          },
+          "tabId": {
+            "type": "integer",
+            "description": "Tab ID returned by v_browser_tabs"
+          },
+          "task": {
+            "type": "string",
+            "maxLength": 40,
+            "description": "Short name of the user's task (e.g. 买巴黎水, 订机票). Tabs V opens go into a Chrome tab group titled 'V · <task>' so the user sees what V is doing."
+          }
+        }
+      }
+    },
+    {
+      "name": "v_browser_release",
+      "label": "V Browser Release",
+      "description": "Release this Session's remote Chrome device immediately.",
+      "parameters": {
+        "type": "object",
+        "properties": {}
+      }
+    }
+  ],
+  "hooks": [
+    {
+      "name": "before_tool_call",
+      "priority": 100,
+      "timeoutMs": 10000
+    },
+    {
+      "name": "agent_end"
+    },
+    {
+      "name": "session_end"
+    },
+    {
+      "name": "gateway_stop"
+    }
+  ],
+  "methods": [
+    {
+      "name": "v-browser-device.card.preview",
+      "scope": "operator.read"
+    }
+  ]
+}

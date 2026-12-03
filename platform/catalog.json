@@ -198,6 +198,7 @@
         "scripts/configure-v-luna-context.test.mjs",
         "scripts/align-vlab-model-config.test.mjs",
         "scripts/configure-v-announce-timeout.test.mjs",
+        "scripts/switch-makaron-image-flare.test.mjs",
         "scripts/gpt62-aliases.test.mjs",
         "scripts/gemini-neon-alias.test.mjs",
         "tests/v-antigravity.test.mjs"
@@ -214,7 +215,8 @@
       "id": "platform-contracts",
       "purpose": "发行清单、防漏、版本边界和严格验收入口自身的回归",
       "files": [
-        "platform/platform.test.mjs"
+        "platform/platform.test.mjs",
+        "platform/plugin-hotswap/hotswap-shell.test.mjs"
       ]
     },
     {
@@ -229,6 +231,7 @@
         "tests/feishu-voice-layout.test.mjs",
         "scripts/vlab-channel-plugins-prep.test.mjs",
         "scripts/lib/runtime-components.test.mjs",
+        "tests/vlab-v-browser-release.test.mjs",
         "tests/install-secret-entry-host.test.mjs",
         "scripts/lib/parity-config.test.mjs",
         "lab/feishu-task-presentation-cron.test.mjs",
@@ -543,13 +546,24 @@
         "lab/usage-session-select.test.mjs",
         "lab/workboard-sweep-complete.test.mjs",
         "lab/memory-close-passive.test.mjs",
+        "lab/memory-knn-late-join.test.mjs",
+        "lab/memory-path-keyword-late-join.test.mjs",
         "lab/session-create-narrow.test.mjs",
         "lab/subagent-tree-read.test.mjs",
         "lab/card-native-shell.test.mjs",
         "lab/cli-subagent-progress.test.mjs",
         "lab/workboard-list-page.test.mjs",
         "lab/binary-attachment-text.test.mjs",
-        "lab/v-identity-line.test.mjs"
+        "lab/v-identity-line.test.mjs",
+        "lab/workspace-html-attach.test.mjs",
+        "lab/feishu-block-media.test.mjs",
+        "lab/browser-lifecycle-unwedge.test.mjs",
+        "lab/subagent-activate-settled.test.mjs",
+        "lab/plugin-run-retention.test.mjs",
+        "lab/placement-orphan-cleanup-owners.test.mjs",
+        "lab/state-startup-admission.test.mjs",
+        "lab/sessions-list-snapshot.test.mjs",
+        "lab/sqlite-in-chunks.test.mjs"
       ]
     },
     {
@@ -560,11 +574,20 @@
         "distro/install/lib/release.test.mjs",
         "distro/install/config/openclaw-config.test.mjs",
         "distro/install/lib/v-asr-volcengine.test.mjs",
-        "distro/install/lib/skills.test.mjs"
+        "distro/install/lib/skills.test.mjs",
+        "distro/install/lib/workspace-update.test.mjs",
+        "distro/install/lib/backup.test.mjs",
+        "distro/install/lib/vbrowser.test.mjs",
+        "distro/install/lib/cloudflare.test.mjs",
+        "distro/install/lib/peer-links.test.mjs"
       ]
     }
   ],
   "deferredTestFiles": [
+    {
+      "file": "lab/candidate/workspace-html-attach.test.mjs",
+      "reason": "Candidate test: imports the reply media normalizer and web-media from $VLAB_CANDIDATE_RUNTIME with the VLab config; run with lab/workspace-html-attach.candidate.plan.json (EXPECT_PATCHED=1) and lab/workspace-html-attach.baseline.candidate.plan.json (V bytes, EXPECT_PATCHED=0)"
+    },
     {
       "file": "lab/candidate/binary-attachment-text.test.mjs",
       "reason": "Candidate test: imports attachment-classify and V's real mime chunk / file-type from $VLAB_CANDIDATE_RUNTIME; run with lab/binary-attachment-text.candidate.plan.json"
