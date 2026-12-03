@@ -124,6 +124,12 @@ http {
     server_tokens off;
     client_body_temp_path /run/v-browser-cdp-proxy/client_temp;
     proxy_temp_path /run/v-browser-cdp-proxy/proxy_temp;
+    # All five, not only the two it uses: nginx -t creates every temp dir it has a path for, and the
+    # unit's ProtectSystem=strict makes /var/lib/nginx read-only. A host whose packaged nginx never ran
+    # has no /var/lib/nginx/fastcgi etc., so the defaults fail there (车脉, 2026-12-03).
+    fastcgi_temp_path /run/v-browser-cdp-proxy/fastcgi_temp;
+    uwsgi_temp_path /run/v-browser-cdp-proxy/uwsgi_temp;
+    scgi_temp_path /run/v-browser-cdp-proxy/scgi_temp;
 
 ${servers}}
 `;

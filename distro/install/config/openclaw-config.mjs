@@ -151,6 +151,14 @@ export function feishuAccess(ownerOpenId, mode = 'open') {
  * @param {string|null} [o.claudeCommand] Claude Code, when the release installed it (/vcc)
  * @param {string} [o.etcDir]     /etc/v (desktop handoff admin token)
  */
+/** install.env V_GEMINI_BASE_URL: an https relay for the Gemini API, or null. */
+export function geminiRelay(env) {
+  const v = String(env?.V_GEMINI_BASE_URL ?? '').trim().replace(/\/+$/, '');
+  if (!v) return null;
+  if (!/^https:\/\/[^\s/]+(\/\S*)?$/.test(v)) throw new Error('V_GEMINI_BASE_URL must be an https URL');
+  return v;
+}
+
 /** install.env V_UNREACHABLE: comma-separated service names preflight could not reach. */
 export const unreachableServices = (env) => new Set(String(env?.V_UNREACHABLE ?? '').split(',').map((x) => x.trim().toLowerCase()).filter(Boolean));
 
@@ -199,7 +207,10 @@ export function createConfig(o) {
   // Services preflight found unreachable from this machine (install.env V_UNREACHABLE=google,xai):
   // their key, if given, is left unused so V does not keep failing on them.
   const unreachable = unreachableServices(env);
-  const embeddings = has('GOOGLE_API_KEY') && !unreachable.has('google');
+  // V_GEMINI_BASE_URL: a relay for the Gemini API (e.g. https://<relay>/v1beta) on a machine Google
+  // does not serve; memory search goes through it even when preflight found google unreachable.
+  const geminiBaseUrl = geminiRelay(env);
+  const embeddings = has('GOOGLE_API_KEY') && (!unreachable.has('google') || !!geminiBaseUrl);
   const xai = has('XAI_API_KEY') && !unreachable.has('xai');
   const maxWorkers = Math.max(1, Math.min(48, Number(env.V_WORKERS_MAX || 4) || 4));
   const plugin = (p) => path.join(o.releaseDir, p);
@@ -267,7 +278,7 @@ export function createConfig(o) {
     },
     memory: {
       search: embeddings
-        ? { provider: 'gemini', model: 'gemini-embedding-2-preview', outputDimensionality: 3072, fallback: 'none', sources: ['memory'], remote: { apiKey: ref('GOOGLE_API_KEY') }, store: { fts: { tokenizer: 'trigram' } } }
+        ? { provider: 'gemini', model: 'gemini-embedding-2-preview', outputDimensionality: 3072, fallback: 'none', sources: ['memory'], remote: { apiKey: ref('GOOGLE_API_KEY'), ...(geminiBaseUrl ? { baseUrl: geminiBaseUrl } : {}) }, store: { fts: { tokenizer: 'trigram' } } }
         : { provider: 'none', fallback: 'none', sources: ['memory'], store: { fts: { tokenizer: 'trigram' } } },
     },
     session: {

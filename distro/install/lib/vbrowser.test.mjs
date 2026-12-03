@@ -28,6 +28,9 @@ test('CDP facade: one server per slot on loopback (v4 and v6), Host and discover
   assert.match(conf, /proxy_pass http:\/\/127\.0\.0\.1:23916;/);
   assert.match(conf, /proxy_set_header Host 127\.0\.0\.1:23901;/);
   assert.match(conf, /sub_filter 'ws:\/\/127\.0\.0\.1:23901\/cdp' 'ws:\/\/v-browser-cdp\.localhost:24901\/cdp';/);
+  // Every temp dir under the unit's RuntimeDirectory: ProtectSystem=strict, and a never-started
+  // packaged nginx has no /var/lib/nginx/<x>_temp (车脉 2026-12-03).
+  for (const t of ['client_body', 'proxy', 'fastcgi', 'uwsgi', 'scgi']) assert.match(conf, new RegExp(`${t}_temp_path /run/v-browser-cdp-proxy/`));
   assert.match(conf, /pid \/run\/v-browser-cdp-proxy\/nginx\.pid;/);
   assert.doesNotMatch(conf, /include /, 'never the system nginx config');
 });

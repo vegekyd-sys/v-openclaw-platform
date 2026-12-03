@@ -280,6 +280,10 @@ node --test distro/build/build.test.mjs distro/install/lib/*.test.mjs distro/ins
 用包里的生成器出 sandbox 配置：`gateway.reload = {mode:"off"}`，`tools.deny` 含 `message`。
 Gateway 仍是 `/opt/v/node/v22.23.1`、进程环境无 nvm；4 个 `@openclaw/ai` 文件与 V 的哈希一致；两个服务 active，保留给飞书验收。
 
+### 修复包 `2026.12.03-browser-attach.2`（2026-12-03 22:35–22:45 CST，候选源码 c5f835b0）
+
+车脉（小顾）从 browser-attach.1 升到 12-03 版时暴露三处，都是包的问题：V Browser 的 CDP 门面在 `ProtectSystem=strict` 下要建 `/var/lib/nginx/fastcgi`，预装但从没启动过的 nginx 没有这些目录，起不来；Agent 自己的 `CLOUDFLARE_API_TOKEN` 在 secrets.env 时用量看板安装器直接拒绝；Gemini 中转只能手打补丁。首尔测试机照小顾的状态复现：把 `/var/lib/nginx` 换成空目录、`V_BROWSER=1`，在 browser-attach.1 上 reconfigure 得到同样的 `mkdir() "/var/lib/nginx/fastcgi" failed (30: Read-only file system)`；再加 `V_UNREACHABLE=google`、`V_GEMINI_BASE_URL=<Google 官方 v1beta 地址当中转>`、`V_USAGE=1`、secrets.env 里一个假的 `CLOUDFLARE_API_TOKEN`，`update.sh --probe` 到候选：通过（probe ok）；三个 V Browser 服务 active，五个 temp 目录都在 `/run/v-browser-cdp-proxy`；`memory.search.remote.baseUrl` 是中转地址，`memory-check` ok，能力清单向量检索开着；用量看板记一行「secrets.env 有 Agent 自己的令牌，看板只用 usage-cloudflare.env」后本地采集装上，定时器 active。随后 `rollback.sh` 回到 browser-attach.1，`install.env`、`secrets.env`、`/var/lib/nginx` 还原。
+
 ### 正式版 `distro-2026.12.03-browser-attach.1`（2026-12-03 02:42–02:52 CST，dev 53ef579a，四项合一）
 
 tarSha256 `9da052864d78d42ea1d140bc959522f4a9733ee3cc3cb73f5708f44c423b1917`（本机 `release-build.sh --tag` 与 `build.mjs` 两次构建一致）。首尔测试机按已交付客户的路径：从 `2026.11.29-browser-attach.1` `update.sh --probe`，通过，989 个文件指纹不变。临时 quick tunnel + 本机路径分流（`/v-browser`、`/v-node`）当客户的公网入口，`V_BROWSER=1`、`V_AGENT_NAME=小顾测试`，测完还原 `install.env`、拆掉隧道、撤掉测试节点。飞书私聊 V Clone（Tianyi 的账号经 lark-cli 发消息）：

@@ -350,3 +350,14 @@ test('nodes as on V (openclaw.json 2026-12-03): exec host auto, device-pair, cua
   assert.equal(sandbox.gateway.trustedProxies, undefined);
   assert.equal(sandbox.tools.alsoAllow, undefined);
 });
+
+test('V_GEMINI_BASE_URL: memory search goes through the relay, even where Google itself is unreachable (车脉)', () => {
+  const relay = 'https://gproxy.example.com/relay-path/v1beta';
+  const cfg = make({ V_UNREACHABLE: 'google', V_GEMINI_BASE_URL: relay + '/' });
+  assert.equal(cfg.memory.search.provider, 'gemini');
+  assert.equal(cfg.memory.search.remote.baseUrl, relay);
+  assert.equal(cfg.memory.search.remote.apiKey, '${GOOGLE_API_KEY}');
+  assert.equal(make({ V_UNREACHABLE: 'google' }).memory.search.provider, 'none');
+  assert.equal(make({}).memory.search.remote.baseUrl, undefined);
+  assert.throws(() => make({ V_GEMINI_BASE_URL: 'http://plain.example.com/v1beta' }), /https/);
+});
