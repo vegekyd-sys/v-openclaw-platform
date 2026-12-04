@@ -54,6 +54,9 @@ function mergeSet(config, dotted, value) {
   node[keys.at(-1)] = merge(node[keys.at(-1)], value);
 }
 function configure(config) {
+  // Shared VLab now carries V's installed copy (synced plugin sources); the first plugin with an
+  // id wins, so drop every other v-antigravity path or the candidate runs V's code, not this one.
+  if (Array.isArray(config.plugins?.load?.paths)) config.plugins.load.paths = config.plugins.load.paths.filter((p) => path.basename(String(p).replace(/\/+$/u, "")) !== "v-antigravity");
   for (const s of plan(config, { pluginDir, agyBin: AGY_BIN, agyHome: AGY_HOME }).sets) mergeSet(config, s.path, s.value);
   config.plugins.entries["v-antigravity"].config.runRoot = path.join(AGY_HOME, `openclaw-runs-${process.pid}`);
   if (config.plugins?.entries?.codex) config.plugins.entries.codex.enabled = false;
