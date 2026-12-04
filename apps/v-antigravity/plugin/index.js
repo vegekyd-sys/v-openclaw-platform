@@ -8,6 +8,7 @@ export default definePluginEntry({
   name: "V Antigravity CLI",
   description: "Runs agent turns on the Antigravity CLI with V's system prompt and OpenClaw's tools over MCP.",
   register(api) {
+    process.stderr.write(`[v-antigravity] registered from ${new URL('.', import.meta.url).pathname}\n`);
     api.registerCliBackend(buildAntigravityCliBackend(api.pluginConfig ?? {}));
   },
 });

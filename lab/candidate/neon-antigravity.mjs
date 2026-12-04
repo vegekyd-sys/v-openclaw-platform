@@ -38,6 +38,11 @@ const dist = path.join(runtime, "openclaw", "dist");
 // ---- the plugin, as V installs it ----
 const pluginDir = path.join(stateDir, "extensions", "v-antigravity");
 fs.cpSync(path.resolve("apps/v-antigravity/plugin"), pluginDir, { recursive: true });
+{
+  const { createHash } = await import("node:crypto");
+  const files = fs.readdirSync(pluginDir).sort();
+  console.log(JSON.stringify({ plugin: pluginDir, files, runtime: createHash("sha256").update(fs.readFileSync(path.join(pluginDir, "runtime.js"))).digest("hex").slice(0, 16), home: process.env.HOME }));
+}
 
 function mergeSet(config, dotted, value) {
   const keys = dotted.split(".");
@@ -52,8 +57,13 @@ function mergeSet(config, dotted, value) {
   node[keys.at(-1)] = merge(node[keys.at(-1)], value);
 }
 function configure(config) {
+  // Shared VLab now carries V's installed copy (synced plugin sources); the first plugin with an
+  // id wins, so drop every other v-antigravity path or the candidate runs V's code, not this one.
+  if (Array.isArray(config.plugins?.load?.paths)) config.plugins.load.paths = config.plugins.load.paths.filter((p) => path.basename(String(p).replace(/\/+$/u, "")) !== "v-antigravity");
   for (const s of plan(config, { pluginDir, agyBin: AGY_BIN, agyHome: AGY_HOME }).sets) mergeSet(config, s.path, s.value);
   config.plugins.entries["v-antigravity"].config.runRoot = path.join(AGY_HOME, `openclaw-runs-${process.pid}`);
+  // MCP_TOOLS: declare only these OpenClaw tools to the model (plugin config mcpTools).
+  if (process.env.MCP_TOOLS) config.plugins.entries["v-antigravity"].config.mcpTools = process.env.MCP_TOOLS.split(",").filter(Boolean);
   if (config.plugins?.entries?.codex) config.plugins.entries.codex.enabled = false;
   config.channels = {};
   config.cron = { ...(config.cron ?? {}), enabled: false };
@@ -169,7 +179,7 @@ async function finish(sessionKey, { r }, limitMs = 330_000) {
   const logs = r.terminal === "final" ? undefined : lines.filter((l) => l.at >= r.sentAt && /error|fail|antigravity|agy|cli/iu.test(l.line)).slice(-20).map((l) => redact(l.line.replace(/\x1b\[[0-9;]*m/gu, "")).slice(0, 400));
   return {
     terminal: r.terminal ?? "timeout", error: r.error, logs, firstTextMs: r.firstTextAt ? r.firstTextAt - r.sentAt : null,
-    totalMs: (r.endAt ?? Date.now()) - r.sentAt, provider: last?.provider, model: last?.model, text: text.slice(0, 200), tools: [...(r.toolNames ?? [])], toolRaw: r.toolRaw,
+    totalMs: (r.endAt ?? Date.now()) - r.sentAt, provider: last?.provider, model: last?.model, text: text.slice(0, process.env.PROBES ? 2500 : 200), tools: [...(r.toolNames ?? [])], toolRaw: r.toolRaw,
   };
 }
 const turn = async (key, message, extra) => finish(key, await send(key, message, extra));
@@ -235,6 +245,69 @@ try {
   const n = results.neon;
   const nk = `agent:makaron:explicit:neon-agy-${stamp}`;
   n.directive = await turn(nk, "/neon");
+  // PROBES (JSON list of prompts): run them on this /neon session and report what each did,
+  // with the plugin's tool lines and any MCP/tool errors in the Gateway log.
+  // TOOLS_DUMP: after the probes, read the MCP config the plugin wrote for agy (live process,
+  // so it is still there), list OpenClaw's tools the way agy does, and report each tool's
+  // JSON Schema keywords; the bearer never leaves this process.
+  const dumpTools = async () => {
+    const root = path.join(AGY_HOME, `openclaw-runs-${process.pid}`);
+    const dir = fs.readdirSync(root).find((d) => d.startsWith("session-") && fs.existsSync(path.join(root, d, ".agents", "mcp_config.json")));
+    if (!dir) return { error: "no live mcp_config.json" };
+    const server = JSON.parse(fs.readFileSync(path.join(root, dir, ".agents", "mcp_config.json"), "utf8")).mcpServers.openclaw;
+    const headers = { "content-type": "application/json", accept: "application/json, text/event-stream", ...(server.headers ?? {}) };
+    const rpc = async (body, sid) => {
+      const res = await fetch(server.serverUrl, { method: "POST", headers: { ...headers, ...(sid ? { "mcp-session-id": sid } : {}) }, body: JSON.stringify(body) });
+      const text = await res.text();
+      const json = text.trim().startsWith("{") ? JSON.parse(text) : JSON.parse(text.split("\n").find((l) => l.startsWith("data:"))?.slice(5) ?? "{}");
+      return { json, sid: res.headers.get("mcp-session-id") ?? sid };
+    };
+    const init = await rpc({ jsonrpc: "2.0", id: 1, method: "initialize", params: { protocolVersion: "2025-03-26", capabilities: {}, clientInfo: { name: "probe", version: "1" } } });
+    await fetch(server.serverUrl, { method: "POST", headers: { ...headers, ...(init.sid ? { "mcp-session-id": init.sid } : {}) }, body: JSON.stringify({ jsonrpc: "2.0", method: "notifications/initialized" }) }).then((r) => r.text());
+    const list = await rpc({ jsonrpc: "2.0", id: 2, method: "tools/list", params: {} }, init.sid);
+    const tools = list.json?.result?.tools ?? [];
+    const keywords = (node, acc = new Set(), at = "") => {
+      if (Array.isArray(node)) { node.forEach((x) => keywords(x, acc, at)); return acc; }
+      if (!node || typeof node !== "object") return acc;
+      for (const [k, v] of Object.entries(node)) {
+        if (at !== "properties") acc.add(Array.isArray(v) && k === "type" ? "type[]" : k);
+        keywords(v, acc, k);
+      }
+      return acc;
+    };
+    fs.writeFileSync(path.join(process.cwd(), "tools-list.json"), JSON.stringify(tools));
+    return tools.map((t) => ({ name: t.name, bytes: JSON.stringify(t.inputSchema ?? {}).length, kw: [...keywords(t.inputSchema ?? {})].sort().join(",") }));
+  };
+  if (process.env.TOOLS_DUMP) {
+    n.warm = await turn(nk, "（平台自动化测试）只回复：OK");
+    console.log(JSON.stringify({ tools: await dumpTools().catch((e) => ({ error: String(e?.message ?? e) })) }));
+    const full = JSON.parse(fs.readFileSync(path.join(process.cwd(), "tools-list.json"), "utf8"));
+    for (const name of (process.env.TOOLS_DUMP_FULL ?? "").split(",").filter(Boolean)) console.log(JSON.stringify({ schema: name, tool: full.find((t) => t.name === name) }));
+  }
+  if (process.env.PROBES) {
+    n.probes = [];
+    for (const prompt of JSON.parse(process.env.PROBES)) {
+      const at = Date.now();
+      const t = await turn(nk, prompt, undefined);
+      t.prompt = prompt.slice(0, 60);
+      t.log = lines.filter((l) => l.at >= at && /v-antigravity|mcp|secret|question|ask.?user|error|plugin/iu.test(l.line)).map((l) => redact(l.line.replace(/\x1b\[[0-9;]*m/gu, "")).slice(0, 300)).slice(-25);
+      try {
+        const root = path.join(AGY_HOME, `openclaw-runs-${process.pid}`);
+        const dir = fs.readdirSync(root).find((d) => d.startsWith("session-"));
+        const agents = path.join(root, dir, ".agents");
+        const cfg = JSON.parse(fs.readFileSync(path.join(agents, "mcp_config.json"), "utf8"));
+        t.agyMcp = Object.fromEntries(Object.entries(cfg.mcpServers).map(([k, v]) => [k, v.serverUrl]));
+        t.manuals = fs.existsSync(path.join(agents, "tool-manuals")) ? fs.readdirSync(path.join(agents, "tool-manuals")).length : 0;
+        t.promptHasManualNote = /\[manual: FILE\]/u.test(fs.readFileSync(path.join(agents, "agents", "v.md"), "utf8"));
+      } catch (error) { t.agyMcp = String(error?.message ?? error); }
+      t.registered = [...new Set(lines.filter((l) => /\[v-antigravity\] (registered|tool declarations)/u.test(l.line)).map((l) => l.line.replace(/\x1b\[[0-9;]*m/gu, "").slice(0, 300)))];
+      n.probes.push(t);
+      console.log(JSON.stringify({ probe: t }, null, 1));
+    }
+    await stopGateway();
+    fs.rmSync(path.join(AGY_HOME, `openclaw-runs-${process.pid}`), { recursive: true, force: true });
+    process.exit(0);
+  }
   n.plain = [];
   for (let i = 0; i < PLAIN_REPEATS; i += 1) n.plain.push(await turn(nk, `（平台自动化测试）只回复这一串，不要别的：PLAIN_OK_${i}`));
   const memStart = Date.now();

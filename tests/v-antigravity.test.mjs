@@ -14,7 +14,7 @@ const FAKE_AGY = `
 const fs = require('node:fs');
 const args = process.argv.slice(2);
 const at = (f) => { const i = args.indexOf(f); return i >= 0 ? args[i + 1] : undefined; };
-fs.writeFileSync(process.env.FAKE_LOG, JSON.stringify({ args, cwd: process.cwd(), home: process.env.HOME,
+fs.writeFileSync(process.env.FAKE_LOG, JSON.stringify({ args, cwd: process.cwd(), home: process.env.HOME, bashEnv: process.env.BASH_ENV, shlvl: process.env.SHLVL,
   agent: fs.existsSync('.agents/agents/v.md') ? fs.readFileSync('.agents/agents/v.md', 'utf8') : null,
   mcp: fs.existsSync('.agents/mcp_config.json') ? JSON.parse(fs.readFileSync('.agents/mcp_config.json', 'utf8')) : null, pid: process.pid }) + '\\n', { flag: 'a' });
 const conv = at('--conversation') || 'conv-' + process.pid;
@@ -26,6 +26,12 @@ const run = async () => {
   const msg = queue.shift();
   out({ event: 'step_update', step_update: { conversation_id: conv, step_index: step++, state: 'DONE', step_type: 'user_input' } });
   if (msg.includes('EXIT')) process.exit(3);
+  if (msg.includes('TOOLWAIT')) {
+    const tool = { name: 'run_command', parameters: { CommandLine: 'sleep 200' } };
+    out({ event: 'step_update', step_update: { conversation_id: conv, step_index: step, state: 'ACTIVE', step_type: 'tool', tool_info: tool } });
+    await new Promise((r) => setTimeout(r, 1500));
+    out({ event: 'step_update', step_update: { conversation_id: conv, step_index: step++, state: 'DONE', step_type: 'tool', tool_info: { ...tool, output: '' } } });
+  }
   await new Promise((r) => setTimeout(r, msg.includes('QUIET') ? 1500 : msg.includes('SLOW') ? 300 : 20));
   out({ event: 'step_update', step_update: { conversation_id: conv, step_index: step++, state: 'DONE', step_type: 'agent_response', text_delta: 'ANS<' + msg + '>' } });
   out({ event: 'result', result: { conversation_id: conv, status: 'SUCCESS', response: 'ANS<' + msg + '>', usage: { input_tokens: 10, output_tokens: 2 } } });
@@ -55,7 +61,7 @@ function setup(t, { config: extra = {}, deps: extraDeps = {} } = {}) {
   const fetchImpl = async (_url, init) => {
     if (!activated) return new Response(JSON.stringify({ jsonrpc: '2.0', id: 1, error: { code: -32001, message: 'unauthorized' } }), { headers: { 'content-type': 'application/json' } });
     const body = JSON.parse(init.body);
-    const result = body.method === 'tools/list' ? { tools: [{ name: 'memory_search' }, { name: 'message' }] } : {};
+    const result = body.method === 'tools/list' ? { tools: [{ name: 'memory_search', description: `Search memory. ${'Long guidance. '.repeat(40)}`, inputSchema: { type: 'object', properties: { query: { type: 'string', description: 'what to look for' } }, required: ['query'] } }, { name: 'message' }] } : {};
     return new Response(JSON.stringify({ jsonrpc: '2.0', id: body.id, result }), { headers: { 'content-type': 'application/json' } });
   };
   const backend = buildAntigravityCliBackend({ agyBin: fake, agyHome: dir, runRoot: path.join(dir, 'runs'), idleTimeoutMs: 60_000, followOnTimeoutMs: 2_000, ...extra }, { fetchImpl, ...extraDeps });
@@ -127,9 +133,12 @@ test('a turn runs in a live agy with V\'s prompt as the agent and OpenClaw tools
   assert.match(start.agent, /^---\nname: v\n[\s\S]*---\n\nYou are V, Tianyi's personal agent\./);
   assert.match(start.agent, /\ncommandExecutionPolicy: auto\ntools:\n  - run_command\n/);
   assert.doesNotMatch(start.agent, /call_mcp_tool|schedule|invoke_subagent/);
-  assert.deepEqual(start.mcp.mcpServers.openclaw, {
-    serverUrl: 'http://127.0.0.1:1/mcp', headers: { Authorization: 'Bearer t0k' },
-    disabledTools: ['message'], tools: { memory_search: { eager: true } }, timeoutSeconds: 3600,
+  const agyMcp = start.mcp.mcpServers.openclaw;
+  assert.match(agyMcp.serverUrl, /^http:\/\/127\.0\.0\.1:\d+\/mcp$/u, 'agy talks to the local proxy');
+  assert.notEqual(agyMcp.serverUrl, 'http://127.0.0.1:1/mcp');
+  assert.doesNotMatch(JSON.stringify(start.mcp), /t0k/u, 'OpenClaw\'s bearer is not written into agy\'s config');
+  assert.deepEqual({ ...agyMcp, serverUrl: undefined, headers: undefined }, {
+    serverUrl: undefined, headers: undefined, disabledTools: ['message'], tools: { memory_search: { eager: true } }, timeoutSeconds: 3600,
   });
   assert.equal(fs.realpathSync(start.home), fs.realpathSync(path.dirname(path.dirname(start.cwd))), 'agy runs with the configured HOME');
   handles.get('k').close('test');
@@ -319,6 +328,39 @@ test('a long silent step stays alive only while agy is still receiving its model
   const quiet = await stalled.run(stalled.ctx({ prompt: 'QUIET stuck' }));
   assert.equal(status(quiet).length, 0, 'no incoming bytes: no keepalive, so the host watchdog still applies');
   const h2 = stalled.handles.get('k'); h2.close('test'); await h2.waitForExit();
+});
+
+test('a long tool step (a silent command, a credential card waiting for a human) keeps the turn alive', async (t) => {
+  const liveness = { sampleMs: 50, quietMs: 300, everyMs: 300, recentMs: 200, minBytes: 1024, maxQuietMs: 60_000, toolMaxQuietMs: 60_000 };
+  const status = (records) => records.filter((r) => r.type === 'system' && r.subtype === 'status');
+  // No incoming bytes (or no /proc at all): only the running tool step keeps it alive.
+  const s = setup(t, { config: { liveness }, deps: { readRchar: () => null } });
+  const records = await s.run(s.ctx({ prompt: 'TOOLWAIT x' }));
+  assert(status(records).length >= 2, `keepalive records while the tool runs (${status(records).length})`);
+  assert(status(records).every((r) => r.status === 'agy_tool_running'));
+  assert.equal(records.at(-1).type, 'result');
+  const h = s.handles.get('k'); h.close('test'); await h.waitForExit();
+
+  const capped = setup(t, { config: { liveness: { ...liveness, toolMaxQuietMs: 400 } }, deps: { readRchar: () => null } });
+  const none = await capped.run(capped.ctx({ prompt: 'TOOLWAIT y' }));
+  assert(status(none).length <= 1, 'past toolMaxQuietMs the host watchdog applies again');
+  const h2 = capped.handles.get('k'); h2.close('test'); await h2.waitForExit();
+});
+
+test('past the declaration budget a tool is shortened, its manual written, and the prompt says where manuals are', async (t) => {
+  const { ctx, run, logs, handles } = setup(t, { config: { toolBudget: { totalChars: 10 } } });
+  await run(ctx({ env: { FAKE_LOG: ctx().env.FAKE_LOG, HOME: '/home/gw' }, systemPrompt: 'Skills at ~/makaron/skills.' }));
+  const [start] = logs();
+
+  assert.match(start.agent, /\[manual: FILE\]/u, 'the prompt names the manual directory');
+  const dir = /read (\S+)\/FILE with view_file/u.exec(start.agent)[1];
+  assert(fs.readFileSync(path.join(dir, 'openclaw__memory_search.md'), 'utf8').includes('what to look for'), 'the manual has the full schema');
+  assert.match(start.agent, /Skills at \/home\/gw\/makaron\/skills\./u, '~ is the Gateway user\'s home');
+  assert(start.bashEnv && fs.readFileSync(start.bashEnv, 'utf8').includes("export HOME='/home/gw'"), 'commands get HOME back');
+  assert(Number(start.shlvl) >= 1);
+  assert(!start.home.endsWith('/gw'), 'agy itself still runs in its own HOME');
+
+  const h = handles.get('k'); h.close('test'); await h.waitForExit();
 });
 
 test('mcpTools limits which OpenClaw tools are declared to the model', async (t) => {

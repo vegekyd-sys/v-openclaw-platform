@@ -26,11 +26,11 @@ run() { if [[ $DRY -eq 1 ]]; then echo "would: $*"; else "$@"; fi; }
 [[ $EUID -eq 0 ]] || { echo "run as root" >&2; exit 1; }
 id openclaw >/dev/null
 
-for f in index.js backend.js runtime.js openclaw.plugin.json package.json; do
+for f in index.js backend.js runtime.js mcp-proxy.js openclaw.plugin.json package.json; do
   [[ -f "$HERE/plugin/$f" ]] || { echo "missing plugin/$f" >&2; exit 1; }
 done
 run install -d -m 755 -o root -g root "$EXT"
-for f in index.js backend.js runtime.js openclaw.plugin.json package.json; do
+for f in index.js backend.js runtime.js mcp-proxy.js openclaw.plugin.json package.json; do
   run install -m 644 -o root -g root "$HERE/plugin/$f" "$EXT/$f"
 done
 
