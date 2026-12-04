@@ -15,11 +15,26 @@
 
 飞书侧本身没问题：`secrets` 经 loopback 调用 `question.request` 后，飞书插件按会话订阅所有问题（`vSecretEntrySubscribeRequested`），与 harness 无关；其他四个 harness 10/11 已在生产验收过凭证卡。
 
-## 修复（PR 见 git log，分支 claude/neon-tool-parity）
+## 修复（分支 claude/neon-tool-parity）
 
 1. **本地 MCP 代理 + 声明预算**（`apps/v-antigravity/plugin/mcp-proxy.js`）：agy 的 MCP 配置改为指向插件起的 127.0.0.1 代理（每会话一个，代理自己的随机令牌），代理原样转发并流式透传所有请求（`tools/call` 可以等一小时等人填卡），只改写 `tools/list`：总声明超过 50K 字符时，从最大的开始缩短描述、去掉嵌套参数说明，必要时换成参数骨架（保留顶层参数名、类型和 required），直到装得下。被缩短的工具描述末尾带 `[manual: 文件名]`，完整描述和 JSON Schema 写到运行目录 `.agents/tool-manuals/`，agent 提示里有一句告诉模型第一次调用前用 `view_file` 读。OpenClaw 仍按完整 schema 校验每次调用。顺带：OpenClaw 的 loopback bearer 不再写进 agy 的配置文件。用 V 的真实 122 个工具模拟：全部装进 50K，一个都不丢。
 2. **命令的 HOME**：agy 自身要用 `HOME=/home/openclaw/.agy-home`（登录在那），但它跑的命令也继承了这个 HOME。13:38 那轮 `claude auth status` 就是在 agy home 里查的（`configDirectory: /home/openclaw/.agy-home/.claude`）。现在给 agy 设 `BASH_ENV`（命令里 `export HOME=/home/openclaw`，原有 BASH_ENV 仍会读）和 `SHLVL≥1`（bash 在 stdin 是 socket 且 SHLVL<2 时会忽略 BASH_ENV）；系统提示里的 `~/...` 路径（技能位置等）也改写成 `/home/openclaw/...`，agy 的文件工具不会再去 agy home 找。
 3. **长工具调用不再被看门狗停掉**：core 对续接回合的 CLI 只给 60–180 s 静默（`CLI_RESUME_WATCHDOG_DEFAULTS`）。agy 在一个工具步骤结束前什么都不输出，原来只有「模型还在收数据」时才保活，所以一条超过 3 分钟没输出的命令、或者等 Tianyi 填凭证卡的 `secrets request` 都会被停掉。现在工具步骤进行中每 30 s 发一条 `agy_tool_running` 状态记录，最长 60 min。
+
+## VLab 验收（2026-12-04 14:2x–14:4x CST）
+
+**RPC candidate**（真实 agy 1.5.18、Tianyi 的账号、VLab 的 123 个工具，`lab/candidate/neon-tool-probe.plan.json`）：
+- 日志 `tool declarations: 122 tools, 49876 chars after fitting (budget 50000), 109 shortened`；agy 拿到的 MCP 地址是本地代理，manual 109 个，提示里有 manual 说明。
+- 让模型列工具：secrets、computer、automations、message、image_generate、skill_workshop、ask_user、sessions_spawn、browser、browser_fill_secret、nodes、desktop_handoff_request 全部可见（修复前这些都不可见）。
+- `secrets action=list` → `ok 0`；模型先 `read_file` 读 manual，再调用。
+- `secrets action=request`（timeoutSeconds 30）→ 问题登记到 Gateway，等待 35 s 期间每 30 s 一条 `agy quiet … while a tool step runs: keepalive`，到时返回 `no_answer`。
+- `automations action=list` → `ok 0`。
+- `echo $HOME` → Gateway 用户的 HOME（修复前是 agy 的目录）。
+- `sleep 200 && echo SLEPT_OK` → 228 s 完成，看门狗没有停掉回合。
+
+**飞书真卡**（live candidate，拿 integration lease、停共享 Gateway，「VLab 压测 21」群，lark-cli 每 1.5 s 读卡片）：`@V - Lab /neon` 后让它发 NEON_FEISHU_PROBE 的凭证卡。21 s 卡片出现「🧩 Read File」（读 manual），32 s「🧩 Mcp Openclaw Secrets」，57 s 群里出现掩码录入卡：标题「V 需要一个凭据」、NEON_FEISHU_PROBE、用途、「只会发往：example.com」、密钥输入框和「安全保存」按钮。没有填写。收尾：停 candidate、启动共享 Gateway、`vlab.mjs align` → aligned（18890 个文件）、释放 lease。
+
+**踩到的坑**：共享 VLab 现在带着从 V 同步来的 v-antigravity（`capability-alignment-20260911/plugin-sources/home/openclaw/.openclaw/extensions/v-antigravity`），排在 `plugins.load.paths` 前面；同 id 的插件第一个生效，candidate 一直在跑 V 的代码，复制进去的候选插件根本没加载。现在 candidate 脚本会先去掉其他 v-antigravity 路径，插件注册时也会打印 `[v-antigravity] registered from <路径>`。12/04 之前用 candidate 验 /neon 的结论不受影响（那时 VLab 还没有这份副本），但之后谁再用 candidate 验 /neon，要看这一行。
 
 ## 功能对照
 
@@ -28,7 +43,7 @@
 | 能力 | /vds（codex + DeepSeek） | /vcodex（codex） | 默认 Worker（vlab-worker） | /vcc（claude-cli） | /neon 修复前 | /neon 修复后 |
 |---|---|---|---|---|---|---|
 | OpenClaw 工具面 | ✅ 动态工具（direct-only 在 `openclaw_direct`） | ✅ 同 | ✅ 全量，含 read/write/edit/exec/process | ◐ loopback：排除 read/write/edit/apply_patch/process 和 Gateway exec（`mcp-http` `NATIVE_TOOL_EXCLUDE`），由 Claude 原生工具代替 | ❌ loopback 同 /vcc，但 agy 只让模型看见最小的约 58K（V 上 106 个里最大的一批不可见） | ✅ 同 /vcc：全部 loopback 工具可见，大工具描述缩短、完整说明在 manual |
-| 凭证卡（`secrets` → 飞书掩码卡） | ✅ 10/11 生产验收 | ✅ 同 | ✅ 同 | ✅ 同 | ❌ 工具不可见（VLab 实测） | ✅ 待飞书真卡验收（见下） |
+| 凭证卡（`secrets` → 飞书掩码卡） | ✅ 10/11 生产验收 | ✅ 同 | ✅ 同 | ✅ 同 | ❌ 工具不可见（VLab 实测） | ✅ VLab 飞书真卡验收通过（见下） |
 | 凭证卡代填登录（`browser_fill_secret`） | ✅ | ✅ | ✅ | ✅ | ❌ 不可见 | ✅ 可见 |
 | 审批卡（exec 审批到飞书私聊） | ✅ Codex native hook relay | ✅ 同 | ✅ 内置工具 | ✅ 原生 Bash 经 PreToolUse → `requestToolPermission`（`agent-sdk.runtime.js`） | ❌ agy 原生 `run_command` 以 `--dangerously-skip-permissions` 运行，不过 OpenClaw 审批、before_tool_call 钩子 | ❌ 未改，见「未解决」 |
 | computer / 桌面接管卡 | ✅ 9/28 V 验收 | ✅ | ✅ | ✅（loopback 的 idle 释放、owner 兜底已修） | ❌ `computer`、`desktop_handoff_request` 不可见（`_status`、`_end` 可见） | ✅ 可见，复用 /vcc 的 loopback 修复 |
