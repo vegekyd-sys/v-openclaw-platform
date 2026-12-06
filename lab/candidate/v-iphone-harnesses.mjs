@@ -140,7 +140,14 @@ await new Promise((resolve, reject) => {
     if (frame.t === "challenge") {
       const message = Buffer.concat([Buffer.from(`poki-relay-v1:${label}:`), Buffer.from(frame.nonce, "base64")]);
       ws.send(JSON.stringify({ t: "hello", v: 1, key: raw.toString("base64"), sig: crypto.sign(null, message, privateKey).toString("base64"), access: [secretHash(connectorSecret)], app: "0.5.2-fake" }));
-    } else if (frame.t === "ready") { clearTimeout(timer); resolve(); }
+    } else if (frame.t === "ready") {
+      clearTimeout(timer);
+      // Like the real Poki: the relay retires a phone silent for 90 s, and a busy VLab can take that
+      // long to start the Gateway (12-07: 87 s with three candidates at once).
+      const beat = setInterval(() => { try { ws.send("ping"); } catch {} }, 20_000);
+      ws.on("close", () => clearInterval(beat));
+      resolve();
+    }
     else if (frame.t === "req") {
       const body = JSON.parse(frame.body);
       const reply = (result) => ws.send(JSON.stringify({ t: "res", id: frame.id, status: result === null ? 202 : 200, headers: { "content-type": "application/json", "mcp-session-id": "fake-s1" }, body: result === null ? "" : JSON.stringify({ jsonrpc: "2.0", id: body.id, result }) }));
@@ -191,7 +198,9 @@ if (HARNESS === "vcodex") summary.chatgptTokenMinutesLeft = await copyChatgptLog
 
 // ------------------------------------------------------------------ turns
 const OWNER_PROMPT = [
-  "这是一次自动化测试，请严格按步骤执行，只用下面提到的工具，不要用 exec、curl 或其他工具。",
+  // Codex threads run in code mode: plugin tools may be called from its exec (12-07, gpt-6.2-sol refused
+  // when told "no exec"). So only direct ways to the phone are ruled out.
+  "这是一次自动化测试，请严格按步骤执行，用下面提到的 iphone_* 工具（在 code mode 里经 exec 调用这些工具也可以），不要用 shell 命令、curl 或其他办法直接访问手机。",
   "1. 调用 iphone_look，读出屏幕上「暗号」后面的那串字符。",
   '2. 调用 iphone_do，actions 为 [{"tap":2}]，intent 为「新建一条备忘录」，读出返回里「回执」后面的那串字符。',
   "3. 调用 iphone_skills，action 为 save，name 为「新建备忘录」，description 为「在备忘录里新建一条」，读出返回里「技能号」后面的那串字符。",
