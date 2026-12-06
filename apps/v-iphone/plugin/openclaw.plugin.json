@@ -1,0 +1,22 @@
+{
+  "id": "v-iphone",
+  "name": "V iPhone",
+  "description": "The owner's iPhone through Poki and the Voice service's relay: look, act with an intent, or hand a whole task to Poki's own agent. Owner only.",
+  "activation": {
+    "onStartup": true
+  },
+  "contracts": {
+    "tools": ["iphone_look", "iphone_do", "iphone_ask_poki"]
+  },
+  "configSchema": {
+    "type": "object",
+    "additionalProperties": false,
+    "required": ["endpoint", "tokenFile", "owners"],
+    "properties": {
+      "endpoint": { "type": "string" },
+      "tokenFile": { "type": "string" },
+      "owners": { "type": "array", "minItems": 1, "items": { "type": "string" } },
+      "timeoutMs": { "type": "integer", "minimum": 5000, "maximum": 600000 }
+    }
+  }
+}
