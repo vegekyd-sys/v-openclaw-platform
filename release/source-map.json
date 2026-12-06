@@ -2499,6 +2499,41 @@
       "sha256": "6deffe6234e9356db4510281c4b8291b932c22e53b86183eccb291d185ac3813",
       "source": "versa:6dd5959fbc2",
       "note": "workboard-sweep-worker-timeout (2026-12-03): V froze ~80 s at 14:39-14:40 CST when the Workboard full sweep's lifecycle snapshot worker timed out (120 s, saturated host) and the fallback read every makaron row on the main thread (55 s); a failed snapshot worker (lifecycle or ordinary list) now fails the listing instead of reading on the main thread, a snapshot for other targets throws, the lifecycle worker gets 300 s, and the full lifecycle listing without `archived` reads only unarchived and unvalidated rows (keys from idx_agent_session_nodes_archived_at and the primary key; OPENCLAW_V_WORKBOARD_SWEEP_UNARCHIVED=0 reads every row) (versa/port-workboard-sweep-worker-timeout-20261203, on 2a8b2869974); not on V until promoted"
+    },
+    {
+      "layer": "core",
+      "path": "session-transcript-index-9itOio9h.js",
+      "sha256": "bcabcef13e7007cba21f18e895ea5aef94266ddcdf0052012f0631839b6dd2d9",
+      "source": "versa:44ec2d67c78",
+      "note": "lifecycle-stall (2026-12-04): with session-delete-stall-v1 live, a cron-run deletion still held V's makaron writer 40.8 s on a cold page cache: DELETE FROM session_transcript_fts WHERE session_id = ? reads the whole FTS table (UNINDEXED column; 515k rows, 784 MB of text). Deletions find the removed sessions' FTS rows before the writer lane (512 rows per event-loop turn, read-only snapshots, after reading each session's index state row) and delete them by rowid, plus rows above the scanned range (owner pages read the FTS content table, which seeks on rowid; FTS5 walks every row below a rowid bound); a changed index state row falls back to the session_id delete. Lifecycle entry counts are opt-in (includeEntryCounts): only sessions cleanup and registry maintenance count the store (V: /new resets held the writer 1.0-3.6 s for counts nobody read) (versa/port-lifecycle-stall-20261204, on 3f606c907f3); not on V until promoted"
+    },
+    {
+      "layer": "core",
+      "path": "session-accessor.sqlite-lifecycle-state-CrB_K2kA.js",
+      "sha256": "1851e8aefcac70d04cb7688140bb2371ecc7c1b27e690fe8416e8dfa06d20428",
+      "source": "versa:44ec2d67c78",
+      "note": "lifecycle-stall (2026-12-04): with session-delete-stall-v1 live, a cron-run deletion still held V's makaron writer 40.8 s on a cold page cache: DELETE FROM session_transcript_fts WHERE session_id = ? reads the whole FTS table (UNINDEXED column; 515k rows, 784 MB of text). Deletions find the removed sessions' FTS rows before the writer lane (512 rows per event-loop turn, read-only snapshots, after reading each session's index state row) and delete them by rowid, plus rows above the scanned range (owner pages read the FTS content table, which seeks on rowid; FTS5 walks every row below a rowid bound); a changed index state row falls back to the session_id delete. Lifecycle entry counts are opt-in (includeEntryCounts): only sessions cleanup and registry maintenance count the store (V: /new resets held the writer 1.0-3.6 s for counts nobody read) (versa/port-lifecycle-stall-20261204, on 3f606c907f3); not on V until promoted"
+    },
+    {
+      "layer": "core",
+      "path": "session-accessor-K0XuW6ln.js",
+      "sha256": "923a9cd7cf3f52264ce2fa9d1bd8c2e18dbb37f51a19ebc9ed94b21f57e6573f",
+      "source": "versa:44ec2d67c78",
+      "note": "lifecycle-stall (2026-12-04): with session-delete-stall-v1 live, a cron-run deletion still held V's makaron writer 40.8 s on a cold page cache: DELETE FROM session_transcript_fts WHERE session_id = ? reads the whole FTS table (UNINDEXED column; 515k rows, 784 MB of text). Deletions find the removed sessions' FTS rows before the writer lane (512 rows per event-loop turn, read-only snapshots, after reading each session's index state row) and delete them by rowid, plus rows above the scanned range (owner pages read the FTS content table, which seeks on rowid; FTS5 walks every row below a rowid bound); a changed index state row falls back to the session_id delete. Lifecycle entry counts are opt-in (includeEntryCounts): only sessions cleanup and registry maintenance count the store (V: /new resets held the writer 1.0-3.6 s for counts nobody read) (versa/port-lifecycle-stall-20261204, on 3f606c907f3); not on V until promoted"
+    },
+    {
+      "layer": "core",
+      "path": "cleanup-service-CHVXsp6n.js",
+      "sha256": "5857f38bf5a238a3be570962d21f58901f0b6d4e41d99e5a31cfb0cceb111ae3",
+      "source": "versa:db6b8d02498",
+      "note": "lifecycle-stall (2026-12-04): lifecycle entry counts are opt-in (includeEntryCounts); this caller reports before/after counts and asks for them, every other lifecycle write skips the whole-store count inside the write transaction (V: /new resets held the writer 1.0-3.6 s, a session create 7.9 s) (versa/port-lifecycle-stall-20261204, on 3f606c907f3); not on V until promoted"
+    },
+    {
+      "layer": "core",
+      "path": "sessions-eI69vxPt.js",
+      "sha256": "f4e01df7f10b5a6961e8949c5a78b757fe5cd1b85b1a495d6aecfe0d67b4dafe",
+      "source": "versa:db6b8d02498",
+      "note": "lifecycle-stall (2026-12-04): lifecycle entry counts are opt-in (includeEntryCounts); this caller reports before/after counts and asks for them, every other lifecycle write skips the whole-store count inside the write transaction (V: /new resets held the writer 1.0-3.6 s, a session create 7.9 s) (versa/port-lifecycle-stall-20261204, on 3f606c907f3); not on V until promoted"
     }
   ]
 }

@@ -19,6 +19,7 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import readline from 'node:readline';
+import { fitToolDeclarations, manualNote, MANUAL_DIR_NAME, startMcpProxy, TOOL_BUDGET } from './mcp-proxy.js';
 
 export const AGENT_NAME = 'v';
 export const EFFORTS = ['low', 'medium', 'high', 'xhigh'];
@@ -31,7 +32,11 @@ export const STEER_FOLLOW_ON_TIMEOUT_MS = 120 * 1000;
 // rchar: ~2-3 KB per 5 s generating, ~90 B idle), the runtime yields a status
 // record so the turn stays alive; a silence longer than maxQuietMs, or one
 // without incoming bytes, still ends in the watchdog.
-export const LIVENESS = Object.freeze({ sampleMs: 5000, quietMs: 30_000, everyMs: 30_000, minBytes: 1024, recentMs: 15_000, maxQuietMs: 15 * 60 * 1000 });
+// The same holds while one of agy's tool steps is running (a long command, an
+// OpenClaw tool waiting for a human such as a credential card): agy prints
+// nothing until the step ends, and on a resumed turn core gives a CLI only
+// 60-180 s of silence. That keepalive stops after toolMaxQuietMs.
+export const LIVENESS = Object.freeze({ sampleMs: 5000, quietMs: 30_000, everyMs: 30_000, minBytes: 1024, recentMs: 15_000, maxQuietMs: 15 * 60 * 1000, toolMaxQuietMs: 60 * 60 * 1000 });
 
 const sessions = new WeakMap();
 
@@ -101,6 +106,7 @@ export async function listHttpMcpTools(server, fetchImpl = fetch) {
     const tools = (list.json?.result?.tools ?? []).filter((t) => typeof t?.name === 'string');
     // Schema sizes, so what the tool list costs every model call is visible in the log.
     listHttpMcpTools.lastSizes = Object.fromEntries(tools.map((t) => [t.name, JSON.stringify(t).length]));
+    listHttpMcpTools.lastTools = tools;
     return tools.map((t) => t.name);
   } catch (error) {
     listHttpMcpTools.lastError = String(error?.message ?? error).slice(0, 120);
@@ -120,6 +126,17 @@ export const NATIVE_TOOLS = Object.freeze([
   'write_to_file', 'replace_file_content', 'multi_replace_file_content',
   'read_url_content', 'search_web',
 ]);
+
+/**
+ * agy runs with HOME set to its own state directory (its login lives there), so
+ * in V's prompt a `~/...` path (skill locations, notes) would point there for
+ * agy's file tools. Spelled out with the Gateway user's home it means what it
+ * means on every other harness.
+ */
+export function absolutizeHome(text, home) {
+  if (!home || typeof text !== 'string') return text;
+  return text.replace(/(^|[\s(>`'"=:[])~\//gmu, `$1${home.replace(/\/+$/u, '')}/`);
+}
 
 export function agentFile(systemPrompt) {
   return [
@@ -178,9 +195,34 @@ export function rememberRunDir(runRoot, conversation, runDir) {
   fs.writeFileSync(file, `${runDir}\n`, { mode: 0o600 });
 }
 
-/** Removes what the runtime wrote into a run directory (prompt, MCP bearer); the directory stays for the next process. */
+/** Removes what the runtime wrote into a run directory (prompt, MCP config); the directory stays for the next process. */
 export function clearRunDir(runDir) {
-  for (const f of [path.join('.agents', 'mcp_config.json'), path.join('.agents', 'agents', `${AGENT_NAME}.md`)]) fs.rmSync(path.join(runDir, f), { force: true });
+  for (const f of [path.join('.agents', 'mcp_config.json'), path.join('.agents', 'agents', `${AGENT_NAME}.md`), path.join('.agents', 'shell-env.sh')]) fs.rmSync(path.join(runDir, f), { force: true });
+}
+
+/**
+ * Commands agy runs (bash) start with the Gateway user's HOME again, as on every
+ * other harness: agy itself needs HOME at its state directory, but `~`, `claude
+ * auth status` or `ls ~/.openclaw` in a command must not land there (V
+ * 2026-12-04: /neon looked for Claude's login under the agy home). Non-login
+ * bash reads $BASH_ENV first; an existing BASH_ENV is still read.
+ */
+export function writeShellEnv(runDir, { home, previous } = {}) {
+  const file = path.join(runDir, '.agents', 'shell-env.sh');
+  const q = (v) => `'${String(v).replace(/'/gu, `'\\''`)}'`;
+  const lines = ['# written by v-antigravity: commands run with the Gateway user\'s HOME', `export HOME=${q(home)}`];
+  if (previous) lines.push(`[ -r ${q(previous)} ] && . ${q(previous)}`);
+  fs.writeFileSync(file, `${lines.join('\n')}\n`, { mode: 0o600 });
+  return file;
+}
+
+/**
+ * The variables agy is started with so its commands read the file above. A bash
+ * with SHLVL < 2 whose stdin is a socket takes itself for a remote shell and
+ * reads ~/.bashrc instead of $BASH_ENV, so SHLVL is raised to at least 1.
+ */
+export function shellEnvVars(runDir, { home, env = {} } = {}) {
+  return { BASH_ENV: writeShellEnv(runDir, { home, previous: env.BASH_ENV }), SHLVL: String(Math.max(1, Number(env.SHLVL) || 0)) };
 }
 
 function pruneRunDirs(runRoot, keep, now = Date.now()) {
@@ -196,29 +238,49 @@ function pruneRunDirs(runRoot, keep, now = Date.now()) {
   } catch {}
 }
 
-export async function prepareRunDir({ runRoot, systemPrompt, hostArgs, fetchImpl, conversation, mcpTools }) {
+export async function prepareRunDir({ runRoot, systemPrompt, hostArgs, fetchImpl, conversation, mcpTools, userHome, toolBudget = TOOL_BUDGET, proxies = [] }) {
   fs.mkdirSync(runRoot, { recursive: true, mode: 0o700 });
   let runDir = knownRunDir(runRoot, conversation);
   if (runDir) { const now = new Date(); fs.utimesSync(runDir, now, now); } else runDir = fs.mkdtempSync(path.join(runRoot, 'session-'));
   pruneRunDirs(runRoot, runDir);
   fs.chmodSync(runDir, 0o700);
   fs.mkdirSync(path.join(runDir, '.agents', 'agents'), { recursive: true, mode: 0o700 });
-  fs.writeFileSync(path.join(runDir, '.agents', 'agents', `${AGENT_NAME}.md`), agentFile(systemPrompt), { mode: 0o600 });
+  let prompt = absolutizeHome(systemPrompt, userHome);
   if (hostArgs.mcpConfig) {
     const claude = JSON.parse(fs.readFileSync(hostArgs.mcpConfig, 'utf8'));
     const toolNames = {};
+    const listedTools = {};
     for (const [name, server] of Object.entries(claude.mcpServers ?? {})) {
       listHttpMcpTools.lastSizes = {};
+      listHttpMcpTools.lastTools = [];
       const listed = await listHttpMcpTools(server, fetchImpl);
       // mcpTools (plugin config): only these OpenClaw tools are declared to the model.
       toolNames[name] = Array.isArray(mcpTools) ? listed.filter((t) => mcpTools.includes(t)) : listed;
+      listedTools[name] = (listHttpMcpTools.lastTools ?? []).filter((t) => toolNames[name].includes(t.name));
       const sizes = listHttpMcpTools.lastSizes ?? {};
       const bytes = toolNames[name].reduce((n, t) => n + (sizes[t] ?? 0), 0);
       const largest = Object.entries(sizes).sort((a, b) => b[1] - a[1]).slice(0, 8).map(([t, b]) => `${t}:${b}`).join(',');
       process.stderr.write(`[v-antigravity] mcp server ${name}: ${server.url || server.serverUrl ? 'http' : 'stdio'} listed=${listed.length} eagerTools=${toolNames[name].length} schemaBytes=${bytes}/${Object.values(sizes).reduce((a, b) => a + b, 0)} largest=${largest}${listHttpMcpTools.lastError ? ` listError=${listHttpMcpTools.lastError}` : ''}\n`);
     }
-    fs.writeFileSync(path.join(runDir, '.agents', 'mcp_config.json'), JSON.stringify(toAgyMcpConfig(claude, { disallowed: hostArgs.disallowed, toolNames }), null, 2), { mode: 0o600 });
+    // agy demotes the largest tools past its declaration budget out of the model's
+    // sight (see mcp-proxy.js); fit them, and serve the fitted list through a proxy.
+    const manualDir = path.join(runDir, '.agents', MANUAL_DIR_NAME);
+    fs.rmSync(manualDir, { recursive: true, force: true });
+    const fitted = fitToolDeclarations(listedTools, { budget: toolBudget, manualDir });
+    const declared = Object.values(listedTools).reduce((n, list) => n + list.length, 0);
+    process.stderr.write(`[v-antigravity] tool declarations: ${declared} tools, ${fitted.total} chars after fitting (budget ${toolBudget.totalChars}), ${fitted.manuals.length} shortened${fitted.manuals.length ? ` (${fitted.manuals.slice(0, 6).map((m) => m.name).join(',')}...)` : ''}\n`);
+    if (fitted.manuals.length) prompt = `${prompt ?? ''}\n\n${manualNote(manualDir)}`;
+    const agyServers = { ...claude.mcpServers };
+    for (const [name, server] of Object.entries(claude.mcpServers ?? {})) {
+      const url = server.url ?? server.serverUrl;
+      if (!url) continue;
+      const proxy = await startMcpProxy({ upstreamUrl: url, upstreamHeaders: server.headers ?? {}, declared: () => fitted.servers[name] ?? new Map() });
+      proxies.push(proxy);
+      agyServers[name] = { ...server, url: proxy.url, serverUrl: undefined, headers: proxy.headers };
+    }
+    fs.writeFileSync(path.join(runDir, '.agents', 'mcp_config.json'), JSON.stringify(toAgyMcpConfig({ ...claude, mcpServers: agyServers }, { disallowed: hostArgs.disallowed, toolNames }), null, 2), { mode: 0o600 });
   }
+  fs.writeFileSync(path.join(runDir, '.agents', 'agents', `${AGENT_NAME}.md`), agentFile(prompt), { mode: 0o600 });
   return runDir;
 }
 
@@ -238,15 +300,16 @@ export function buildAgyArgv({ model, effort, conversation, workspaceDir, runDir
  * tool. agy itself reports every text segment of the turn in result.response,
  * so that field is not used.
  *
- * Text streams the way /vcodex shows it: every piece goes to the card as it
- * arrives (each delta is followed by a new text block, the point at which core
- * releases text it holds), and when the turn ends the card is replaced by the
- * final reply, so process text never stays in the answer. Core would otherwise
- * hold each segment until agy finishes the step (median 1.9 s, up to 4 s).
+ * Text is held per segment, as core does for /vcc: a segment followed by a tool
+ * call is commentary (the Feishu card's process), the segment at the end of the
+ * turn is the reply. Text must not be released as reply before agy has decided
+ * whether a tool follows: the Feishu card stops updating its process and tool
+ * lines at the first reply text of a non-codex runtime (2026-12-04 V, a DM turn
+ * with one opening sentence and 15 tools showed that sentence for 5 minutes).
  *
  *   agy                                        Claude Code record
  *   init                                       system/init (session_id)
- *   agent_response text_delta                  stream_event text delta, then a new text block (message_start on a new message)
+ *   agent_response text_delta                  stream_event text delta in one text block per segment (message_start on a new message)
  *   tool step (first update)                   stream_event tool_use block (start + stop, input = parameters)
  *   tool step DONE / ERROR                     user tool_result
  *   agent_response after a tool                message_stop, then a new message
@@ -254,7 +317,7 @@ export function buildAgyArgv({ model, effort, conversation, workspaceDir, runDir
  *   result                                     message_stop, result (text after the last tool)
  */
 export function createClaudeStreamTranslator() {
-  const s = { conv: undefined, open: false, seq: 0, index: 0, textIndex: null, afterTool: false, tools: new Set(), done: new Set(), segment: '', shown: false, trail: 0 };
+  const s = { conv: undefined, open: false, seq: 0, index: 0, textIndex: null, afterTool: false, tools: new Set(), done: new Set(), segment: '' };
   const evt = (event) => ({ type: 'stream_event', event });
   const openText = () => {
     s.textIndex = s.index++;
@@ -297,7 +360,7 @@ export function createClaudeStreamTranslator() {
           const message = `Antigravity CLI ${String(result.status ?? 'ERROR').toLowerCase()}: ${result.error ?? 'no response'}`;
           record.result = message; record.errors = [message];
         }
-        s.segment = ''; s.shown = false; s.trail = 0;
+        s.segment = '';
         out.push(record);
         return out;
       }
@@ -313,16 +376,8 @@ export function createClaudeStreamTranslator() {
         }
         if (typeof step.text_delta === 'string' && step.text_delta) {
           if (s.textIndex === null) out.push(...openText());
-          // A new segment after text already shown this turn starts on its own paragraph.
-          const gap = s.shown && !s.segment ? '\n\n'.slice(Math.min(2, s.trail)) : '';
-          const text = `${gap}${step.text_delta}`;
-          out.push(evt({ type: 'content_block_delta', index: s.textIndex, delta: { type: 'text_delta', text } }));
-          // Core holds text until the next block starts, so open one now: the piece
-          // reaches the card as it arrives instead of when agy finishes the step.
-          out.push(...stopText(), ...openText());
+          out.push(evt({ type: 'content_block_delta', index: s.textIndex, delta: { type: 'text_delta', text: step.text_delta } }));
           s.segment += step.text_delta;
-          s.shown = true;
-          s.trail = /^\n*$/u.test(text) ? s.trail + text.length : /\n*$/u.exec(text)[0].length;
         }
         return out;
       }
@@ -393,6 +448,11 @@ function acceptEvent(session, event) {
   if (process.env.V_ANTIGRAVITY_TRACE && event.event === 'step_update') {
     process.stderr.write(`[v-antigravity] trace step=${step?.step_index} ${step?.step_type} ${step?.state} ${step?.tool_info?.name ?? step?.tool_name ?? ''} out=${String(step?.tool_info?.output ?? '').slice(0, 80).replace(/\s+/g, ' ')} err=${JSON.stringify(step?.tool_info?.error ?? null).slice(0, 300)}\n`);
   }
+  if (event.event === 'step_update' && step?.step_type === 'tool') {
+    turn.runningTools ??= new Set();
+    if (step.state === 'DONE' || step.state === 'ERROR') turn.runningTools.delete(step.step_index);
+    else turn.runningTools.add(step.step_index);
+  }
   if (event.event === 'step_update' && step?.step_type === 'tool' && (step.state === 'DONE' || step.state === 'ERROR')) {
     const info = step.tool_info ?? {};
     process.stderr.write(`[v-antigravity] tool ${info.name ?? step.tool_name ?? '?'}${info.error || step.state === 'ERROR' ? ' error' : ''}${step.duration_seconds ? ` ${step.duration_seconds}s` : ''}\n`);
@@ -449,22 +509,26 @@ function startLiveness(session, turn, { readRchar = readProcessRchar, ...opts } 
   const o = { ...LIVENESS, ...opts };
   const pid = session.child?.pid;
   let last = pid ? readRchar(pid) : null;
-  if (last === null) return () => {};
   let receivedAt = 0;
   let sentAt = 0;
   let loggedAt = 0;
   const timer = setInterval(() => {
     if (session.currentTurn !== turn || session.closed) { clearInterval(timer); return; }
     const now = Date.now();
-    const cur = readRchar(pid);
-    if (cur === null) return;
-    if (cur - last >= o.minBytes) receivedAt = now;
-    last = cur;
+    const cur = pid && last !== null ? readRchar(pid) : null;
+    if (cur !== null) {
+      if (cur - last >= o.minBytes) receivedAt = now;
+      last = cur;
+    }
     const quiet = now - (session.lastEventAt ?? now);
-    if (quiet < o.quietMs || quiet > o.maxQuietMs || now - receivedAt > o.recentMs || now - sentAt < o.everyMs) return;
+    if (quiet < o.quietMs || now - sentAt < o.everyMs) return;
+    const tool = turn.runningTools?.size > 0;
+    const generating = cur !== null && now - receivedAt <= o.recentMs && quiet <= o.maxQuietMs;
+    if (!(tool && quiet <= o.toolMaxQuietMs) && !generating) return;
     sentAt = now;
-    turn.events.push({ type: 'system', subtype: 'status', status: 'agy_generating', quiet_seconds: Math.round(quiet / 1000) });
-    if (now - loggedAt >= 60_000) { loggedAt = now; process.stderr.write(`[v-antigravity] agy quiet ${Math.round(quiet / 1000)}s while receiving its model stream: keepalive\n`); }
+    const status = tool ? 'agy_tool_running' : 'agy_generating';
+    turn.events.push({ type: 'system', subtype: 'status', status, quiet_seconds: Math.round(quiet / 1000) });
+    if (now - loggedAt >= 60_000) { loggedAt = now; process.stderr.write(`[v-antigravity] agy quiet ${Math.round(quiet / 1000)}s while ${tool ? 'a tool step runs' : 'receiving its model stream'}: keepalive\n`); }
   }, o.sampleMs);
   timer.unref?.();
   return () => clearInterval(timer);
@@ -482,6 +546,7 @@ function createSession(capability, options) {
     idleTimeoutMs: options.idleTimeoutMs ?? LIVE_IDLE_TIMEOUT_MS,
     followOnTimeoutMs: options.followOnTimeoutMs ?? STEER_FOLLOW_ON_TIMEOUT_MS,
     stderr: '',
+    proxies: [],
   };
   const finish = (reason) => {
     if (!session.closed) {
@@ -495,6 +560,7 @@ function createSession(capability, options) {
       capability.remove?.(session.handle);
     }
     if (session.runDir) clearRunDir(session.runDir);
+    for (const proxy of session.proxies.splice(0)) proxy.close().catch(() => {});
     resolveExit();
   };
   session.finish = finish;
@@ -554,6 +620,7 @@ export function createAntigravityExecutor(config = {}, deps = {}) {
     const effort = hostArgs.effort ?? config.defaultEffort ?? 'high';
     const command = config.agyBin ?? ctx.command ?? 'agy';
     const agyHome = config.agyHome ?? os.homedir();
+    const userHome = ctx.env?.HOME ?? process.env.HOME;
     const env = { ...process.env, ...(ctx.env ?? {}), HOME: agyHome };
     const runRoot = config.runRoot ?? path.join(agyHome, 'openclaw-runs');
     const capability = ctx.liveSession;
@@ -584,7 +651,8 @@ export function createAntigravityExecutor(config = {}, deps = {}) {
       if (ctx.abortSignal?.aborted) throw ctx.abortSignal.reason ?? new Error('Antigravity turn was aborted.');
       capability.activate?.(session.handle);
       if (fresh) {
-        const runDir = await prepareRunDir({ runRoot, systemPrompt: ctx.systemPrompt, hostArgs, fetchImpl, conversation, mcpTools: config.mcpTools });
+        const runDir = await prepareRunDir({ runRoot, systemPrompt: ctx.systemPrompt, hostArgs, fetchImpl, conversation, mcpTools: config.mcpTools, userHome: userHome !== agyHome ? userHome : undefined, ...(config.toolBudget ? { toolBudget: { ...TOOL_BUDGET, ...config.toolBudget } } : {}), proxies: session.proxies });
+        if (userHome && userHome !== agyHome) Object.assign(env, shellEnvVars(runDir, { home: userHome, env }));
         session.runRoot = runRoot;
         if (conversation) rememberRunDir(runRoot, conversation, runDir);
         turn.timing.prepped = Date.now();
