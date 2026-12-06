@@ -1,0 +1,200 @@
+{
+  "baseRelease": "REPLACE_AT_STAGE",
+  "files": [
+    {
+      "source": "lab/release-files/workboard-ui-paged/control-ui-DhD7PO_6.js",
+      "target": "openclaw/dist/control-ui-DhD7PO_6.js",
+      "before": "22d45d6970a05a3bd57ad123803c6977a49d04f5746415d6e756948e768afe52"
+    },
+    {
+      "source": "lab/release-files/workboard-ui-paged/control-ui/asset-manifest.json",
+      "target": "openclaw/dist/control-ui/asset-manifest.json",
+      "before": "63fdae94b4f1f6b036430bcb161a02a926e7c9bd42bd280f988a507099d56837"
+    },
+    {
+      "source": "lab/release-files/workboard-ui-paged/control-ui/module-overlay.json",
+      "target": "openclaw/dist/control-ui/module-overlay.json",
+      "before": null
+    },
+    {
+      "source": "lab/release-files/workboard-ui-paged/control-ui/assets/card-listing-6mZZeBpw.js",
+      "target": "openclaw/dist/control-ui/assets/card-listing-6mZZeBpw.js",
+      "before": null
+    },
+    {
+      "source": "lab/release-files/workboard-ui-paged/control-ui/assets/card-listing-6mZZeBpw.js.br",
+      "target": "openclaw/dist/control-ui/assets/card-listing-6mZZeBpw.js.br",
+      "before": null
+    },
+    {
+      "source": "lab/release-files/workboard-ui-paged/control-ui/assets/card-listing-6mZZeBpw.js.gz",
+      "target": "openclaw/dist/control-ui/assets/card-listing-6mZZeBpw.js.gz",
+      "before": null
+    },
+    {
+      "source": "lab/release-files/workboard-ui-paged/control-ui/assets/control-ui-core-C8UJuQ1a.js",
+      "target": "openclaw/dist/control-ui/assets/control-ui-core-C8UJuQ1a.js",
+      "before": null
+    },
+    {
+      "source": "lab/release-files/workboard-ui-paged/control-ui/assets/control-ui-core-C8UJuQ1a.js.br",
+      "target": "openclaw/dist/control-ui/assets/control-ui-core-C8UJuQ1a.js.br",
+      "before": null
+    },
+    {
+      "source": "lab/release-files/workboard-ui-paged/control-ui/assets/control-ui-core-C8UJuQ1a.js.gz",
+      "target": "openclaw/dist/control-ui/assets/control-ui-core-C8UJuQ1a.js.gz",
+      "before": null
+    },
+    {
+      "source": "lab/release-files/workboard-ui-paged/control-ui/assets/control-ui-core-DrJn59iq.js",
+      "target": "openclaw/dist/control-ui/assets/control-ui-core-DrJn59iq.js",
+      "before": null
+    },
+    {
+      "source": "lab/release-files/workboard-ui-paged/control-ui/assets/control-ui-core-DrJn59iq.js.br",
+      "target": "openclaw/dist/control-ui/assets/control-ui-core-DrJn59iq.js.br",
+      "before": null
+    },
+    {
+      "source": "lab/release-files/workboard-ui-paged/control-ui/assets/control-ui-core-DrJn59iq.js.gz",
+      "target": "openclaw/dist/control-ui/assets/control-ui-core-DrJn59iq.js.gz",
+      "before": null
+    },
+    {
+      "source": "lab/release-files/workboard-ui-paged/control-ui/assets/mutations-DM2Hh4YI.js",
+      "target": "openclaw/dist/control-ui/assets/mutations-DM2Hh4YI.js",
+      "before": null
+    },
+    {
+      "source": "lab/release-files/workboard-ui-paged/control-ui/assets/mutations-DM2Hh4YI.js.br",
+      "target": "openclaw/dist/control-ui/assets/mutations-DM2Hh4YI.js.br",
+      "before": null
+    },
+    {
+      "source": "lab/release-files/workboard-ui-paged/control-ui/assets/mutations-DM2Hh4YI.js.gz",
+      "target": "openclaw/dist/control-ui/assets/mutations-DM2Hh4YI.js.gz",
+      "before": null
+    },
+    {
+      "source": "lab/release-files/workboard-ui-paged/control-ui/assets/view-card-BLVitEHX.js",
+      "target": "openclaw/dist/control-ui/assets/view-card-BLVitEHX.js",
+      "before": null
+    },
+    {
+      "source": "lab/release-files/workboard-ui-paged/control-ui/assets/view-card-BLVitEHX.js.br",
+      "target": "openclaw/dist/control-ui/assets/view-card-BLVitEHX.js.br",
+      "before": null
+    },
+    {
+      "source": "lab/release-files/workboard-ui-paged/control-ui/assets/view-card-BLVitEHX.js.gz",
+      "target": "openclaw/dist/control-ui/assets/view-card-BLVitEHX.js.gz",
+      "before": null
+    },
+    {
+      "source": "lab/release-files/workboard-ui-paged/control-ui/assets/view-card-DbG-78_W.css",
+      "target": "openclaw/dist/control-ui/assets/view-card-DbG-78_W.css",
+      "before": null
+    },
+    {
+      "source": "lab/release-files/workboard-ui-paged/control-ui/assets/view-card-DbG-78_W.css.br",
+      "target": "openclaw/dist/control-ui/assets/view-card-DbG-78_W.css.br",
+      "before": null
+    },
+    {
+      "source": "lab/release-files/workboard-ui-paged/control-ui/assets/view-card-DbG-78_W.css.gz",
+      "target": "openclaw/dist/control-ui/assets/view-card-DbG-78_W.css.gz",
+      "before": null
+    },
+    {
+      "source": "lab/release-files/workboard-ui-paged/control-ui/assets/workboard-card-chip.runtime-BC2GGRZw.js",
+      "target": "openclaw/dist/control-ui/assets/workboard-card-chip.runtime-BC2GGRZw.js",
+      "before": null
+    },
+    {
+      "source": "lab/release-files/workboard-ui-paged/control-ui/assets/workboard-card-chip.runtime-BC2GGRZw.js.br",
+      "target": "openclaw/dist/control-ui/assets/workboard-card-chip.runtime-BC2GGRZw.js.br",
+      "before": null
+    },
+    {
+      "source": "lab/release-files/workboard-ui-paged/control-ui/assets/workboard-card-chip.runtime-BC2GGRZw.js.gz",
+      "target": "openclaw/dist/control-ui/assets/workboard-card-chip.runtime-BC2GGRZw.js.gz",
+      "before": null
+    },
+    {
+      "source": "lab/release-files/workboard-ui-paged/control-ui/assets/workboard-card-DZA8ONf0.js",
+      "target": "openclaw/dist/control-ui/assets/workboard-card-DZA8ONf0.js",
+      "before": null
+    },
+    {
+      "source": "lab/release-files/workboard-ui-paged/control-ui/assets/workboard-card-DZA8ONf0.js.br",
+      "target": "openclaw/dist/control-ui/assets/workboard-card-DZA8ONf0.js.br",
+      "before": null
+    },
+    {
+      "source": "lab/release-files/workboard-ui-paged/control-ui/assets/workboard-card-DZA8ONf0.js.gz",
+      "target": "openclaw/dist/control-ui/assets/workboard-card-DZA8ONf0.js.gz",
+      "before": null
+    },
+    {
+      "source": "lab/release-files/workboard-ui-paged/control-ui/assets/workboard-CkuJbUHE.js",
+      "target": "openclaw/dist/control-ui/assets/workboard-CkuJbUHE.js",
+      "before": null
+    },
+    {
+      "source": "lab/release-files/workboard-ui-paged/control-ui/assets/workboard-CkuJbUHE.js.br",
+      "target": "openclaw/dist/control-ui/assets/workboard-CkuJbUHE.js.br",
+      "before": null
+    },
+    {
+      "source": "lab/release-files/workboard-ui-paged/control-ui/assets/workboard-CkuJbUHE.js.gz",
+      "target": "openclaw/dist/control-ui/assets/workboard-CkuJbUHE.js.gz",
+      "before": null
+    },
+    {
+      "source": "lab/release-files/workboard-ui-paged/control-ui/assets/workboard-mini-VQWsBNKn.js",
+      "target": "openclaw/dist/control-ui/assets/workboard-mini-VQWsBNKn.js",
+      "before": null
+    },
+    {
+      "source": "lab/release-files/workboard-ui-paged/control-ui/assets/workboard-mini-VQWsBNKn.js.br",
+      "target": "openclaw/dist/control-ui/assets/workboard-mini-VQWsBNKn.js.br",
+      "before": null
+    },
+    {
+      "source": "lab/release-files/workboard-ui-paged/control-ui/assets/workboard-mini-VQWsBNKn.js.gz",
+      "target": "openclaw/dist/control-ui/assets/workboard-mini-VQWsBNKn.js.gz",
+      "before": null
+    },
+    {
+      "source": "lab/release-files/workboard-ui-paged/control-ui/assets/workboard-page-CHa7UPE9.js",
+      "target": "openclaw/dist/control-ui/assets/workboard-page-CHa7UPE9.js",
+      "before": null
+    },
+    {
+      "source": "lab/release-files/workboard-ui-paged/control-ui/assets/workboard-page-CHa7UPE9.js.br",
+      "target": "openclaw/dist/control-ui/assets/workboard-page-CHa7UPE9.js.br",
+      "before": null
+    },
+    {
+      "source": "lab/release-files/workboard-ui-paged/control-ui/assets/workboard-page-CHa7UPE9.js.gz",
+      "target": "openclaw/dist/control-ui/assets/workboard-page-CHa7UPE9.js.gz",
+      "before": null
+    },
+    {
+      "source": "lab/release-files/workboard-ui-paged/control-ui/assets/workboard-widget-CMs1-djf.js",
+      "target": "openclaw/dist/control-ui/assets/workboard-widget-CMs1-djf.js",
+      "before": null
+    },
+    {
+      "source": "lab/release-files/workboard-ui-paged/control-ui/assets/workboard-widget-CMs1-djf.js.br",
+      "target": "openclaw/dist/control-ui/assets/workboard-widget-CMs1-djf.js.br",
+      "before": null
+    },
+    {
+      "source": "lab/release-files/workboard-ui-paged/control-ui/assets/workboard-widget-CMs1-djf.js.gz",
+      "target": "openclaw/dist/control-ui/assets/workboard-widget-CMs1-djf.js.gz",
+      "before": null
+    }
+  ]
+}

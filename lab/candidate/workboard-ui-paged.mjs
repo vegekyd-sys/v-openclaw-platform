@@ -11,14 +11,16 @@
 // from ui/src/lib/workboard/card-listing.ts) against the real Gateway handler: registerWorkboardGatewayMethods
 // from the bounded runtime-api, on V's workboard.sqlite (read-only `.dump` of 2026-11-24, FIXTURE on the VLab
 // host). Each response is JSON.stringify()ed as the ws layer does and parsed back as the browser does.
-// Reported per scenario: requests, cards read, the longest request (handler + serialization, all on the
-// Gateway's main thread), the longest event-loop delay and the characters sent.
+// Reported per scenario: requests, cards read, the longest request and the sum of all requests (handler +
+// serialization, both on the Gateway's main thread), and the characters sent. For a live refresh it also
+// reports the gap the UI keeps before the next change-driven refresh (workboardRefreshInterval) and so the
+// share of the Gateway's main thread one open board page can take while the board keeps changing.
 import assert from "node:assert/strict";
 import { spawnSync } from "node:child_process";
 import { createHash } from "node:crypto";
 import fs from "node:fs";
 import path from "node:path";
-import { monitorEventLoopDelay, performance } from "node:perf_hooks";
+import { performance } from "node:perf_hooks";
 import { pathToFileURL } from "node:url";
 
 const runtime = process.env.VLAB_CANDIDATE_RUNTIME;
@@ -116,16 +118,12 @@ async function child() {
   const scenario = async (name, fn) => {
     if (global.gc) global.gc();
     m = meter();
-    const h = monitorEventLoopDelay({ resolution: 5 });
-    h.enable();
     const t0 = performance.now();
     let detail;
     let error = null;
     try { detail = await fn(); } catch (e) { error = String(e?.message ?? e).slice(0, 200); }
     const wallMs = performance.now() - t0;
-    await new Promise((resolve) => setImmediate(resolve));
-    h.disable();
-    const out = { ...m, maxMs: Math.round(m.maxMs), totalMs: Math.round(m.totalMs), wallMs: Math.round(wallMs), loopMaxMs: Math.round(h.max / 1e6), error, ...detail };
+    const out = { ...m, maxMs: Math.round(m.maxMs), totalMs: Math.round(m.totalMs), wallMs: Math.round(wallMs), error, ...detail };
     results[name] = out;
     return out;
   };
@@ -137,7 +135,6 @@ async function child() {
   const openIds = (boardId) => db.prepare(`SELECT id FROM workboard_cards WHERE status <> 'done'${boardId ? " AND board_id = ?" : ""}`).all(...(boardId ? [boardId] : [])).map((r) => r.id);
   const boardCounts = db.prepare("SELECT board_id AS b, count(*) AS n, sum(status <> 'done') AS open FROM workboard_cards GROUP BY 1 ORDER BY 2 DESC").all();
   const running = db.prepare("SELECT id FROM workboard_cards WHERE board_id = 'nightshift' AND status = 'running' LIMIT 20").all().map((r) => r.id);
-  db.close();
   const histogram = (cards) => Object.fromEntries(Object.entries(cards.reduce((acc, c) => ({ ...acc, [c.status]: (acc[c.status] ?? 0) + 1 }), {})));
 
   // The old Control UI request, for contrast: the bounded Gateway refuses it without reading a card.
@@ -168,7 +165,9 @@ async function child() {
     await scenario(`page.${label}.refresh`, async () => {
       const again = await ui.listWorkboardCards(client, { boardId }, { minCards: listing.cards.length });
       if (again.cards.length < listing.cards.length) problems.push(`${label}: refresh dropped loaded cards`);
-      return { loaded: again.cards.length };
+      // The browser sees the listing's duration; here the Gateway's own time is the whole of it.
+      const intervalMs = ui.workboardRefreshInterval(again, 10_000);
+      return { loaded: again.cards.length, refreshMs: again.durationMs, intervalMs, gatewayShare: Number((m.totalMs / (intervalMs + again.durationMs)).toFixed(3)) };
     });
   }
 
@@ -182,7 +181,9 @@ async function child() {
     return { read: payload.cards.length, total: payload.page?.total ?? null };
   });
 
+  db.close();
   for (const [name, r] of Object.entries(results)) {
+    if (r.gatewayShare > 0.1) problems.push(`${name}: a busy board would keep the Gateway ${Math.round(r.gatewayShare * 100)} % busy`);
     if (name !== "oldUi{}" && r.error) problems.push(`${name}: ${r.error}`);
     if (r.maxMs > 2000) problems.push(`${name}: one request took ${r.maxMs} ms`);
   }
