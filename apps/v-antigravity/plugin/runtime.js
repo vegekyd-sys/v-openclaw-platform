@@ -23,7 +23,12 @@ import { fitToolDeclarations, manualNote, MANUAL_DIR_NAME, startMcpProxy, TOOL_B
 
 export const AGENT_NAME = 'v';
 export const EFFORTS = ['low', 'medium', 'high', 'xhigh'];
-export const LIVE_IDLE_TIMEOUT_MS = 10 * 60 * 1000;
+// How long an idle agy process is kept for the next turn of its session. A new
+// process costs 2.3-4.7 s before agy takes the prompt (on V: four round trips to
+// Google at start, loadCodeAssist/fetchAvailableModels), and Tianyi's next /neon
+// message usually comes 10-60 min later: with 10 min, 6 of 7 real turns on V
+// (2026-12-04..06) paid for a new process. An idle process is ~280 MB RSS.
+export const LIVE_IDLE_TIMEOUT_MS = 60 * 60 * 1000;
 export const STEER_FOLLOW_ON_TIMEOUT_MS = 120 * 1000;
 // agy prints nothing while the model streams one long step (a tool call that
 // writes a whole HTML deck took 176 s of silent stdout on VLab, 2026-11-28),
