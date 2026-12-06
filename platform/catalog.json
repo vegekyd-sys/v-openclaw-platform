@@ -568,7 +568,8 @@
         "lab/sqlite-in-chunks.test.mjs",
         "lab/session-delete-stall.test.mjs",
         "lab/lifecycle-stall.test.mjs",
-        "lab/workboard-sweep-worker-timeout.test.mjs"
+        "lab/workboard-sweep-worker-timeout.test.mjs",
+        "lab/workboard-cards-list-bounded.test.mjs"
       ]
     },
     {
