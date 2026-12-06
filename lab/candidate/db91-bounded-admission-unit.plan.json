@@ -1,0 +1,15 @@
+{
+  "tests": ["lab/db91-bounded-admission.test.mjs"],
+  "support": [
+    "lab/release-files/db91-bounded-admission/db91-integrity-bootstrap.mjs",
+    "lab/release-files/db91-bounded-admission/db91-restart-carry.mjs",
+    "lab/release-files/db91-bounded-admission/db91-integrity-gate.mjs",
+    "lab/release-files/db91-bounded-admission/db91-read-ahead.mjs",
+    "lab/release-files/db91-bounded-admission/openclaw-database-verify-a3Yme38Y.js",
+    "lab/release-files/db91-lifecycle-proof/db91-integrity-bootstrap.mjs",
+    "lab/release-files/db91-lifecycle-proof/db91-restart-carry.mjs",
+    "lab/release-files/db91-lifecycle-proof/db91-integrity-gate.mjs",
+    "experiments/db91-integrity-gate/fixture-verify-worker.mjs"
+  ],
+  "timeoutSeconds": 600
+}

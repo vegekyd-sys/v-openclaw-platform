@@ -1,0 +1,37 @@
+[
+  {
+    "source": "lab/release-files/db91-bounded-admission/db91-integrity-bootstrap.mjs",
+    "target": "openclaw/dist/db91-integrity-bootstrap.mjs",
+    "before": "f3c120788315f4e5b09f65b1f7347c12647342978f134bee4757aec2e5db2b6d",
+    "after": "dc753d185fcdc4c40a1e736f19f36527bab6cf6ecbe697e59093a8e625787fb6",
+    "source_commit": "versa:c12b3126ba4"
+  },
+  {
+    "source": "lab/release-files/db91-bounded-admission/db91-restart-carry.mjs",
+    "target": "openclaw/dist/db91-restart-carry.mjs",
+    "before": "fe54e3fe8f274ff517b17878b4c469550d28f85a558002536c847a4b790cf103",
+    "after": "bbc8e932799829ba30a6a8a8b313439b31937f562343ce648bffa02ba9e87f84",
+    "source_commit": "versa:c12b3126ba4"
+  },
+  {
+    "source": "lab/release-files/db91-bounded-admission/db91-integrity-gate.mjs",
+    "target": "openclaw/dist/db91-integrity-gate.mjs",
+    "before": "8e82bad02088e19fd86e89c81d8a81bf94cca64782304ece38ae7a59d655fa99",
+    "after": "b88ee9bb29d415f3ddda52c10f8db16a81d63160f0dd2bbebaf846a757246529",
+    "source_commit": "versa:c12b3126ba4"
+  },
+  {
+    "source": "lab/release-files/db91-bounded-admission/db91-read-ahead.mjs",
+    "target": "openclaw/dist/db91-read-ahead.mjs",
+    "before": "9d6cc4d80251c8627b0390fdddf01498f832bda75d6b4169717d1a53dfaed20c",
+    "after": "556663fcea6e14deff7762027fd734d2a15ee3694c6a15cb26951e9e4bb2f05d",
+    "source_commit": "versa:c12b3126ba4"
+  },
+  {
+    "source": "lab/release-files/db91-bounded-admission/openclaw-database-verify-a3Yme38Y.js",
+    "target": "openclaw/dist/openclaw-database-verify-a3Yme38Y.js",
+    "before": "bace8934c1550e2219ac1c4085a16808c53e29d5b44f00c39ab70e48299edce9",
+    "after": "c814e760fe98e030685c5eaec8bcf74209b03ba5daf5d888009f5d2c16834629",
+    "source_commit": "versa:c12b3126ba4"
+  }
+]

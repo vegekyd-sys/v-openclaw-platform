@@ -298,10 +298,24 @@
     },
     {
       "layer": "core",
+      "path": "db91-integrity-bootstrap.mjs",
+      "sha256": "dc753d185fcdc4c40a1e736f19f36527bab6cf6ecbe697e59093a8e625787fb6",
+      "source": "versa:c12b3126ba4",
+      "note": "db91 bounded admission (lab/release-files/db91-bounded-admission) on versa/port-db91-bounded-admission-20261204 (parent ca494f9134f, PR #655's source): bounded crash admission after an unclean exit on the same boot, post-start verifier skips databases with a current full check, read-ahead skipped above half of RAM; versa tests: 7 new cases fail on the parent"
+    },
+    {
+      "layer": "core",
       "path": "db91-integrity-gate.mjs",
       "sha256": "8e82bad02088e19fd86e89c81d8a81bf94cca64782304ece38ae7a59d655fa99",
       "source": "versa:ca494f9134f",
       "note": "PR #655 db91 lifecycle proof on versa/port-db91-lifecycle-proof-20261126 (parent 11670ce12b6, from port-backlog-20261029): Gateway children reuse the live lifecycle; missing receipts restored from admission.json; carry refuses when an alongside lifecycle in the same boot did not exit cleanly; versa tests 46 pass, new cases fail on parent"
+    },
+    {
+      "layer": "core",
+      "path": "db91-integrity-gate.mjs",
+      "sha256": "b88ee9bb29d415f3ddda52c10f8db16a81d63160f0dd2bbebaf846a757246529",
+      "source": "versa:c12b3126ba4",
+      "note": "db91 bounded admission (lab/release-files/db91-bounded-admission) on versa/port-db91-bounded-admission-20261204 (parent ca494f9134f, PR #655's source): bounded crash admission after an unclean exit on the same boot, post-start verifier skips databases with a current full check, read-ahead skipped above half of RAM; versa tests: 7 new cases fail on the parent"
     },
     {
       "layer": "core",
@@ -326,10 +340,24 @@
     },
     {
       "layer": "core",
+      "path": "db91-read-ahead.mjs",
+      "sha256": "556663fcea6e14deff7762027fd734d2a15ee3694c6a15cb26951e9e4bb2f05d",
+      "source": "versa:c12b3126ba4",
+      "note": "db91 bounded admission (lab/release-files/db91-bounded-admission) on versa/port-db91-bounded-admission-20261204 (parent ca494f9134f, PR #655's source): bounded crash admission after an unclean exit on the same boot, post-start verifier skips databases with a current full check, read-ahead skipped above half of RAM; versa tests: 7 new cases fail on the parent"
+    },
+    {
+      "layer": "core",
       "path": "db91-restart-carry.mjs",
       "sha256": "fe54e3fe8f274ff517b17878b4c469550d28f85a558002536c847a4b790cf103",
       "source": "versa:ca494f9134f",
       "note": "PR #655 db91 lifecycle proof on versa/port-db91-lifecycle-proof-20261126 (parent 11670ce12b6, from port-backlog-20261029): Gateway children reuse the live lifecycle; missing receipts restored from admission.json; carry refuses when an alongside lifecycle in the same boot did not exit cleanly; versa tests 46 pass, new cases fail on parent"
+    },
+    {
+      "layer": "core",
+      "path": "db91-restart-carry.mjs",
+      "sha256": "bbc8e932799829ba30a6a8a8b313439b31937f562343ce648bffa02ba9e87f84",
+      "source": "versa:c12b3126ba4",
+      "note": "db91 bounded admission (lab/release-files/db91-bounded-admission) on versa/port-db91-bounded-admission-20261204 (parent ca494f9134f, PR #655's source): bounded crash admission after an unclean exit on the same boot, post-start verifier skips databases with a current full check, read-ahead skipped above half of RAM; versa tests: 7 new cases fail on the parent"
     },
     {
       "layer": "core",
@@ -658,6 +686,13 @@
       "sha256": "bace8934c1550e2219ac1c4085a16808c53e29d5b44f00c39ab70e48299edce9",
       "source": "versa:aea2dae23b4",
       "note": "M1 2026-09-25 translation on versa/main; 2026-10-29 build ok and its 121 patch test files pass; runtime A/B pending"
+    },
+    {
+      "layer": "core",
+      "path": "openclaw-database-verify-a3Yme38Y.js",
+      "sha256": "c814e760fe98e030685c5eaec8bcf74209b03ba5daf5d888009f5d2c16834629",
+      "source": "versa:c12b3126ba4",
+      "note": "db91 bounded admission (lab/release-files/db91-bounded-admission) on versa/port-db91-bounded-admission-20261204 (parent ca494f9134f, PR #655's source): bounded crash admission after an unclean exit on the same boot, post-start verifier skips databases with a current full check, read-ahead skipped above half of RAM; versa tests: 7 new cases fail on the parent"
     },
     {
       "layer": "core",
