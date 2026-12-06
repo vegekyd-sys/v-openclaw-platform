@@ -1,0 +1,35 @@
+{
+  "baseRelease": "REPLACE_AT_STAGE",
+  "files": [
+    {
+      "source": "lab/release-files/lifecycle-stall/session-transcript-index-9itOio9h.js",
+      "target": "openclaw/dist/session-transcript-index-9itOio9h.js",
+      "before": "7d14a3c07c3b78a216ce85d764444dce364990a342c77f1dd0230c9ea0025328",
+      "after": "bcabcef13e7007cba21f18e895ea5aef94266ddcdf0052012f0631839b6dd2d9"
+    },
+    {
+      "source": "lab/release-files/lifecycle-stall/session-accessor.sqlite-lifecycle-state-CrB_K2kA.js",
+      "target": "openclaw/dist/session-accessor.sqlite-lifecycle-state-CrB_K2kA.js",
+      "before": "c06721d55b53d7fb2d6ba25a02b2b1a81faa326420e12f4c368942b9947ffe4b",
+      "after": "1851e8aefcac70d04cb7688140bb2371ecc7c1b27e690fe8416e8dfa06d20428"
+    },
+    {
+      "source": "lab/release-files/lifecycle-stall/session-accessor-K0XuW6ln.js",
+      "target": "openclaw/dist/session-accessor-K0XuW6ln.js",
+      "before": "64b40f9cd7366e00f03ed726ec4f6eea92fc21f08921c214451497804773821a",
+      "after": "923a9cd7cf3f52264ce2fa9d1bd8c2e18dbb37f51a19ebc9ed94b21f57e6573f"
+    },
+    {
+      "source": "lab/release-files/lifecycle-stall/cleanup-service-CHVXsp6n.js",
+      "target": "openclaw/dist/cleanup-service-CHVXsp6n.js",
+      "before": "60bc0044a24db17edf235979333713c9bbece93a28e7ffd84fd2531d6149dafd",
+      "after": "5857f38bf5a238a3be570962d21f58901f0b6d4e41d99e5a31cfb0cceb111ae3"
+    },
+    {
+      "source": "lab/release-files/lifecycle-stall/sessions-eI69vxPt.js",
+      "target": "openclaw/dist/sessions-eI69vxPt.js",
+      "before": "857f9ba9c282d29f4f20534942356edd9c48f7b953e5a88127b2f769665318b3",
+      "after": "f4e01df7f10b5a6961e8949c5a78b757fe5cd1b85b1a495d6aecfe0d67b4dafe"
+    }
+  ]
+}
