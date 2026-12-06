@@ -136,7 +136,9 @@ await new Promise((resolve, reject) => {
   const timer = setTimeout(() => reject(new Error("fake phone handshake timed out")), 10_000);
   ws.on("error", reject);
   ws.on("message", (data) => {
-    const frame = JSON.parse(data.toString());
+    const text = data.toString();
+    if (text === "pong") return; // the relay's answer to our heartbeat
+    const frame = JSON.parse(text);
     if (frame.t === "challenge") {
       const message = Buffer.concat([Buffer.from(`poki-relay-v1:${label}:`), Buffer.from(frame.nonce, "base64")]);
       ws.send(JSON.stringify({ t: "hello", v: 1, key: raw.toString("base64"), sig: crypto.sign(null, message, privateKey).toString("base64"), access: [secretHash(connectorSecret)], app: "0.5.2-fake" }));
