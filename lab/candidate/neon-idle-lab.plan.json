@@ -1,0 +1,32 @@
+{
+  "support": [
+    "apps/v-antigravity/plugin/backend.js",
+    "apps/v-antigravity/plugin/index.js",
+    "apps/v-antigravity/plugin/mcp-proxy.js",
+    "apps/v-antigravity/plugin/openclaw.plugin.json",
+    "apps/v-antigravity/plugin/package.json",
+    "apps/v-antigravity/plugin/runtime.js",
+    "lab/candidate/neon-antigravity.mjs",
+    "scripts/gemini-neon-alias.mjs"
+  ],
+  "files": [
+    {
+      "source": "lab/release-files/v-identity-line/system-prompt-params-B645JcX8.js",
+      "target": "openclaw/dist/system-prompt-params-B645JcX8.js"
+    }
+  ],
+  "command": [
+    "/opt/vlab/node-v22.23.1-linux-x64/bin/node",
+    "lab/candidate/neon-antigravity.mjs"
+  ],
+  "timeoutSeconds": 3600,
+  "user": "lab-db91-parity",
+  "env": {
+    "AGY_BIN": "/opt/agy-lab/bin/agy",
+    "AGY_HOME": "/var/lib/agy-lab/home",
+    "FIRSTTEXT_LAB": "1",
+    "LAB_ARMS": "default",
+    "LAB_IDLE_MS": "3600000",
+    "LAB_SEQUENCE": "[[0, \"cold\"], [720000, \"hot-after-12min-tools\", \"（平台测试）先调用 OpenClaw 的 memory_search 工具搜「WAL」，再调用 secrets 工具 action=list，最后只回复：MEM=<命中条数或错误前 40 字> SECRETS=<ok 或错误前 60 字>\"]]"
+  }
+}

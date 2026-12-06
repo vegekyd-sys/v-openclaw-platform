@@ -192,6 +192,70 @@ const turn = async (key, message, extra) => finish(key, await send(key, message,
 const SHORT = ["用一句话介绍一下你自己", "简单解释一下什么是向量数据库", "帮我把这句话翻译成英文：今天的会议改到下午三点",
   "给我三个提高专注力的小建议", "1 到 100 的和是多少？说一下思路", "用两句话总结一下番茄工作法",
   "推荐一个适合周末的短途出行方式，说明理由", "写一句适合朋友圈的中秋祝福"];
+// FIRSTTEXT_LAB: where /neon's first text goes. Per arm (LAB_ARMS, a thinking level each), one
+// session: a cold turn (new conversation, new agy process), hot turns on the same process, then a
+// turn after the process was reclaimed (plugin idleTimeoutMs = LAB_IDLE_MS) to see whether the
+// model's prompt cache survives a new process, optionally one more after LAB_LONG_GAP_MS.
+// Each turn reports the plugin's own timing line (agy start, model first text, input/cache/think).
+if (process.env.FIRSTTEXT_LAB) {
+  const QUESTIONS = ["用三句话解释为什么 SQLite 要开 WAL。", "用三句话说说 HTTP/2 和 HTTP/1.1 的主要区别。", "用三句话解释 TCP 慢启动。", "用三句话说明什么是幂等。", "用三句话解释 CAP 定理。", "用三句话解释 B 树为什么适合数据库索引。", "用三句话解释为什么重试要做指数退避。", "用三句话解释什么是背压。"]
+    .map((q) => `（平台测试，不要调用任何工具）${q}`);
+  const arms = (process.env.LAB_ARMS ?? "high,low").split(",");
+  const idleMs = Number(process.env.LAB_IDLE_MS ?? 60_000);
+  const longGapMs = Number(process.env.LAB_LONG_GAP_MS ?? 0);
+  const entry = config.plugins.entries["v-antigravity"].config;
+  entry.idleTimeoutMs = idleMs;
+  if (process.env.LAB_PLUGIN_CONFIG) Object.assign(entry, JSON.parse(process.env.LAB_PLUGIN_CONFIG));
+  fs.writeFileSync(configPath, `${JSON.stringify(config, null, 2)}\n`, { mode: 0o600 });
+  const out = {};
+  try {
+    startGateway();
+    await connectGateway();
+    const deadline = Date.now() + 240_000;
+    while (Date.now() < deadline && !lines.some((l) => l.line.includes("[worker-runtime-prewarm.3]"))) await sleep(500);
+    let q = 0;
+    for (const arm of arms) {
+      const key = `agent:makaron:explicit:neon-lab-${arm}-${Date.now()}`;
+      await turn(key, "/neon");
+      if (arm !== "default") await turn(key, `/think ${arm}`);
+      const rows = [];
+      const run = async (phase) => {
+        const mark = lines.length;
+        const r = await turn(key, QUESTIONS[q++ % QUESTIONS.length]);
+        await sleep(300);
+        const fresh = lines.slice(mark).map((l) => l.line);
+        const timing = fresh.find((l) => l.includes("[v-antigravity] turn timing"));
+        const start = fresh.find((l) => l.includes("[v-antigravity] process start"));
+        const tools = fresh.filter((l) => l.includes("[v-antigravity] tool ") && !l.includes("tool declarations")).map((l) => l.replace(/^.*\[v-antigravity\] /u, "").slice(0, 80));
+        rows.push({ phase, ok: r.terminal === "final" && Boolean(r.text), firstTextMs: r.firstTextMs, totalMs: r.totalMs, model: start?.replace(/^.*model=/u, ""), timing: timing?.replace(/^.*turn timing: /u, ""), tools, text: r.text.slice(0, 160), error: r.error });
+        console.log(JSON.stringify({ arm, ...rows.at(-1) }));
+      };
+      // LAB_SEQUENCE: [[waitMs, phase, prompt?], ...] instead of the fixed cold/hot/new-process steps.
+      if (process.env.LAB_SEQUENCE) {
+        for (const [wait, phase, prompt] of JSON.parse(process.env.LAB_SEQUENCE)) {
+          await sleep(wait);
+          if (prompt) QUESTIONS.splice(q % QUESTIONS.length, 0, prompt);
+          await run(phase);
+        }
+        out[arm] = rows;
+        continue;
+      }
+      await run("cold");
+      for (let i = 0; i < 2; i += 1) { await sleep(20_000); await run("hot"); }
+      await sleep(idleMs + 30_000);
+      await run("new-process");
+      await sleep(20_000); await run("hot-after-new");
+      if (longGapMs) { await sleep(longGapMs); await run(`after-${Math.round(longGapMs / 60_000)}min`); }
+      out[arm] = rows;
+    }
+  } finally {
+    console.log(JSON.stringify({ lab: out }));
+    await stopGateway();
+    fs.rmSync(path.join(AGY_HOME, `openclaw-runs-${process.pid}`), { recursive: true, force: true });
+  }
+  process.exit(0);
+}
+
 if (process.env.AB_FIRSTTEXT) {
   const arms = (process.env.AB_ARMS ?? "all,none").split(",");
   const hot = Number(process.env.AB_HOT ?? 6);
