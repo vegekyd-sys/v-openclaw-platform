@@ -201,7 +201,8 @@
         "scripts/switch-makaron-image-flare.test.mjs",
         "scripts/gpt62-aliases.test.mjs",
         "scripts/gemini-neon-alias.test.mjs",
-        "tests/v-antigravity.test.mjs"
+        "tests/v-antigravity.test.mjs",
+        "tests/v-antigravity-mcp-proxy.test.mjs"
       ]
     },
     {

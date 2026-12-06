@@ -1,11 +1,12 @@
 {
   "name": "@versa/openclaw-v-antigravity",
-  "version": "0.1.0",
+  "version": "0.2.1",
   "private": true,
   "type": "module",
   "files": [
     "backend.js",
     "index.js",
+    "mcp-proxy.js",
     "runtime.js",
     "openclaw.plugin.json"
   ],
