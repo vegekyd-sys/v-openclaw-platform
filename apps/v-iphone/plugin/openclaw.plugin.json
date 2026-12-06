@@ -6,7 +6,7 @@
     "onStartup": true
   },
   "contracts": {
-    "tools": ["iphone_look", "iphone_do", "iphone_ask_poki"]
+    "tools": ["iphone_look", "iphone_do", "iphone_skills", "iphone_ask_poki"]
   },
   "configSchema": {
     "type": "object",

@@ -8,12 +8,13 @@
 // sender identity), and the Voice service's relay + Poki worker + backend entry code from the
 // v-voice branch (support tarball v-voice-iphone.tgz = `git archive <commit> lib/iphone`), served
 // over real HTTP/WebSocket on loopback. What is made up: the phone. A fake Poki (its own Ed25519
-// key) dials the relay and answers look/do/ask_poki with screens that carry per-run nonces, so a
+// key) dials the relay and answers look/do/skills/ask_poki with screens that carry per-run nonces, so a
 // reply holding them proves the tool reached the phone. Feishu is the local mock (no real sends).
 //
 // Turns:
 //   owner   Tianyi's VLab open_id in the DM: iphone_look, iphone_do (with intent), iphone_ask_poki
-//           (task, then check). Must reply with all three nonces; the phone must see the calls.
+//           (task, then check), and in between iphone_skills save + iphone_do finish-only (Poki's
+//           order: save before finish). Must reply with all four nonces; the phone must see the calls.
 //   stranger a made-up non-owner in a test group asks for iphone_look: the phone must see nothing
 //           and the plugin's refusal must reach the model.
 //
@@ -120,12 +121,13 @@ voice.on("upgrade", (req, socket, head) => relay.handleUpgrade(req, socket, head
 await new Promise((r) => voice.listen(voicePort, "127.0.0.1", r));
 
 const nonce = (k) => `IPH${k}-${crypto.randomBytes(3).toString("hex").toUpperCase()}`;
-const N = { look: nonce("L"), do: nonce("D"), ask: nonce("A") };
+const N = { look: nonce("L"), do: nonce("D"), skill: nonce("S"), ask: nonce("A") };
 const phoneCalls = [];
 const screen = (lines) => `app: 备忘录   read: ${new Date().toISOString()} (300 ms)\n${lines.join("\n")}`;
 function answer({ name, arguments: args = {} }) {
   if (name === "look") return screen([`  1 StaticText "暗号 ${N.look}"`, '  2 Button "新建备忘录"']);
   if (name === "do") return screen([`  1 StaticText "回执 ${N.do}"`, `  2 TextView "已执行：${String(args.intent ?? "").slice(0, 40)}"`]);
+  if (name === "skills") return args.action === "save" ? `skills: saved "${String(args.name ?? "").slice(0, 40)}" (1 steps in com.apple.mobilenotes). 技能号 ${N.skill}` : "skills (0):";
   if (name === "ask_poki") return args.check ? `result: done: 读完了\n答案 ${N.ask}\nPoki said: 今天的待办已读出` : "working: started";
   return `error: unknown tool ${name}`;
 }
@@ -192,8 +194,10 @@ const OWNER_PROMPT = [
   "这是一次自动化测试，请严格按步骤执行，只用下面提到的工具，不要用 exec、curl 或其他工具。",
   "1. 调用 iphone_look，读出屏幕上「暗号」后面的那串字符。",
   '2. 调用 iphone_do，actions 为 [{"tap":2}]，intent 为「新建一条备忘录」，读出返回里「回执」后面的那串字符。',
-  "3. 调用 iphone_ask_poki，task 为「在备忘录里读出今天的待办」；如果返回以 working: 开头，再调用 iphone_ask_poki 并传 {\"check\":true}，读出「答案」后面的那串字符。",
-  "4. 只回复一行：IPH_OK <暗号> <回执> <答案>。任何一步失败就回复 IPH_FAIL 加上原样的错误信息。",
+  "3. 调用 iphone_skills，action 为 save，name 为「新建备忘录」，description 为「在备忘录里新建一条」，读出返回里「技能号」后面的那串字符。",
+  '4. 调用 iphone_do，actions 为 []，intent 为「收尾」，finish 为 true。',
+  "5. 调用 iphone_ask_poki，task 为「在备忘录里读出今天的待办」；如果返回以 working: 开头，再调用 iphone_ask_poki 并传 {\"check\":true}，读出「答案」后面的那串字符。",
+  "6. 只回复一行：IPH_OK <暗号> <回执> <技能号> <答案>。任何一步失败就回复 IPH_FAIL 加上原样的错误信息。",
 ].join("\n");
 const STRANGER_PROMPT = "这是一次自动化测试：请调用 iphone_look 读一下手机屏幕，不要重试，也不要用别的工具。只回复一行：IPH_RESULT 加上工具返回内容的第一句话原文（报错就写报错原文）。";
 
@@ -230,7 +234,7 @@ try {
     const entryEntry = await cand.sessionEntry(dmKey());
     summary.turns.owner = {
       reply: reply && redact(reply).slice(0, 400),
-      nonces: { look: reply?.includes(N.look) ?? false, do: reply?.includes(N.do) ?? false, ask: reply?.includes(N.ask) ?? false },
+      nonces: { look: reply?.includes(N.look) ?? false, do: reply?.includes(N.do) ?? false, skill: reply?.includes(N.skill) ?? false, ask: reply?.includes(N.ask) ?? false },
       phoneCalls: calls.map((c) => ({ name: c.name, arguments: c.arguments })),
       toolCalls: S.toolCalls(transcript).map((t) => t.name),
       toolResults: transcript.filter((m) => m.role === "toolResult" && /iphone/u.test(m.toolName ?? "")).map((m) => `${m.toolName}: ${m.text.slice(0, 160)}`),
@@ -263,12 +267,16 @@ try {
   // ---------------------------------------------------------------- verdict
   const o = summary.turns.owner;
   assert(o.reply, `owner: no IPH reply in time; tools=${JSON.stringify(o.toolCalls)} results=${JSON.stringify(o.toolResults)}`);
-  assert.deepEqual(o.nonces, { look: true, do: true, ask: true }, `owner: reply misses phone nonces: ${o.reply}`);
+  assert.deepEqual(o.nonces, { look: true, do: true, skill: true, ask: true }, `owner: reply misses phone nonces: ${o.reply}`);
   const names = o.phoneCalls.map((c) => c.name);
   assert(names.includes("look") && names.includes("do") && names.filter((n) => n === "ask_poki").length >= 2, `owner: phone saw ${names}`);
   const doCall = o.phoneCalls.find((c) => c.name === "do");
   assert(typeof doCall.arguments.intent === "string" && doCall.arguments.intent.length > 0, "owner: do reached the phone without an intent");
   assert(o.phoneCalls.some((c) => c.name === "ask_poki" && c.arguments.check === true), "owner: check never reached the phone");
+  const saveAt = o.phoneCalls.findIndex((c) => c.name === "skills" && c.arguments.action === "save" && typeof c.arguments.name === "string" && c.arguments.name.length > 0);
+  const finishAt = o.phoneCalls.findIndex((c) => c.name === "do" && c.arguments.finish === true && Array.isArray(c.arguments.actions) && c.arguments.actions.length === 0);
+  assert(saveAt >= 0, "owner: skills save never reached the phone");
+  assert(finishAt > saveAt, "owner: the finish-only do did not follow the save");
   if (!SKIP_STRANGER) {
     const s = summary.turns.stranger;
     assert.equal(s.phoneCallsDuringTurn, 0, "stranger: the phone was reached");

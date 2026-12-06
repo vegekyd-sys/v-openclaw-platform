@@ -52,7 +52,8 @@ test("tools: non-owners and turns without a sender are refused before the phone"
   assert.deepEqual([...api.tools.keys()], TOOL_NAMES);
   const groupStranger = { requesterSenderId: "ou_bob", messageChannel: "feishu", sessionKey: "agent:makaron:feishu:group:oc_g", senderIsOwner: false, config: ownerCfg };
   for (const name of TOOL_NAMES) {
-    await assert.rejects(call(api, name, groupStranger, name === "iphone_do" ? { actions: [{ tap: 1 }], intent: "x" } : { task: "x" }), /only the owner/u);
+    const params = { iphone_do: { actions: [{ tap: 1 }], intent: "x" }, iphone_skills: { action: "list" } }[name] ?? { task: "x" };
+    await assert.rejects(call(api, name, groupStranger, params), /only the owner/u);
   }
   await assert.rejects(call(api, "iphone_look", { messageChannel: "feishu", senderIsOwner: false, config: ownerCfg }, {}), /only the owner/u);
   await assert.rejects(call(api, "iphone_look", { oneShotCliRun: true }, {}), /only the owner/u);
@@ -70,17 +71,26 @@ test("tools: the owner's calls go out with explicit arguments, in a DM and in a 
   await call(api, "iphone_do", { ...dm, sessionKey: "agent:makaron:feishu:group:oc_g" }, { actions: [{ tap: 1 }], intent: " 打开无线局域网 ", finish: true });
   await call(api, "iphone_ask_poki", { senderIsOwner: true, messageChannel: "feishu", config: ownerCfg }, { task: "把亮度调到 40%" });
   await call(api, "iphone_ask_poki", dm, { check: true });
+  await call(api, "iphone_skills", dm, { action: "save", name: " 开无线局域网 ", description: "设置里打开", expect: ["无线局域网"] });
+  await call(api, "iphone_do", dm, { actions: [], intent: "收尾", finish: true });
   assert.deepEqual(client.calls, [
     { operation: "iphone.look", args: { full: true } },
     { operation: "iphone.do", args: { actions: [{ tap: 1 }], intent: "打开无线局域网", finish: true } },
     { operation: "iphone.ask", args: { task: "把亮度调到 40%" } },
     { operation: "iphone.ask", args: { check: true } },
+    { operation: "iphone.skills", args: { action: "save", name: "开无线局域网", description: "设置里打开", expect: ["无线局域网"] } },
+    { operation: "iphone.do", args: { actions: [], intent: "收尾", finish: true } },
   ]);
 });
 
 test("operations: do needs an intent; ask needs a task or check", () => {
   assert.throws(() => operationFor("iphone_do", { actions: [{ tap: 1 }] }), /intent/u);
   assert.throws(() => operationFor("iphone_do", { actions: [], intent: "x" }), /actions/u);
+  assert.deepEqual(operationFor("iphone_do", { actions: [], intent: "x", finish: true }), ["iphone.do", { actions: [], intent: "x", finish: true }]);
+  assert.throws(() => operationFor("iphone_skills", { action: "export" }), /list, show/u);
+  assert.throws(() => operationFor("iphone_skills", { action: "remember", text: "x" }), /list, show/u);
+  assert.throws(() => operationFor("iphone_skills", { action: "save" }), /name/u);
+  assert.deepEqual(operationFor("iphone_skills", { action: "list" }), ["iphone.skills", { action: "list" }]);
   assert.throws(() => operationFor("iphone_do", { actions: ["tap 1"], intent: "x" }), /object/u);
   assert.throws(() => operationFor("iphone_ask_poki", {}), /task/u);
   assert.deepEqual(operationFor("iphone_ask_poki", { check: true, task: "ignored" }), ["iphone.ask", { check: true }]);
@@ -89,9 +99,11 @@ test("operations: do needs an intent; ask needs a task or check", () => {
 
 test("descriptions stay short (/neon shares one tool budget) and state the owner rule", () => {
   const total = Object.values(TOOL_DEFINITIONS).reduce((n, d) => n + d.description.length + JSON.stringify(d.parameters).length, 0);
-  assert(total < 2000, `three tools take ${total} characters`);
+  assert(total < 2000, `four tools take ${total} characters`);
   for (const d of Object.values(TOOL_DEFINITIONS)) assert.match(d.description, /本人/u);
-  assert.match(TOOL_DEFINITIONS.iphone_ask_poki.description, /iphone_look\/iphone_do.*技能.*iphone_ask_poki/u);
+  // Poki's order: save while the task is still recorded, then finish.
+  assert.match(TOOL_DEFINITIONS.iphone_ask_poki.description, /iphone_look\/iphone_do.*iphone_skills save.*finish:true.*iphone_ask_poki/u);
+  assert.deepEqual(TOOL_DEFINITIONS.iphone_skills.parameters.properties.action.enum, ["list", "show", "save", "edit", "forget"]);
   assert.deepEqual(TOOL_DEFINITIONS.iphone_do.parameters.required, ["actions", "intent"]);
   // Codex's strict-compat pass keeps an explicit true; without it {"tap":2} was refused on /vds (VLab 12-06).
   assert.equal(TOOL_DEFINITIONS.iphone_do.parameters.properties.actions.items.additionalProperties, true);
@@ -100,6 +112,7 @@ test("descriptions stay short (/neon shares one tool budget) and state the owner
 test("answers: Poki's text with a status line; trouble states carry what to do", () => {
   assert.match(formatAnswer({ status: "offline", result: { status: "offline", message: "" } }), /没有连到 V/u);
   assert.match(formatAnswer({ status: "unknown", result: { message: "" } }), /先 iphone_look/u);
+  assert.match(formatAnswer({ status: "busy", result: { message: "手机正在做通话里交代的事，稍后再试。" } }), /^status: busy\n手机正在做通话里交代的事/u);
 });
 
 test("client: loopback only, private token, Bearer header, entry errors become states", async (t) => {

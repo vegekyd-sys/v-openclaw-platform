@@ -5,10 +5,13 @@ OpenClaw 工具插件。后台 V（飞书等渠道，通话外）经 Voice 服�
 | 工具 | 参数 | 做什么 |
 | --- | --- | --- |
 | `iphone_look` | `{full?}` | 读当前屏幕：前台 App 和带编号的元素 |
-| `iphone_do` | `{actions, intent, finish?}` | 执行 Poki 动作，返回之后的屏幕；`intent` 必填 |
+| `iphone_do` | `{actions, intent, finish?}` | 执行 Poki 动作，返回之后的屏幕；`intent` 必填；`{actions:[], finish:true}` 收尾（手机回到任务开始时的 App） |
+| `iphone_skills` | `{action, name?, description?, rename?, expect?, read?, steps?}` | Poki 技能库：`save` 把本任务以来的 do 动作存成技能，`list/show/edit/forget` 管理。export/import、remember/write_page 不开 |
 | `iphone_ask_poki` | `{task}` 或 `{check:true}` | 整件事交给 Poki 自己的智能体；回 `working:` 时稍后 `{check:true}` 取结果 |
 
-用法（写在工具描述里）：新的或难的手机任务，V 先用 look/do 一步步做通，做成后让 Poki 存成技能；以后同类的事用 `iphone_ask_poki` 一步交给 Poki 重放。发消息、付款、删除前 Poki 会请本人在手机上批准。
+用法（写在工具描述里）：新的或难的手机任务，V 先用 look/do 一步步做通，做成后**先** `iphone_skills save`，**再** `iphone_do {actions:[], finish:true}`（finish 或空闲超时会结束这个任务，之后再存就拿不到步骤了；finish 本身不存技能）。以后同类的事用 `iphone_ask_poki` 或 `{"run":"技能名"}` 一步重放。发消息、付款、删除前 Poki 会请本人在手机上批准。
+
+后台用手机期间（最后一次调用后 2 分钟内，或直到带 finish 的 do），语音交给 Poki 的任务会回 busy；语音任务进行中，这里的工具回 `status: busy`。同一台手机、同一个 Poki 会话，交错操作会互相干扰，存出来的技能也会混进对方的步骤。
 
 ## 链路
 
