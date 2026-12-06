@@ -9,6 +9,58 @@
 
 流程见 `docs/vlab-v-sync-flow.md`。
 
+## release-20261206-db91-bounded
+
+上线：2026-12-06 18:37 CST（promote-to-v 18:35 装入并 align ALIGNED；v-self-restart 18:35:35 提交，18:36:07 停、18:36:08 起、18:37:44 就绪，carry 8/8 preflight 111 ms，worker 2/2）  ·  tag `release-20261206-db91-bounded`
+
+**摘要**：#749 让 makaron（59 GB）不再每次重启后整库重读：干净重启时，启动后的后台 verifier 对 8 个库都记 `deferred: its full check is still current`，不再花 28–71 分钟复查；崩溃后对 ≥1 GiB 的库有界放行、后台补检，不再把 Gateway 挡在门外 20–60 分钟（12/03 夜停机 1 小时 46 分钟的直接原因）。同一次重启装上 #753：/neon 空闲 agy 进程保留 60 分钟（原 10 分钟），插件 `extensions/v-antigravity/runtime.js` 手装（不在捕获组件表里，备份在 V `/home/openclaw/neon-staging-20261206/v-antigravity.bak-e15ff3fb`），VLab 空闲 12.5 分钟后复用同一进程、首字 8.5 s。
+
+相对上一版 `release-20261206-lifecycle-neon`：5 个文件变化。
+
+**经 VLab 发版 `release-20261206-db91-bounded`**（monitor-v-production-b976c1bb，dev `2ab928ea`）
+> 验收：共享 VLab 2026-12-06 11:39–11:57 CST，dev 2ab928ea（#749，5 个 db91 dist）。干净重启：carry 8/8 preflight 72 ms、40 s ready；启动后 verifier 对 8 库 deferred: its full check is still current（不再重读）。kill -9 模拟崩溃：systemd 15 s 后拉起，bounded crash admission: makaron, v-codex（≥1 GiB 有界放行），6 个小库全检，preflight 5.4 s，38 s ready；verifier 11:51 起后台补 makaron 欠检。/deepseek 回合 ok，sessions.delete ok。
+- `core` openclaw-database-verify-a3Yme38Y.js  bace8934 → c814e760
+- `core` db91-integrity-bootstrap.mjs  f3c12078 → dc753d18
+- `core` db91-integrity-gate.mjs  8e82bad0 → b88ee9bb
+- `core` db91-read-ahead.mjs  9d6cc4d8 → 556663fc
+- `core` db91-restart-carry.mjs  fe54e3fe → bbc8e932
+
+---
+## release-20261206-lifecycle-neon
+
+上线：2026-12-06 11:22 CST（promote-to-v 11:1x 装入；v-self-restart 11:20:57 起、11:22:44 就绪，carry 8/8，停机 1 分 48 秒）  ·  tag `release-20261206-lifecycle-neon`
+
+**摘要**：#751 让删除会话和 `/new` 的写事务不再整表读 FTS 和计数——12/04、12/05 的 34/44/41 s 冻结都出在 cron-reaper 删除这条路径。#750 给 /neon（Antigravity CLI）加 MCP 代理，把 112–125 个工具的声明压到 5 万字符以内，凭证卡、记忆检索等都能用；插件 6 文件手装在 `extensions/v-antigravity/`。同期 #752 修复 #750+#751 合入后 dev CI 的目录计数。
+
+相对上一版 `release-20261203-night`：5 个文件变化。
+
+**经 VLab 发版 `release-20261206-lifecycle-neon`**（monitor-v-production-b976c1bb，dev `08053397`）
+> 验收：共享 VLab 2026-12-06 10:51–10:53 CST，dev 08053397（#750 #751）：#751 5 个 dist + #750 v-antigravity 插件 6 文件（手装，同 V 安装路径）。/neon：tool declarations 125 tools 49983/50000 chars；VLab 压测 21 群 secrets 工具调用成功、secret entry lifecycle delivered（凭证录入卡发出）。sessions.delete 测试会话 2.9 s、/new 重置 3 s，期间无 >1 s slow SQLite hold、无 liveness 延迟。
+- `core` cleanup-service-CHVXsp6n.js  60bc0044 → 5857f38b
+- `core` session-accessor-K0XuW6ln.js  64b40f9c → 923a9cd7
+- `core` session-accessor.sqlite-lifecycle-state-CrB_K2kA.js  c06721d5 → 1851e8ae
+- `core` session-transcript-index-9itOio9h.js  7d14a3c0 → bcabcef1
+- `core` sessions-eI69vxPt.js  857f9ba9 → f4e01df7
+
+---
+## release-20261203-night
+
+上线：2026-12-04 01:36 CST（promote-to-v 12-03 23:4x 装入；23:50 v-self-restart 停机后被 memory-snapshot 定时器拉起读到半写配置、非干净退出，01:11 重启全检 23 分钟后 01:36 就绪；见下）  ·  tag `release-20261203-night`
+
+**摘要**：#744 cron-reaper 删除过期会话不再卡主线程 33–48 s；#746 Workboard 每 10 分钟巡检的后台线程失败时不再退回主线程读整库（12/03 14:40 那次 76 s 冻结）；#626 系统提示首句改为「You are V, Tianyi's personal agent.」；#745、#739 只改上线脚本和比对工具。**事故**：这次重启停了约 1 小时 46 分钟（12/03 23:50–12/04 01:36）——停机窗口里写配置 31 s，`openclaw-gateway-memory-snapshot` 以 `Requires=` 把 Gateway 拉起、读到半写配置退出，导致非干净退出→8 库全检；之后单元已改为 `Requisite=`（V 上 2026-12-04，备份 `.bak-20261204-requires`），重启守则写入 V 的记忆。/neon 配置在事故中回滚，12-06 随 lifecycle-neon 一起上线。
+
+相对上一版 `feishu-phone-tab-applink-20261202`：6 个文件变化。
+
+**经 VLab 发版 `release-20261203-night`**（monitor-v-production-b976c1bb，dev `c7727aab`）
+> 验收：共享 VLab 2026-12-03 22:20–22:23 CST，dev c7727aab（#626 #744 #745 #746 #739）6 个 dist 文件，/neon 配置已在（configSha 7627310b，gemini-neon-alias 8 项）。/neon antigravity-cli gemini-4-neon shell 工具回合 25 s 回复 VM-0-4-ubuntu；/deepseek v4-flash exec 回合 5.5 s 回复 22:21；sessions.list lifecycleOnly（#746 巡检路径）2.9 s 正常返回 336 条，日志无 reading on the main thread、无 liveness 延迟；sessions.delete 两次 1.8/2.7 s，无删除持锁 >1 s（唯一 1.5 s 为启…
+- `core` combined-store-gateway-BwDhjbIt.js  f229061c → 06cedb0d
+- `core` service-CzmmKrEg.js  b9b76fc0 → 81bb9a68
+- `core` session-accessor.sqlite-entry-store-VfW3gyuj.js  6aa9f488 → d989625c
+- `core` sessions-read-C6mAMxyQ.js  25d353a3 → 496c3f4c
+- `core` system-prompt-params-B645JcX8.js  24d19663 → 83c2a8e1
+- `core` v-session-entries-matching.mjs  3e5671e2 → 6deffe62
+
+---
 ## feishu-phone-tab-applink-20261202
 
 上线：2026-12-02 01:34 CST（promote-to-v 01:31 装入；v-self-restart 01:31:56 提交，V 空闲 2 s 后 01:32:34 停、01:34:20 就绪、01:34:40 稳定，Gateway pid 1098187 → 1125741；密钥解析到起 HTTP 57 s）  ·  tag `feishu-phone-tab-applink-20261202`

@@ -1192,6 +1192,13 @@
     },
     {
       "layer": "core",
+      "path": "system-prompt-params-B645JcX8.js",
+      "sha256": "83c2a8e110e85ffe1a01ad6f0d71f19a4815a2ce143dc4e5d433087797ee9537",
+      "source": "versa:52d03a420dd",
+      "note": "#626 v-identity-line-v1: system prompt opens as V (versa/port-v-identity-line-20261128, on versa/main); live on V since release-20261203-night"
+    },
+    {
+      "layer": "core",
       "path": "talk-DkFuKRod.js",
       "sha256": "f01a6e7b16cea92da439d1bacda8b6f0159acbc55e9157d130893a3e204fff3c",
       "source": "versa:b65dc10193e",
