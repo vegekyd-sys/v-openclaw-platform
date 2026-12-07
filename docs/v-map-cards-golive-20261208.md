@@ -4,6 +4,10 @@
 
 - 变更内容：PR #766（`apps/v-map`：卡片插件 `v-map-cards`、v_map 节点改成 releases 模式、skill `v-map-maintainer`）。合入 dev 的提交是 `96d3c5417f68aef0d6d4555f8b25c56d658ce2c7`。
 - 授权：Tianyi 在地图会话里说「地图这个版本我们先上一版，让线上的地图卡片可以用，按照gateway重启一次的方式做，通知monitor合入」。决定手工安装之后，又在 Monitor 会话里说「可以，按手工装继续」。
+- 上线后又做了两次不重启的更新，见「上线后的更新（都没有重启 Gateway）」一节。截至 2026-12-08 03:07 CST，V 上在用的版本如下：
+  - v_map `0.1.0-0714592e`
+  - 卡片 `0.1.0-ef9f37ea`
+  - 上海转发 `v-map-0.1.0-c7d0946d`
 
 ## 为什么手工装，不走 promote-to-v
 
@@ -140,17 +144,61 @@ VLab 的两份配置是 `state/shared-vlab-20260909-v3/{openclaw,worker-openclaw
 - 重启恢复路径里没有长时间扫描：只有 v-session-relay 的 recovery done，计数全为 0。
 - liveness：02:04:40 有一条预热期的警告（ELU=1，p99 351 ms），之后没有长停顿。
 
+## 上线后的更新（都没有重启 Gateway）
+
+| 部分 | 原来 | 现在 | 来源 |
+|---|---|---|---|
+| 上海转发（上海机器 `/opt/v-voice-amap-relay/current`） | `v-map-0.1.0-fdbf9e18`（12-07 14:36 装，不带 `/staticmap` 和 `poi`） | `v-map-0.1.0-c7d0946d` | dev `96d3c541`，`build.mjs --relay` |
+| v_map（`/home/openclaw/.openclaw/v-map/current`） | `0.1.0-36294977` | `0.1.0-0714592e` | PR #774，dev `a201cf3e` |
+| 卡片（`/home/openclaw/.openclaw/v-map-cards/current`） | `0.1.0-bc21822d` | `0.1.0-ef9f37ea` | PR #774，dev `a201cf3e` |
+
+**PR #774 改了什么**
+- v_map 回给模型的文字，结尾加了一行回复方式：
+  - 两家及以上：用 map_card 发目的地卡（kind=pick）；
+  - 一家：发地图卡（kind=place）；
+  - route 和距离：不加。
+- 语音直调（`details:true`）不加这一行，由单元测试锁定。
+- map_card 发完目的地卡后，回执里提醒模型：用户点选后，先发那一家的地图卡。
+- 参数、返回结构、守卫、两个 surface 都没有改，所以节点和 Gateway 都不用重启。
+- 授权：Tianyi 说「可以，让地图会话改成默认发卡片」「好了直接上，上完验收，做到完成为止」。
+- 合入前的验证：VLab candidate，/vds，5 条多店问法，问题里都不带「卡片」二字，目的地卡 5/5（门槛是 4）。
+
+| 时间（CST） | 事件 |
+|---|---|
+| 02:16–02:17 | **上海转发换到 c7d0946d**。<br>换之前备份了 `/var/backups/v-voice-amap-relay/opt-before-c7d0946d-202612080216.tgz` 和 unit 副本，并在备用端口试跑：`/health` ok，`/staticmap` 无 key 返回 401。<br>旧接口 `/search` 经 V 的两条隧道比对，换前换后去掉 `ms` 后逐字相同，语音不受影响。<br>`/find` 带 POI id，`/staticmap` 返回 200 image/png。 |
+| 03:04 | 核对版本：V 当时的两个 rev 和 dev `a201cf3e` 合入前的构建一致。从 `a201cf3e` 构建出 `0714592e` / `ef9f37ea`，上传到 V。 |
+| 03:04 | **在 V 上 stage**：v_map `check` ok（7 calls），卡片 `check` ok。staged 文件的 sha256 和本机构建逐个一致（见下）。 |
+| 03:05:17 | **v_map 切到 `0714592e`**：live 探测经转发 360 ms，`needsNodeRestart: false`；03:05:29 loaded，03:05:30 proven。 |
+| 03:05:21 | **卡片切到 `ef9f37ea`**：Gateway 日志 `v-map-cards: running rev 0.1.0-ef9f37ea (was 0.1.0-bc21822d)`。 |
+| 03:05 | **语音直调比对**：`tools.invoke` v_map find（日料 @ 上海新天地，`details:true`），换前换后的输出去掉 `ms` 后逐字相同（9,255 字），结尾没有提示行。 |
+| 03:05:54 | **私聊验收**：Tianyi 的私聊里发「新天地附近有什么好吃的日料」，不带「卡片」二字。<br>03:06 V（/vds）调用 v_map，自动发出目的地卡，卡上有地图图片、每家的「选这家」和导航按钮。另附一句说明「卡片已经发给你了……点一家，我再把路线给你」。 |
+| 03:07 | **复核**：Gateway pid 3517016、v-map-node pid 3519895，都和换前相同。`v-map-cards.hotswap.status` 的 rev/current 都是 `0.1.0-ef9f37ea`，lastError/currentError 都是 null。 |
+
+staged 文件的 sha256（V 和本机一致）：
+
+| 文件 | sha256 |
+|---|---|
+| `impl.mjs`（v_map） | `683410b6a47e438be8cbda9a005fa93b21214e7fc576daf2b21e7e8e4ba97ebb` |
+| `card-tool.mjs`（卡片里叫 `impl.mjs`） | `507d452ec4499f43a0e357c2b2448327c6f0ed4305be19e634355154634340c1` |
+| `cards.mjs` | `ca2072fc86b2808e16aab7cf48dcb94e1a7a662dbe0bfb2ae4f39bce7d97412c` |
+| `amap.mjs` | `7bd381af0df57293ef7236817cbf0b0f017bc2c531f1e26af700731faeff398d` |
+| `feishu.mjs` | `20671c3b714f8fc063de3202a8f090acff349c61ed2f915084d63e2319c785d3` |
+| `relay.mjs` | `cbe99e80c45490e10f3ecb8410441e6d27a505b8814faa4dadf62cda7dc4685a` |
+| `plugin/surface.json`（v_map，未变） | `dffdc13ccd57923c6e78926634efd1d11e2e1718df705b02c8ef6622d8d3a224` |
+| `cards-plugin/surface.json`（未变） | `bd3e67a6a9e18b924bc1f34e4dcb534ce5b4635658cc8c80e679656410758cc0` |
+
 ## 已知差异与待办
 
 - **「选这家」还没有真人点过。** 留给 Tianyi 在 V 私聊里点一次。点击后会以点击者的身份发「我选 N. …」，V 接着发地图卡。
-- **V 上的店名行暂时不能进高德店铺页。** V 经上海转发查询，转发还是旧版，不带高德 POI id，所以卡片退成标记页，导航按钮照常能用。要进店铺页，需要把上海转发换成带 `/staticmap` 和 `poi` 的新版（README「上海机器的转发」一节）；换了以后静态图也改走转发。VLab 是直连高德，所以那边能点。
+- ~~V 上的店名行暂时不能进高德店铺页~~：12-08 02:17 换了上海转发（c7d0946d）后已带 POI id，静态图也改走转发。
 - /vcc、worker、/vcodex 这次都没有在 V 上逐个验收；VLab candidate 跑过 worker、vds、vcodex。
 - PR #767 这次没有机会验证。
 
 ## 回退
 
-- **卡片代码（不重启）**：`node /opt/v-map/mcp-0.1.0-mcp-2a919a86/mcp/release.mjs cards rollback <rev> --cards-root /home/openclaw/.openclaw/v-map-cards`。
-- **v_map 代码（不重启）**：`node …/mcp/release.mjs rollback [<rev>] --root /home/openclaw/.openclaw/v-map`。
+- **卡片代码（不重启）**：`node /opt/v-map/mcp-0.1.0-mcp-2a919a86/mcp/release.mjs cards rollback <rev> --cards-root /home/openclaw/.openclaw/v-map-cards`。要撤回 #774，`<rev>` 填 `0.1.0-bc21822d`。
+- **v_map 代码（不重启）**：`node …/mcp/release.mjs rollback [<rev>] --root /home/openclaw/.openclaw/v-map`。要撤回 #774，`<rev>` 填 `0.1.0-36294977`。
+- **上海转发（只重启转发）**：`ssh voice-devices-via-v 'cd /opt/v-voice-amap-relay && sudo -n ln -sfn /opt/v-voice-amap-relay/v-map-0.1.0-fdbf9e18 current.new && sudo -n mv -T current.new current && sudo -n systemctl restart v-voice-amap-relay'`。
 - **节点退回固定目录形态（只重启节点）**：
   ```bash
   sudo install -m 600 -o openclaw -g openclaw /var/backups/v-config/v-map-node-openclaw.json.before-releases-20261208T0158 /home/openclaw/.openclaw/node-map/openclaw.json
