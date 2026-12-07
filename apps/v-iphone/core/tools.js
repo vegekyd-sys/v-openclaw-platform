@@ -1,8 +1,9 @@
-// Four tools on the owner's iPhone through Poki (v-voice lib/iphone): look, do (with an intent), the
-// skill library, and handing a whole task to Poki's own agent. Owner only; the arguments are explicit and never rewritten
-// by a hook (Codex refuses rewritten calls). Descriptions stay short: /neon's tool budget is shared.
-import { createIphoneClient, IphoneEntryError } from "./client.js";
-import { describeContext, isPhoneOwner, resolveActor } from "./identity.js";
+// Four tools on the owner's iPhone through Poki (the v-iphone service): look, do (with an intent), the
+// skill library, and handing a whole task to Poki's own agent. Published by ../mcp/server.mjs on V's
+// tool node as server "iphone", so the Gateway names them iphone_look, iphone_do, … Owner only: the
+// Gateway's node tool guard decides from the channel's sender (node tools are owner-only by default).
+// The arguments are explicit and never rewritten by a hook (Codex refuses rewritten calls).
+// Descriptions stay short: /neon's tool budget is shared.
 
 export const TOOL_NAMES = ["iphone_look", "iphone_do", "iphone_skills", "iphone_ask_poki"];
 
@@ -99,6 +100,8 @@ export function operationFor(name, params = {}) {
     if (p.check === true) return ["iphone.ask", { check: true }];
     const task = typeof p.task === "string" ? p.task.trim() : "";
     if (!task || task.length > 1000) throw new Error("iphone_ask_poki needs task (one complete sentence, at most 1000 characters), or check: true.");
+    // A live call (the voice service's direct tools.invoke) waits for Poki's result in one call.
+    if (p.holder === "voice") return ["iphone.task", { task }];
     return ["iphone.ask", { task }];
   }
   throw new Error(`Unknown iPhone tool ${name}`);
@@ -110,52 +113,14 @@ const STATUS_HINT = {
   unknown: "和手机的连接中断，这一步可能已经执行了：先 iphone_look 看清楚，不要重复。",
   cancelled: "已取消；手机上可能已经执行了。",
   busy: "不要连续重试，过一会儿再试。",
+  still_working: "Poki 还在手机上做，稍后用 {\"check\":true} 取结果。",
 };
 
 /** The entry's answer as the model reads it: a status line, then Poki's own text. */
 export function formatAnswer(body) {
   const result = body?.result ?? {};
   const head = [`status: ${body?.status ?? "failed"}`, result.front ? `front: ${result.front}` : null, Number.isFinite(result.ms) ? `ms: ${result.ms}` : null].filter(Boolean).join("  ");
-  const text = typeof result.text === "string" && result.text ? result.text : typeof result.message === "string" ? result.message : "";
+  const text = [result.text, result.result, result.message].find((x) => typeof x === "string" && x) ?? "";
   const hint = STATUS_HINT[body?.status] ?? "";
   return [head, text, hint && !text.includes(hint) ? hint : ""].filter(Boolean).join("\n");
-}
-
-/** Registers the three tools. config: {endpoint, tokenFile, owners, timeoutMs}. */
-export function registerIphoneTools(api, config = {}, { client = null } = {}) {
-  const owners = Array.isArray(config.owners) ? config.owners.filter((x) => typeof x === "string" && x.includes(":")) : [];
-  let entry = client;
-  const getClient = () => (entry ??= createIphoneClient({ endpoint: config.endpoint, tokenFile: config.tokenFile, timeoutMs: config.timeoutMs }));
-  for (const name of TOOL_NAMES) {
-    const def = TOOL_DEFINITIONS[name];
-    api.registerTool(
-      (context) => ({
-        name,
-        label: def.label,
-        description: def.description,
-        parameters: def.parameters,
-        async execute(_toolCallId, params, signal) {
-          const actor = resolveActor(context ?? {});
-          if (!isPhoneOwner(actor, owners)) {
-            api.logger?.warn?.(`v-iphone: ${name} refused for ${actor ? "a non-owner sender" : "a turn without a channel sender"} (${describeContext(context ?? {})})`);
-            throw new Error("Refused: the iPhone belongs to its owner and only the owner can use it. This request did not come from the owner; tell the requester you cannot operate the owner's phone for them. Do not try other tools to reach the phone.");
-          }
-          const [operation, args] = operationFor(name, params);
-          let body;
-          try {
-            body = await getClient().request(operation, args, { signal });
-          } catch (error) {
-            if (error instanceof IphoneEntryError) {
-              const answer = formatAnswer({ status: error.code, result: { message: error.message } });
-              return { content: [{ type: "text", text: answer }], details: { status: error.code } };
-            }
-            throw error;
-          }
-          api.logger?.info?.(`v-iphone: ${name} status=${body?.status} ms=${body?.result?.ms ?? "?"}`);
-          return { content: [{ type: "text", text: formatAnswer(body) }], details: { status: body?.status, front: body?.result?.front ?? null } };
-        },
-      }),
-      { name },
-    );
-  }
 }

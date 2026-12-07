@@ -51,8 +51,11 @@ jobs:
         run: |
           node --test distro/workspace/tests/*.test.mjs
           cd distro/workspace/payload && python3 -m unittest discover -s scripts/tests -p 'test_*.py'
-      - name: Test v-iphone plugin
-        run: node --test apps/v-iphone/plugin/tests/*.test.mjs
+      - name: Test v-iphone (tools, node MCP server, service)
+        run: |
+          node --test apps/v-iphone/tests/*.test.mjs
+          npm ci --prefix apps/v-iphone/service --no-audit --no-fund
+          cd apps/v-iphone/service && node --test tests/*.test.mjs
       - name: Validate vLab release assets
         run: ./tests/vlab-static.sh
       # Every OpenClaw byte V runs that differs from upstream must map to a

@@ -1,5 +1,5 @@
-// The Voice service's backend entry for the owner's iPhone (v-voice lib/iphone/backend-entry.mjs):
-// one relay on V, one Poki connector; this plugin is a local caller with a private token.
+// The v-iphone service's control entry (../service/lib/backend-entry.mjs): one relay on V, one Poki
+// connector; the V tool (../mcp/server.mjs) is a local caller with a private token.
 import fs from "node:fs";
 
 export class IphoneEntryError extends Error {
@@ -27,8 +27,8 @@ function readToken(file) {
 }
 
 /**
- * endpoint: http://127.0.0.1:<voice port>/internal/iphone-request; tokenFile: the same private file the
- * Voice service reads (read on every call, so rotation needs no restart). fetchImpl for tests.
+ * endpoint: http://127.0.0.1:<v-iphone port>/internal/iphone-request; tokenFile: the same private file the
+ * service reads (read on every call, so rotation needs no restart). fetchImpl for tests.
  */
 export function createIphoneClient({ endpoint, tokenFile, timeoutMs = 90_000, fetchImpl = fetch } = {}) {
   const url = new URL(endpoint);
@@ -37,7 +37,7 @@ export function createIphoneClient({ endpoint, tokenFile, timeoutMs = 90_000, fe
     throw new IphoneEntryError("not_configured", "The iPhone endpoint must be a loopback http:// URL.");
   }
   return {
-    async request(operation, args, { signal } = {}) {
+    async request(operation, args, { signal, holder } = {}) {
       const token = readToken(tokenFile);
       const timeout = AbortSignal.timeout(timeoutMs);
       const combined = signal ? AbortSignal.any([signal, timeout]) : timeout;
@@ -46,13 +46,13 @@ export function createIphoneClient({ endpoint, tokenFile, timeoutMs = 90_000, fe
         res = await fetchImpl(url, {
           method: "POST",
           headers: { "content-type": "application/json", authorization: `Bearer ${token}` },
-          body: JSON.stringify(args === undefined ? { operation } : { operation, args }),
+          body: JSON.stringify({ operation, ...(args === undefined ? {} : { args }), ...(holder ? { holder } : {}) }),
           signal: combined,
         });
       } catch (error) {
         if (signal?.aborted) throw new IphoneEntryError("cancelled", "Cancelled; the phone may already have acted.");
         if (timeout.aborted) throw new IphoneEntryError("unknown", "The phone did not answer in time; the action may have run. Look before repeating it.");
-        throw new IphoneEntryError("unreachable", `The Voice service's iPhone entry is not reachable (${error?.cause?.code ?? error?.message ?? error}).`);
+        throw new IphoneEntryError("unreachable", `The v-iphone service is not reachable (${error?.cause?.code ?? error?.message ?? error}).`);
       }
       let body = null;
       try {
@@ -60,10 +60,10 @@ export function createIphoneClient({ endpoint, tokenFile, timeoutMs = 90_000, fe
       } catch {
         /* not JSON */
       }
-      if (res.status === 404) throw new IphoneEntryError("not_configured", "The Voice service has no iPhone backend entry (token not configured there).");
-      if (res.status === 401 || res.status === 403) throw new IphoneEntryError("unauthorized", "The Voice service refused this host's iPhone token.");
+      if (res.status === 404) throw new IphoneEntryError("not_configured", "The v-iphone service has no control entry (token not configured there).");
+      if (res.status === 401 || res.status === 403) throw new IphoneEntryError("unauthorized", "The v-iphone service refused this host's token.");
       if (res.status === 400) throw new IphoneEntryError("invalid", String(body?.error ?? "Invalid iPhone request"));
-      if (!res.ok || !body || typeof body !== "object") throw new IphoneEntryError("failed", `The Voice service answered HTTP ${res.status}.`);
+      if (!res.ok || !body || typeof body !== "object") throw new IphoneEntryError("failed", `The v-iphone service answered HTTP ${res.status}.`);
       return body;
     },
   };

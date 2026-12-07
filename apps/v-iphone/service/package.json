@@ -1,0 +1,10 @@
+{
+  "name": "v-iphone-service",
+  "version": "0.2.0",
+  "private": true,
+  "type": "module",
+  "description": "The owner's iPhone (Poki) as a V service: the relay the phone dials and the control entry V's iphone_* tools call.",
+  "main": "server.mjs",
+  "engines": { "node": ">=22" },
+  "dependencies": { "ws": "8.18.3" }
+}
