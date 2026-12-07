@@ -32,7 +32,7 @@ test('v-self-restart wrapper: V\'s script from the current release with this mac
   assert.match(w, /^export V_SELF_RESTART_RUN_AS='root'$/m);
   assert.match(w, /^export V_SELF_RESTART_OPENCLAW='\/opt\/v\/current\/runtime\/ops\/v-openclaw-cli'$/m);
   assert.match(w, /^export V_SELF_RESTART_AGENT='makaron'$/m);
-  assert.match(w, /^exec \/usr\/bin\/python3 '\/opt\/v\/current\/runtime\/ops\/v-self-restart\.py' "\$@"$/m);
+  assert.match(w, /^exec \/usr\/bin\/python3 -B '\/opt\/v\/current\/runtime\/ops\/v-self-restart\.py' "\$@"$/m);
   assert.throws(() => selfRestartWrapper({ prefix: '/opt/v', home: '/h', agentId: 'a b' }), /bad agent id/);
   // Every override the wrapper sets is one V's script reads.
   const py = fs.readFileSync(path.join(repo, 'scripts/v-self-restart.py'), 'utf8');
