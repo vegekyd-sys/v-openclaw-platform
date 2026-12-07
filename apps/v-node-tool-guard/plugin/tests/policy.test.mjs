@@ -1,0 +1,86 @@
+import assert from "node:assert/strict";
+import test from "node:test";
+
+import { decideRequester, isGuarded, mergePolicy } from "../core/policy.js";
+
+const owners = ["feishu:ou_owner"];
+
+test("every connected node tool is owner only unless public", () => {
+  const policy = mergePolicy({ owners }, { public: ["map_*"] });
+  const nodes = new Set(["iphone_look", "map_route"]);
+  assert.deepEqual(isGuarded("iphone_look", policy, nodes), { guarded: true, why: "node-tool" });
+  assert.equal(isGuarded("map_route", policy, nodes).guarded, false);
+  assert.equal(isGuarded("read", policy, nodes).guarded, false);
+});
+
+test("ownerOnly globs guard without a node list; the file can switch allNodeTools off", () => {
+  const policy = mergePolicy({ owners, ownerOnly: ["iphone_*"] }, { allNodeTools: false });
+  assert.equal(isGuarded("iphone_do", policy, null).guarded, true);
+  assert.equal(isGuarded("zr_ping", policy, new Set(["zr_ping"])).guarded, false);
+});
+
+test("only the host's requester decides; no requester fails closed", () => {
+  assert.equal(decideRequester({ channel: "feishu", senderId: "ou_owner" }, owners).allowed, true);
+  assert.equal(decideRequester({ channel: "feishu", senderId: "ou_other", senderIsOwner: true }, owners).allowed, false);
+  assert.equal(decideRequester({ channel: "feishu", senderIsOwner: true }, owners).allowed, true);
+  assert.equal(decideRequester({ channel: "feishu", senderIsOwner: false }, owners).allowed, false);
+  assert.deepEqual(decideRequester(undefined, owners), { allowed: false, actor: null, basis: "no-requester" });
+});
+
+test("policy file owners add to config owners", () => {
+  const policy = mergePolicy({ owners }, { owners: ["telegram:42"] });
+  assert.equal(decideRequester({ channel: "telegram", senderId: "42" }, policy.owners).allowed, true);
+});
+
+import { decideCall, forbiddenArgs, isDirectInvoke } from "../core/policy.js";
+
+const nodes = new Set(["v_map", "iphone_look"]);
+const owner = { channel: "feishu", senderId: "ou_owner" };
+const stranger = { channel: "feishu", senderId: "ou_other" };
+
+test("direct calls (tools.invoke) are operator calls: allowed with no requester; off with directInvoke:false", () => {
+  const policy = mergePolicy({ owners }, {});
+  assert.equal(isDirectInvoke("rpc-agent-1733550000000"), true);
+  assert.equal(isDirectInvoke("http-agent-1"), true);
+  for (const id of ["call_abc", "toolu_01x", "mcp-1f2e", undefined, "node-1"]) assert.equal(isDirectInvoke(id), false, String(id));
+  assert.deepEqual(decideCall({ toolName: "v_map", toolCallId: "rpc-agent-1", sessionKey: "agent:makaron:feishu:direct:ou_owner" }, policy, nodes), { allowed: true, guarded: true, why: "node-tool", basis: "direct-invoke", actor: "operator" });
+  assert.equal(decideCall({ toolName: "v_map", toolCallId: "rpc-agent-1" }, mergePolicy({ owners }, { directInvoke: false }), nodes).allowed, false);
+  // A model call still needs the owner.
+  assert.equal(decideCall({ toolName: "v_map", toolCallId: "call_1", requester: stranger }, policy, nodes).allowed, false);
+  assert.equal(decideCall({ toolName: "v_map", toolCallId: "call_1", requester: owner }, policy, nodes).allowed, true);
+});
+
+test("directOnlyArgs: a model call carrying them is refused, even for a public tool and even for the owner", () => {
+  const policy = mergePolicy({ owners, directOnlyArgs: { v_map: ["at", "details"] } }, { public: ["v_map"] });
+  assert.deepEqual(forbiddenArgs("v_map", { action: "find", at: { lat: 1, lng: 2 } }, policy), ["at"]);
+  assert.deepEqual(forbiddenArgs("v_map", { action: "find", at: undefined }, policy), []);
+  assert.deepEqual(forbiddenArgs("iphone_look", { at: 1 }, policy), []);
+  for (const requester of [owner, stranger, undefined]) {
+    const d = decideCall({ toolName: "v_map", params: { action: "find", at: { lat: 1, lng: 2 } }, toolCallId: "call_1", requester }, policy, nodes);
+    assert.equal(d.allowed, false);
+    assert.equal(d.why, "direct-only-args");
+  }
+  assert.equal(decideCall({ toolName: "v_map", params: { details: true }, toolCallId: "toolu_1", requester: owner }, policy, nodes).why, "direct-only-args");
+  // Public tool, no forbidden args: no opinion (anyone may use it).
+  assert.equal(decideCall({ toolName: "v_map", params: { action: "find", near: "外滩" }, toolCallId: "call_1", requester: stranger }, policy, nodes), null);
+  // Direct call with `at`: allowed.
+  assert.equal(decideCall({ toolName: "v_map", params: { at: { lat: 1, lng: 2 }, details: true }, toolCallId: "rpc-agent-9" }, policy, nodes), null);
+  // The file can add a rule live.
+  const later = mergePolicy({ owners }, { directOnlyArgs: { "iphone_*": ["raw"] } });
+  assert.equal(decideCall({ toolName: "iphone_look", params: { raw: 1 }, toolCallId: "call_1", requester: owner }, later, nodes).why, "direct-only-args");
+});
+
+test("Public voice visitors get no node tool, direct or not, unless publicVisitors lists it", () => {
+  const visitor = "agent:makaron:feishu:direct:ou_voicepublic0a1b2c";
+  const policy = mergePolicy({ owners }, { public: ["v_map"] });
+  for (const toolCallId of ["rpc-agent-1", "call_1"]) {
+    const d = decideCall({ toolName: "v_map", params: { action: "find" }, toolCallId, sessionKey: visitor }, policy, nodes);
+    assert.equal(d.allowed, false, toolCallId);
+    assert.equal(d.why, "public-visitor");
+  }
+  assert.equal(decideCall({ toolName: "v_map", toolCallId: "rpc-agent-1", sessionKey: "voice:guest:abc" }, policy, nodes).why, "public-visitor");
+  const opened = mergePolicy({ owners }, { public: ["v_map"], publicVisitors: ["v_map"] });
+  assert.equal(decideCall({ toolName: "v_map", params: {}, toolCallId: "rpc-agent-1", sessionKey: visitor }, opened, nodes), null);
+  // Not a node tool: not the guard's business.
+  assert.equal(decideCall({ toolName: "read", toolCallId: "call_1", sessionKey: visitor }, policy, nodes), null);
+});

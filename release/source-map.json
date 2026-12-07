@@ -1830,6 +1830,13 @@
     },
     {
       "layer": "core",
+      "path": "mcp-http-BL3X6y4w.js",
+      "sha256": "715f6d641298b91629fe0ca9f889e1156b0848aa8a957e0a34d4fe74754d4c00",
+      "source": "versa:189489fae06",
+      "note": "#760 loopback-hook-requester-v1: loopback before_tool_call hooks get the grant-bound requester (/vcc owner-only node tools); versa/port-loopback-hook-requester-20261207, fast-forwards versa/main 52d03a420dd; not on V yet"
+    },
+    {
+      "layer": "core",
       "path": "tool-resolution-Con11qMn.js",
       "sha256": "055335ebf0286c2763e9e4f99e3620d81b752efebeb63dafdddc88dcdff87741",
       "source": "versa:647f1203f38",

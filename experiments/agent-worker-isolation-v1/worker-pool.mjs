@@ -129,6 +129,7 @@ export class WorkerPool {
     this.workerMaxOldSpaceMb = options.workerMaxOldSpaceMb ??
       readIntEnv(this.configEnv, "VLAB_WORKER_MAX_OLD_SPACE_MB", 0);
     this.workerPath = options.workerPath ?? DEFAULT_WORKER_PATH;
+    this.nodePluginToolSnapshot = options.nodePluginToolSnapshot;
     this.workerEnv = options.workerEnv ?? process.env;
     this.forkWorker = options.forkWorker ?? fork;
     this.spawnRetryBaseMs = options.spawnRetryBaseMs ?? 1_000;
@@ -339,6 +340,7 @@ export class WorkerPool {
       terminalHandled: false,
       sessionHotset: undefined,
       gatewayOwnedToolProxy: undefined,
+      nodePluginTools: undefined,
       skillUsageTelemetry: undefined,
       runtimePrewarm: undefined,
     };
@@ -828,12 +830,28 @@ export class WorkerPool {
       }, requestTimeoutMs);
       active.timer.unref?.();
       this.armStallWatchdog(worker, active);
-      worker.child.send({
+      worker.child.send(this.attachNodePluginTools(worker, {
         id: job.id,
         sessionKey: job.sessionKey,
         ...job.request,
-      });
+      }));
     }
+  }
+
+  // Descriptors travel only when this worker has not seen the Gateway's
+  // current node tool version; otherwise the request carries the version alone.
+  attachNodePluginTools(worker, message) {
+    if (message.kind !== "agent" || !this.nodePluginToolSnapshot) return message;
+    let snapshot;
+    try {
+      snapshot = this.nodePluginToolSnapshot.read(worker.nodePluginToolsVersion);
+    } catch {
+      return message;
+    }
+    if (!snapshot) return message;
+    if (snapshot.tools) worker.nodePluginToolsVersion = snapshot.version;
+    message.nodePluginTools = snapshot;
+    return message;
   }
 
   releaseSessionOwner(worker, sessionOwnerKey) {
@@ -871,6 +889,9 @@ export class WorkerPool {
     }
     if (message?.sessionHotset) {
       worker.sessionHotset = message.sessionHotset;
+    }
+    if (message?.nodePluginTools) {
+      worker.nodePluginTools = message.nodePluginTools;
     }
     if (message?.gatewayOwnedToolProxy) {
       worker.gatewayOwnedToolProxy = message.gatewayOwnedToolProxy;
@@ -1542,6 +1563,7 @@ export class WorkerPool {
           recycleReason: this.recycleReason(worker, Date.now()),
           sessionHotset: worker.sessionHotset,
           gatewayOwnedToolProxy: worker.gatewayOwnedToolProxy,
+          nodePluginTools: worker.nodePluginTools,
           skillUsageTelemetry: worker.skillUsageTelemetry,
           runtimePrewarm: worker.runtimePrewarm,
         })),
