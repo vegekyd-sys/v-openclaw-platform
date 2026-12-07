@@ -29,6 +29,10 @@
     "meeting-bridge": {
       "exempt": true,
       "note": "our own plugin; source is apps/v-meeting-bridge/plugin in this repo"
+    },
+    "node-tool-guard": {
+      "exempt": true,
+      "note": "our own plugin; source is apps/v-node-tool-guard/plugin in this repo (PR #760)"
     }
   },
   "entries": [
@@ -2604,6 +2608,286 @@
       "sha256": "28d99bb3a6edd43f89557d1f37d9beee33360554555bb767d14c22bb1dc312f9",
       "source": "versa:546611196b9",
       "note": "recovery-alias-narrow (2026-12-07): V crash-looped at 19:07 and 19:14 CST - after two restarts in a row restart recovery ran the Gateway out of JS heap. Every restart-recovery alias scan (validate/release_foreground, validate/admit_recovery, cancel/abandon_reservation, an inspect or claim retry with scanAliases) and the shutdown restart marker passed no sessionKeys, so each read and cloned all 40,044 makaron rows on the Gateway thread (~30 GB of heap, ~4 min per scan). applySessionEntryReplacements takes aliasCandidates(): the given keys plus every row whose current_session_id is one of the given ids (indexed), fed to the same readSessionEntryStore call; the recovery store passes the target key plus the command session ids, the marker its active runs and this scope's admission identities; release_foreground's claim lookup is narrowed to the claim's session id as upstream #167643 does. OPENCLAW_V_RECOVERY_ALIAS_NARROW=0 reads every row again (versa/port-recovery-alias-narrow-20261207, on 44ec2d67c78); not on V until promoted"
+    },
+    {
+      "layer": "core",
+      "path": "control-ui-DhD7PO_6.js",
+      "sha256": "c036df167891a7740ddea76e524d8711651f5be3b546d55c0dcd905aea9bd36c",
+      "source": "versa:a4a91e42fa7",
+      "note": "workboard-ui-paged (2026-12-06): Control UI server module serves the paged workboard listing and the module overlay; PR #756; on V since node-mcp-recovery-20261207"
+    },
+    {
+      "layer": "core",
+      "path": "control-ui/asset-manifest.json",
+      "sha256": "edab6fd0e01b636736bd7c36e14542689855add96eae37e417c894beaf3002ff",
+      "source": "versa:e664d37ec59",
+      "note": "workboard-ui-paged (2026-12-06): Control UI build (9.1 source + two UI commits) for the paged workboard listing, loaded through module-overlay.json; PR #756; on V since node-mcp-recovery-20261207"
+    },
+    {
+      "layer": "core",
+      "path": "control-ui/assets/card-listing-6mZZeBpw.js",
+      "sha256": "b59d242722c49a4ffb1584579976b6432d00e7afd160945bcd414dd42471ccd3",
+      "source": "versa:e664d37ec59",
+      "note": "workboard-ui-paged (2026-12-06): Control UI build (9.1 source + two UI commits) for the paged workboard listing, loaded through module-overlay.json; PR #756; on V since node-mcp-recovery-20261207"
+    },
+    {
+      "layer": "core",
+      "path": "control-ui/assets/card-listing-6mZZeBpw.js.br",
+      "sha256": "92b74d9b02f83c6304a4c072b6b966cc62cda8437014edbabc1f5e90652f1c5a",
+      "source": "versa:e664d37ec59",
+      "note": "workboard-ui-paged (2026-12-06): Control UI build (9.1 source + two UI commits) for the paged workboard listing, loaded through module-overlay.json; PR #756; on V since node-mcp-recovery-20261207"
+    },
+    {
+      "layer": "core",
+      "path": "control-ui/assets/card-listing-6mZZeBpw.js.gz",
+      "sha256": "26d8fb0abe5c4b9607998ac97343669282d2a894545805b01b59157a15b3f2da",
+      "source": "versa:e664d37ec59",
+      "note": "workboard-ui-paged (2026-12-06): Control UI build (9.1 source + two UI commits) for the paged workboard listing, loaded through module-overlay.json; PR #756; on V since node-mcp-recovery-20261207"
+    },
+    {
+      "layer": "core",
+      "path": "control-ui/assets/control-ui-core-C8UJuQ1a.js",
+      "sha256": "3f03fa7a3816e1a73d6f175f01257b190e26b411085ac4b734dd9f7f4f3586b9",
+      "source": "versa:e664d37ec59",
+      "note": "workboard-ui-paged (2026-12-06): Control UI build (9.1 source + two UI commits) for the paged workboard listing, loaded through module-overlay.json; PR #756; on V since node-mcp-recovery-20261207"
+    },
+    {
+      "layer": "core",
+      "path": "control-ui/assets/control-ui-core-C8UJuQ1a.js.br",
+      "sha256": "721bf968eeda2beeeab742810053ad58e9e6054dd24bf59ba5fc9b1d4a9ce346",
+      "source": "versa:e664d37ec59",
+      "note": "workboard-ui-paged (2026-12-06): Control UI build (9.1 source + two UI commits) for the paged workboard listing, loaded through module-overlay.json; PR #756; on V since node-mcp-recovery-20261207"
+    },
+    {
+      "layer": "core",
+      "path": "control-ui/assets/control-ui-core-C8UJuQ1a.js.gz",
+      "sha256": "c381a795f6ed5081ab815606639ce2ad64ba7e039c41ea76ce8da166b58d8343",
+      "source": "versa:e664d37ec59",
+      "note": "workboard-ui-paged (2026-12-06): Control UI build (9.1 source + two UI commits) for the paged workboard listing, loaded through module-overlay.json; PR #756; on V since node-mcp-recovery-20261207"
+    },
+    {
+      "layer": "core",
+      "path": "control-ui/assets/control-ui-core-DrJn59iq.js",
+      "sha256": "298e821a69ee61472e9cc7b560700371bcbbb4afafaa290250a31c1b9caf38a9",
+      "source": "versa:e664d37ec59",
+      "note": "workboard-ui-paged (2026-12-06): Control UI build (9.1 source + two UI commits) for the paged workboard listing, loaded through module-overlay.json; PR #756; on V since node-mcp-recovery-20261207"
+    },
+    {
+      "layer": "core",
+      "path": "control-ui/assets/control-ui-core-DrJn59iq.js.br",
+      "sha256": "e7a1e059a7fbfb09d6b3453f57caecf47d8a385f953da050fc5a26e2acbd2f42",
+      "source": "versa:e664d37ec59",
+      "note": "workboard-ui-paged (2026-12-06): Control UI build (9.1 source + two UI commits) for the paged workboard listing, loaded through module-overlay.json; PR #756; on V since node-mcp-recovery-20261207"
+    },
+    {
+      "layer": "core",
+      "path": "control-ui/assets/control-ui-core-DrJn59iq.js.gz",
+      "sha256": "7f3dbaf4e9592a68e388476eeba96595da925a0183ca77bf5933eaa1e3d5edd9",
+      "source": "versa:e664d37ec59",
+      "note": "workboard-ui-paged (2026-12-06): Control UI build (9.1 source + two UI commits) for the paged workboard listing, loaded through module-overlay.json; PR #756; on V since node-mcp-recovery-20261207"
+    },
+    {
+      "layer": "core",
+      "path": "control-ui/assets/mutations-DM2Hh4YI.js",
+      "sha256": "badb57c03e6c8806d617720634ab2470d1e3d9b3d6fb611692868bafb9e890e4",
+      "source": "versa:e664d37ec59",
+      "note": "workboard-ui-paged (2026-12-06): Control UI build (9.1 source + two UI commits) for the paged workboard listing, loaded through module-overlay.json; PR #756; on V since node-mcp-recovery-20261207"
+    },
+    {
+      "layer": "core",
+      "path": "control-ui/assets/mutations-DM2Hh4YI.js.br",
+      "sha256": "63a25898af1caa6067fbfb02d11f75afc3c9a6ed89167f9b6d3be22ba07e32a6",
+      "source": "versa:e664d37ec59",
+      "note": "workboard-ui-paged (2026-12-06): Control UI build (9.1 source + two UI commits) for the paged workboard listing, loaded through module-overlay.json; PR #756; on V since node-mcp-recovery-20261207"
+    },
+    {
+      "layer": "core",
+      "path": "control-ui/assets/mutations-DM2Hh4YI.js.gz",
+      "sha256": "ebe4a4661667a0dc5731738b6df6d08b87c62d95b95129f1366424fb6bb5a180",
+      "source": "versa:e664d37ec59",
+      "note": "workboard-ui-paged (2026-12-06): Control UI build (9.1 source + two UI commits) for the paged workboard listing, loaded through module-overlay.json; PR #756; on V since node-mcp-recovery-20261207"
+    },
+    {
+      "layer": "core",
+      "path": "control-ui/assets/view-card-BLVitEHX.js",
+      "sha256": "936fcbd3f4df50171bfca56b1419e10d66b8ce8a36ac394afad870d1b14cc21d",
+      "source": "versa:e664d37ec59",
+      "note": "workboard-ui-paged (2026-12-06): Control UI build (9.1 source + two UI commits) for the paged workboard listing, loaded through module-overlay.json; PR #756; on V since node-mcp-recovery-20261207"
+    },
+    {
+      "layer": "core",
+      "path": "control-ui/assets/view-card-BLVitEHX.js.br",
+      "sha256": "55a302c1ee94c6f77316afc714bc19b97fff7e8217ccdb5c91fc2879615bd2c9",
+      "source": "versa:e664d37ec59",
+      "note": "workboard-ui-paged (2026-12-06): Control UI build (9.1 source + two UI commits) for the paged workboard listing, loaded through module-overlay.json; PR #756; on V since node-mcp-recovery-20261207"
+    },
+    {
+      "layer": "core",
+      "path": "control-ui/assets/view-card-BLVitEHX.js.gz",
+      "sha256": "6afb914f4964543877b17267521955d5e4f6ec5e09271dcdea49e4867a615782",
+      "source": "versa:e664d37ec59",
+      "note": "workboard-ui-paged (2026-12-06): Control UI build (9.1 source + two UI commits) for the paged workboard listing, loaded through module-overlay.json; PR #756; on V since node-mcp-recovery-20261207"
+    },
+    {
+      "layer": "core",
+      "path": "control-ui/assets/view-card-DbG-78_W.css",
+      "sha256": "11cacd8717809fa801f8d879d7243a2aac6d12af5a8f665a33d9f1de5f7b9c36",
+      "source": "versa:e664d37ec59",
+      "note": "workboard-ui-paged (2026-12-06): Control UI build (9.1 source + two UI commits) for the paged workboard listing, loaded through module-overlay.json; PR #756; on V since node-mcp-recovery-20261207"
+    },
+    {
+      "layer": "core",
+      "path": "control-ui/assets/view-card-DbG-78_W.css.br",
+      "sha256": "d3f7abbf41e0fc2c1d8de57a40cd1df34bfa26201a3421bf47a7a83f02c72315",
+      "source": "versa:e664d37ec59",
+      "note": "workboard-ui-paged (2026-12-06): Control UI build (9.1 source + two UI commits) for the paged workboard listing, loaded through module-overlay.json; PR #756; on V since node-mcp-recovery-20261207"
+    },
+    {
+      "layer": "core",
+      "path": "control-ui/assets/view-card-DbG-78_W.css.gz",
+      "sha256": "7b3854c99678ae890b2ac9cd2b57827fa627110515dcd6069a3091c38cb42e7c",
+      "source": "versa:e664d37ec59",
+      "note": "workboard-ui-paged (2026-12-06): Control UI build (9.1 source + two UI commits) for the paged workboard listing, loaded through module-overlay.json; PR #756; on V since node-mcp-recovery-20261207"
+    },
+    {
+      "layer": "core",
+      "path": "control-ui/assets/workboard-CkuJbUHE.js",
+      "sha256": "60bf76aee7d2c93dbfa1af29a711bbef70a158c14306ac2bc80ee12468f72128",
+      "source": "versa:e664d37ec59",
+      "note": "workboard-ui-paged (2026-12-06): Control UI build (9.1 source + two UI commits) for the paged workboard listing, loaded through module-overlay.json; PR #756; on V since node-mcp-recovery-20261207"
+    },
+    {
+      "layer": "core",
+      "path": "control-ui/assets/workboard-CkuJbUHE.js.br",
+      "sha256": "1758e1edd0da621a6ea24afb6e539a36283a952b98842efa4a321de32ebdd2ef",
+      "source": "versa:e664d37ec59",
+      "note": "workboard-ui-paged (2026-12-06): Control UI build (9.1 source + two UI commits) for the paged workboard listing, loaded through module-overlay.json; PR #756; on V since node-mcp-recovery-20261207"
+    },
+    {
+      "layer": "core",
+      "path": "control-ui/assets/workboard-CkuJbUHE.js.gz",
+      "sha256": "8b737855924dabe6913fb69840dfb225c9c6c4422866a31df144d5bee696eb12",
+      "source": "versa:e664d37ec59",
+      "note": "workboard-ui-paged (2026-12-06): Control UI build (9.1 source + two UI commits) for the paged workboard listing, loaded through module-overlay.json; PR #756; on V since node-mcp-recovery-20261207"
+    },
+    {
+      "layer": "core",
+      "path": "control-ui/assets/workboard-card-DZA8ONf0.js",
+      "sha256": "78725488afba8dc998f0d29542ef6990ffb13887a390b5cd3055d3c6e40257af",
+      "source": "versa:e664d37ec59",
+      "note": "workboard-ui-paged (2026-12-06): Control UI build (9.1 source + two UI commits) for the paged workboard listing, loaded through module-overlay.json; PR #756; on V since node-mcp-recovery-20261207"
+    },
+    {
+      "layer": "core",
+      "path": "control-ui/assets/workboard-card-DZA8ONf0.js.br",
+      "sha256": "0e77fbda78d91adea73c1cfc048900fbcf187068a916bde18b669fb5b8e7529f",
+      "source": "versa:e664d37ec59",
+      "note": "workboard-ui-paged (2026-12-06): Control UI build (9.1 source + two UI commits) for the paged workboard listing, loaded through module-overlay.json; PR #756; on V since node-mcp-recovery-20261207"
+    },
+    {
+      "layer": "core",
+      "path": "control-ui/assets/workboard-card-DZA8ONf0.js.gz",
+      "sha256": "8d36daab53f65d96847a68c352c2f7955f8cc9e8c2c19898e3c09c815a621aaf",
+      "source": "versa:e664d37ec59",
+      "note": "workboard-ui-paged (2026-12-06): Control UI build (9.1 source + two UI commits) for the paged workboard listing, loaded through module-overlay.json; PR #756; on V since node-mcp-recovery-20261207"
+    },
+    {
+      "layer": "core",
+      "path": "control-ui/assets/workboard-card-chip.runtime-BC2GGRZw.js",
+      "sha256": "cc97a5d6fe87a1e98e3cf769bdc1ee52cb9b7bc2e0c52c5837764ac08aba7bb6",
+      "source": "versa:e664d37ec59",
+      "note": "workboard-ui-paged (2026-12-06): Control UI build (9.1 source + two UI commits) for the paged workboard listing, loaded through module-overlay.json; PR #756; on V since node-mcp-recovery-20261207"
+    },
+    {
+      "layer": "core",
+      "path": "control-ui/assets/workboard-card-chip.runtime-BC2GGRZw.js.br",
+      "sha256": "42d65c5b7db2f13ea485821b5d81f290e36e9ff83ece0e6cfb0e9264fd44dc2a",
+      "source": "versa:e664d37ec59",
+      "note": "workboard-ui-paged (2026-12-06): Control UI build (9.1 source + two UI commits) for the paged workboard listing, loaded through module-overlay.json; PR #756; on V since node-mcp-recovery-20261207"
+    },
+    {
+      "layer": "core",
+      "path": "control-ui/assets/workboard-card-chip.runtime-BC2GGRZw.js.gz",
+      "sha256": "923d9420ec6cdc9b9aa2b70f908053af6bc573ce3909437912ac7c32c1121c0b",
+      "source": "versa:e664d37ec59",
+      "note": "workboard-ui-paged (2026-12-06): Control UI build (9.1 source + two UI commits) for the paged workboard listing, loaded through module-overlay.json; PR #756; on V since node-mcp-recovery-20261207"
+    },
+    {
+      "layer": "core",
+      "path": "control-ui/assets/workboard-mini-VQWsBNKn.js",
+      "sha256": "380b6c02001d9a8d5445c86a1b6d4763b5234be0345dc4e1b109addf408fefca",
+      "source": "versa:e664d37ec59",
+      "note": "workboard-ui-paged (2026-12-06): Control UI build (9.1 source + two UI commits) for the paged workboard listing, loaded through module-overlay.json; PR #756; on V since node-mcp-recovery-20261207"
+    },
+    {
+      "layer": "core",
+      "path": "control-ui/assets/workboard-mini-VQWsBNKn.js.br",
+      "sha256": "4ba1324537195e401df5ee0bba14c93ecdde923bcf484196f0cbcd2b9db2f3cc",
+      "source": "versa:e664d37ec59",
+      "note": "workboard-ui-paged (2026-12-06): Control UI build (9.1 source + two UI commits) for the paged workboard listing, loaded through module-overlay.json; PR #756; on V since node-mcp-recovery-20261207"
+    },
+    {
+      "layer": "core",
+      "path": "control-ui/assets/workboard-mini-VQWsBNKn.js.gz",
+      "sha256": "d675b35bd73b67f15f7cf7391c1aa6aae13a2f6fca5f6d76a08770311e6c440d",
+      "source": "versa:e664d37ec59",
+      "note": "workboard-ui-paged (2026-12-06): Control UI build (9.1 source + two UI commits) for the paged workboard listing, loaded through module-overlay.json; PR #756; on V since node-mcp-recovery-20261207"
+    },
+    {
+      "layer": "core",
+      "path": "control-ui/assets/workboard-page-CHa7UPE9.js",
+      "sha256": "6558eaae251b3aaeb493bb7f5cbd72b4dc04e1a61df5af35feeca7357d1407b9",
+      "source": "versa:e664d37ec59",
+      "note": "workboard-ui-paged (2026-12-06): Control UI build (9.1 source + two UI commits) for the paged workboard listing, loaded through module-overlay.json; PR #756; on V since node-mcp-recovery-20261207"
+    },
+    {
+      "layer": "core",
+      "path": "control-ui/assets/workboard-page-CHa7UPE9.js.br",
+      "sha256": "2cc12c4a49632ecf5e24f9e0676f60096ff761226f9091d88496879b94316415",
+      "source": "versa:e664d37ec59",
+      "note": "workboard-ui-paged (2026-12-06): Control UI build (9.1 source + two UI commits) for the paged workboard listing, loaded through module-overlay.json; PR #756; on V since node-mcp-recovery-20261207"
+    },
+    {
+      "layer": "core",
+      "path": "control-ui/assets/workboard-page-CHa7UPE9.js.gz",
+      "sha256": "d01db319d4c703f6f3eb5d77a1377d57a938297f98627a8cfa585f628369c514",
+      "source": "versa:e664d37ec59",
+      "note": "workboard-ui-paged (2026-12-06): Control UI build (9.1 source + two UI commits) for the paged workboard listing, loaded through module-overlay.json; PR #756; on V since node-mcp-recovery-20261207"
+    },
+    {
+      "layer": "core",
+      "path": "control-ui/assets/workboard-widget-CMs1-djf.js",
+      "sha256": "4bc9c5503e5f2cc446e7a2a316bb4e6faa2671cc79894fb0448a8160c6097d14",
+      "source": "versa:e664d37ec59",
+      "note": "workboard-ui-paged (2026-12-06): Control UI build (9.1 source + two UI commits) for the paged workboard listing, loaded through module-overlay.json; PR #756; on V since node-mcp-recovery-20261207"
+    },
+    {
+      "layer": "core",
+      "path": "control-ui/assets/workboard-widget-CMs1-djf.js.br",
+      "sha256": "e2e7a282f1594de32256e99f799e2cc952673516a55221ec977f67b6ac9a82c7",
+      "source": "versa:e664d37ec59",
+      "note": "workboard-ui-paged (2026-12-06): Control UI build (9.1 source + two UI commits) for the paged workboard listing, loaded through module-overlay.json; PR #756; on V since node-mcp-recovery-20261207"
+    },
+    {
+      "layer": "core",
+      "path": "control-ui/assets/workboard-widget-CMs1-djf.js.gz",
+      "sha256": "c1298d8e436d94c1c609bb8cbcf57a1c5641a1e8eba81ea5b6de30c48400d3b9",
+      "source": "versa:e664d37ec59",
+      "note": "workboard-ui-paged (2026-12-06): Control UI build (9.1 source + two UI commits) for the paged workboard listing, loaded through module-overlay.json; PR #756; on V since node-mcp-recovery-20261207"
+    },
+    {
+      "layer": "core",
+      "path": "control-ui/module-overlay.json",
+      "sha256": "ba0b035211e385340ec78480b38d0a19c2d6136312bc60b7490160a1e5a8f6b0",
+      "source": "versa:e664d37ec59",
+      "note": "workboard-ui-paged (2026-12-06): Control UI build (9.1 source + two UI commits) for the paged workboard listing, loaded through module-overlay.json; PR #756; on V since node-mcp-recovery-20261207"
+    },
+    {
+      "layer": "core",
+      "path": "runtime-api-1CCazqtv.js",
+      "sha256": "ec8d7bdca5753442e194826a3f2f274282a8380158aba584d44b3c44466c4190",
+      "source": "versa:9c4920ab867",
+      "note": "workboard-cards-list-bounded (2026-12-06): workboard.cards.list no longer assembles the whole board on the main thread (Gateway froze 49 s on 12-06); PR #755; on V since node-mcp-recovery-20261207"
     }
   ]
 }

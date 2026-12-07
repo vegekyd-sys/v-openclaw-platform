@@ -9,6 +9,88 @@
 
 流程见 `docs/vlab-v-sync-flow.md`。
 
+## node-mcp-recovery-20261207
+
+上线：2026-12-07 22:21 CST（promote-to-v 22:05–22:18 装入并 align ALIGNED；v-self-restart 20261207-221831-0512：22:18:35 停，停机时写守卫配置，22:21:08 就绪，用时 151 s，worker 2/2）。守卫插件因属主是 uid 501 被拒绝加载，改成 root 后再重启一次（20261207-223608-2824：22:36:28 停，22:38:29 就绪，用时 121 s）才生效。属主问题的修复见 #767  ·  tag `node-mcp-recovery-20261207`
+
+**摘要**：#765 修了 12-07 19:07 起的崩溃循环：重启后的恢复流程会把 makaron 全部 4 万个会话逐条读出（约 30 GB），卡住主线程 4 分钟以上，12 GB 堆就 OOM。修复后只读候选行；V 规模实测每步从 8.5 s 降到 2–4 ms（candidate-40ac24bc）。同一次还上了：#762 sessions.list 只读用得上的行；#755/#756 看板列表分页，主线程不再整块拼看板；#760 节点 MCP 工具加本人守卫（策略：`v_map` 所有人可用，`at`/`details` 只允许 tools.invoke 直调传入，其余节点工具只给本人用）。上线后在 V 上开了地图节点 `v-map-node.service`（#761，工具 `v_map`），以后地图开关只重启这个节点，不动 Gateway。20:10 那次冻结后 worker 池一直是 0，这次重启后重建为 2。
+
+相对上一版 `release-20261206-db91-bounded`：53 个文件变化。
+
+**首次纳入存档的组件**（上一版没有它的存档，不逐个列出）：node-tool-guard（4 个文件，整目录存档）
+
+**经 VLab 发版 `release-20261207-node-mcp-tonight`**（node-mcp-760，dev `932eec8f`）
+> 验收：共享 VLab 2026-12-07 19:36 CST，dev 932eec8f（#755 #756 #760 #762，54 文件，artifact 7f527f27）。deploy pid 598053→1382212，5 workers ready；vlab.mjs test 回合 ok（deepseek/vds-deepseek-flash）；sessions.list limit200 200 行 4.4 s（含 SSH）。合并预检 candidate-12ca9e89（#755+#756+#760 文件，一次重启激活守卫 A0–A3、T1–T7 通过）；非本人 v_map candidate-9b7965a4（群里非 owner 拿到高德结果，模型带 at 被拒）。守卫配置激活（第二次受控重启）与飞书演示在 accept 之后做：accept 断言 configSha，配置一…
+- `core` combined-store-gateway-BwDhjbIt.js  06cedb0d → 664a9340
+- `core` control-ui-DhD7PO_6.js  22d45d69 → c036df16
+- `core` control-ui/asset-manifest.json  63fdae94 → edab6fd0
+- `core` mcp-http-BL3X6y4w.js  c10aece4 → 715f6d64
+- `core` message-handler-D549zpG2.js  27239f8d → 700a4593
+- `core` openclaw-tools-BODVdJQD.js  693e19be → 080bd757
+- `core` runtime-api-1CCazqtv.js  5a7bec4f → ec8d7bdc
+- `core` sessions-read-C6mAMxyQ.js  496c3f4c → fa5eb08b
+- `core` v-session-entries-matching.mjs  6deffe62 → 009294ec
+- `core` control-ui/assets/card-listing-6mZZeBpw.js  — → b59d2427
+- `core` control-ui/assets/card-listing-6mZZeBpw.js.br  — → 92b74d9b
+- `core` control-ui/assets/card-listing-6mZZeBpw.js.gz  — → 26d8fb0a
+- `core` control-ui/assets/control-ui-core-C8UJuQ1a.js  — → 3f03fa7a
+- `core` control-ui/assets/control-ui-core-C8UJuQ1a.js.br  — → 721bf968
+- `core` control-ui/assets/control-ui-core-C8UJuQ1a.js.gz  — → c381a795
+- `core` control-ui/assets/control-ui-core-DrJn59iq.js  — → 298e821a
+- `core` control-ui/assets/control-ui-core-DrJn59iq.js.br  — → e7a1e059
+- `core` control-ui/assets/control-ui-core-DrJn59iq.js.gz  — → 7f3dbaf4
+- `core` control-ui/assets/mutations-DM2Hh4YI.js  — → badb57c0
+- `core` control-ui/assets/mutations-DM2Hh4YI.js.br  — → 63a25898
+- `core` control-ui/assets/mutations-DM2Hh4YI.js.gz  — → ebe4a466
+- `core` control-ui/assets/view-card-BLVitEHX.js  — → 936fcbd3
+- `core` control-ui/assets/view-card-BLVitEHX.js.br  — → 55a302c1
+- `core` control-ui/assets/view-card-BLVitEHX.js.gz  — → 6afb914f
+- `core` control-ui/assets/view-card-DbG-78_W.css  — → 11cacd87
+- `core` control-ui/assets/view-card-DbG-78_W.css.br  — → d3f7abbf
+- `core` control-ui/assets/view-card-DbG-78_W.css.gz  — → 7b3854c9
+- `core` control-ui/assets/workboard-CkuJbUHE.js  — → 60bf76ae
+- `core` control-ui/assets/workboard-CkuJbUHE.js.br  — → 1758e1ed
+- `core` control-ui/assets/workboard-CkuJbUHE.js.gz  — → 8b737855
+- `core` control-ui/assets/workboard-card-DZA8ONf0.js  — → 78725488
+- `core` control-ui/assets/workboard-card-DZA8ONf0.js.br  — → 0e77fbda
+- `core` control-ui/assets/workboard-card-DZA8ONf0.js.gz  — → 8d36daab
+- `core` control-ui/assets/workboard-card-chip.runtime-BC2GGRZw.js  — → cc97a5d6
+- `core` control-ui/assets/workboard-card-chip.runtime-BC2GGRZw.js.br  — → 42d65c5b
+- `core` control-ui/assets/workboard-card-chip.runtime-BC2GGRZw.js.gz  — → 923d9420
+- `core` control-ui/assets/workboard-mini-VQWsBNKn.js  — → 380b6c02
+- `core` control-ui/assets/workboard-mini-VQWsBNKn.js.br  — → 4ba13245
+- `core` control-ui/assets/workboard-mini-VQWsBNKn.js.gz  — → d675b35b
+- `core` control-ui/assets/workboard-page-CHa7UPE9.js  — → 6558eaae
+- `core` control-ui/assets/workboard-page-CHa7UPE9.js.br  — → 2cc12c4a
+- `core` control-ui/assets/workboard-page-CHa7UPE9.js.gz  — → d01db319
+- `core` control-ui/assets/workboard-widget-CMs1-djf.js  — → 4bc9c550
+- `core` control-ui/assets/workboard-widget-CMs1-djf.js.br  — → e2e7a282
+- `core` control-ui/assets/workboard-widget-CMs1-djf.js.gz  — → c1298d8e
+- `core` control-ui/module-overlay.json  — → ba0b0352
+- `worker` index.mjs  9619b65f → 96e78ff9
+- `worker` worker-pool.mjs  dcfc36ff → 2a82bc5d
+- `worker` worker.mjs  f90826ec → b62e8b8d
+- `worker` node-plugin-tool-sync.mjs  — → a0bada1d
+
+**经 VLab 发版 `release-20261207-node-mcp-recovery`**（node-mcp-760，dev `d242b7e2`）
+> 验收：共享 VLab 2026-12-07 21:42–21:48 CST，dev d242b7e2（#755 #756 #760 #762 + #765 重启恢复修复，57 文件，artifact 5017e706；其中 54 个与已验收的 release-20261207-node-mcp-tonight 逐字节相同）。先按 undo 逐字节恢复守卫配置并 rollback A（pid 1383839→1738422→1743086），再 deploy C（pid 1743086→1747677）。线上修复文件 session-accessor 1e8c641d、recovery-store 717854be、marking 28d99bb3。vlab.mjs test 冒烟回合 ok（deepseek/vds-deepseek-flash，15 s）。修复在 V 规模下的耗时见 candi…
+- `core` main-session-recovery-store-CPOjGERP.js  3f1860af → 717854be
+- `core` main-session-restart-recovery-marking-UVOGOCs7.js  a243c372 → 28d99bb3
+- `core` session-accessor-K0XuW6ln.js  923a9cd7 → 1e8c641d
+
+**这期间合入 dev 的 PR**（10 个，不一定都部署到了 V；V 上实际变化以上面的文件为准）：
+- #765 fix(recovery): restart-recovery alias scans read only candidate rows (recovery-alias-narrow-v1)
+- #761 v-map: one Amap tool (find/locate/route) for text V and voice V, hot-swap shell; Shanghai relay serves both
+- #764 fix(vlab-shared): stage 可以放 Control UI 的静态资源（css、br/gz 预压缩件）
+- #762 fix(sessions.list): 只读用得上的行、合并排队读取、调用方离开就停（12-06 22:04 卡 72 s）
+- #760 不重启 Gateway 上新工具：节点 MCP + 本人守卫（VLab 验证，不合入）
+- #756 fix(control-ui): page the workboard listing (module overlay on V's Control UI)
+- #759 docs(distro): 正式版 2026.12.07-agent-root.1 验收记录
+- #755 fix(workboard): workboard.cards.list 不再在主线程拼整块看板（12/06 Gateway 冻结 49 s）
+- #758 feat(distro): Agent 在自己机器上有 root、用 v-self-restart 重启自己，同 V（车脉）
+- #754 release: capture + CHANGELOG for 12-03 night, 12-06 lifecycle-neon, 12-06 db91-bounded
+
+---
 ## release-20261206-db91-bounded
 
 上线：2026-12-06 18:37 CST（promote-to-v 18:35 装入并 align ALIGNED；v-self-restart 18:35:35 提交，18:36:07 停、18:36:08 起、18:37:44 就绪，carry 8/8 preflight 111 ms，worker 2/2）  ·  tag `release-20261206-db91-bounded`
