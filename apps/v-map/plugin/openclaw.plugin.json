@@ -1,0 +1,23 @@
+{
+  "id": "v-map",
+  "name": "V Map",
+  "description": "Amap (高德) for text V and voice V: find places, locate a name, route between two places.",
+  "activation": {
+    "onStartup": true
+  },
+  "contracts": {
+    "tools": ["map"]
+  },
+  "configSchema": {
+    "type": "object",
+    "additionalProperties": false,
+    "required": ["keyFile"],
+    "properties": {
+      "keyFile": { "type": "string", "description": "A 600 file holding the Amap Web service key. Never logged." },
+      "relayUrls": { "type": "array", "items": { "type": "string" }, "description": "The Shanghai relay's tunnel ends on loopback, asked at once; empty asks Amap from this machine." },
+      "relayTimeoutMs": { "type": "integer", "minimum": 500, "maximum": 20000, "description": "After this, Amap is asked from this machine (default 4000)." },
+      "timeoutMs": { "type": "integer", "minimum": 1000, "maximum": 30000, "description": "Per Amap request from this machine (default 6000)." },
+      "allowPublic": { "type": "boolean", "description": "Answer public voice visitors too (default false)." }
+    }
+  }
+}

@@ -51,6 +51,8 @@ jobs:
         run: |
           node --test distro/workspace/tests/*.test.mjs
           cd distro/workspace/payload && python3 -m unittest discover -s scripts/tests -p 'test_*.py'
+      - name: Test v-map plugin
+        run: node --test apps/v-map/tests/*.test.mjs
       - name: Validate vLab release assets
         run: ./tests/vlab-static.sh
       # Every OpenClaw byte V runs that differs from upstream must map to a

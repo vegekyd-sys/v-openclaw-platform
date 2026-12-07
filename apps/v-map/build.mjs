@@ -1,0 +1,49 @@
+#!/usr/bin/env node
+// Assemble the installable plugin directory (docs/plugin-hotswap-plan-20261202.md §3.1):
+//
+//   node apps/v-map/build.mjs <outDir>            plugin shell + releases/<rev>/ + current
+//   node apps/v-map/build.mjs <outDir> --relay    the Shanghai relay (relay/server.mjs + impl/)
+//
+// rev = <package version>-<first 8 hex of the implementation's sha256>, so the same code is the
+// same rev wherever it is built. Prints {rev, files} as JSON.
+import crypto from "node:crypto";
+import fs from "node:fs";
+import path from "node:path";
+import { fileURLToPath } from "node:url";
+
+const here = path.dirname(fileURLToPath(import.meta.url));
+const IMPL = ["impl.mjs", "amap.mjs", "relay.mjs"];
+const SHELL = ["index.js", "hotswap-shell.mjs", "surface.json", "openclaw.plugin.json", "package.json"];
+
+export function implRev() {
+  const hash = crypto.createHash("sha256");
+  for (const f of IMPL) hash.update(`${f}\0`).update(fs.readFileSync(path.join(here, "impl", f)));
+  hash.update("surface.json\0").update(fs.readFileSync(path.join(here, "plugin", "surface.json")));
+  const { version } = JSON.parse(fs.readFileSync(path.join(here, "plugin", "package.json"), "utf8"));
+  return `${version}-${hash.digest("hex").slice(0, 8)}`;
+}
+
+export function build(outDir, { relay = false } = {}) {
+  const files = [];
+  const copy = (from, to) => { fs.mkdirSync(path.dirname(to), { recursive: true }); fs.copyFileSync(from, to); files.push(path.relative(outDir, to)); };
+  if (relay) {
+    for (const f of ["amap.mjs", "relay.mjs"]) copy(path.join(here, "impl", f), path.join(outDir, "impl", f));
+    copy(path.join(here, "relay", "server.mjs"), path.join(outDir, "relay", "server.mjs"));
+    return { rev: implRev(), files };
+  }
+  const rev = implRev();
+  for (const f of SHELL) copy(path.join(here, "plugin", f), path.join(outDir, f));
+  for (const f of IMPL) copy(path.join(here, "impl", f), path.join(outDir, "releases", rev, f));
+  copy(path.join(here, "plugin", "surface.json"), path.join(outDir, "releases", rev, "surface.json"));
+  const tmp = path.join(outDir, ".current.tmp");
+  fs.writeFileSync(tmp, `${rev}\n`);
+  fs.renameSync(tmp, path.join(outDir, "current"));
+  files.push("current");
+  return { rev, files };
+}
+
+if (process.argv[1] && path.resolve(process.argv[1]) === fileURLToPath(import.meta.url)) {
+  const out = process.argv[2];
+  if (!out) { console.error("usage: build.mjs <outDir> [--relay]"); process.exit(2); }
+  console.log(JSON.stringify(build(path.resolve(out), { relay: process.argv.includes("--relay") })));
+}
