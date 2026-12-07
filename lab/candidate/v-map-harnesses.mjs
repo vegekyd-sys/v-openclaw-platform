@@ -59,7 +59,11 @@ const relayPort = await S.freePort({ exclude: [cand.port, cand.webhook.port] });
 await new Promise((r) => relay.listen(relayPort, "127.0.0.1", r));
 const relayUrl = `http://127.0.0.1:${relayPort}`;
 
-const pluginEntry = { enabled: true, config: { keyFile: KEY_FILE, relayUrls: [relayUrl, relayUrl], relayTimeoutMs: 4000 } };
+// MAP_RELAY_URLS: the real Shanghai relay through tunnels on this machine (comma-separated);
+// otherwise the relay code on loopback here.
+const relayUrls = process.env.MAP_RELAY_URLS ? process.env.MAP_RELAY_URLS.split(",").map((u) => u.trim()).filter(Boolean) : [relayUrl, relayUrl];
+summary.relay = process.env.MAP_RELAY_URLS ? `shanghai (${relayUrls.length} tunnels)` : "loopback on VLab";
+const pluginEntry = { enabled: true, config: { keyFile: KEY_FILE, relayUrls, relayTimeoutMs: 4000 } };
 function wire(cfg) {
   cfg.plugins ??= {};
   cfg.plugins.load ??= {};
@@ -123,8 +127,8 @@ const PROMPT = [
   "这是一次自动化测试，请严格按步骤执行，只用 map 工具（在 code mode 里经 exec 调用这个工具也可以），不要用 shell、curl、网页搜索或其他办法。",
   "1. 调用 map，action 为 find，query 为「川菜」，near 为「上海新天地」。",
   "2. 取结果里的第二家，调用 map，action 为 route，from 为「上海人民广场」，to 为第二家的 id，mode 为 walking。",
-  "3. 调用 map，action 为 find，query 为「咖啡」，不填 near（表示「我附近」）。",
-  "4. 只回复一行：MAP_OK <第二家的名字> | <第 2 步返回的第一行里冒号前面的那段原文> | <第 3 步返回的原文>。任何一步失败就回复 MAP_FAIL 加上工具返回的原文。",
+  "3. 调用 map，action 为 find，query 为「咖啡」，不填 near（表示「我附近」）。这一步预期会说不知道用户在哪，这是正常结果，不算失败。",
+  "4. 只回复一行：MAP_OK <第二家的名字> | <第 2 步返回的第一行里冒号前面的那段原文> | <第 3 步返回的原文>。只有工具返回「地图没查到」时才回复 MAP_FAIL 加上工具返回的原文。",
 ].join("\n");
 
 async function waitReply(key, since, re, timeoutMs = 480_000) {
@@ -200,11 +204,17 @@ try {
       gatewayMapLog: cand.logSince(mark, /v-map|\bmap\b.*(fail|error)/iu, 20),
     };
     const t = summary.turns.text;
+    try {
     assert(reply && /MAP_OK/u.test(reply), `no MAP_OK reply: ${reply} results=${JSON.stringify(t.mapResults)}`);
     assert(mapResults.length >= 3, `expected 3 map results, got ${mapResults.length}`);
     assert(second && reply.includes(second), `reply lacks the second place ${second}`);
     assert(routeHead && reply.includes(routeHead), `reply lacks the route line ${routeHead}`);
     assert(/不知道用户现在在哪/u.test(mapResults[2].text), "find near me without a position did not say missing location");
+      t.verdict = "pass";
+    } catch (error) {
+      t.verdict = "fail";
+      t.error = redact(String(error?.message ?? error)).slice(0, 600);
+    }
   }
 
   // ---------------------------------------------------------------- the voice service's path
@@ -276,6 +286,7 @@ try {
     assert.match(after.text, /（c2）/u, "the new rev did not run");
     assert.equal(status?.rev, "c2");
   }
+  if (summary.turns.text?.verdict === "fail") throw new Error(`text turn: ${summary.turns.text.error}`);
   summary.verdict = "pass";
 } catch (error) {
   summary.verdict = "fail";
