@@ -130,6 +130,9 @@ ln -sfn "$PREFIX/current/install/v-ctl" /usr/local/bin/v-ctl
 "${VCTL[@]}" units || fail "units failed"
 # The npm plugins (feishu, codex, providers) in the state dir still link the old release's core.
 "${VCTL[@]}" peer-links || fail "plugins could not be linked to $NEW"
+# Nothing above may touch the workspace or the databases; check before the Gateway starts, because once
+# it runs the Agent's own background work (cron, meeting follow-up) writes the workspace (车脉 2026-12-08).
+"${VCTL[@]}" fingerprint --compare "$SNAP/fingerprint.json" || fail "workspace or databases changed"
 
 say "Start"
 systemctl start openclaw-gateway.service || fail "start failed"
@@ -140,7 +143,8 @@ systemctl start openclaw-gateway.service || fail "start failed"
 "${VCTL[@]}" desktop-services || fail "desktop services did not come back"
 "${VCTL[@]}" vbrowser-services || fail "V Browser did not come back"
 "${VCTL[@]}" probe --check-history --history-only || fail "earlier sessions are not readable"
-"${VCTL[@]}" fingerprint --compare "$SNAP/fingerprint.json" || fail "workspace or databases changed"
+# With the Gateway up: databases still there; workspace files the Agent changed since are only listed.
+"${VCTL[@]}" fingerprint --compare "$SNAP/fingerprint.json" --running || fail "databases missing after start"
 # Then the workspace's system files follow the release (three-way; the owner's files and edits stay).
 "${VCTL[@]}" workspace-update || echo "warning: workspace not updated; rerun: v-ctl workspace-update" >&2
 if [ "$PROBE" -eq 1 ]; then "${VCTL[@]}" probe --check-history || fail "probe failed"; fi

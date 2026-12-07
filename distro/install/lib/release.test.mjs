@@ -153,6 +153,29 @@ test('update/rollback loss check: missing or changed workspace files and missing
     ['workspace file missing: memory/2026-11-27.md', 'workspace file changed: AGENTS.md', 'agent database missing: makaron', 'state database missing']);
 });
 
+test('with the Gateway up, workspace changes are the Agent\'s own and only listed; a missing database is still lost', () => {
+  // 车脉 2026-12-08: meeting follow-up wrote state/ right after start and the update rolled back.
+  const before = { workspaceFiles: { 'state/meeting-autopilot.log': 'a', 'state/meetings/m/meta.json': 'b', 'AGENTS.md': 'c' }, agentDatabases: ['makaron'], stateDatabase: true };
+  const after = { workspaceFiles: { 'state/meeting-autopilot.log': 'a2', 'AGENTS.md': 'c' }, agentDatabases: ['makaron'], stateDatabase: true };
+  assert.deepEqual([...fingerprintLoss(before, after)], ['workspace file changed: state/meeting-autopilot.log', 'workspace file missing: state/meetings/m/meta.json']);
+  const r = fingerprintLoss(before, after, { running: true });
+  assert.deepEqual([...r], []);
+  assert.deepEqual(r.whileRunning, ['workspace file changed: state/meeting-autopilot.log', 'workspace file missing: state/meetings/m/meta.json']);
+  assert.deepEqual([...fingerprintLoss(before, { ...after, agentDatabases: [], stateDatabase: false }, { running: true })], ['agent database missing: makaron', 'state database missing']);
+});
+
+test('update and rollback check the workspace before the Gateway starts, and only databases after', () => {
+  const dir = path.dirname(new URL(import.meta.url).pathname);
+  for (const f of ['update.sh', 'rollback.sh']) {
+    const sh = fs.readFileSync(path.join(dir, '..', f), 'utf8');
+    const start = sh.search(/^systemctl start openclaw-gateway\.service/m);
+    const full = [...sh.matchAll(/fingerprint --compare "[^"]+"(?! --running)/g)].map((m) => m.index);
+    const running = [...sh.matchAll(/fingerprint --compare "[^"]+" --running/g)].map((m) => m.index);
+    assert.equal(full.length, 1, f); assert.equal(running.length, 1, f);
+    assert.ok(full[0] < start && start < running[0], f);
+  }
+});
+
 test('V\'s bytes are laid over the official plugin OpenClaw installed in the state dir; another version is refused', (t) => {
   const root = tmp(t);
   const release = path.join(root, 'release');

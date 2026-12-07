@@ -17,7 +17,7 @@
 //   vctl.mjs evidence-trim <snapshotDir>                    probe records newer than a restored snapshot move aside
 //   vctl.mjs overlay-plugins [--restart]                  peer-links, then V's bytes over OpenClaw-installed official plugins
 //   vctl.mjs status
-//   vctl.mjs fingerprint <out.json> | fingerprint --compare <before.json>   workspace + databases kept?
+//   vctl.mjs fingerprint <out.json> | fingerprint --compare <before.json> [--running]   workspace + databases kept?
 //   vctl.mjs desktop-pair [--deadline-ms N]                 approve the host cua node (V_DESKTOP=1)
 //   vctl.mjs desktop-services                               (re)start the desktop units on the current release, then pair
 //   vctl.mjs memory-check                                   rebuild a memory index built for another embedding provider
@@ -1515,24 +1515,35 @@ export function fingerprint(workspace, stateDir) {
   return { workspaceHead: head, workspaceFiles: files, agentDatabases: dbs.sort(), stateDatabase: fs.existsSync(path.join(stateDir, 'state', 'openclaw.sqlite')) };
 }
 
-/** What `after` lost relative to `before` (new files and new databases are fine). */
-export function fingerprintLoss(before, after) {
+/**
+ * What `after` lost relative to `before` (new files and new databases are fine).
+ * running: `after` was taken with the Gateway up. The Agent's own background work (cron, meeting
+ * follow-up, logs) changes and removes workspace files then, so those are listed, not counted as lost;
+ * a missing database still is. The workspace itself is checked before the Gateway starts (update.sh,
+ * rollback.sh). 车脉 2026-12-08: meeting state written right after start rolled an update back.
+ */
+export function fingerprintLoss(before, after, { running = false } = {}) {
   const lost = [];
+  const whileRunning = [];
   for (const [rel, hash] of Object.entries(before.workspaceFiles)) {
-    if (!(rel in after.workspaceFiles)) lost.push(`workspace file missing: ${rel}`);
-    else if (after.workspaceFiles[rel] !== hash && !rel.startsWith('.v/')) lost.push(`workspace file changed: ${rel}`);
+    let d = null;
+    if (!(rel in after.workspaceFiles)) d = `workspace file missing: ${rel}`;
+    else if (after.workspaceFiles[rel] !== hash && !rel.startsWith('.v/')) d = `workspace file changed: ${rel}`;
+    if (d) (running ? whileRunning : lost).push(d);
   }
   for (const a of before.agentDatabases) if (!after.agentDatabases.includes(a)) lost.push(`agent database missing: ${a}`);
   if (before.stateDatabase && !after.stateDatabase) lost.push('state database missing');
-  return lost;
+  return running ? Object.assign(lost, { whileRunning }) : lost;
 }
 
 function cmdFingerprint(file, opts) {
   const now = fingerprint(P.workspace, P.state);
   if (opts.compare) {
     const before = readJson(opts.compare);
-    const lost = fingerprintLoss(before, now);
-    out({ step: 'fingerprint-compare', ok: lost.length === 0, files: Object.keys(now.workspaceFiles).length, agentDatabases: now.agentDatabases, lost });
+    const running = Boolean(opts.running);
+    const lost = fingerprintLoss(before, now, { running });
+    const extra = running ? { running, changedWhileRunning: lost.whileRunning.length, changedWhileRunningFirst: lost.whileRunning.slice(0, 20) } : {};
+    out({ step: 'fingerprint-compare', ok: lost.length === 0, files: Object.keys(now.workspaceFiles).length, agentDatabases: now.agentDatabases, lost: [...lost], ...extra });
     if (lost.length) process.exitCode = 1;
     return;
   }
@@ -1588,7 +1599,7 @@ function parseOpts(argv) {
   const opts = { _: [] };
   for (let i = 0; i < argv.length; i += 1) {
     const a = argv[i];
-    if (a === '--check-history' || a === '--history-only' || a === '--skip-tools' || a === '--force' || a === '--restart') opts[a.slice(2).replace(/-([a-z])/g, (_, c) => c.toUpperCase())] = true;
+    if (a === '--check-history' || a === '--history-only' || a === '--skip-tools' || a === '--force' || a === '--restart' || a === '--running') opts[a.slice(2).replace(/-([a-z])/g, (_, c) => c.toUpperCase())] = true;
     else if (a === '--live' || a === '--dry-run' || a === '--write' || a === '--replace-dns' || a === '--full') opts[a.slice(2)] = true;
     else if (a.startsWith('--')) { opts[a.slice(2)] = argv[i + 1]; i += 1; }
     else opts._.push(a);

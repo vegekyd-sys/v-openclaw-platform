@@ -62,7 +62,8 @@ export function selfRestartWrapper({ prefix, home, agentId }) {
     '# v-distro (vctl units): V\'s v-self-restart with this machine\'s paths. The only way the agent',
     '# restarts its own Gateway (TOOLS.md, RUNBOOK 8.7). sudo v-self-restart --help',
     ...Object.entries(env).map(([k, v]) => `export V_SELF_RESTART_${k}=${shq(v)}`),
-    `exec /usr/bin/python3 ${shq(path.join(ops, 'v-self-restart.py'))} "$@"`,
+    // -B: `import sentinel` must not leave __pycache__ in the release (install-release re-verifies it).
+    `exec /usr/bin/python3 -B ${shq(path.join(ops, 'v-self-restart.py'))} "$@"`,
     '',
   ].join('\n');
 }
