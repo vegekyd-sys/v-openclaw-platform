@@ -150,6 +150,9 @@ export class MapError extends Error {
 export function errorCode(error) {
   if (error instanceof MapError || error?.name === "MapError") return String(error.code);
   if (error?.name === "TimeoutError" || error?.name === "AbortError" || /timed? ?out|ETIMEDOUT/iu.test(String(error?.message))) return "timeout";
+  // A bug in this code, not the network (fetch's own failure is a TypeError "fetch failed"): the
+  // node MCP server rolls a fresh release back after a few of these (mcp/server.mjs).
+  if (error instanceof ReferenceError || error instanceof SyntaxError || error instanceof RangeError || (error instanceof TypeError && !/fetch|network|socket|ECONN|ENOTFOUND|EAI_AGAIN/iu.test(String(error.message)))) return "internal";
   return "network";
 }
 

@@ -16,7 +16,7 @@
 import fs from "node:fs";
 import path from "node:path";
 
-import { createAmap, errorCode, MapError, text, validPoint, wgs84ToGcj02, decodeLine, encodeLine, distanceM } from "./amap.mjs";
+import { createAmap, errorCode, MapError, text, validPoint, wgs84ToGcj02, decodeLine, encodeLine, distanceM, navigationLink } from "./amap.mjs";
 import { createRelayLookup } from "./relay.mjs";
 
 export const rev = "0.1.0";
@@ -69,6 +69,42 @@ export function contentFor(action, d) {
   }
   const head = `${d.from === "here" ? "用户附近" : `${d.anchor}附近`}（高德，${d.places.length} 家，距离从${d.from === "here" ? "用户" : d.anchor}算）：`;
   return [head, ...d.places.slice(0, 8).map(placeLine)].join("\n");
+}
+
+// ------------------------------------------------------------------ what the model can use as data
+/**
+ * The facts of a result as data for the model (MCP structuredContent): every place with its
+ * coordinates (GCJ-02, Amap's public POI), address, distance, rating, price, today's hours, phone,
+ * picture and a navigation link; a route's ends, length, time, steps and link. Never the caller's
+ * own position: no `center` when the search was around the caller, no coordinates for a route end
+ * that is the caller, no route line (it starts at the caller).
+ */
+export function dataFor(action, d) {
+  if (!d.ok) return { ok: false, error: d.error };
+  const out = { ok: true, action: ACTIONS.has(action) ? action : undefined, source: "amap", datum: "gcj02", from: d.from };
+  if (d.missing) out.missing = d.missing;
+  if (d.unknown) out.unknown = d.unknown;
+  if (d.anchor) out.anchor = d.anchor;
+  if (d.city) out.city = d.city;
+  if (d.center && d.from !== "here") out.center = { lat: d.center.lat, lng: d.center.lng };
+  const keep = ["id", "name", "lat", "lng", "address", "metres", "rating", "price", "hours", "phone", "kinds", "picture", "city"];
+  out.places = (d.places ?? []).slice(0, 10).map((place) => {
+    const p = {};
+    for (const k of keep) if (place[k] !== undefined) p[k] = place[k];
+    p.navigate = navigationLink({ to: place });
+    return p;
+  });
+  if (d.route) {
+    const r = d.route;
+    const end = (e) => (e.lat === undefined || e.name === "你的位置" ? { name: e.name, here: true } : { name: e.name, lat: e.lat, lng: e.lng, ...(e.id ? { id: e.id } : {}) });
+    const fromHere = d.from === "here";
+    out.route = {
+      mode: r.mode, ...(r.asked ? { asked: r.asked } : {}), metres: r.metres, seconds: r.seconds,
+      from: fromHere ? { name: r.from.name, here: true } : end(r.from), to: end(r.to),
+      steps: (r.steps ?? []).slice(0, 12).map((s) => s.text), navigate: r.open,
+    };
+  } else if (action === "route") out.route = null;
+  return out;
 }
 
 // ------------------------------------------------------------------ the implementation
@@ -185,7 +221,7 @@ export async function createImpl({ config = {}, store, paths = {}, now = Date.no
           details = { ok: false, source: "amap", error: errorCode(error) };
         }
         details.ms = now() - started;
-        return { content: [{ type: "text", text: contentFor(params?.action, details) }], details };
+        return { content: [{ type: "text", text: contentFor(params?.action, details) }], details, data: dataFor(params?.action, details) };
       },
     },
     async selfTest() {
