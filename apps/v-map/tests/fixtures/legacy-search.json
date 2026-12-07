@@ -1,0 +1,1246 @@
+{
+ "recordedFrom": "vegekyd-sys/v-voice 9a2bb31e lab/realtime-direct-tools/amap-relay.mjs (the relay on the Shanghai machine, sha256 4de038db… amap-relay.mjs, fbbae272… amap.mjs), 2026-12-07",
+ "cases": [
+  {
+   "name": "named",
+   "response": {
+    "status": 200,
+    "type": "application/json",
+    "encoding": "gzip",
+    "cache": "no-store",
+    "body": {
+     "ok": true,
+     "found": {
+      "places": [
+       {
+        "key": "34956d53ca0f",
+        "name": "测试店1",
+        "lat": 31.1991,
+        "lng": 121.4113,
+        "datum": "gcj02",
+        "rating": {
+         "value": 4.5,
+         "of": 5,
+         "source": "高德"
+        },
+        "price": "人均 ¥88",
+        "kinds": [
+         "川菜",
+         "辣",
+         "聚餐"
+        ],
+        "address": "测试路1号",
+        "phone": "021-00000000",
+        "picture": "https://example.invalid/p.jpg",
+        "hours": {
+         "span": "10:00–14:30, 17:00–21:30",
+         "open": true
+        },
+        "metres": 120
+       },
+       {
+        "key": "ddfdaa868890",
+        "name": "测试店2",
+        "lat": 31.2002,
+        "lng": 121.4126,
+        "datum": "gcj02",
+        "rating": {
+         "value": 4.5,
+         "of": 5,
+         "source": "高德"
+        },
+        "kinds": [
+         "川菜",
+         "辣",
+         "聚餐"
+        ],
+        "address": "测试路2号",
+        "hours": {
+         "span": "10:00–14:30, 17:00–21:30",
+         "open": true
+        },
+        "metres": 240
+       },
+       {
+        "key": "b55819b162a2",
+        "name": "测试店3",
+        "lat": 31.2013,
+        "lng": 121.4139,
+        "datum": "gcj02",
+        "price": "人均 ¥88",
+        "kinds": [
+         "川菜",
+         "辣",
+         "聚餐"
+        ],
+        "address": "测试路3号",
+        "phone": "021-00000000",
+        "picture": "https://example.invalid/p.jpg",
+        "hours": {
+         "span": "10:00–14:30, 17:00–21:30",
+         "open": true
+        },
+        "metres": 360
+       },
+       {
+        "key": "2fc3ac1eefff",
+        "name": "测试店4",
+        "lat": 31.2024,
+        "lng": 121.4152,
+        "datum": "gcj02",
+        "rating": {
+         "value": 4.5,
+         "of": 5,
+         "source": "高德"
+        },
+        "kinds": [
+         "川菜",
+         "辣",
+         "聚餐"
+        ],
+        "address": "测试路4号",
+        "metres": 480
+       },
+       {
+        "key": "3eb4776cb844",
+        "name": "测试店5",
+        "lat": 31.2035,
+        "lng": 121.4165,
+        "datum": "gcj02",
+        "rating": {
+         "value": 4.5,
+         "of": 5,
+         "source": "高德"
+        },
+        "price": "人均 ¥88",
+        "kinds": [
+         "川菜",
+         "辣",
+         "聚餐"
+        ],
+        "address": "测试路5号",
+        "phone": "021-00000000",
+        "picture": "https://example.invalid/p.jpg",
+        "hours": {
+         "span": "10:00–14:30, 17:00–21:30",
+         "open": true
+        },
+        "metres": 600
+       },
+       {
+        "key": "b0cadf74b543",
+        "name": "测试店6",
+        "lat": 31.2046,
+        "lng": 121.4178,
+        "datum": "gcj02",
+        "kinds": [
+         "川菜",
+         "辣",
+         "聚餐"
+        ],
+        "address": "测试路6号",
+        "hours": {
+         "span": "10:00–14:30, 17:00–21:30",
+         "open": true
+        },
+        "metres": 720
+       },
+       {
+        "key": "0a652a566bab",
+        "name": "测试店7",
+        "lat": 31.2057,
+        "lng": 121.4191,
+        "datum": "gcj02",
+        "rating": {
+         "value": 4.5,
+         "of": 5,
+         "source": "高德"
+        },
+        "price": "人均 ¥88",
+        "kinds": [
+         "川菜",
+         "辣",
+         "聚餐"
+        ],
+        "address": "测试路7号",
+        "phone": "021-00000000",
+        "picture": "https://example.invalid/p.jpg",
+        "hours": {
+         "span": "10:00–14:30, 17:00–21:30",
+         "open": true
+        },
+        "metres": 840
+       }
+      ],
+      "center": {
+       "lat": 31.198,
+       "lng": 121.41
+      },
+      "datum": "gcj02",
+      "from": "named",
+      "anchor": "测试广场（测试）",
+      "city": "上海市",
+      "source": "amap"
+     }
+    }
+   }
+  },
+  {
+   "name": "named+region",
+   "response": {
+    "status": 200,
+    "type": "application/json",
+    "encoding": "gzip",
+    "cache": "no-store",
+    "body": {
+     "ok": true,
+     "found": {
+      "places": [
+       {
+        "key": "34956d53ca0f",
+        "name": "测试店1",
+        "lat": 31.1991,
+        "lng": 121.4113,
+        "datum": "gcj02",
+        "rating": {
+         "value": 4.5,
+         "of": 5,
+         "source": "高德"
+        },
+        "price": "人均 ¥88",
+        "kinds": [
+         "川菜",
+         "辣",
+         "聚餐"
+        ],
+        "address": "测试路1号",
+        "phone": "021-00000000",
+        "picture": "https://example.invalid/p.jpg",
+        "hours": {
+         "span": "10:00–14:30, 17:00–21:30",
+         "open": true
+        },
+        "metres": 120
+       },
+       {
+        "key": "ddfdaa868890",
+        "name": "测试店2",
+        "lat": 31.2002,
+        "lng": 121.4126,
+        "datum": "gcj02",
+        "rating": {
+         "value": 4.5,
+         "of": 5,
+         "source": "高德"
+        },
+        "kinds": [
+         "川菜",
+         "辣",
+         "聚餐"
+        ],
+        "address": "测试路2号",
+        "hours": {
+         "span": "10:00–14:30, 17:00–21:30",
+         "open": true
+        },
+        "metres": 240
+       },
+       {
+        "key": "b55819b162a2",
+        "name": "测试店3",
+        "lat": 31.2013,
+        "lng": 121.4139,
+        "datum": "gcj02",
+        "price": "人均 ¥88",
+        "kinds": [
+         "川菜",
+         "辣",
+         "聚餐"
+        ],
+        "address": "测试路3号",
+        "phone": "021-00000000",
+        "picture": "https://example.invalid/p.jpg",
+        "hours": {
+         "span": "10:00–14:30, 17:00–21:30",
+         "open": true
+        },
+        "metres": 360
+       },
+       {
+        "key": "2fc3ac1eefff",
+        "name": "测试店4",
+        "lat": 31.2024,
+        "lng": 121.4152,
+        "datum": "gcj02",
+        "rating": {
+         "value": 4.5,
+         "of": 5,
+         "source": "高德"
+        },
+        "kinds": [
+         "川菜",
+         "辣",
+         "聚餐"
+        ],
+        "address": "测试路4号",
+        "metres": 480
+       },
+       {
+        "key": "3eb4776cb844",
+        "name": "测试店5",
+        "lat": 31.2035,
+        "lng": 121.4165,
+        "datum": "gcj02",
+        "rating": {
+         "value": 4.5,
+         "of": 5,
+         "source": "高德"
+        },
+        "price": "人均 ¥88",
+        "kinds": [
+         "川菜",
+         "辣",
+         "聚餐"
+        ],
+        "address": "测试路5号",
+        "phone": "021-00000000",
+        "picture": "https://example.invalid/p.jpg",
+        "hours": {
+         "span": "10:00–14:30, 17:00–21:30",
+         "open": true
+        },
+        "metres": 600
+       },
+       {
+        "key": "b0cadf74b543",
+        "name": "测试店6",
+        "lat": 31.2046,
+        "lng": 121.4178,
+        "datum": "gcj02",
+        "kinds": [
+         "川菜",
+         "辣",
+         "聚餐"
+        ],
+        "address": "测试路6号",
+        "hours": {
+         "span": "10:00–14:30, 17:00–21:30",
+         "open": true
+        },
+        "metres": 720
+       },
+       {
+        "key": "0a652a566bab",
+        "name": "测试店7",
+        "lat": 31.2057,
+        "lng": 121.4191,
+        "datum": "gcj02",
+        "rating": {
+         "value": 4.5,
+         "of": 5,
+         "source": "高德"
+        },
+        "price": "人均 ¥88",
+        "kinds": [
+         "川菜",
+         "辣",
+         "聚餐"
+        ],
+        "address": "测试路7号",
+        "phone": "021-00000000",
+        "picture": "https://example.invalid/p.jpg",
+        "hours": {
+         "span": "10:00–14:30, 17:00–21:30",
+         "open": true
+        },
+        "metres": 840
+       }
+      ],
+      "center": {
+       "lat": 31.198,
+       "lng": 121.41
+      },
+      "datum": "gcj02",
+      "from": "named",
+      "anchor": "测试广场（测试）",
+      "city": "上海市",
+      "source": "amap"
+     }
+    }
+   }
+  },
+  {
+   "name": "here",
+   "response": {
+    "status": 200,
+    "type": "application/json",
+    "encoding": "gzip",
+    "cache": "no-store",
+    "body": {
+     "ok": true,
+     "found": {
+      "places": [
+       {
+        "key": "b7bfbbfbc8ca",
+        "name": "测试店0",
+        "lat": 31.198,
+        "lng": 121.41,
+        "datum": "gcj02",
+        "kinds": [
+         "川菜",
+         "辣",
+         "聚餐"
+        ],
+        "address": "测试路0号",
+        "metres": 0
+       },
+       {
+        "key": "34956d53ca0f",
+        "name": "测试店1",
+        "lat": 31.1991,
+        "lng": 121.4113,
+        "datum": "gcj02",
+        "rating": {
+         "value": 4.5,
+         "of": 5,
+         "source": "高德"
+        },
+        "price": "人均 ¥88",
+        "kinds": [
+         "川菜",
+         "辣",
+         "聚餐"
+        ],
+        "address": "测试路1号",
+        "phone": "021-00000000",
+        "picture": "https://example.invalid/p.jpg",
+        "hours": {
+         "span": "10:00–14:30, 17:00–21:30",
+         "open": true
+        },
+        "metres": 120
+       },
+       {
+        "key": "ddfdaa868890",
+        "name": "测试店2",
+        "lat": 31.2002,
+        "lng": 121.4126,
+        "datum": "gcj02",
+        "rating": {
+         "value": 4.5,
+         "of": 5,
+         "source": "高德"
+        },
+        "kinds": [
+         "川菜",
+         "辣",
+         "聚餐"
+        ],
+        "address": "测试路2号",
+        "hours": {
+         "span": "10:00–14:30, 17:00–21:30",
+         "open": true
+        },
+        "metres": 240
+       },
+       {
+        "key": "b55819b162a2",
+        "name": "测试店3",
+        "lat": 31.2013,
+        "lng": 121.4139,
+        "datum": "gcj02",
+        "price": "人均 ¥88",
+        "kinds": [
+         "川菜",
+         "辣",
+         "聚餐"
+        ],
+        "address": "测试路3号",
+        "phone": "021-00000000",
+        "picture": "https://example.invalid/p.jpg",
+        "hours": {
+         "span": "10:00–14:30, 17:00–21:30",
+         "open": true
+        },
+        "metres": 360
+       },
+       {
+        "key": "2fc3ac1eefff",
+        "name": "测试店4",
+        "lat": 31.2024,
+        "lng": 121.4152,
+        "datum": "gcj02",
+        "rating": {
+         "value": 4.5,
+         "of": 5,
+         "source": "高德"
+        },
+        "kinds": [
+         "川菜",
+         "辣",
+         "聚餐"
+        ],
+        "address": "测试路4号",
+        "metres": 480
+       },
+       {
+        "key": "3eb4776cb844",
+        "name": "测试店5",
+        "lat": 31.2035,
+        "lng": 121.4165,
+        "datum": "gcj02",
+        "rating": {
+         "value": 4.5,
+         "of": 5,
+         "source": "高德"
+        },
+        "price": "人均 ¥88",
+        "kinds": [
+         "川菜",
+         "辣",
+         "聚餐"
+        ],
+        "address": "测试路5号",
+        "phone": "021-00000000",
+        "picture": "https://example.invalid/p.jpg",
+        "hours": {
+         "span": "10:00–14:30, 17:00–21:30",
+         "open": true
+        },
+        "metres": 600
+       },
+       {
+        "key": "b0cadf74b543",
+        "name": "测试店6",
+        "lat": 31.2046,
+        "lng": 121.4178,
+        "datum": "gcj02",
+        "kinds": [
+         "川菜",
+         "辣",
+         "聚餐"
+        ],
+        "address": "测试路6号",
+        "hours": {
+         "span": "10:00–14:30, 17:00–21:30",
+         "open": true
+        },
+        "metres": 720
+       },
+       {
+        "key": "0a652a566bab",
+        "name": "测试店7",
+        "lat": 31.2057,
+        "lng": 121.4191,
+        "datum": "gcj02",
+        "rating": {
+         "value": 4.5,
+         "of": 5,
+         "source": "高德"
+        },
+        "price": "人均 ¥88",
+        "kinds": [
+         "川菜",
+         "辣",
+         "聚餐"
+        ],
+        "address": "测试路7号",
+        "phone": "021-00000000",
+        "picture": "https://example.invalid/p.jpg",
+        "hours": {
+         "span": "10:00–14:30, 17:00–21:30",
+         "open": true
+        },
+        "metres": 840
+       }
+      ],
+      "center": {
+       "lat": 31.198250315591928,
+       "lng": 121.40474869955192
+      },
+      "datum": "gcj02",
+      "from": "here",
+      "city": "上海市",
+      "source": "amap"
+     }
+    }
+   }
+  },
+  {
+   "name": "here abroad",
+   "response": {
+    "status": 200,
+    "type": "application/json",
+    "encoding": "gzip",
+    "cache": "no-store",
+    "body": {
+     "ok": true,
+     "found": {
+      "places": [
+       {
+        "key": "b7bfbbfbc8ca",
+        "name": "测试店0",
+        "lat": 31.198,
+        "lng": 121.41,
+        "datum": "gcj02",
+        "kinds": [
+         "川菜",
+         "辣",
+         "聚餐"
+        ],
+        "address": "测试路0号",
+        "metres": 0
+       },
+       {
+        "key": "34956d53ca0f",
+        "name": "测试店1",
+        "lat": 31.1991,
+        "lng": 121.4113,
+        "datum": "gcj02",
+        "rating": {
+         "value": 4.5,
+         "of": 5,
+         "source": "高德"
+        },
+        "price": "人均 ¥88",
+        "kinds": [
+         "川菜",
+         "辣",
+         "聚餐"
+        ],
+        "address": "测试路1号",
+        "phone": "021-00000000",
+        "picture": "https://example.invalid/p.jpg",
+        "hours": {
+         "span": "10:00–14:30, 17:00–21:30",
+         "open": true
+        },
+        "metres": 120
+       },
+       {
+        "key": "ddfdaa868890",
+        "name": "测试店2",
+        "lat": 31.2002,
+        "lng": 121.4126,
+        "datum": "gcj02",
+        "rating": {
+         "value": 4.5,
+         "of": 5,
+         "source": "高德"
+        },
+        "kinds": [
+         "川菜",
+         "辣",
+         "聚餐"
+        ],
+        "address": "测试路2号",
+        "hours": {
+         "span": "10:00–14:30, 17:00–21:30",
+         "open": true
+        },
+        "metres": 240
+       },
+       {
+        "key": "b55819b162a2",
+        "name": "测试店3",
+        "lat": 31.2013,
+        "lng": 121.4139,
+        "datum": "gcj02",
+        "price": "人均 ¥88",
+        "kinds": [
+         "川菜",
+         "辣",
+         "聚餐"
+        ],
+        "address": "测试路3号",
+        "phone": "021-00000000",
+        "picture": "https://example.invalid/p.jpg",
+        "hours": {
+         "span": "10:00–14:30, 17:00–21:30",
+         "open": true
+        },
+        "metres": 360
+       },
+       {
+        "key": "2fc3ac1eefff",
+        "name": "测试店4",
+        "lat": 31.2024,
+        "lng": 121.4152,
+        "datum": "gcj02",
+        "rating": {
+         "value": 4.5,
+         "of": 5,
+         "source": "高德"
+        },
+        "kinds": [
+         "川菜",
+         "辣",
+         "聚餐"
+        ],
+        "address": "测试路4号",
+        "metres": 480
+       },
+       {
+        "key": "3eb4776cb844",
+        "name": "测试店5",
+        "lat": 31.2035,
+        "lng": 121.4165,
+        "datum": "gcj02",
+        "rating": {
+         "value": 4.5,
+         "of": 5,
+         "source": "高德"
+        },
+        "price": "人均 ¥88",
+        "kinds": [
+         "川菜",
+         "辣",
+         "聚餐"
+        ],
+        "address": "测试路5号",
+        "phone": "021-00000000",
+        "picture": "https://example.invalid/p.jpg",
+        "hours": {
+         "span": "10:00–14:30, 17:00–21:30",
+         "open": true
+        },
+        "metres": 600
+       },
+       {
+        "key": "b0cadf74b543",
+        "name": "测试店6",
+        "lat": 31.2046,
+        "lng": 121.4178,
+        "datum": "gcj02",
+        "kinds": [
+         "川菜",
+         "辣",
+         "聚餐"
+        ],
+        "address": "测试路6号",
+        "hours": {
+         "span": "10:00–14:30, 17:00–21:30",
+         "open": true
+        },
+        "metres": 720
+       },
+       {
+        "key": "0a652a566bab",
+        "name": "测试店7",
+        "lat": 31.2057,
+        "lng": 121.4191,
+        "datum": "gcj02",
+        "rating": {
+         "value": 4.5,
+         "of": 5,
+         "source": "高德"
+        },
+        "price": "人均 ¥88",
+        "kinds": [
+         "川菜",
+         "辣",
+         "聚餐"
+        ],
+        "address": "测试路7号",
+        "phone": "021-00000000",
+        "picture": "https://example.invalid/p.jpg",
+        "hours": {
+         "span": "10:00–14:30, 17:00–21:30",
+         "open": true
+        },
+        "metres": 840
+       }
+      ],
+      "center": {
+       "lat": 1.3006500206230236,
+       "lng": 103.80141393737402
+      },
+      "datum": "gcj02",
+      "from": "here",
+      "city": "上海市",
+      "source": "amap"
+     }
+    }
+   }
+  },
+  {
+   "name": "few -> 15 km",
+   "response": {
+    "status": 200,
+    "type": "application/json",
+    "encoding": "gzip",
+    "cache": "no-store",
+    "body": {
+     "ok": true,
+     "found": {
+      "places": [
+       {
+        "key": "34956d53ca0f",
+        "name": "测试店1",
+        "lat": 31.1991,
+        "lng": 121.4113,
+        "datum": "gcj02",
+        "rating": {
+         "value": 4.5,
+         "of": 5,
+         "source": "高德"
+        },
+        "price": "人均 ¥88",
+        "kinds": [
+         "川菜",
+         "辣",
+         "聚餐"
+        ],
+        "address": "测试路1号",
+        "phone": "021-00000000",
+        "picture": "https://example.invalid/p.jpg",
+        "hours": {
+         "span": "10:00–14:30, 17:00–21:30",
+         "open": true
+        },
+        "metres": 120
+       },
+       {
+        "key": "ddfdaa868890",
+        "name": "测试店2",
+        "lat": 31.2002,
+        "lng": 121.4126,
+        "datum": "gcj02",
+        "rating": {
+         "value": 4.5,
+         "of": 5,
+         "source": "高德"
+        },
+        "kinds": [
+         "川菜",
+         "辣",
+         "聚餐"
+        ],
+        "address": "测试路2号",
+        "hours": {
+         "span": "10:00–14:30, 17:00–21:30",
+         "open": true
+        },
+        "metres": 240
+       },
+       {
+        "key": "b55819b162a2",
+        "name": "测试店3",
+        "lat": 31.2013,
+        "lng": 121.4139,
+        "datum": "gcj02",
+        "price": "人均 ¥88",
+        "kinds": [
+         "川菜",
+         "辣",
+         "聚餐"
+        ],
+        "address": "测试路3号",
+        "phone": "021-00000000",
+        "picture": "https://example.invalid/p.jpg",
+        "hours": {
+         "span": "10:00–14:30, 17:00–21:30",
+         "open": true
+        },
+        "metres": 360
+       },
+       {
+        "key": "2fc3ac1eefff",
+        "name": "测试店4",
+        "lat": 31.2024,
+        "lng": 121.4152,
+        "datum": "gcj02",
+        "rating": {
+         "value": 4.5,
+         "of": 5,
+         "source": "高德"
+        },
+        "kinds": [
+         "川菜",
+         "辣",
+         "聚餐"
+        ],
+        "address": "测试路4号",
+        "metres": 480
+       },
+       {
+        "key": "3eb4776cb844",
+        "name": "测试店5",
+        "lat": 31.2035,
+        "lng": 121.4165,
+        "datum": "gcj02",
+        "rating": {
+         "value": 4.5,
+         "of": 5,
+         "source": "高德"
+        },
+        "price": "人均 ¥88",
+        "kinds": [
+         "川菜",
+         "辣",
+         "聚餐"
+        ],
+        "address": "测试路5号",
+        "phone": "021-00000000",
+        "picture": "https://example.invalid/p.jpg",
+        "hours": {
+         "span": "10:00–14:30, 17:00–21:30",
+         "open": true
+        },
+        "metres": 600
+       },
+       {
+        "key": "b0cadf74b543",
+        "name": "测试店6",
+        "lat": 31.2046,
+        "lng": 121.4178,
+        "datum": "gcj02",
+        "kinds": [
+         "川菜",
+         "辣",
+         "聚餐"
+        ],
+        "address": "测试路6号",
+        "hours": {
+         "span": "10:00–14:30, 17:00–21:30",
+         "open": true
+        },
+        "metres": 720
+       },
+       {
+        "key": "0a652a566bab",
+        "name": "测试店7",
+        "lat": 31.2057,
+        "lng": 121.4191,
+        "datum": "gcj02",
+        "rating": {
+         "value": 4.5,
+         "of": 5,
+         "source": "高德"
+        },
+        "price": "人均 ¥88",
+        "kinds": [
+         "川菜",
+         "辣",
+         "聚餐"
+        ],
+        "address": "测试路7号",
+        "phone": "021-00000000",
+        "picture": "https://example.invalid/p.jpg",
+        "hours": {
+         "span": "10:00–14:30, 17:00–21:30",
+         "open": true
+        },
+        "metres": 840
+       }
+      ],
+      "center": {
+       "lat": 31.198,
+       "lng": 121.41
+      },
+      "datum": "gcj02",
+      "from": "named",
+      "anchor": "测试广场（测试）",
+      "city": "上海市",
+      "source": "amap"
+     }
+    }
+   }
+  },
+  {
+   "name": "duplicates",
+   "response": {
+    "status": 200,
+    "type": "application/json",
+    "encoding": "gzip",
+    "cache": "no-store",
+    "body": {
+     "ok": true,
+     "found": {
+      "places": [
+       {
+        "key": "34956d53ca0f",
+        "name": "测试店1",
+        "lat": 31.1991,
+        "lng": 121.4113,
+        "datum": "gcj02",
+        "rating": {
+         "value": 4.5,
+         "of": 5,
+         "source": "高德"
+        },
+        "price": "人均 ¥88",
+        "kinds": [
+         "川菜",
+         "辣",
+         "聚餐"
+        ],
+        "address": "测试路1号",
+        "phone": "021-00000000",
+        "picture": "https://example.invalid/p.jpg",
+        "hours": {
+         "span": "10:00–14:30, 17:00–21:30",
+         "open": true
+        },
+        "metres": 120
+       },
+       {
+        "key": "ddfdaa868890",
+        "name": "测试店2",
+        "lat": 31.2002,
+        "lng": 121.4126,
+        "datum": "gcj02",
+        "rating": {
+         "value": 4.5,
+         "of": 5,
+         "source": "高德"
+        },
+        "kinds": [
+         "川菜",
+         "辣",
+         "聚餐"
+        ],
+        "address": "测试路2号",
+        "hours": {
+         "span": "10:00–14:30, 17:00–21:30",
+         "open": true
+        },
+        "metres": 240
+       },
+       {
+        "key": "b55819b162a2",
+        "name": "测试店3",
+        "lat": 31.2013,
+        "lng": 121.4139,
+        "datum": "gcj02",
+        "price": "人均 ¥88",
+        "kinds": [
+         "川菜",
+         "辣",
+         "聚餐"
+        ],
+        "address": "测试路3号",
+        "phone": "021-00000000",
+        "picture": "https://example.invalid/p.jpg",
+        "hours": {
+         "span": "10:00–14:30, 17:00–21:30",
+         "open": true
+        },
+        "metres": 360
+       },
+       {
+        "key": "2fc3ac1eefff",
+        "name": "测试店4",
+        "lat": 31.2024,
+        "lng": 121.4152,
+        "datum": "gcj02",
+        "rating": {
+         "value": 4.5,
+         "of": 5,
+         "source": "高德"
+        },
+        "kinds": [
+         "川菜",
+         "辣",
+         "聚餐"
+        ],
+        "address": "测试路4号",
+        "metres": 480
+       },
+       {
+        "key": "3eb4776cb844",
+        "name": "测试店5",
+        "lat": 31.2035,
+        "lng": 121.4165,
+        "datum": "gcj02",
+        "rating": {
+         "value": 4.5,
+         "of": 5,
+         "source": "高德"
+        },
+        "price": "人均 ¥88",
+        "kinds": [
+         "川菜",
+         "辣",
+         "聚餐"
+        ],
+        "address": "测试路5号",
+        "phone": "021-00000000",
+        "picture": "https://example.invalid/p.jpg",
+        "hours": {
+         "span": "10:00–14:30, 17:00–21:30",
+         "open": true
+        },
+        "metres": 600
+       },
+       {
+        "key": "b0cadf74b543",
+        "name": "测试店6",
+        "lat": 31.2046,
+        "lng": 121.4178,
+        "datum": "gcj02",
+        "kinds": [
+         "川菜",
+         "辣",
+         "聚餐"
+        ],
+        "address": "测试路6号",
+        "hours": {
+         "span": "10:00–14:30, 17:00–21:30",
+         "open": true
+        },
+        "metres": 720
+       },
+       {
+        "key": "0a652a566bab",
+        "name": "测试店7",
+        "lat": 31.2057,
+        "lng": 121.4191,
+        "datum": "gcj02",
+        "rating": {
+         "value": 4.5,
+         "of": 5,
+         "source": "高德"
+        },
+        "price": "人均 ¥88",
+        "kinds": [
+         "川菜",
+         "辣",
+         "聚餐"
+        ],
+        "address": "测试路7号",
+        "phone": "021-00000000",
+        "picture": "https://example.invalid/p.jpg",
+        "hours": {
+         "span": "10:00–14:30, 17:00–21:30",
+         "open": true
+        },
+        "metres": 840
+       }
+      ],
+      "center": {
+       "lat": 31.198,
+       "lng": 121.41
+      },
+      "datum": "gcj02",
+      "from": "named",
+      "anchor": "测试广场（测试）",
+      "city": "上海市",
+      "source": "amap"
+     }
+    }
+   }
+  },
+  {
+   "name": "no place",
+   "response": {
+    "status": 200,
+    "type": "application/json",
+    "encoding": "gzip",
+    "cache": "no-store",
+    "body": {
+     "ok": true,
+     "found": {
+      "places": [],
+      "center": null,
+      "from": "unknown"
+     }
+    }
+   }
+  },
+  {
+   "name": "unknown place",
+   "response": {
+    "status": 200,
+    "type": "application/json",
+    "encoding": "gzip",
+    "cache": "no-store",
+    "body": {
+     "ok": true,
+     "found": {
+      "places": [],
+      "center": null,
+      "from": "unknown"
+     }
+    }
+   }
+  },
+  {
+   "name": "empty query",
+   "response": {
+    "status": 502,
+    "type": "application/json",
+    "encoding": "gzip",
+    "cache": "no-store",
+    "body": {
+     "ok": false,
+     "error": "没有搜索词"
+    }
+   }
+  },
+  {
+   "name": "bad json",
+   "response": {
+    "status": 400,
+    "type": "application/json",
+    "encoding": "gzip",
+    "cache": "no-store",
+    "body": {
+     "ok": false,
+     "error": "bad request"
+    }
+   }
+  },
+  {
+   "name": "no key",
+   "response": {
+    "status": 401,
+    "type": "application/json",
+    "encoding": "gzip",
+    "cache": "no-store",
+    "body": {
+     "ok": false,
+     "error": "no key"
+    }
+   }
+  },
+  {
+   "name": "health",
+   "response": {
+    "status": 200,
+    "type": "application/json",
+    "encoding": "gzip",
+    "cache": "no-store",
+    "body": {
+     "ok": true
+    }
+   }
+  },
+  {
+   "name": "wrong path",
+   "response": {
+    "status": 404,
+    "type": "application/json",
+    "encoding": "gzip",
+    "cache": "no-store",
+    "body": {
+     "ok": false,
+     "error": "not found"
+    }
+   }
+  },
+  {
+   "name": "amap refuses",
+   "response": {
+    "status": 502,
+    "type": "application/json",
+    "encoding": "gzip",
+    "cache": "no-store",
+    "body": {
+     "ok": false,
+     "error": "amap INVALID_USER_KEY"
+    }
+   }
+  }
+ ]
+}

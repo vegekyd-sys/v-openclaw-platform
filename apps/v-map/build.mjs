@@ -29,6 +29,12 @@ export function build(outDir, { relay = false } = {}) {
   if (relay) {
     for (const f of ["amap.mjs", "relay.mjs"]) copy(path.join(here, "impl", f), path.join(outDir, "impl", f));
     copy(path.join(here, "relay", "server.mjs"), path.join(outDir, "relay", "server.mjs"));
+    // The Shanghai unit runs <current>/lab/realtime-direct-tools/amap-relay-server.mjs (the v-voice
+    // layout); this one line keeps that path, so the swap and its rollback are only `current`.
+    const shim = path.join(outDir, "lab", "realtime-direct-tools", "amap-relay-server.mjs");
+    fs.mkdirSync(path.dirname(shim), { recursive: true });
+    fs.writeFileSync(shim, "// v-voice's path for the relay entry; the relay is apps/v-map (v-openclaw-platform).\nimport \"../../relay/server.mjs\";\n");
+    files.push(path.relative(outDir, shim));
     return { rev: implRev(), files };
   }
   const rev = implRev();

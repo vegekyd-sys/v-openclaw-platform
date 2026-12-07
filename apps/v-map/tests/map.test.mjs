@@ -49,10 +49,10 @@ const defaultRoutes = {
 };
 
 // ------------------------------------------------------------------ amap.mjs
-test("WGS84 -> GCJ-02 moves Shanghai by a few hundred metres and leaves the rest of the world alone", () => {
+test("WGS84 -> GCJ-02 moves Shanghai by a few hundred metres and leaves places outside the box alone", () => {
   const g = wgs84ToGcj02(CALLER);
   assert.ok(Math.abs(g.lat - CALLER.lat) > 0.001 && Math.abs(g.lng - CALLER.lng) > 0.003);
-  assert.deepEqual(wgs84ToGcj02({ lat: 1.3, lng: 103.8 }), { lat: 1.3, lng: 103.8 });
+  assert.deepEqual(wgs84ToGcj02({ lat: 51.5, lng: -0.12 }), { lat: 51.5, lng: -0.12 });
 });
 
 test("line codec round-trips and thins", () => {

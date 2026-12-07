@@ -12,8 +12,8 @@ import { Agent, request } from "node:https";
 
 // ------------------------------------------------------------------ WGS84 -> GCJ-02
 const A = 6378245, EE = 0.006693421622965943;
-// (A rough box; south of 18°N is outside too, so Singapore and the rest of South-East Asia are left alone.)
-const outOfChina = ({ lat, lng }) => lat < 18 || lng < 72.004 || lng > 137.8347 || lat < 0.8293 || lat > 55.8271;
+// (The published rough box, as v-voice has it: the relay's /search must answer exactly as before.)
+const outOfChina = ({ lat, lng }) => lng < 72.004 || lng > 137.8347 || lat < 0.8293 || lat > 55.8271;
 function shift(x, y) {
   const lat = -100 + 2 * x + 3 * y + 0.2 * y * y + 0.1 * x * y + 0.2 * Math.sqrt(Math.abs(x)) + (20 * Math.sin(6 * x * Math.PI) + 20 * Math.sin(2 * x * Math.PI)) * 2 / 3
     + (20 * Math.sin(y * Math.PI) + 40 * Math.sin(y / 3 * Math.PI)) * 2 / 3 + (160 * Math.sin(y / 12 * Math.PI) + 320 * Math.sin(y * Math.PI / 30)) * 2 / 3;

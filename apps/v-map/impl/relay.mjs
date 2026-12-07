@@ -47,6 +47,21 @@ function legacySearch(found) {
   return { ...rest, places: found.places.map(({ id, citycode: _c, city: _city, ...place }) => ({ key: id, ...place, datum: "gcj02" })) };
 }
 
+/**
+ * The error text /search answered before (v-voice amap-relay.mjs sent the error's message). Only the
+ * messages that cannot hold a request are kept; anything else is "network error".
+ */
+export function legacyErrorText(error) {
+  const code = errorCode(error);
+  if (code === "no-query") return "没有搜索词";
+  if (code === "no-key") return "no key";
+  if (code === "timeout") return "The operation was aborted due to timeout";
+  if (/^amap-[A-Z_]+$/u.test(code)) return `amap ${code.slice(5)}`;
+  if (code === "amap-error") return "amap error";
+  if (/^http-\d+$/u.test(code)) return `amap HTTP ${code.slice(5)}`;
+  return "network error";
+}
+
 /** The Shanghai machine's end. Listens wherever the caller says (loopback only, in production). */
 export function createRelayServer({ lookup = (key) => createAmap({ key }), now = Date.now } = {}) {
   const lookups = new Map(), running = new Map();
@@ -61,17 +76,19 @@ export function createRelayServer({ lookup = (key) => createAmap({ key }), now =
     response.end(body);
   };
   const server = createServer((incoming, response) => {
-    if (incoming.method === "GET" && incoming.url === "/health") return answer(response, 200, { ok: true, ops: ["find", "locate", "route", "search"] });
+    // /health, 404, and every /search answer are byte for byte what the v-voice relay sent.
+    if (incoming.method === "GET" && incoming.url === "/health") return answer(response, 200, { ok: true });
     const op = incoming.method === "POST" ? /^\/(find|locate|route|search)$/u.exec(incoming.url ?? "")?.[1] : null;
-    if (!op) return answer(response, 404, { ok: false, error: "not-found" });
+    if (!op) return answer(response, 404, { ok: false, error: "not found" });
+    const legacy = op === "search";
     const key = String(incoming.headers["x-amap-key"] ?? "");
-    if (!/^[\w-]{8,64}$/u.test(key)) return answer(response, 401, { ok: false, error: "no-key" });
+    if (!/^[\w-]{8,64}$/u.test(key)) return answer(response, 401, { ok: false, error: legacy ? "no key" : "no-key" });
     const chunks = [];
     let size = 0;
     incoming.on("data", (chunk) => { size += chunk.length; if (size > MAX_BODY) incoming.destroy(); else chunks.push(chunk); });
     incoming.on("end", async () => {
       let asked;
-      try { asked = relayFields(op, JSON.parse(Buffer.concat(chunks).toString("utf8"))); } catch { return answer(response, 400, { ok: false, error: "bad-request" }); }
+      try { asked = relayFields(op, JSON.parse(Buffer.concat(chunks).toString("utf8"))); } catch { return answer(response, 400, { ok: false, error: legacy ? "bad request" : "bad-request" }); }
       // The same request on both tunnels is looked up once.
       const id = `${createHash("sha256").update(key).digest("hex").slice(0, 8)}:${op}:${String(incoming.headers["x-request-id"] ?? randomUUID()).slice(0, 64)}`;
       if (!running.has(id)) {
@@ -82,7 +99,7 @@ export function createRelayServer({ lookup = (key) => createAmap({ key }), now =
       }
       const started = now();
       try { answer(response, 200, { ok: true, found: await running.get(id), ms: now() - started }); }
-      catch (error) { answer(response, 502, { ok: false, error: errorCode(error) }); }
+      catch (error) { answer(response, 502, { ok: false, error: legacy ? legacyErrorText(error) : errorCode(error) }); }
     });
   });
   server.keepAliveTimeout = 60000;
