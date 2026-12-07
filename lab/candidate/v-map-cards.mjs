@@ -26,6 +26,7 @@ assert(["worker", "vds", "vcodex"].includes(HARNESS), `unknown MAP_HARNESS ${HAR
 const PROBE = process.env.MAP_PROBE === "1";
 const SKIP_TURN = process.env.MAP_SKIP_TURN === "1";
 const TRIGGER = process.env.MAP_TRIGGER === "1";
+const TRIGGER_QUICK = process.env.MAP_TRIGGER_QUICK === "1"; // the hint release only, the five multi-place questions
 const SERVER = "v";
 const TOOL = `${SERVER}_map`;
 const summary = { kind: "v-map-cards", harness: HARNESS, probe: PROBE, tool: TOOL, startedAt: new Date().toISOString(), notes: [], turns: {} };
@@ -331,18 +332,20 @@ async function askFresh(question) {
 async function triggerRun() {
   const t = (summary.trigger = { questions: QUESTIONS.length, variants: {} });
   // Variant "before": the same release with the hint switched off (what V runs today).
+  const asked = TRIGGER_QUICK ? QUESTIONS.filter((q) => q.want === "pick") : QUESTIONS;
   const off = await release("stage", variantSource((src) => src.replace("const tip = hint ? cardHint(action, d) : null;", "const tip = null;")), "--root", mapRoot);
   assert.equal(off.code, 0, `stage hint-off: ${JSON.stringify(off.out)}`);
   const pidG = cand.gateway.pid, pidN = node.pid;
   // Variant "after": the first release (this branch, hint on), switched back to the same way V would.
-  for (const [name, rev] of [["before", off.out.rev], ["after", summary.release.stage.rev]]) {
+  const variants = [["before", off.out.rev], ["after", summary.release.stage.rev]].filter(([name]) => !TRIGGER_QUICK || name === "after");
+  for (const [name, rev] of variants) {
     const sw = await release("switch", rev, "--root", mapRoot, "--node-config", nodeConfigPath);
     assert.equal(sw.code, 0, `switch ${name}: ${JSON.stringify(sw.out)}`);
     const probe = await invoke({ action: "find", query: "咖啡", near: "上海新天地" });
     const hinted = /map_card/u.test(probe.text);
     assert.equal(hinted, name === "after", `${name}: the release in use ${hinted ? "has" : "lacks"} the hint`);
     const rows = [];
-    for (const q of QUESTIONS) rows.push(await askFresh(q));
+    for (const q of asked) rows.push(await askFresh(q));
     const multi = rows.filter((r) => r.want === "pick");
     t.variants[name] = {
       rev: fs.readFileSync(path.join(mapRoot, "current"), "utf8").trim(),

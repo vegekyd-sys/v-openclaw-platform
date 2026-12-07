@@ -108,8 +108,9 @@
   "env": {
     "MAP_HARNESS": "vds",
     "ISC_FEISHU_MODE": "mock",
-    "MAP_TRIGGER": "1"
+    "MAP_TRIGGER": "1",
+    "MAP_TRIGGER_QUICK": "1"
   },
-  "timeoutSeconds": 4200,
+  "timeoutSeconds": 2400,
   "user": "lab-db91-parity"
 }
