@@ -1,0 +1,58 @@
+{
+  "support": [
+    "lab/candidate/v-map-harnesses.mjs",
+    "lab/candidate/inter-session-support.mjs",
+    "lab/candidate/inter-session-workspace.mjs",
+    "lab/candidate/lark-cli-shim/lark-cli",
+    "lab/candidate/feishu-fake-open-api.mjs",
+    "lab/candidate/feishu-no-live.cjs"
+  ],
+  "files": [
+    {
+      "source": "apps/v-map/plugin/index.js",
+      "target": "extensions/v-map/index.js"
+    },
+    {
+      "source": "apps/v-map/plugin/hotswap-shell.mjs",
+      "target": "extensions/v-map/hotswap-shell.mjs"
+    },
+    {
+      "source": "apps/v-map/plugin/surface.json",
+      "target": "extensions/v-map/surface.json"
+    },
+    {
+      "source": "apps/v-map/plugin/openclaw.plugin.json",
+      "target": "extensions/v-map/openclaw.plugin.json"
+    },
+    {
+      "source": "apps/v-map/plugin/package.json",
+      "target": "extensions/v-map/package.json"
+    },
+    {
+      "source": "apps/v-map/impl/impl.mjs",
+      "target": "extensions/v-map/releases/c1/impl.mjs"
+    },
+    {
+      "source": "apps/v-map/impl/amap.mjs",
+      "target": "extensions/v-map/releases/c1/amap.mjs"
+    },
+    {
+      "source": "apps/v-map/impl/relay.mjs",
+      "target": "extensions/v-map/releases/c1/relay.mjs"
+    },
+    {
+      "source": "apps/v-map/plugin/surface.json",
+      "target": "extensions/v-map/releases/c1/surface.json"
+    }
+  ],
+  "command": [
+    "/opt/vlab/node-v22.23.1-linux-x64/bin/node",
+    "lab/candidate/v-map-harnesses.mjs"
+  ],
+  "env": {
+    "MAP_HARNESS": "vcodex",
+    "ISC_FEISHU_MODE": "mock"
+  },
+  "timeoutSeconds": 2400,
+  "user": "lab-db91-parity"
+}
