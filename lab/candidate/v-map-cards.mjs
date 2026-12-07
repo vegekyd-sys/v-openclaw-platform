@@ -302,8 +302,10 @@ try {
   const u = (summary.selfUpdate = {});
   const nodePid = node.pid;
   const ask = () => invoke({ action: "find", query: "咖啡", near: "上海新天地" });
+  // OpenClaw puts the structuredContent JSON in front of the text: take the summary line by content.
+  const head = (r) => r.text.split("\n").find((l) => /附近（高德/u.test(l)) ?? r.text.slice(0, 120);
   const a1 = await ask();
-  u.before = a1.text.split("\n")[0];
+  u.before = head(a1);
   assert.match(u.before, /家，距离从/u, `first answer: ${a1.error ?? a1.text.slice(0, 200)}`);
   assert.ok(a1.details?.places?.[0]?.navigate, "the model's data has no navigation link");
   u.dataSample = Object.keys(a1.details.places[0]);
@@ -314,18 +316,18 @@ try {
   u.switchB = { ok: swB.out.ok, live: swB.out.live, needsNodeRestart: swB.out.needsNodeRestart };
   assert.equal(swB.code, 0, `switch B: ${JSON.stringify(swB.out)}`);
   const a2 = await ask();
-  u.afterSwitch = a2.text.split("\n")[0];
+  u.afterSwitch = head(a2);
   assert.match(u.afterSwitch, /处，距离从/u, "the switch did not take effect on the next call");
   const rb = await release("rollback", revA, "--root", mapRoot);
   const a3 = await ask();
-  u.afterRollback = a3.text.split("\n")[0];
+  u.afterRollback = head(a3);
   assert.match(u.afterRollback, /家，距离从/u, "rollback did not take effect");
   // a broken release put in place by hand (skipping the checks): the server goes back on its own
   const stC = await release("stage", variantSource((s) => `${s}\nthis is not javascript(\n`), "--root", mapRoot);
   u.brokenRefusedByCheck = stC.code !== 0;
   fs.writeFileSync(path.join(mapRoot, "current"), `${stC.out.rev}\n`);
   const a4 = await ask();
-  u.afterBroken = a4.text.split("\n")[0];
+  u.afterBroken = head(a4);
   u.currentAfterBroken = fs.readFileSync(path.join(mapRoot, "current"), "utf8").trim() === revA ? "back to A" : "not back";
   u.history = fs.readFileSync(path.join(mapRoot, "history.log"), "utf8").trim().split("\n").map((l) => l.replace(/^\S+ /u, "")).slice(-8);
   u.nodePidSame = node.pid === nodePid && node.exitCode === null;
