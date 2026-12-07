@@ -6,13 +6,14 @@
 //     child, from the names the worker-node-plugin-tools patch publishes on a process global;
 //   - the policy file (re-read when its mtime changes) adds owners, ownerOnly globs and
 //     public globs. Editing it is not a config change, so no reload and no worker roll.
-// The decision uses only the host's requester context (channel + senderId, or senderIsOwner),
-// never tool parameters. Must be in openclaw.json and worker-openclaw.json: Worker runs execute
+// The decision uses only host facts: the requester context (channel + senderId, or senderIsOwner),
+// the toolCallId the host made (direct tools.invoke calls are operator calls) and the session key;
+// tool parameters only ever refuse (directOnlyArgs), never allow. Must be in openclaw.json and worker-openclaw.json: Worker runs execute
 // their tools in the Worker child.
 import fs from "node:fs";
 import { definePluginEntry } from "openclaw/plugin-sdk/plugin-entry";
 
-import { decideRequester, describeRequester, isGuarded, mergePolicy } from "./core/policy.js";
+import { decideCall, describeRequester, mergePolicy } from "./core/policy.js";
 
 const NODE_TOOL_NAMES_KEY = Symbol.for("openclaw.v.nodePluginToolNames");
 const NODE_CACHE_MS = 3_000;
@@ -113,19 +114,25 @@ export default definePluginEntry({
         if (!toolName) return undefined;
         const current = policy();
         const names = current.allNodeTools ? await nodeTools.get(toolName) : null;
-        const guarded = isGuarded(toolName, current, names);
-        if (!guarded.guarded) return undefined;
-        const decision = decideRequester(ctx?.requester, current.owners);
-        const line = `v-node-tool-guard: ${decision.allowed ? "allowed" : "refused"} ${toolName} role=${role} why=${guarded.why} basis=${decision.basis} actor=${decision.actor ?? "-"} requester=${describeRequester(ctx?.requester)} nodes=${nodeTools.source}`;
+        const decision = decideCall(
+          { toolName, params: event?.params, toolCallId: event?.toolCallId ?? ctx?.toolCallId, sessionKey: ctx?.sessionKey, requester: ctx?.requester },
+          current,
+          names,
+        );
+        if (!decision) return undefined;
+        const line = `v-node-tool-guard: ${decision.allowed ? "allowed" : "refused"} ${toolName} role=${role} why=${decision.why} basis=${decision.basis} actor=${decision.actor ?? "-"} requester=${describeRequester(ctx?.requester)} nodes=${nodeTools.source}`;
         if (decision.allowed) {
           logger?.info?.(line);
           return undefined;
         }
         logger?.warn?.(line);
-        return {
-          block: true,
-          blockReason: `${toolName} is for the owner only (node tool guard): this request is not from the owner, so the tool was not called. 这个工具只给本人用。`,
-        };
+        const blockReason =
+          decision.why === "direct-only-args"
+            ? `${toolName}: ${decision.basis.slice(5)} may only come from a direct Gateway call, not from a model; the tool was not called. 这个参数只能由调用方直接传，模型不能传。`
+            : decision.why === "public-visitor"
+              ? `${toolName} is not available to public visitors; the tool was not called. 访客不能用这个工具。`
+              : `${toolName} is for the owner only (node tool guard): this request is not from the owner, so the tool was not called. 这个工具只给本人用。`;
+        return { block: true, blockReason };
       },
       { priority: 95, timeoutMs: 5_000 },
     );
