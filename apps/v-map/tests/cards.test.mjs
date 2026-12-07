@@ -161,3 +161,27 @@ test("relay /staticmap: the picture comes through the relay as bytes; an old rel
   const w = world({ image: false });
   await assert.rejects(createAmap({ key: "k", fetchImpl: w.fetchImpl }).staticMap({ places: PLACES }), /amap-INVALID_USER_KEY/u);
 });
+
+test("store pages: a row opens the store's Amap page (its POI id), 「导航」 is a bordered button; the place card links the page too", () => {
+  const withPoi = PLACES.map((p, i) => ({ ...p, poi: `B0TEST000${i}` }));
+  const pick = feishuCard({ kind: "pick", places: withPoi, today: "2026-12-07" });
+  const rows = pick.body.elements.filter((e) => e.tag === "column_set");
+  assert.equal(rows.length, 3);
+  for (const [i, row] of rows.entries()) {
+    const [left, right] = row.columns;
+    assert.equal(left.elements[0].tag, "interactive_container");
+    assert.equal(left.elements[0].behaviors[0].default_url, `https://uri.amap.com/poidetail?poiid=B0TEST000${i}&callnative=1`);
+    assert.deepEqual(right.elements.map((b) => [b.text.content, b.type]), [["选这家", "primary_filled"], ["导航", "default"]]);
+  }
+  assert.match(JSON.stringify(pick), /点店名看详情/u);
+  const place = feishuCard({ kind: "place", places: [withPoi[0]], imageKey: "img", today: "2026-12-07" });
+  const text = JSON.stringify(place);
+  assert.match(text, /"content":"店铺详情"[\s\S]*poidetail\?poiid=B0TEST0000/u);
+  assert.doesNotMatch(text, /在高德查看/u);
+  // without an Amap POI id: no row link, the marker page instead
+  const bare = feishuCard({ kind: "pick", places: PLACES, today: "2026-12-07" });
+  assert.equal(bare.body.elements.find((e) => e.tag === "column_set").columns[0].elements[0].tag, "markdown");
+  assert.match(JSON.stringify(feishuCard({ kind: "place", places: [PLACES[0]], today: "2026-12-07" })), /在高德查看/u);
+  // an id that is not Amap's shape gives no link
+  assert.doesNotMatch(JSON.stringify(feishuCard({ kind: "pick", places: [{ ...PLACES[0], poi: "x\"><a" }, PLACES[1]], today: "2026-12-07" })), /poidetail/u);
+});

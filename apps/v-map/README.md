@@ -101,6 +101,8 @@ Tianyi 要求地图的开启和卸载都不重启 Gateway。插件形态做不�
 v_map 每次都带 MCP `structuredContent`，模型直接拿数据（`impl.mjs` 的 `dataFor`）：
 - `places[]`：`id, name, lat, lng`（GCJ-02）、`address, metres, rating, price, hours, phone, kinds, picture, city, navigate`（高德导航链接，起点留给手机自己定位）。
 - `route`：`mode, asked, metres, seconds, from, to, steps`（文字，最多 12 步）、`navigate`。
+- 地点带高德自己的 POI id（`poi`，公开信息）和店铺页链接 `detail`；`places.json` 也记 `poi`。旧接口 `/search` 不带它，逐字节不变。上海转发换新版之前，经转发查到的地点没有 `poi`，卡片退成标记页。
+- 大众点评：手机网页搜索要先登录（实测跳短信登录页），高德也不给点评的店铺 id，所以没做成默认。
 - 来电者的位置不进去：从「我这里」查时没有 `center`，路线没有 `line`，起点是 `{name, here: true}`、不带坐标。
 - 调用方传 `details: true` 时（只有 `tools.invoke` 直调能传，守卫拦模型），`structuredContent` 换成完整的 `details`（语音用）。
 - `places.json` 记下高德的公开信息（地址、评分、人均、营业时间、电话、图片、类别）给卡片用，**不记距离**（多个距离能反推来电者位置）。
@@ -108,8 +110,8 @@ v_map 每次都带 MCP `structuredContent`，模型直接拿数据（`impl.mjs` 
 ### 卡片：`map_card`
 
 节点上的 MCP server 拿不到会话和飞书凭据，所以卡片由 Gateway 上一个很小的插件 `v-map-cards` 发，工具名 `map_card`：
-- `{kind: "place", ids: [id], metres?: [m]}`：地图卡。高德静态图（只画这个地点）、名字、地址、距离、评分、人均、今天的营业时间、电话；按钮「导航」（高德导航）和「在高德查看」。
-- `{kind: "pick", ids: [2–6 个 id], metres?: [...]}`：目的地卡。一张静态图，标号 1–N；每家一行，「选这家」+「导航」。点「选这家」用 OpenClaw 飞书的 quick 回调，以**点的人**的身份在同一个会话里发「我选 N. 名字（id …）」，V 接着办（比如发地图卡、查路线）。24 小时后点无效。
+- `{kind: "place", ids: [id], metres?: [m]}`：地图卡。高德静态图（只画这个地点）、名字、地址、距离、评分、人均、今天的营业时间、电话；按钮「导航」（高德导航）和「店铺详情」（高德的店铺页：照片、评价、营业时间，手机上装了高德就直接开 App；地点没有高德 POI id 时退成「在高德查看」）。点图也进店铺页。
+- `{kind: "pick", ids: [2–6 个 id], metres?: [...]}`：目的地卡。一张静态图，标号 1–N；每家一行，点店名那一块进高德店铺页，右边「选这家」（实心）+「导航」（带框）。点「选这家」用 OpenClaw 飞书的 quick 回调，以**点的人**的身份在同一个会话里发「我选 N. 名字（id …）」，V 接着办（比如发地图卡、查路线）。24 小时后点无效。
 - 静态图：高德 `restapi /v3/staticmap`（同一把 Web key，scale 1，约 75 KB），先经上海转发取（新增 `POST /staticmap`，回原始图片字节；旧版转发回 404 就从 V 直接取），再以机器人身份上传到飞书（`im/v1/images`，卡片不能引用外部图片）。卡片最多等图 2.5 s（`imageWaitMs`）：没到就先发不带图的，图到了再把**同一张卡片**改成带图的（`details.image` 为 `"later"`）。取不到图卡片照样能用，`details.imageWhy` 写原因（不含 key 和 URL）。
   - 为什么这么做：从 VLab（新加坡）直连高德，scale 2 的图（282 KB）要 58 s，scale 1（74 KB）6–9 s，一次查询 2.4 s（2026-12-07 22:00 CST 前后实测）。Node 的 `fetch` 每个地址只等 250 ms，从新加坡连高德全部超时（`UND_ERR_CONNECT_TIMEOUT`），所以图和查询一样走 `amap.mjs` 自己的连接（每个地址 3 s、长连接）。
 - 不是飞书的会话（Telegram、语音、CLI）：返回 `{sent: false, text}`，模型把文字发出去（序号列表，「回复序号选择」）。

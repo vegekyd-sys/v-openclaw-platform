@@ -62,7 +62,7 @@ const inOrder = (value, order) => {
 function legacySearch(found) {
   if (found.from === "none" || found.from === "unknown") return { places: [], center: null, from: "unknown" };
   const { ok: _ok, missing: _m, ...rest } = found;
-  const places = found.places.map(({ id, citycode: _c, city: _city, ...place }) => inOrder({ key: id, ...place, datum: "gcj02" }, LEGACY_PLACE));
+  const places = found.places.map(({ id, citycode: _c, city: _city, poi: _poi, ...place }) => inOrder({ key: id, ...place, datum: "gcj02" }, LEGACY_PLACE));
   return inOrder({ ...rest, places }, LEGACY_FOUND);
 }
 

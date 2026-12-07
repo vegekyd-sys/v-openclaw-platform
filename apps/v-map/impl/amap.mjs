@@ -65,6 +65,11 @@ export function hoursToday(value, now) {
   return { span, open };
 }
 
+// Amap's own POI id (public; e.g. B0KKH77Q1R): the key to its detail page.
+const POI_ID = /^[A-Z0-9]{6,20}$/u;
+/** Amap's page for one store (photos, reviews, hours; opens the Amap app on a phone that has it), or null. */
+export const detailLink = (place) => (POI_ID.test(String(place?.poi ?? "")) ? `https://uri.amap.com/poidetail?poiid=${place.poi}&callnative=1` : null);
+
 /** One Amap POI as every surface sees it: facts only, each from Amap. */
 export function placeFromAmap(poi, { now = Date.now() } = {}) {
   const point = lngLat(poi?.location), name = text(poi?.name, 60);
@@ -77,6 +82,7 @@ export function placeFromAmap(poi, { now = Date.now() } = {}) {
   const metres = Number(poi.distance);
   return {
     id: placeId(poi.id ?? name + poi.location), name, lat: point.lat, lng: point.lng,
+    ...(POI_ID.test(String(poi.id ?? "")) ? { poi: String(poi.id) } : {}),
     ...(Number.isFinite(metres) && poi.distance !== "" ? { metres: Math.round(metres) } : {}),
     ...(Number.isFinite(rating) && rating > 0 ? { rating: { value: Math.round(rating * 10) / 10, of: 5, source: "高德" } } : {}),
     ...(Number.isFinite(cost) && cost > 0 ? { price: `人均 ¥${Math.round(cost)}` } : {}),

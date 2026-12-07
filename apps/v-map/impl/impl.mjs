@@ -16,7 +16,7 @@
 import fs from "node:fs";
 import path from "node:path";
 
-import { createAmap, errorCode, MapError, text, validPoint, wgs84ToGcj02, decodeLine, encodeLine, distanceM, navigationLink } from "./amap.mjs";
+import { createAmap, errorCode, MapError, text, validPoint, wgs84ToGcj02, decodeLine, encodeLine, distanceM, navigationLink, detailLink } from "./amap.mjs";
 import { createRelayLookup } from "./relay.mjs";
 
 export const rev = "0.1.0";
@@ -92,6 +92,7 @@ export function dataFor(action, d) {
     const p = {};
     for (const k of keep) if (place[k] !== undefined) p[k] = place[k];
     p.navigate = navigationLink({ to: place });
+    if (detailLink(place)) p.detail = detailLink(place);
     return p;
   });
   if (d.route) {
@@ -148,7 +149,7 @@ export async function createImpl({ config = {}, store, paths = {}, now = Date.no
       const kept = store.places.get(p.id) ?? {};
       store.places.delete(p.id);
       store.places.set(p.id, {
-        ...kept, name: p.name, lat: p.lat, lng: p.lng,
+        ...kept, name: p.name, lat: p.lat, lng: p.lng, ...(p.poi ? { poi: p.poi } : {}),
         ...(p.city ? { city: p.city } : {}), ...(p.citycode ? { citycode: p.citycode } : {}),
         ...(p.address ? { address: p.address } : {}), ...(p.rating ? { rating: p.rating } : {}), ...(p.price ? { price: p.price } : {}),
         ...(p.hours ? { hours: { span: p.hours.span, day: today() } } : {}), ...(p.phone ? { phone: p.phone } : {}),

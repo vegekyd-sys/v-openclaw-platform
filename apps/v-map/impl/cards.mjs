@@ -1,13 +1,15 @@
 // The map cards, as plain functions (no I/O): a Feishu card (schema 2.0) and the text for channels
 // without cards. Two kinds:
 //   place: one place — a static map with its marker, name, address, distance, rating, price,
-//          today's hours, phone, and buttons 「导航」 (Amap navigation) / 「在高德查看」.
-//   pick:  2–6 places — one static map with numbered markers and one row per place; tapping a row's
-//          「选这家」 posts 「我选 N. <name>（id <id>）」 into the same conversation as the person who
-//          tapped (OpenClaw's Feishu "quick" callback), so V carries on from there.
+//          today's hours, phone, and buttons 「导航」 (Amap navigation) / 「店铺详情」 (Amap's page for
+//          the store; 「在高德查看」, its marker, when the place has no Amap POI id).
+//   pick:  2–6 places — one static map with numbered markers and one row per place; tapping a row
+//          opens the store's Amap page; its 「选这家」 posts 「我选 N. <name>（id <id>）」 into the same
+//          conversation as the person who tapped (OpenClaw's Feishu "quick" callback), so V carries
+//          on from there; 「导航」 opens Amap navigation.
 // The caller's own position is never drawn or linked: markers are the places only, and the
 // navigation link starts from the phone's own location.
-import { navigationLink } from "./amap.mjs";
+import { detailLink, navigationLink } from "./amap.mjs";
 
 export const KINDS = new Set(["place", "pick"]);
 export const MAX_PICK = 6;
@@ -49,6 +51,8 @@ function button(label, type, { url, value }) {
   if (value) behaviors.push({ type: "callback", value });
   return { tag: "button", text: plain(label), type, size: "small", behaviors };
 }
+// A tappable area (Feishu interactive_container) that opens `url`.
+const tappable = (elements, url) => ({ tag: "interactive_container", width: "fill", corner_radius: "8px", has_border: false, padding: "0px", behaviors: [{ type: "open_url", default_url: url }], elements });
 const buttonRow = (buttons) => ({ tag: "column_set", flex_mode: "none", horizontal_spacing: "8px", columns: buttons.map((b) => ({ tag: "column", width: "auto", vertical_align: "center", elements: [b] })) });
 
 /**
@@ -67,27 +71,28 @@ export function feishuCard({ kind, places, metres = [], imageKey, title, today, 
     const facts = factsLine(p, metres[0], today);
     if (facts) lines.push(facts);
     if (p.phone) lines.push(`电话 ${esc(p.phone)}`);
-    if (image) elements.push({ tag: "interactive_container", width: "fill", corner_radius: "8px", has_border: false, padding: "0px", behaviors: [{ type: "open_url", default_url: markerLink(p) }], elements: [image] });
+    const page = detailLink(p);
+    if (image) elements.push(tappable([image], page ?? markerLink(p)));
     if (lines.length) elements.push({ tag: "markdown", content: lines.join("\n") });
-    elements.push(buttonRow([button("导航", "primary_filled", { url: navigationLink({ to: p }) }), button("在高德查看", "default", { url: markerLink(p) })]));
+    elements.push(buttonRow([button("导航", "primary_filled", { url: navigationLink({ to: p }) }), page ? button("店铺详情", "default", { url: page }) : button("在高德查看", "default", { url: markerLink(p) })]));
     return { schema: "2.0", config: { update_multi: true }, header: { title: plain(title || p.name), ...(title ? { subtitle: plain(p.name) } : {}), template: "blue" }, body: { elements } };
   }
   if (image) elements.push(image);
   places.forEach((p, i) => {
     const facts = factsLine(p, metres[i], today);
-    const text = [`**${i + 1}. ${esc(p.name)}**`, facts, p.address ? `<font color='grey'>${esc(p.address)}</font>` : ""].filter(Boolean).join("\n");
+    const text = [`**${i + 1}. ${esc(p.name)}**${detailLink(p) ? " <font color='grey'>›</font>" : ""}`, facts, p.address ? `<font color='grey'>${esc(p.address)}</font>` : ""].filter(Boolean).join("\n");
     elements.push({
       tag: "column_set", flex_mode: "none", horizontal_spacing: "8px",
       columns: [
-        { tag: "column", width: "weighted", weight: 1, vertical_align: "center", elements: [{ tag: "markdown", content: text }] },
+        { tag: "column", width: "weighted", weight: 1, vertical_align: "center", elements: [detailLink(p) ? tappable([{ tag: "markdown", content: text }], detailLink(p)) : { tag: "markdown", content: text }] },
         { tag: "column", width: "auto", vertical_align: "center", elements: [
-          button("选这家", "primary", { value: quickValue(pickText(i, p), { expiresAt, chatType }) }),
-          button("导航", "text", { url: navigationLink({ to: p }) }),
+          button("选这家", "primary_filled", { value: quickValue(pickText(i, p), { expiresAt, chatType }) }),
+          button("导航", "default", { url: navigationLink({ to: p }) }),
         ] },
       ],
     });
   });
-  elements.push({ tag: "markdown", content: "<font color='grey'>点「选这家」告诉 V 你的选择。</font>" });
+  elements.push({ tag: "markdown", content: places.some((p) => detailLink(p)) ? "<font color='grey'>点店名看详情，点「选这家」告诉 V 你的选择。</font>" : "<font color='grey'>点「选这家」告诉 V 你的选择。</font>" });
   return { schema: "2.0", config: { update_multi: true }, header: { title: plain(title || `${places.length} 个候选`), template: "blue" }, body: { elements } };
 }
 
