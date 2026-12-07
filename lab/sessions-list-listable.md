@@ -96,7 +96,7 @@ versa 测试：
 
 ## 上线
 
-- 需要 promote 五个 dist 文件，并重启 Gateway。message-handler 是 npm 2026.9.1 原始字节，source-map 里还没有条目，capture PR 要一并映射。
+- 需要 promote 五个 dist 文件，并重启 Gateway。五个新字节都已在本 PR 的 `release/source-map.json` 里映射：四个文件映射到 `versa:cb71b6ebf79`，openclaw-tools 映射到 `versa:b6b6a3a8348`。补丁的 before 字节在 2026-12-07 18:4x CST 与 V 线上 `db91-release-v2026.9.1-db91.6/core/dist` 逐个核对过，sha256 一致。
 - 回退：设置 `OPENCLAW_V_SESSIONS_LIST_LISTABLE=0` 后重启；或者回滚 release。
 - 上线后核对：
   - journald 里 sessions.list 的耗时分布，以及有没有 `sessions.list abandoned`；

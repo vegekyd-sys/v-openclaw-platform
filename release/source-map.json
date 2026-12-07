@@ -2548,6 +2548,41 @@
       "sha256": "f4e01df7f10b5a6961e8949c5a78b757fe5cd1b85b1a495d6aecfe0d67b4dafe",
       "source": "versa:db6b8d02498",
       "note": "lifecycle-stall (2026-12-04): lifecycle entry counts are opt-in (includeEntryCounts); this caller reports before/after counts and asks for them, every other lifecycle write skips the whole-store count inside the write transaction (V: /new resets held the writer 1.0-3.6 s, a session create 7.9 s) (versa/port-lifecycle-stall-20261204, on 3f606c907f3); not on V until promoted"
+    },
+    {
+      "layer": "core",
+      "path": "v-session-entries-matching.mjs",
+      "sha256": "009294ecad627639a44554e851da8a40126655649e28837f28506a0372e1bf63",
+      "source": "versa:cb71b6ebf79",
+      "note": "sessions-list-listable (2026-12-07): V's sessions.list took 55-104 s at 22:03-22:05 CST on 2026-12-06 - sessions_list tool calls (10 s one-shot client, then the agent retried) each waited for a whole-store list snapshot (makaron 39,663 rows, 72 % archived) one after another; an ordinary listing without `archived` reads only unarchived/unvalidated rows plus rows with spawned_by or parent_session_key (covering indexes), requests arriving during a read share the next read, sessions.list is cancelled when its connection closes and a listing nobody waits for skips its read and its main-thread rows (UNAVAILABLE); OPENCLAW_V_SESSIONS_LIST_LISTABLE=0 restores the old behaviour (versa/port-sessions-list-listable-20261207, on 6dd5959fbc2); not on V until promoted"
+    },
+    {
+      "layer": "core",
+      "path": "combined-store-gateway-BwDhjbIt.js",
+      "sha256": "664a9340f8ad48a3445d9cc5e05a7459d3bfed89b49ec8dddff5500291a183bf",
+      "source": "versa:cb71b6ebf79",
+      "note": "sessions-list-listable (2026-12-07): V's sessions.list took 55-104 s at 22:03-22:05 CST on 2026-12-06 - sessions_list tool calls (10 s one-shot client, then the agent retried) each waited for a whole-store list snapshot (makaron 39,663 rows, 72 % archived) one after another; an ordinary listing without `archived` reads only unarchived/unvalidated rows plus rows with spawned_by or parent_session_key (covering indexes), requests arriving during a read share the next read, sessions.list is cancelled when its connection closes and a listing nobody waits for skips its read and its main-thread rows (UNAVAILABLE); OPENCLAW_V_SESSIONS_LIST_LISTABLE=0 restores the old behaviour (versa/port-sessions-list-listable-20261207, on 6dd5959fbc2); not on V until promoted"
+    },
+    {
+      "layer": "core",
+      "path": "sessions-read-C6mAMxyQ.js",
+      "sha256": "fa5eb08bfedb92c9b1065b9ae32469280f5130ccce9cbe1d566d637cb1543d75",
+      "source": "versa:cb71b6ebf79",
+      "note": "sessions-list-listable (2026-12-07): V's sessions.list took 55-104 s at 22:03-22:05 CST on 2026-12-06 - sessions_list tool calls (10 s one-shot client, then the agent retried) each waited for a whole-store list snapshot (makaron 39,663 rows, 72 % archived) one after another; an ordinary listing without `archived` reads only unarchived/unvalidated rows plus rows with spawned_by or parent_session_key (covering indexes), requests arriving during a read share the next read, sessions.list is cancelled when its connection closes and a listing nobody waits for skips its read and its main-thread rows (UNAVAILABLE); OPENCLAW_V_SESSIONS_LIST_LISTABLE=0 restores the old behaviour (versa/port-sessions-list-listable-20261207, on 6dd5959fbc2); not on V until promoted"
+    },
+    {
+      "layer": "core",
+      "path": "message-handler-D549zpG2.js",
+      "sha256": "700a45934ceb4972187e44dcbeebe80e401e7fd0f3d814a0975311df6bfbda1c",
+      "source": "versa:cb71b6ebf79",
+      "note": "sessions-list-listable (2026-12-07): V's sessions.list took 55-104 s at 22:03-22:05 CST on 2026-12-06 - sessions_list tool calls (10 s one-shot client, then the agent retried) each waited for a whole-store list snapshot (makaron 39,663 rows, 72 % archived) one after another; an ordinary listing without `archived` reads only unarchived/unvalidated rows plus rows with spawned_by or parent_session_key (covering indexes), requests arriving during a read share the next read, sessions.list is cancelled when its connection closes and a listing nobody waits for skips its read and its main-thread rows (UNAVAILABLE); OPENCLAW_V_SESSIONS_LIST_LISTABLE=0 restores the old behaviour (versa/port-sessions-list-listable-20261207, on 6dd5959fbc2); not on V until promoted"
+    },
+    {
+      "layer": "core",
+      "path": "openclaw-tools-BODVdJQD.js",
+      "sha256": "080bd75736d883b07fabb493a2b42c876c76b9648038077d20d3dda443b567c5",
+      "source": "versa:b6b6a3a8348",
+      "note": "sessions-list-listable (2026-12-07): the sessions_list tool waits 60 s per page instead of the one-shot client's 10 s default, so a slow listing returns to the agent instead of failing and being retried; OPENCLAW_V_SESSIONS_LIST_LISTABLE=0 drops the timeout (versa/port-sessions-list-page-timeout-20261207, on 3466c31b26c); not on V until promoted"
     }
   ]
 }
