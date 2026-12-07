@@ -249,16 +249,27 @@ async function ownerTurn(name, steps, re, { during } = {}) {
 }
 
 // vcc: the fake `claude`, first on the Gateway's PATH (the claude-cli backend runs `claude`).
+// claude-cli binds its executable to one durable artifact (runtimeArtifact bundled-package-tree
+// "@anthropic-ai/claude-code", or a native file named claude): a /bin/sh wrapper is refused and
+// the run falls through to the real /usr/bin/claude. So the fake is installed the way npm installs
+// Claude Code: bin/claude -> node_modules/@anthropic-ai/claude-code/cli.js, a dependency-free
+// package whose entry has an absolute node shebang.
 const fakeBin = path.join(zr, "bin");
+const fakePkg = path.join(zr, "lib", "node_modules", "@anthropic-ai", "claude-code");
 const fakeLog = path.join(zr, "fake-claude.jsonl");
 let gatewayEnv = {};
 if (HARNESS === "vcc") {
   fs.mkdirSync(fakeBin, { recursive: true });
+  fs.mkdirSync(fakePkg, { recursive: true });
   const fakeSrc = new URL("./fake-claude.mjs", import.meta.url);
-  fs.copyFileSync(fakeSrc, path.join(zr, "fake-claude.mjs"));
-  summary.fakeClaudeSha256 = sha(fs.readFileSync(fakeSrc));
-  fs.writeFileSync(path.join(fakeBin, "claude"), `#!/bin/sh\nFAKE_CLAUDE_LOG=${JSON.stringify(fakeLog)} exec ${JSON.stringify(process.execPath)} ${JSON.stringify(path.join(zr, "fake-claude.mjs"))} "$@"\n`, { mode: 0o755 });
-  gatewayEnv = { PATH: `${fakeBin}:${process.env.PATH}` };
+  const source = fs.readFileSync(fakeSrc, "utf8");
+  summary.fakeClaudeSha256 = sha(source);
+  fs.writeFileSync(path.join(fakePkg, "package.json"), JSON.stringify({ name: "@anthropic-ai/claude-code", version: "2.1.999", type: "module", bin: { claude: "cli.js" } }, null, 2));
+  const defaultLog = "path.join(here, 'fake-claude.jsonl')";
+  if (!source.includes(defaultLog)) throw new Error("fake-claude.mjs: default log path not found");
+  fs.writeFileSync(path.join(fakePkg, "cli.js"), `#!${process.execPath}\n${source.replace(/^#![^\n]*\n/u, "").replace(defaultLog, JSON.stringify(fakeLog))}`, { mode: 0o755 });
+  fs.symlinkSync(path.join(fakePkg, "cli.js"), path.join(fakeBin, "claude"));
+  gatewayEnv = { PATH: `${fakeBin}:${process.env.PATH}`, FAKE_CLAUDE_LOG: fakeLog };
   const mcpHttp = fs.readdirSync(cand.dist).find((f) => /^mcp-http-[\w-]+\.js$/u.test(f));
   const bytes = fs.readFileSync(path.join(cand.dist, mcpHttp));
   summary.loopbackPatch = { file: mcpHttp, sha256: sha(bytes), requesterPatch: bytes.includes("v-loopback-hook-requester-v1") };
@@ -290,7 +301,7 @@ async function vccTurn(name, calls, { group = null, sender = OWNER, during } = {
     },
     mcpCalls: readCalls().slice(callsBefore).filter((c) => c.name && !c.done).map((c) => ({ server: c.server, name: c.name, args: c.args, atMs: c.at - ev.at })),
     guardLog: cand.logSince(mark, /v-node-tool-guard/u, 10),
-    liveLog: cand.logSince(mark, /cli live session|claude-cli|agent-sdk|Claude CLI/iu, 12),
+    liveLog: cand.logSince(mark, /cli live session|claude-cli|agent-sdk|Claude CLI|cli argv|executable|Spawning/iu, 16),
     ...(extra ? { during: extra } : {}),
   };
   return summary.turns[name];
