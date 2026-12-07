@@ -15,5 +15,8 @@ test("/search answers field for field as the v-voice relay did", async () => {
   const fake = fakeAmap();
   const got = await runCases(createRelayServer({ lookup: (key) => createAmap({ key, fetchImpl: fake.fetchImpl, now: () => NOW }) }), fake);
   assert.equal(fixture.cases.length, CASES.length);
-  for (const [i, want] of fixture.cases.entries()) assert.deepStrictEqual(got[i], want, want.name);
+  for (const [i, want] of fixture.cases.entries()) {
+    assert.deepStrictEqual(got[i], want, want.name);
+    assert.equal(JSON.stringify(got[i]), JSON.stringify(want), `${want.name}: key order`);
+  }
 });

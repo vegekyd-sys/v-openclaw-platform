@@ -41,10 +41,21 @@ export function relayFields(op, body = {}) {
 }
 
 /** /search answers as v-voice's createAmapSearch did: `key` for the place id, null centers. */
+// The old relay's key order, so an old /search answer is the same JSON text, not just the same values.
+const LEGACY_FOUND = ["places", "center", "datum", "from", "anchor", "city", "source"];
+const LEGACY_PLACE = ["key", "name", "lat", "lng", "datum", "rating", "price", "kinds", "address", "phone", "picture", "hours", "metres"];
+const inOrder = (value, order) => {
+  const out = {};
+  for (const k of order) if (k in value) out[k] = value[k];
+  for (const k of Object.keys(value)) if (!(k in out)) out[k] = value[k];
+  return out;
+};
+
 function legacySearch(found) {
   if (found.from === "none" || found.from === "unknown") return { places: [], center: null, from: "unknown" };
   const { ok: _ok, missing: _m, ...rest } = found;
-  return { ...rest, places: found.places.map(({ id, citycode: _c, city: _city, ...place }) => ({ key: id, ...place, datum: "gcj02" })) };
+  const places = found.places.map(({ id, citycode: _c, city: _city, ...place }) => inOrder({ key: id, ...place, datum: "gcj02" }, LEGACY_PLACE));
+  return inOrder({ ...rest, places }, LEGACY_FOUND);
 }
 
 /**

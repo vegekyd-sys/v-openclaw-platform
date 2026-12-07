@@ -191,9 +191,12 @@ try {
     await sleep(1500);
     const mapResults = transcript.filter((m) => m.role === "toolResult" && /(^|__)map$/u.test(m.toolName ?? ""));
     const entry = await cand.sessionEntry(dmKey());
-    const firstFind = mapResults[0]?.text ?? "";
+    const firstFind = mapResults.find((m) => /附近（高德/u.test(m.text ?? ""))?.text ?? "";
     const second = /^2\. ([^·\n]+?) ·/mu.exec(firstFind)?.[1]?.trim() ?? null;
-    const routeHead = (mapResults[1]?.text ?? "").split("\n")[0].split("：")[0];
+    // Models may issue the steps in any order (or in parallel): pick each result by its content.
+    const routeResult = mapResults.find((m) => /^(步行|骑车|开车|公交\/地铁) /u.test(m.text ?? ""));
+    const missingResult = mapResults.find((m) => /不知道用户现在在哪/u.test(m.text ?? ""));
+    const routeHead = (routeResult?.text ?? "").split("\n")[0].split("：")[0];
     summary.turns.text = {
       reply: reply && redact(reply).slice(0, 500),
       toolCalls: S.toolCalls(transcript).map((t) => t.name),
@@ -209,7 +212,7 @@ try {
     assert(mapResults.length >= 3, `expected 3 map results, got ${mapResults.length}`);
     assert(second && reply.includes(second), `reply lacks the second place ${second}`);
     assert(routeHead && reply.includes(routeHead), `reply lacks the route line ${routeHead}`);
-    assert(/不知道用户现在在哪/u.test(mapResults[2].text), "find near me without a position did not say missing location");
+    assert(missingResult, "find near me without a position did not say missing location");
       t.verdict = "pass";
     } catch (error) {
       t.verdict = "fail";
