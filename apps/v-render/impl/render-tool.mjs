@@ -32,6 +32,36 @@ export function conversationOf(ctx = {}) {
   return { channel, target: "", accountId: dc.accountId ?? ctx.agentAccountId, via: "none" };
 }
 
+/** p2p | group for this conversation: the session key says so; else a user target is a DM. */
+export function chatTypeOf(ctx = {}, receiver = null) {
+  const kind = /:(?:feishu|lark):(group|direct|dm|channel):/u.exec(String(ctx.sessionKey ?? ""))?.[1];
+  if (kind) return kind === "group" || kind === "channel" ? "group" : "p2p";
+  return receiver?.receiveIdType === "open_id" ? "p2p" : "group";
+}
+
+/**
+ * Every native card callback (value {oc: "ocf1", ...}) gets the conversation it was sent into: c.t
+ * (p2p | group) so the tap goes back to the same session without asking Feishu what the chat is,
+ * and c.h (the chat id) in a group so a forwarded card cannot be tapped elsewhere. A value that
+ * already has them keeps its own.
+ */
+export function stampCallbacks(card, { chatType, chatId } = {}) {
+  const walk = (node) => {
+    if (Array.isArray(node)) return node.map(walk);
+    if (!node || typeof node !== "object") return node;
+    const out = {};
+    for (const [k, v] of Object.entries(node)) out[k] = walk(v);
+    if (out.oc === "ocf1" && typeof out.k === "string") {
+      const c = { ...(out.c && typeof out.c === "object" ? out.c : {}) };
+      if (chatType && !c.t) c.t = chatType;
+      if (chatType === "group" && chatId && !c.h) c.h = chatId;
+      out.c = c;
+    }
+    return out;
+  };
+  return walk(card);
+}
+
 function readPolicy(file) {
   try { return JSON.parse(fs.readFileSync(file, "utf8")); } catch { return null; }
 }
@@ -85,20 +115,22 @@ export async function createImpl({ config = {}, host = {}, store = {}, logger, f
         try {
           let api = store.apis.get(creds.appId);
           if (!api || api.appSecret !== creds.appSecret || api.host !== creds.host) { api = new FeishuApi({ ...creds, fetchImpl, now }); store.apis.set(creds.appId, api); }
+          const chatType = chatTypeOf(ctx, receiver);
+          const card = stampCallbacks(request.feishu, { chatType, chatId: receiver.receiveIdType === "chat_id" ? receiver.receiveId : null });
           const first = await upload(api, request, request.images, waitMs);
-          const messageId = await api.sendCard(receiver, resolveImages(request.feishu, first.keys));
+          const messageId = await api.sendCard(receiver, resolveImages(card, first.keys));
           const late = request.images.filter((n) => !first.keys[n] && !first.why[n]);
           if (late.length) {
             // Patch the same card when the rest arrive (or give up after patchMs).
             const patch = upload(api, request, late, patchMs).then(async (more) => {
               const keys = { ...first.keys, ...more.keys };
-              if (Object.keys(more.keys).length) await api.patchCard(messageId, resolveImages(request.feishu, keys));
+              if (Object.keys(more.keys).length) await api.patchCard(messageId, resolveImages(card, keys));
               log(`patched ${messageId.slice(-6)} images=${Object.keys(more.keys).length}/${late.length}`);
             }).catch(() => null);
             store.pending.add(patch);
             patch.finally(() => store.pending.delete(patch));
           }
-          log(`sent tool=${request.tool} via=${conv.via} images=${Object.keys(first.keys).length}/${request.images.length}${late.length ? ` later=${late.length}` : ""} ms=${now() - started}`);
+          log(`sent tool=${request.tool} via=${conv.via} chat=${chatType} images=${Object.keys(first.keys).length}/${request.images.length}${late.length ? ` later=${late.length}` : ""} ms=${now() - started}`);
           return result("卡片已发出。不用再把卡片里的内容重复一遍。", { ok: true, sent: true, channel: conv.channel, via: conv.via, messageId, images: Object.keys(first.keys).length, later: late.length, ...(Object.keys(first.why).length ? { imageWhy: first.why } : {}), ms: now() - started });
         } catch (error) {
           const code = /feishu (\w+ \S+) failed: (\S+)/u.exec(String(error?.message))?.slice(1).join(" ") ?? "send-failed";

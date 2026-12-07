@@ -10,6 +10,7 @@
   - 工具宿主（`apps/v-tool-host`）是节点上的一个 MCP server，里面按模块挂工具。模块的新增、更新、删除都只改文件，宿主发 `notifications/tools/list_changed`，节点不足 1 秒重新发布，**节点和 Gateway 都不重启**。
   - 需要会话或飞书凭据的事（发卡片、发图、按钮回到同一个会话），交给 Gateway 上的 `v_card`：节点工具把卡片放进本机 spool，返回一个 ref，模型再用这个 ref 调 `v_card`。`v_card` 是普通插件工具，四种 runtime 里都带着本回合的渠道和目标。它的名字和参数永远不变，代码在热换外壳里，所以**装好之后它本身也不再需要重启**。
   - 谁能用哪个节点工具，仍由已上线的 `v-node-tool-guard` 管，策略文件热读。
+- **VLab candidate 四种 runtime 全部通过**（worker、/vds、/vcodex 用真模型；/vcc 用假 claude 走真回环）：Gateway 和节点 pid 全程不变，新工具名上架 0.3–0.6 s、下架 0.06–0.4 s，下一回合就能用或就没有；坏版本被拒或自动退回；卡片带图带按钮、点击回到同一会话；`v-render` 自己也热换成功。地图验收在三个真模型 runtime 上通过（第 6 节）。
 - **首装：1 次 Gateway 重启**（装 `v-render` 插件，两份配置都要写），可以搭下一次排队的重启，不单独为它重启。之后新增、修改、删除工具，包括带卡片的工具，都是 0 次。
 - **地图卡片可以不重启上线。** `map_card` 改成工具宿主里地图模块的第二个工具 `v_map_card`，卡片经 `v_card` 发出。地图的开、改、关不再碰 Gateway；#766 的 `v-map-cards` 插件不必安装，原计划为它做的那次重启，换成装 `v-render` 的那次。
 - **做不到零重启的**：新的钩子（hook）、新的 Gateway 方法、新的渠道。9.1 在启动时锁定插件的注册面，没有公开机制绕开；要么在 `v-render` 的固定注册面里预留通用入口（每加一种仍要一次重启），要么等升级到 9.5+ 用上游的热重载（第 3 节）。
@@ -79,6 +80,7 @@
    - 只注册一个工具 `v_card({ref})`，注册面固定。实现 `impl/render-tool.mjs` 在 `releases/<rev>/`，改它是热发布。
    - 会话目标优先取工具上下文的 `deliveryContext.to`，没有就从 `sessionKey`（`…:feishu:group:oc_…` / `…:feishu:direct:ou_…`）解析；飞书凭据取本会话账号的 `channels.feishu`。
    - 规则：ref 单次有效（跨进程用 `<ref>.sent` 独占创建）、15 分钟过期；产出这张卡的节点工具如果不在守卫策略的 `public` 里，只发给本人；不是飞书的渠道返回文字版。
+   - 按钮回调：卡片里每个 OpenClaw 原生回调值（`{oc:"ocf1", k:"quick", q:"我选 N. …"}`）发出前都会被 `v_card` 盖上本会话的类型 `c.t`（p2p / group），群里再加 `c.h`（群 id）。这样点击一定回到发卡的那个会话，不用再去问飞书这是什么聊天；卡片被转发到别处时点了无效（`wrong_conversation`）。模块不用管这件事。
    - 图片：卡片里用 `@v-image:<name>` 占位；最多等 `imageWaitMs`（默认 2.5 s），没到就先发不带图的，到了再 PATCH 同一张卡片（最多等 45 s）。节点报失败（`<ref>.<name>.fail`）就不等。
 3. **守卫 `v-node-tool-guard`**（#760，已上 V）：节点工具默认只给本人，策略文件热读。`v_card` 读同一份策略文件。
 
@@ -127,7 +129,34 @@ V 可以自己做这几步（同 `v-map-maintainer` skill 的做法：只在 Tia
 
 ## 6. VLab candidate 证据
 
-（运行中，结果补在这里。）
+2026-12-08 02:12–02:36 CST，`vlab.mjs candidate`，基线 `release-20261207-node-mcp-recovery`（9.1 + 已上 V 的 #760 守卫与 worker 补丁），飞书 Open API 用本机 mock，卡片点击走真实的签名加密 webhook。摘要（已脱敏）在 `docs/evidence/plugin-zero-restart-20261208/`。
+
+每个 runtime 一次运行，Gateway 和节点各只启动一次，**每个阶段后都断言两者 pid 不变且进程存活**：
+
+| 阶段 | 做了什么 | worker（deepseek-flash） | /vds（codex + DeepSeek） | /vcodex（codex + gpt-6.2-sol） | /vcc（claude-cli，假 claude） |
+|---|---|---|---|---|---|
+| ADD | `vtool add zr`（新工具名 `zr_ping`）→ 一回合调用 `v_zr_ping` | 发布 456 ms，回复带 v1 暗号 | 419 ms，通过 | 407 ms，通过 | 458 ms；假 claude 新进程列出 `v_zr_ping`，调用拿到 v1 暗号 |
+| UPD | v2：`zr_ping` 加必填 `word`，新增 `zr_new` | 607 ms；`word=apple` 到了 v2 | 338 ms，通过 | 583 ms，通过 | 568 ms；工具表里 `v_zr_ping` required=`["word"]`、有 `v_zr_new`，两个调用都到 v2 |
+| BAD | ① 语法错的版本 `stage` 被拒、`switch` 也拒；② 手工强切过去 → 加载失败，自动退回 v2；③ 一直抛错的版本：3 次内部错误后自动退回 v2，第 4 次就是 v2 的回答 | 全部成立 | 全部成立 | 全部成立 | 全部成立 |
+| CARD | `vtool add card-demo` → 回合里 `v_demo_card` + `v_card` → 私聊出卡（图 + 3 个按钮）→ 模拟点击「我选 2. 饭」 | 卡片、图、按钮都对；点击以本人身份回到同一会话，回复 `PICKED 饭` | 同左 | 同左 | 回环上 `v_card` 发出（`via=deliveryContext chat=p2p`，116 ms），图 + 3 按钮；点击回到同一会话，由同一个 live 进程接住 |
+| RNDR | `v-render` 自己换新版本（文案带 `[r2]`）→ 下一次 `v_card` | 回答来自新版本 | 同左 | 同左 | 同左 |
+| DEL | `vtool remove zr` → 回合里让它调 `v_zr_ping` | 412 ms 下架；模型说没有这个工具，模块 0 次调用 | 57 ms；模型（code mode）硬调，得到 `Unknown OpenClaw tool`，模块 0 次 | 314 ms；没有这个工具，模块 0 次 | 198 ms；工具表里只剩 `v_card`、`v_demo_card`，硬调得到 `Tool not available`，模块 0 次 |
+| MAP | `vtool add map` → `v_map` 找咖啡 → `v_map_card` 选店卡 → `v_card` → 点第 2 行 → `v_map_card` 地点卡 → `v_card` | 453 ms 上架；选店卡 3 行 + 地图，点击后地点卡带地图和高德导航按钮 | 459 ms，同左 | 419 ms，同左 | 不跑（要模型读查询结果） |
+
+回合耗时（从发消息到回复写入）：带卡片的 T3，worker 2.7 s、/vds 4.5 s、/vcodex 10.6 s（/vcc 是假模型，1.1 s 只代表管道开销）；`v_card` 本身 29–116 ms（含上传图片）。地图一回合三次工具调用 14–15 s，和 #766 节点形态的单次查询相比，多出来的主要是模型多走两步。
+
+运行中发现并已修的问题：
+
+1. **卡片点击回到了错误的会话。** 第一轮三个 runtime 都在 CARD 失败：点击被当成群消息。原因是 OpenClaw 收到回调时，如果按钮值里没写会话类型，就去调 `im.chat.get` 问这是什么聊天，而候选里的 mock 对所有聊天都答 group（真飞书对私聊会答 p2p，所以 V 上未必出错）。修法放在 `v_card`：发卡前给每个原生回调值盖上 `c.t`（和群 id `c.h`），点击不再依赖那次查询，也不怕卡片被转发。第二轮全部通过。
+2. **/vcc 一直没真正跑过。** 上一轮（#760）的 /vcc 场景里假 claude 从未被调起：Gateway 启动时 `ensureOpenClawCliOnPath()`（`src/infra/path-env.ts:262-280`）把 node 目录、`/usr/bin`、`/bin` 插到 PATH 最前，盖过了测试放的假 `claude`。Gateway 环境加 `OPENCLAW_PATH_BOOTSTRAPPED=1` 后，本次第一次在 /vcc 上真实调起。
+3. **假 claude 认错了回合。** claude-cli 每回合新起进程，会把之前的对话放进提示里；假 claude 原来取第一个测试标记，于是用上一回合的标记回复、还重放了上一回合的调用。改为只看最后一个标记、已答过的不再执行。
+
+/vcc（claude-cli 回环）上的两点实测：
+
+- 插件工具在回环上构造时，工厂上下文里有 `messageChannel`、`deliveryContext.to`（本回合的会话目标，`user:ou_…` / `chat:oc_…`）、`accountId`、`senderIsOwner`、`config`、`sessionKey`；**没有** `requesterSenderId`，`threadId` 为空。所以 `v_card` 在 /vcc 上用 `deliveryContext.to` 就能发到正确的会话，日志里是 `via=deliveryContext`。
+- 新工具和新参数在下一回合的工具表里就有（假 claude 每回合列一次工具，`v_zr_ping` 的 required 变成 `["word"]`）。真 Claude Code 的缓存行为见 4.4，候选测不到，要在 V 上用真 /vcc 验一次。
+
+候选测不到的：真实飞书客户端里卡片的样子和点击（mock 只验证结构和回调路由）；V 的大会话和真实负载；真 Claude Code 的工具缓存。
 
 ## 7. 上线步骤（需要 Tianyi 批准，本 PR 不做）
 
@@ -151,7 +180,7 @@ V 可以自己做这几步（同 `v-map-maintainer` skill 的做法：只在 Tia
 | `apps/v-tool-host/examples/{hello,card-demo}` | 示例模块 |
 | `apps/v-tool-host/modules/map/` | 地图模块（`pack.mjs` 组装） |
 | `apps/v-render/` | `v_card` 插件：热换外壳、`impl/`、`build.mjs` |
-| `lab/candidate/plugin-zero-restart.mjs` + `-{worker,vds,vcodex}.plan.json` | VLab candidate |
+| `lab/candidate/plugin-zero-restart.mjs` + `-{worker,vds,vcodex,vcc}.plan.json` | VLab candidate（vcc 用 `lab/candidate/fake-claude.mjs`） |
 | `docs/evidence/plugin-zero-restart-20261208/` | candidate 摘要 |
 
 单测：`node --test apps/v-tool-host/tests/*.test.mjs apps/v-render/tests/*.test.mjs`。

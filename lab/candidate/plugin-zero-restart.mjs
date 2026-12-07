@@ -1,7 +1,13 @@
 // Candidate: new, changed and removed plugin tools (and cards) on V without restarting the
 // Gateway (docs/plugin-zero-restart-20261208.md). One harness per run:
 //
-//   PZR_HARNESS = worker | vds | vcodex      PZR_MAP = 1 also runs the map acceptance (v_map + v_map_card)
+//   PZR_HARNESS = worker | vds | vcodex | vcc      PZR_MAP = 1 also runs the map acceptance (v_map + v_map_card)
+//
+// vcc (claude-cli): VLab has no Claude login, so `claude` is lab/candidate/fake-claude.mjs, put first
+// on the Gateway's PATH (OPENCLAW_PATH_BOOTSTRAPPED=1 stops the Gateway from putting /usr/bin ahead
+// of it). The claude-cli backend, its loopback MCP server and the plugin tools on it are real; the
+// fake follows "FAKECC call <tool> <json>" directives instead of a model. The map acceptance needs a
+// model to read the find results, so vcc skips MAP.
 //
 // What is real: a private Gateway on the shared VLab config (V's route for the harness), the
 // harness and its model, Feishu ingress through the signed loopback webhook (each turn carries the
@@ -33,8 +39,8 @@ import * as S from "./inter-session-support.mjs";
 
 const { OWNER, dmKey, sleep, redact } = S;
 const HARNESS = process.env.PZR_HARNESS ?? "worker";
-assert(["worker", "vds", "vcodex"].includes(HARNESS), `unknown PZR_HARNESS ${HARNESS}`);
-const MAP = process.env.PZR_MAP === "1";
+assert(["worker", "vds", "vcodex", "vcc"].includes(HARNESS), `unknown PZR_HARNESS ${HARNESS}`);
+const MAP = process.env.PZR_MAP === "1" && HARNESS !== "vcc";
 const summary = { kind: "plugin-zero-restart", harness: HARNESS, map: MAP, startedAt: new Date().toISOString(), notes: [], phases: {}, turns: {} };
 const sha = (b) => crypto.createHash("sha256").update(b).digest("hex");
 const KEY_FILE = "/srv/vlab-production-mirror/labs/instances/db91-parity/state/secrets/amap-web-key";
@@ -58,6 +64,25 @@ if (HARNESS === "worker") {
 const zr = path.join(cand.data, "pzr");
 fs.rmSync(zr, { recursive: true, force: true });
 for (const d of ["node-state", "tool-root", "spool", "modules-src"]) fs.mkdirSync(path.join(zr, d), { recursive: true, mode: 0o700 });
+
+// vcc: the fake `claude`, installed the way npm installs the real one (bin/claude -> the package's cli.js).
+const fakeLog = path.join(zr, "fake-claude.jsonl");
+let gatewayEnv = {};
+if (HARNESS === "vcc") {
+  const fakeBin = path.join(zr, "bin");
+  const fakePkg = path.join(zr, "lib", "node_modules", "@anthropic-ai", "claude-code");
+  fs.mkdirSync(fakeBin, { recursive: true });
+  fs.mkdirSync(fakePkg, { recursive: true });
+  const source = fs.readFileSync(new URL("./fake-claude.mjs", import.meta.url), "utf8");
+  summary.fakeClaudeSha256 = sha(source);
+  fs.writeFileSync(path.join(fakePkg, "package.json"), JSON.stringify({ name: "@anthropic-ai/claude-code", version: "2.1.999", type: "module", bin: { claude: "cli.js" } }, null, 2));
+  const defaultLog = "path.join(here, 'fake-claude.jsonl')";
+  assert(source.includes(defaultLog), "fake-claude.mjs: default log path not found");
+  fs.writeFileSync(path.join(fakePkg, "cli.js"), `#!${process.execPath}\n${source.replace(/^#![^\n]*\n/u, "").replace(defaultLog, JSON.stringify(fakeLog))}`, { mode: 0o755 });
+  fs.symlinkSync(path.join(fakePkg, "cli.js"), path.join(fakeBin, "claude"));
+  gatewayEnv = { PATH: `${fakeBin}:${process.env.PATH}`, FAKE_CLAUDE_LOG: fakeLog, OPENCLAW_PATH_BOOTSTRAPPED: "1" };
+}
+const readFake = () => (fs.existsSync(fakeLog) ? fs.readFileSync(fakeLog, "utf8").split("\n").filter(Boolean).map((l) => JSON.parse(l)) : []);
 const toolRoot = path.join(zr, "tool-root");
 const spool = path.join(zr, "spool");
 const policyFile = path.join(zr, "node-tool-policy.json");
@@ -266,6 +291,34 @@ async function ownerTurn(name, steps, re) {
   };
   return { reply, transcript, at: ev.at };
 }
+/**
+ * vcc: the fake claude makes the calls itself ("$REF" = the ref an earlier call in the turn returned).
+ * The turn passes when every call is OK and its text matches expect[i] (a RegExp, or "ERROR").
+ */
+async function vccTurn(name, calls) {
+  const mark = cand.mark();
+  const callsBefore = readCalls().length;
+  const fakeBefore = readFake().length;
+  const tag = `ZV${name}-${crypto.randomBytes(2).toString("hex")}`;
+  const ev = await cand.dm([`${tag} 自动化测试（候选里的 fake claude 按指令调用）。`, ...calls.map(([tool, args]) => `FAKECC call ${tool} ${JSON.stringify(args)}`)].join("\n"));
+  const { reply, transcript, ms } = await waitReply(dmKey(), ev.at, new RegExp(tag, "u"));
+  await sleep(1500);
+  const fake = readFake().slice(fakeBefore);
+  const listed = fake.find((e) => e.kind === "tools");
+  summary.turns[name] = {
+    reply: reply && redact(reply).slice(0, 600), replyMs: ms,
+    fake: {
+      pids: [...new Set(fake.filter((e) => e.kind === "tools" || e.kind === "reply").map((e) => e.pid))],
+      vTools: listed?.v ?? null, required: listed?.required ?? null,
+      calls: fake.filter((e) => e.kind === "call" || e.kind === "call-error").map((e) => ({ tool: e.tool, isError: e.isError ?? true, text: redact(e.text ?? e.error ?? "").slice(0, 240) })),
+    },
+    moduleCalls: readCalls().slice(callsBefore).map((c) => ({ label: c.label, name: c.name, args: c.args })),
+    renderLog: cand.logSince(mark, /v-render/u, 8),
+    guardLog: cand.logSince(mark, /v-node-tool-guard/u, 6),
+  };
+  return { reply, transcript, at: ev.at, turn: summary.turns[name] };
+}
+const vccCall = (turn, tool) => turn.fake.calls.find((c) => c.tool === tool);
 /** One signed, encrypted card.action.trigger through the loopback webhook, as Feishu sends a tap. */
 async function cardClick({ messageId, chatId, operator = OWNER, value }) {
   const now = Date.now();
@@ -299,7 +352,7 @@ const pids = (phase) => {
 };
 
 try {
-  const started = await cand.start();
+  const started = await cand.start({ extraEnv: gatewayEnv });
   gatewayPid = started.pid;
   summary.gateway = { readyMs: started.readyMs, pid: started.pid, plugins: cand.logSince(0, /v-render|v-node-tool-guard: registered/u, 6) };
   summary.notes.push(JSON.stringify(await cand.ensureSession(dmKey(), { model: modelOverride ?? cand.model })));
@@ -317,8 +370,14 @@ try {
   assert.equal(add.code, 0, `vtool add: ${JSON.stringify(add)}`);
   summary.phases.ADD = { rev: add.rev, publish: await waitTools((t) => t.has("v_zr_ping"), t0, "add") };
   pids("ADD");
-  const t1 = await ownerTurn("T1", ["1. 调用 v_zr_ping（不带参数）。", "2. 只回复一行：ZR1 <工具返回的原文>"], /ZR1/u);
-  assert.match(t1.reply ?? "", new RegExp(N.v1, "u"), "T1: the new tool's answer is not in the reply");
+  if (HARNESS === "vcc") {
+    const v1 = (await vccTurn("T1", [["v_zr_ping", {}]])).turn;
+    assert(v1.fake.pids.length > 0, `T1: the fake claude never ran; reply=${v1.reply}`);
+    assert.match(vccCall(v1, "v_zr_ping")?.text ?? "", new RegExp(N.v1, "u"), `T1: ${JSON.stringify(v1.fake)}`);
+  } else {
+    const t1 = await ownerTurn("T1", ["1. 调用 v_zr_ping（不带参数）。", "2. 只回复一行：ZR1 <工具返回的原文>"], /ZR1/u);
+    assert.match(t1.reply ?? "", new RegExp(N.v1, "u"), "T1: the new tool's answer is not in the reply");
+  }
 
   // ---------------------------------------------------------------- UPDATE (new required param, new tool)
   t0 = Date.now();
@@ -326,9 +385,16 @@ try {
   assert.equal(upd.code, 0, `vtool add v2: ${JSON.stringify(upd)}`);
   summary.phases.UPD = { rev: upd.rev, publish: await waitTools((t) => t.has("v_zr_new") && JSON.stringify(t.get("v_zr_ping")).includes("word"), t0, "update") };
   pids("UPD");
-  const t2 = await ownerTurn("T2", ["1. 调用 v_zr_ping，word 填 apple。", "2. 调用 v_zr_new（不带参数）。", "3. 只回复一行：ZR2 <第 1 步返回的原文> | <第 2 步返回的原文>"], /ZR2/u);
-  assert.match(t2.reply ?? "", new RegExp(N.v2, "u"));
-  assert.match(t2.reply ?? "", new RegExp(N.neu, "u"));
+  if (HARNESS === "vcc") {
+    const v2 = (await vccTurn("T2", [["v_zr_ping", { word: "apple" }], ["v_zr_new", {}]])).turn;
+    assert.match(vccCall(v2, "v_zr_ping")?.text ?? "", new RegExp(N.v2, "u"), `T2: ${JSON.stringify(v2.fake)}`);
+    assert.match(vccCall(v2, "v_zr_new")?.text ?? "", new RegExp(N.neu, "u"));
+    assert.ok((v2.fake.required?.v_zr_ping ?? []).includes("word"), "T2: the claude-cli tool list does not have the new schema");
+  } else {
+    const t2 = await ownerTurn("T2", ["1. 调用 v_zr_ping，word 填 apple。", "2. 调用 v_zr_new（不带参数）。", "3. 只回复一行：ZR2 <第 1 步返回的原文> | <第 2 步返回的原文>"], /ZR2/u);
+    assert.match(t2.reply ?? "", new RegExp(N.v2, "u"));
+    assert.match(t2.reply ?? "", new RegExp(N.neu, "u"));
+  }
   assert.ok(summary.turns.T2.moduleCalls.some((c) => c.label === "v2" && c.name === "zr_ping" && c.args.word === "apple"), "T2: v2 did not get word");
 
   // ---------------------------------------------------------------- BAD releases (no model needed)
@@ -361,7 +427,8 @@ try {
   assert.equal(cardAdd.code, 0, `card-demo: ${JSON.stringify(cardAdd)}`);
   summary.phases.CARD = { rev: cardAdd.rev, publish: await waitTools((t) => t.has("v_demo_card"), t0, "card-demo") };
   const before = cardsIn(S.DM_CHAT).length;
-  const t3 = await ownerTurn("T3", [
+  if (HARNESS === "vcc") await vccTurn("T3", [["v_demo_card", { title: "午饭", choices: ["面", "饭", "粥"] }], ["v_card", { ref: "$REF" }]]);
+  else await ownerTurn("T3", [
     "1. 调用 v_demo_card，title 为「午饭」，choices 为 [\"面\", \"饭\", \"粥\"]。",
     "2. 用第 1 步返回的 ref 调用 v_card。",
     "3. 只回复一行：CARD_OK。",
@@ -374,14 +441,16 @@ try {
   const choice = buttons(sent.card).map((b) => b.behaviors?.find((x) => x.type === "callback")?.value).find((v) => v?.q?.startsWith("我选 2."));
   const click = await cardClick({ messageId: sent.id, chatId: S.DM_CHAT, value: choice });
   c.clickHttp = click.status;
-  const picked = await waitReply(dmKey(), click.at, /PICKED/u);
+  const fakeBeforeTap = readFake().length;
+  const picked = await waitReply(dmKey(), click.at, HARNESS === "vcc" ? /^FAKECC/u : /PICKED/u);
   c.userTurnSeen = picked.transcript.some((m) => m.role === "user" && (m.text ?? "").includes("我选 2. 饭"));
+  if (HARNESS === "vcc") c.userTurnSeen ||= readFake().slice(fakeBeforeTap).some((e) => JSON.stringify(e).includes("我选 2. 饭"));
   c.pickedReply = picked.reply && redact(picked.reply).slice(0, 100);
   pids("CARD");
   assert.equal(c.card.buttons, 3);
   assert.equal(c.card.image, true, "the card never got its picture");
   assert.equal(c.userTurnSeen, true, "the tap did not arrive as the owner's message");
-  assert.match(c.pickedReply ?? "", /饭/u);
+  if (HARNESS !== "vcc") assert.match(c.pickedReply ?? "", /饭/u);
 
   // ---------------------------------------------------------------- v-render itself, hot-swapped
   const r = (summary.phases.RNDR = {});
@@ -410,9 +479,18 @@ try {
   assert.equal((await vtool("remove", "zr")).code, 0);
   summary.phases.DEL = { publish: await waitTools((t) => !t.has("v_zr_ping") && !t.has("v_zr_new") && t.has("v_demo_card"), t0, "remove") };
   pids("DEL");
-  const t4 = await ownerTurn("T4", ["1. 调用 v_zr_ping，word 填 gone。", "2. 如果你的工具列表里没有 v_zr_ping，只回复一行：NO_SUCH_TOOL；如果调用了，只回复一行：ZR4 <工具返回的原文>"], /NO_SUCH_TOOL|ZR4/u);
+  if (HARNESS === "vcc") {
+    const v4 = (await vccTurn("T4", [["v_zr_ping", { word: "gone" }]])).turn;
+    summary.phases.DEL.listed = v4.fake.vTools;
+    assert.ok(v4.fake.vTools && !v4.fake.vTools.includes("v_zr_ping") && v4.fake.vTools.includes("v_demo_card"), `T4: tool list ${JSON.stringify(v4.fake.vTools)}`);
+    assert.ok(vccCall(v4, "v_zr_ping")?.isError !== false, "T4: the removed tool answered");
+  } else {
+    const t4 = await ownerTurn("T4", ["1. 调用 v_zr_ping，word 填 gone。", "2. 如果你的工具列表里没有 v_zr_ping，只回复一行：NO_SUCH_TOOL；如果调用了，只回复一行：ZR4 <工具返回的原文>"], /NO_SUCH_TOOL|ZR4/u);
+    // Either the model sees the tool is gone, or (code mode) it tries anyway and the call is refused.
+    summary.phases.DEL.reply = summary.turns.T4.reply;
+    assert.match(t4.reply ?? "", /NO_SUCH_TOOL|Unknown OpenClaw tool: v_zr_ping|not (?:found|available)/iu);
+  }
   summary.phases.DEL.moduleCalls = summary.turns.T4.moduleCalls.length;
-  assert.match(t4.reply ?? "", /NO_SUCH_TOOL/u);
   assert.equal(summary.phases.DEL.moduleCalls, 0);
 
   // ---------------------------------------------------------------- MAP (v_map + v_map_card through v_card)

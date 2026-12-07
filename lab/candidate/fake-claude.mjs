@@ -8,9 +8,14 @@
 //
 // Per user message it lists the loopback tools and, for every directive in the prompt
 //   FAKECC call <tool> <json args>
-// calls that tool once, in order. The reply text reports both, and every step is appended to
+// calls that tool once, in order ("$REF" in the args is replaced by the last `ref=<32 hex>` an
+// earlier call in the same message returned). The reply text reports both, and every step is appended to
 // $FAKE_CLAUDE_LOG (or <this dir>/fake-claude.jsonl) with this process's pid and start time, so a
 // test can tell a reused live process from a fresh one.
+//
+// A fresh process gets the earlier messages of the conversation in its prompt, so only the part from
+// the last test tag (ZV...) on is this message's, and a tag already answered (it is in the log) is
+// not run again: a message without a new tag (a card tap) gets a reply with no calls.
 //
 // What this does NOT model: how the real Claude Code caches the tool list (it reads it once per
 // process start and on notifications/tools/list_changed, which the 9.1 loopback never sends).
@@ -29,6 +34,7 @@ const argv = process.argv.slice(2);
 const log = (event) => {
   try { fs.appendFileSync(LOG, `${JSON.stringify({ at: new Date().toISOString(), pid: process.pid, started, ...event })}\n`); } catch {}
 };
+const readLog = () => { try { return fs.readFileSync(LOG, 'utf8').split('\n').filter(Boolean).map((l) => JSON.parse(l)); } catch { return []; } };
 const out = (message) => process.stdout.write(`${JSON.stringify(message)}\n`);
 
 if (argv[0] === '--version' || argv[0] === '-v') {
@@ -82,7 +88,13 @@ async function handleUser(message) {
   const text = typeof content === 'string' ? content : (Array.isArray(content) ? content.filter((b) => b?.type === 'text').map((b) => b.text).join('\n') : '');
   const turn = randomUUID().slice(0, 8);
   // A test tag (ZV...) in the prompt is echoed so the test can match this reply to its turn.
-  const lines = [`FAKECC ${text.match(/\bZV[\w-]+/u)?.[0] ?? '-'}`];
+  const tags = [...text.matchAll(/\bZV[\w-]+/gu)];
+  const lastTag = tags.at(-1);
+  const answered = lastTag && readLog().some((e) => e.kind === 'reply' && String(e.reply ?? '').startsWith(`FAKECC ${lastTag[0]}\n`));
+  const tag = lastTag && !answered ? lastTag[0] : '-';
+  const own = tag === '-' ? (tags.length ? '' : text) : text.slice(lastTag.index);
+  log({ kind: 'message', turn, tag, chars: text.length, tail: text.slice(-200) });
+  const lines = [`FAKECC ${tag}`];
   const server = servers.openclaw;
   let names = [];
   if (server) {
@@ -91,7 +103,7 @@ async function handleUser(message) {
       const listed = await mcp(server, 'tools/list', {});
       names = (listed.tools ?? []).map((t) => t.name);
       const schemas = Object.fromEntries((listed.tools ?? []).filter((t) => /^zr_|_zr_/u.test(t.name)).map((t) => [t.name, t.inputSchema?.required ?? []]));
-      log({ kind: 'tools', turn, count: names.length, zr: names.filter((n) => /zr_/u.test(n)), required: schemas });
+      log({ kind: 'tools', turn, count: names.length, zr: names.filter((n) => /zr_/u.test(n)), v: names.filter((n) => /^v_/u.test(n)), required: schemas });
       lines.push(`FAKECC tools=${names.filter((n) => /zr_/u.test(n)).sort().join(',') || '-'} pid=${process.pid}`);
     } catch (error) {
       log({ kind: 'tools-error', turn, error: String(error.message ?? error) });
@@ -100,10 +112,13 @@ async function handleUser(message) {
   } else {
     lines.push('FAKECC no-openclaw-mcp');
   }
-  for (const [, tool, rawArgs] of server ? text.matchAll(/FAKECC call (\S+) (\{[^\n]*?\})(?=\s|$)/gu) : []) {
+  let lastRef = '';
+  for (const [, tool, rawArgs] of server ? own.matchAll(/FAKECC call (\S+) (\{[^\n]*?\})(?=\s|$)/gu) : []) {
     try {
-      const result = await mcp(server, 'tools/call', { name: tool, arguments: JSON.parse(rawArgs) });
-      const resultText = (result.content ?? []).filter((b) => b?.type === 'text').map((b) => b.text).join(' ').slice(0, 400);
+      const result = await mcp(server, 'tools/call', { name: tool, arguments: JSON.parse(rawArgs.replaceAll('$REF', lastRef)) });
+      const fullText = (result.content ?? []).filter((b) => b?.type === 'text').map((b) => b.text).join(' ');
+      lastRef = fullText.match(/ref=([0-9a-f]{32})/u)?.[1] ?? lastRef;
+      const resultText = fullText.slice(0, 400);
       log({ kind: 'call', turn, tool, isError: result.isError === true, text: resultText });
       lines.push(`FAKECC call ${tool} ${result.isError ? 'ERROR' : 'OK'}: ${resultText}`);
     } catch (error) {

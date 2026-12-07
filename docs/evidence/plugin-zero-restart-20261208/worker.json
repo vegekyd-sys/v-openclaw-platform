@@ -1,0 +1,322 @@
+{
+ "kind": "plugin-zero-restart",
+ "harness": "worker",
+ "map": true,
+ "startedAt": "2026-12-07T18:12:15.810Z",
+ "notes": [
+  "mock Feishu: loopback API, synthetic app credentials, real platform hosts blocked",
+  "{\"key\":\"agent:makaron:feishu:direct:ou_…\",\"ok\":true}"
+ ],
+ "phases": {
+  "A": {
+   "ms": 10635,
+   "names": [],
+   "render": {
+    "rev": "0.1.0-babba106",
+    "raw": "{\"id\":\"v-render\",\"pid\":2571815,\"process\":\"gateway\",\"shellVersion\":\"1.0.3\",\"surfaceSha256\":\"9df146d4c380c5f0ead12353b7c7f85992d2dae40c03c04732a483a721d14abe\",\"rev\":\"0.1.0-babba106\",\"swappedAt\":1796667213302,\"lastError\":null,\"heapUsed\":348106032,\"current\":\"0.1.0-babba106\",\"currentError\":null,\"active\":"
+   }
+  },
+  "ADD": {
+   "rev": "1.0.0-eb3a1434",
+   "publish": {
+    "ms": 456,
+    "names": [
+     "v_zr_ping"
+    ]
+   },
+   "pidsSame": {
+    "gateway": true,
+    "node": true
+   }
+  },
+  "UPD": {
+   "rev": "1.0.0-4848958a",
+   "publish": {
+    "ms": 607,
+    "names": [
+     "v_zr_new",
+     "v_zr_ping"
+    ]
+   },
+   "pidsSame": {
+    "gateway": true,
+    "node": true
+   }
+  },
+  "BAD": {
+   "checkRefused": true,
+   "switchRefused": true,
+   "afterBroken": "ping PZRB-C99E49 args={\"word\":\"x\"}",
+   "currentAfterBroken": "back to v2",
+   "throwerStaged": true,
+   "throwerCalls": [
+    "工具出错（internal）。不要编造结果。",
+    "工具出错（internal）。不要编造结果。",
+    "工具出错（internal）。不要编造结果。",
+    "ping PZRB-C99E49 args={\"word\":\"t3\"}"
+   ],
+   "currentAfterThrower": "back to v2",
+   "history": [
+    "zr staged 1.0.0-4848958a",
+    "zr switch 1.0.0-4848958a from 1.0.0-eb3a1434",
+    "zr loaded 1.0.0-4848958a",
+    "zr proven 1.0.0-4848958a",
+    "zr refused 1.0.0-b6d61055 Unexpected token ';'",
+    "zr rollback 1.0.0-b6d61055 load-failed: Unexpected token ';' -> 1.0.0-4848958a",
+    "zr staged 1.0.0-c50c5510",
+    "zr switch 1.0.0-c50c5510 from 1.0.0-4848958a",
+    "zr loaded 1.0.0-c50c5510",
+    "zr rollback 1.0.0-c50c5510 3 failures in a row -> 1.0.0-4848958a"
+   ],
+   "pidsSame": {
+    "gateway": true,
+    "node": true
+   }
+  },
+  "CARD": {
+   "rev": "1.0.0-716f0689",
+   "publish": {
+    "ms": 302,
+    "names": [
+     "v_demo_card",
+     "v_zr_new",
+     "v_zr_ping"
+    ]
+   },
+   "card": {
+    "buttons": 3,
+    "image": true
+   },
+   "clickHttp": 200,
+   "userTurnSeen": true,
+   "pickedReply": "PICKED 饭",
+   "pidsSame": {
+    "gateway": true,
+    "node": true
+   }
+  },
+  "RNDR": {
+   "rev": "0.1.0-456ce247",
+   "answer": "卡片已发出[r2]。不用再把卡片里的内容重复一遍。",
+   "status": "{\"id\":\"v-render\",\"pid\":2571815,\"process\":\"gateway\",\"shellVersion\":\"1.0.3\",\"surfaceSha256\":\"9df146d4c380c5f0ead12353b7c7f85992d2dae40c03c04732a483a721d14abe\",\"rev\":\"0.1.0-456ce247\",\"swappedAt\":1796667270940,\"lastError\":null,\"heapUsed\":527515296,\"current\":\"0.1.0-456ce247\",\"currentError\":null,\"active\":",
+   "pidsSame": {
+    "gateway": true,
+    "node": true
+   }
+  },
+  "DEL": {
+   "publish": {
+    "ms": 412,
+    "names": [
+     "v_demo_card"
+    ]
+   },
+   "pidsSame": {
+    "gateway": true,
+    "node": true
+   },
+   "moduleCalls": 0
+  },
+  "MAP": {
+   "rev": "0.1.0-1b7896f7",
+   "publish": {
+    "ms": 453,
+    "names": [
+     "v_demo_card",
+     "v_map",
+     "v_map_card"
+    ]
+   },
+   "pickCard": {
+    "rows": 3,
+    "image": true,
+    "navLinks": 3
+   },
+   "userTurnSeen": true,
+   "secondTools": [
+    "v_map_card",
+    "v_card"
+   ],
+   "secondReply": "PICKED W CAFÉ SH The Beats (新天地店)",
+   "placeCard": {
+    "image": true,
+    "nav": true
+   },
+   "pidsSame": {
+    "gateway": true,
+    "node": true
+   }
+  }
+ },
+ "turns": {
+  "T1": {
+   "reply": "ZR1 ping PZRA-10F2BA",
+   "replyMs": 3975,
+   "moduleCalls": [
+    {
+     "label": "v1",
+     "name": "zr_ping",
+     "args": {}
+    }
+   ],
+   "toolCalls": [
+    "v_zr_ping"
+   ],
+   "toolResults": [
+    "v_zr_ping: ping PZRA-10F2BA"
+   ],
+   "session": {
+    "model": "deepseek-flash",
+    "harness": "vlab-worker"
+   },
+   "renderLog": [],
+   "guardLog": []
+  },
+  "T2": {
+   "reply": "ZR2 ping PZRB-C99E49 args={\"word\":\"apple\"} | new PZRN-B5A70D",
+   "replyMs": 1654,
+   "moduleCalls": [
+    {
+     "label": "v2",
+     "name": "zr_ping",
+     "args": {
+      "word": "apple"
+     }
+    },
+    {
+     "label": "v2",
+     "name": "zr_new",
+     "args": {}
+    }
+   ],
+   "toolCalls": [
+    "v_zr_ping",
+    "v_zr_new"
+   ],
+   "toolResults": [
+    "v_zr_ping: ping PZRB-C99E49 args={\"word\":\"apple\"}",
+    "v_zr_new: new PZRN-B5A70D"
+   ],
+   "session": {
+    "model": "deepseek-flash",
+    "harness": "vlab-worker"
+   },
+   "renderLog": [],
+   "guardLog": []
+  },
+  "T3": {
+   "reply": "CARD_OK",
+   "replyMs": 2747,
+   "moduleCalls": [],
+   "toolCalls": [
+    "v_demo_card",
+    "v_card"
+   ],
+   "toolResults": [
+    "v_demo_card: 卡片已准备好：调用 v_card，ref=19726ef4fcd237751fc582ccc84baca5",
+    "v_card: 卡片已发出。不用再把卡片里的内容重复一遍。"
+   ],
+   "session": {
+    "model": "deepseek-flash",
+    "harness": "vlab-worker"
+   },
+   "renderLog": [],
+   "guardLog": []
+  },
+  "T4": {
+   "reply": "NO_SUCH_TOOL",
+   "replyMs": 573,
+   "moduleCalls": [],
+   "toolCalls": [],
+   "toolResults": [],
+   "session": {
+    "model": "deepseek-flash",
+    "harness": "vlab-worker"
+   },
+   "renderLog": [],
+   "guardLog": []
+  },
+  "T5": {
+   "reply": "CARDS_SENT",
+   "replyMs": 14102,
+   "moduleCalls": [],
+   "toolCalls": [
+    "v_map",
+    "v_map_card",
+    "v_card"
+   ],
+   "toolResults": [
+    "v_map: structuredContent:\n{\n  \"action\": \"find\",\n  \"anchor\": \"新天地时尚二期\",\n  \"center\": {\n    \"lat\": 31.217483,\n    \"lng\": 121.475348\n  },\n  \"city\": \"上海市\",\n  \"datum\": \"gcj0",
+    "v_map_card: 卡片已准备好：调用 v_card，ref=5b5377ccf4a4eb4d50fdf82118e87d04。用户点「选这家」会发来「我选 N. 名字（id …）」，到时用那个 id 接着办。",
+    "v_card: 卡片已发出[r2]。不用再把卡片里的内容重复一遍。"
+   ],
+   "session": {
+    "model": "deepseek-flash",
+    "harness": "vlab-worker"
+   },
+   "renderLog": [],
+   "guardLog": []
+  }
+ },
+ "files": {
+  "v-tool-host/server.mjs": "2eeb75ad20c646a0",
+  "v-tool-host/vtool.mjs": "9f17a6b4aeaba2ac",
+  "v-tool-host/lib/host.mjs": "6d17f7d109334295",
+  "v-tool-host/lib/spool.mjs": "7973c9cb136b594a",
+  "v-render/impl/render-tool.mjs": "ed1ee3b0ec083f36",
+  "v-render/impl/feishu.mjs": "efd2efde2cb93835"
+ },
+ "workerPatch": true,
+ "renderRev": "0.1.0-babba106",
+ "gateway": {
+  "readyMs": 94858,
+  "pid": 2571815,
+  "plugins": [
+   "18:13:31.703 2026-12-08T02:13:31.703+08:00 [plugins] v-node-tool-guard: registered role=gateway owners=1 policyFile=set",
+   "18:13:33.305 2026-12-08T02:13:33.304+08:00 [plugins] v-render: running rev 0.1.0-babba106",
+   "18:13:33.440 2026-12-08T02:13:33.440+08:00 [gateway] http server listening (13 plugins: anthropic, browser, codex, crabbox, feishu, google, memory-core, openai, openrouter, v-node-tool-guard, v-render, vlab-agent-worker-isolation, xai; 9.8s)",
+   "18:13:33.660 2026-12-08T02:13:33.660+08:00 [plugins] v-node-tool-guard: registered role=gateway owners=1 policyFile=set",
+   "18:13:33.843 2026-12-08T02:13:33.842+08:00 [plugins] v-node-tool-guard: registered role=gateway owners=1 policyFile=set"
+  ]
+ },
+ "hostHistory": [
+  "zr staged 1.0.0-eb3a1434",
+  "zr switch 1.0.0-eb3a1434",
+  "zr loaded 1.0.0-eb3a1434",
+  "zr proven 1.0.0-eb3a1434",
+  "zr staged 1.0.0-4848958a",
+  "zr switch 1.0.0-4848958a from 1.0.0-eb3a1434",
+  "zr loaded 1.0.0-4848958a",
+  "zr proven 1.0.0-4848958a",
+  "zr refused 1.0.0-b6d61055 Unexpected token ';'",
+  "zr rollback 1.0.0-b6d61055 load-failed: Unexpected token ';' -> 1.0.0-4848958a",
+  "zr staged 1.0.0-c50c5510",
+  "zr switch 1.0.0-c50c5510 from 1.0.0-4848958a",
+  "zr loaded 1.0.0-c50c5510",
+  "zr rollback 1.0.0-c50c5510 3 failures in a row -> 1.0.0-4848958a",
+  "card-demo staged 1.0.0-716f0689",
+  "card-demo switch 1.0.0-716f0689",
+  "card-demo loaded 1.0.0-716f0689",
+  "card-demo proven 1.0.0-716f0689",
+  "zr remove 1.0.0-4848958a",
+  "zr off 1.0.0-4848958a",
+  "map staged 0.1.0-1b7896f7",
+  "map switch 0.1.0-1b7896f7",
+  "map loaded 0.1.0-1b7896f7",
+  "map proven 0.1.0-1b7896f7"
+ ],
+ "verdict": "pass",
+ "finishedAt": "2026-12-07T18:15:06.014Z",
+ "nodeHostLines": [],
+ "candidate": {
+  "id": "candidate-60f7c194-59de-4cac-8b84-c83a13a16533",
+  "ok": true,
+  "sourceCommit": "8c0270be9bd810bf6408d609a9e347a8c1779fc2",
+  "branch": "claude/plugin-zero-restart",
+  "dirty": true,
+  "inputSha256": "c2216cead2c5fde9e5dff6b387e9d2c71467c13b1df456723c746d52d0093d02",
+  "baseRelease": "release-20261207-node-mcp-recovery",
+  "runtimeSha": "d1e64dd446a682cefd4288ec02a26b5457d78949043cce7b4c0a1f6f57b59b03",
+  "totalServerMs": 205940
+ }
+}

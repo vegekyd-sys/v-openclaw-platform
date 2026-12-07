@@ -6,7 +6,7 @@ import { test } from "node:test";
 import { fileURLToPath } from "node:url";
 
 import { build } from "../build.mjs";
-import { conversationOf, createImpl } from "../impl/render-tool.mjs";
+import { chatTypeOf, conversationOf, createImpl, stampCallbacks } from "../impl/render-tool.mjs";
 import { failImage, putImage, writeRender } from "../impl/spool.mjs";
 
 const here = path.dirname(fileURLToPath(import.meta.url));
@@ -127,6 +127,27 @@ test("conversationOf: delivery context first, then the session key", () => {
   assert.equal(conversationOf({ sessionKey: "agent:makaron:feishu:direct:ou_9" }).target, "ou_9");
   assert.equal(conversationOf({ sessionKey: "agent:makaron:feishu:direct:ou_9" }).channel, "feishu");
   assert.equal(conversationOf({ sessionKey: "agent:makaron:main" }).via, "none");
+});
+
+test("card callbacks carry the conversation they were sent into", async () => {
+  const quick = (q) => ({ tag: "button", behaviors: [{ type: "callback", value: { oc: "ocf1", k: "quick", a: "feishu.payload.button", q } }] });
+  const own = { oc: "ocf1", k: "quick", a: "x", q: "keep", c: { t: "group", h: "oc_other" } };
+  const buttons = { schema: "2.0", body: { elements: [quick("我选 1. 面"), { tag: "button", behaviors: [{ type: "callback", value: own }] }, { tag: "button", behaviors: [{ type: "open_url", default_url: "https://example.invalid" }] }] } };
+  const stamped = stampCallbacks(buttons, { chatType: "group", chatId: "oc_room" });
+  assert.deepEqual(stamped.body.elements[0].behaviors[0].value.c, { t: "group", h: "oc_room" });
+  assert.deepEqual(stamped.body.elements[1].behaviors[0].value.c, { t: "group", h: "oc_other" }, "a value's own c stays");
+  assert.equal(stamped.body.elements[2].behaviors[0].c, undefined);
+  assert.deepEqual(stampCallbacks(buttons, { chatType: "p2p", chatId: "oc_dm" }).body.elements[0].behaviors[0].value.c, { t: "p2p" });
+  assert.equal(chatTypeOf({ sessionKey: "agent:makaron:feishu:direct:ou_1" }), "p2p");
+  assert.equal(chatTypeOf({ sessionKey: "agent:makaron:feishu:group:oc_1" }), "group");
+  assert.equal(chatTypeOf({}, { receiveIdType: "open_id" }), "p2p");
+
+  const spool = tmp();
+  const { calls, fetchImpl } = fakeFeishu();
+  const impl = await createImpl({ config: { spoolDir: spool }, fetchImpl });
+  const ref = writeRender(spool, { tool: "v_x", text: "fallback", feishu: buttons });
+  assert.equal((await impl.tools.v_card({ ...OWNER_DM, sessionKey: "agent:makaron:feishu:direct:ou_owner" }, "c", { ref })).details.sent, true);
+  assert.deepEqual(calls.find((c) => c.kind === "send").card.body.elements[0].behaviors[0].value.c, { t: "p2p" });
 });
 
 test("build: shell + release + current; the shell is the vendored hotswap shell", () => {
