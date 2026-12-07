@@ -110,7 +110,8 @@ v_map 每次都带 MCP `structuredContent`，模型直接拿数据（`impl.mjs` 
 节点上的 MCP server 拿不到会话和飞书凭据，所以卡片由 Gateway 上一个很小的插件 `v-map-cards` 发，工具名 `map_card`：
 - `{kind: "place", ids: [id], metres?: [m]}`：地图卡。高德静态图（只画这个地点）、名字、地址、距离、评分、人均、今天的营业时间、电话；按钮「导航」（高德导航）和「在高德查看」。
 - `{kind: "pick", ids: [2–6 个 id], metres?: [...]}`：目的地卡。一张静态图，标号 1–N；每家一行，「选这家」+「导航」。点「选这家」用 OpenClaw 飞书的 quick 回调，以**点的人**的身份在同一个会话里发「我选 N. 名字（id …）」，V 接着办（比如发地图卡、查路线）。24 小时后点无效。
-- 静态图：高德 `restapi /v3/staticmap`（同一把 Web key）取图，以机器人身份上传到飞书（`im/v1/images`，卡片不能引用外部图片），没图也照样发卡片，`details.imageWhy` 写原因（不含 key 和 URL）。
+- 静态图：高德 `restapi /v3/staticmap`（同一把 Web key，scale 1，约 75 KB），先经上海转发取（新增 `POST /staticmap`，回原始图片字节；旧版转发回 404 就从 V 直接取），再以机器人身份上传到飞书（`im/v1/images`，卡片不能引用外部图片）。卡片最多等图 2.5 s（`imageWaitMs`）：没到就先发不带图的，图到了再把**同一张卡片**改成带图的（`details.image` 为 `"later"`）。取不到图卡片照样能用，`details.imageWhy` 写原因（不含 key 和 URL）。
+  - 为什么这么做：从 VLab（新加坡）直连高德，scale 2 的图（282 KB）要 58 s，scale 1（74 KB）6–9 s，一次查询 2.4 s（2026-12-07 22:2x CST 实测）。Node 的 `fetch` 每个地址只等 250 ms，从新加坡连高德全部超时（`UND_ERR_CONNECT_TIMEOUT`），所以图和查询一样走 `amap.mjs` 自己的连接（每个地址 3 s、长连接）。
 - 不是飞书的会话（Telegram、语音、CLI）：返回 `{sent: false, text}`，模型把文字发出去（序号列表，「回复序号选择」）。
 - 地点只认 `places.json` 里的 id；不认识的 id 拒绝。
 
@@ -175,9 +176,10 @@ Tianyi 同意把上海机器当 VLab 用之后，开发阶段就换上了新版�
 
 **V 自己更新和卡片**（在节点形态上线之后）：
 1. 节点配置的 `servers.v.env` 加 `V_MAP_ROOT`（openclaw 可写，比如 `~/.openclaw/v-map`），`args` 指向一个固定位置的 `server.mjs`；第一次用 `release.mjs stage` + `switch` 放进首个 rev。重启节点，Gateway 不动。
-2. 卡片插件 `v-map-cards`：`node apps/v-map/build.mjs <dir> --cards` 装到 `/opt/v-map/cards`（或 openclaw 可写的目录，V 才能自己换 rev），主配置和 `worker-openclaw.json` 两份都加：`plugins.load.paths` 加插件目录，`plugins.allow` 加 `v-map-cards`，`plugins.entries.v-map-cards = {enabled: true, config: {placesFile: <V_MAP_STATE_DIR>/places.json, keyFile}}`（与 VLab candidate 一致）。**这一步要重启一次 Gateway**（9.1 插件工具清单启动时锁死），之后卡片代码热换。用 `--while-stopped` 停机时写配置。
-3. skill：`skill/SKILL.md` 装进 V 的 skills。
-4. 核对：`v-map-cards.hotswap.status`；Tianyi 私聊里一次「附近咖啡发卡片让我选」→ 点一行 → 地图卡；四个 harness 各一次（/vcc 在 VLab 测不了，见下）。
+2. 上海转发换成带 `/staticmap` 的版本（`build.mjs --relay`，做法同下面「插件形态」第 6 步；旧的查询接口逐字节不变）。不换也能用，只是图从 V 直取，经常要「先发卡片、后补图」。一张图约 75 KB；上海机器上行约 3 Mbit、还承载语音设备，一张图约占 0.2 s。
+3. 卡片插件 `v-map-cards`：`node apps/v-map/build.mjs <dir> --cards` 装到 `/opt/v-map/cards`（或 openclaw 可写的目录，V 才能自己换 rev），主配置和 `worker-openclaw.json` 两份都加：`plugins.load.paths` 加插件目录，`plugins.allow` 加 `v-map-cards`，`plugins.entries.v-map-cards = {enabled: true, config: {placesFile: <V_MAP_STATE_DIR>/places.json, keyFile, relayUrls: [<同 V_MAP_RELAY_URLS>]}}`（与 VLab candidate 一致）。**这一步要重启一次 Gateway**（9.1 插件工具清单启动时锁死），之后卡片代码热换。用 `--while-stopped` 停机时写配置。
+4. skill：`skill/SKILL.md` 装进 V 的 skills。
+5. 核对：`v-map-cards.hotswap.status`；Tianyi 私聊里一次「附近咖啡发卡片让我选」→ 点一行 → 地图卡；四个 harness 各一次（/vcc 在 VLab 测不了，见下）。
 
 **插件形态**（不推荐，开关都要重启 Gateway）。第一次装要重启一次 Gateway（9.1 的工具清单在启动时锁死）。那一次要装的：
 
