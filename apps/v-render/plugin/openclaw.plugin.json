@@ -1,0 +1,44 @@
+{
+  "id": "v-render",
+  "name": "V Render",
+  "description": "Sends cards that node tools prepared (render refs) into the conversation the turn came from.",
+  "activation": {
+    "onStartup": true
+  },
+  "contracts": {
+    "tools": [
+      "v_card"
+    ]
+  },
+  "configSchema": {
+    "type": "object",
+    "additionalProperties": false,
+    "required": ["spoolDir"],
+    "properties": {
+      "spoolDir": {
+        "type": "string",
+        "description": "The render spool the tool host writes (V_RENDER_SPOOL on the tool node). Same host only."
+      },
+      "imageWaitMs": {
+        "type": "integer",
+        "minimum": 0,
+        "maximum": 10000,
+        "description": "How long a card waits for its pictures before it goes without them (default 2500); late pictures are patched into the sent card."
+      },
+      "imagePatchMs": {
+        "type": "integer",
+        "minimum": 0,
+        "maximum": 120000,
+        "description": "How long after sending a late picture is still patched in (default 45000)."
+      },
+      "ownerOnlyUnlessPublic": {
+        "type": "boolean",
+        "description": "When set with policyFile, a ref from a tool that is not public in the node tool policy only renders for the owner."
+      },
+      "policyFile": {
+        "type": "string",
+        "description": "The node tool guard's policy file (public globs), read live."
+      }
+    }
+  }
+}
