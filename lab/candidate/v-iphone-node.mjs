@@ -4,7 +4,7 @@
 //     dials, the Poki worker and its queue, the control entry with a private token;
 //   - a real `openclaw node run` with the MCP server (apps/v-iphone/mcp/server.mjs) as server
 //     "iphone", so the Gateway names the tools iphone_look / iphone_do / iphone_skills / iphone_ask_poki;
-//   - a private Gateway with the v-node-tool-guard plugin (#760; owner only, the default for node
+//   - a private Gateway with the v-node-tool-guard plugin (#760, in the release since 12-07; owner only, the default for node
 //     tools; holder/details direct-only), in both configs, plus the worker's node-tool patch.
 // Made up: the phone. A fake Poki (its own Ed25519 key) dials the service, answers with per-run nonces
 // and dials again when the service restarts. Feishu is the local mock (signed webhook, no real sends).
