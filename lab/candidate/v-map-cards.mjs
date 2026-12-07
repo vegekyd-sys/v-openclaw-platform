@@ -76,6 +76,21 @@ function wire(cfg) {
   if (Array.isArray(cfg.plugins.allow) && !cfg.plugins.allow.includes("v-map-cards")) cfg.plugins.allow.push("v-map-cards");
   cfg.plugins.entries["v-map-cards"] = structuredClone(cardsEntry);
 }
+// ------------------------------------------------------------------ the relay (when no tunnels)
+let relay = null;
+let relayUrls = (process.env.MAP_RELAY_URLS ?? "").split(",").map((u) => u.trim()).filter(Boolean);
+if (!relayUrls.length) {
+  const { createRelayServer } = await import(pathToFileURL(path.join(mapDir, "impl", "relay.mjs")).href);
+  relay = createRelayServer();
+  const port = await S.freePort({ exclude: [cand.port, cand.webhook.port] });
+  await new Promise((r) => relay.listen(port, "127.0.0.1", r));
+  relayUrls = [`http://127.0.0.1:${port}`, `http://127.0.0.1:${port}`];
+}
+summary.relay = process.env.MAP_RELAY_URLS ? `shanghai (${relayUrls.length} tunnels)` : "loopback on VLab";
+
+// The cards fetch their picture through the same relay (the Shanghai one on V).
+cardsEntry.config.relayUrls = relayUrls;
+
 const config = JSON.parse(fs.readFileSync(cand.configPath, "utf8"));
 wire(config);
 config.gateway.nodes = { ...(config.gateway.nodes ?? {}), pairing: { ...(config.gateway.nodes?.pairing ?? {}), sshVerify: false, autoApproveCidrs: ["127.0.0.1/32", "::1/128"] } };
@@ -122,18 +137,6 @@ async function copyChatgptLogin() {
   return Math.round(minLeft / 60000);
 }
 if (HARNESS === "vcodex") summary.chatgptTokenMinutesLeft = await copyChatgptLogin();
-
-// ------------------------------------------------------------------ the relay (when no tunnels)
-let relay = null;
-let relayUrls = (process.env.MAP_RELAY_URLS ?? "").split(",").map((u) => u.trim()).filter(Boolean);
-if (!relayUrls.length) {
-  const { createRelayServer } = await import(pathToFileURL(path.join(mapDir, "impl", "relay.mjs")).href);
-  relay = createRelayServer();
-  const port = await S.freePort({ exclude: [cand.port, cand.webhook.port] });
-  await new Promise((r) => relay.listen(port, "127.0.0.1", r));
-  relayUrls = [`http://127.0.0.1:${port}`, `http://127.0.0.1:${port}`];
-}
-summary.relay = process.env.MAP_RELAY_URLS ? `shanghai (${relayUrls.length} tunnels)` : "loopback on VLab";
 
 // ------------------------------------------------------------------ the node and its MCP server
 const nodeConfigPath = path.join(zr, "node-openclaw.json");
@@ -301,7 +304,15 @@ try {
   // ---------------------------------------------------------------- self-update under a live node
   const u = (summary.selfUpdate = {});
   const nodePid = node.pid;
-  const ask = () => invoke({ action: "find", query: "咖啡", near: "上海新天地" });
+  // VLab asks Amap from Singapore (loopback relay): an evening timeout is the link, not the release; ask again.
+  u.lookupTimeouts = 0;
+  const ask = async () => {
+    for (let i = 0; ; i++) {
+      const r = await invoke({ action: "find", query: "咖啡", near: "上海新天地" });
+      if (i >= 2 || !/地图没查到（timeout）/u.test(r.text ?? "")) return r;
+      u.lookupTimeouts++;
+    }
+  };
   // OpenClaw puts the structuredContent JSON in front of the text: take the summary line by content.
   const head = (r) => r.text.split("\n").find((l) => /附近（高德/u.test(l)) ?? r.text.slice(0, 120);
   const a1 = await ask();
@@ -362,8 +373,13 @@ try {
     c.firstTools = S.toolCalls(sent.transcript).map((x) => x.name);
     const pick = cardsIn(S.DM_CHAT).slice(before).find((m) => JSON.stringify(m.card ?? {}).includes("我选 1."));
     assert(pick, `no pick card in the DM; tools=${JSON.stringify(c.firstTools)} reply=${c.firstReply} log=${JSON.stringify(cand.logSince(mark, /map_card|v-map-cards/u, 6))}`);
+    // The picture may come after the card (patched into it): wait for it a while.
+    const withMap = (id) => S.maybeUntil(async () => cardsIn(S.DM_CHAT).find((m) => m.id === id && /img_mock_/u.test(JSON.stringify(m.card ?? {}))) ?? null, { timeoutMs: 45_000, intervalMs: 1000 });
+    const pickMapAt = Date.now();
+    const pickWithMap = await withMap(pick.id);
+    c.pickMapWaitMs = pickWithMap ? Date.now() - pickMapAt : null;
     const pickButtons = buttons(pick.card).filter((b) => b.behaviors?.some((x) => x.type === "callback"));
-    c.pickCard = { title: pick.card.header?.title?.content, rows: pickButtons.length, image: /img_mock_/u.test(JSON.stringify(pick.card)), navLinks: (JSON.stringify(pick.card).match(/uri\.amap\.com\/navigation/gu) ?? []).length, distances: /\d+ m|\d+(\.\d)? km/u.test(JSON.stringify(pick.card)) };
+    c.pickCard = { title: pick.card.header?.title?.content, rows: pickButtons.length, image: Boolean(pickWithMap), navLinks: (JSON.stringify(pick.card).match(/uri\.amap\.com\/navigation/gu) ?? []).length, distances: /\d+ m|\d+(\.\d)? km/u.test(JSON.stringify(pick.card)) };
     assert.equal(c.pickCard.rows, 3, "the pick card has no 3 tappable rows");
     const chosen = pickButtons.find((b) => b.behaviors.find((x) => x.type === "callback").value.q.startsWith("我选 2."));
     const value = chosen.behaviors.find((x) => x.type === "callback").value;
@@ -376,7 +392,8 @@ try {
     c.userTurnSeen = picked.transcript.some((m) => m.role === "user" && (m.text ?? "").includes(value.q));
     c.secondTools = S.toolCalls(picked.transcript).map((x) => x.name);
     const place = cardsIn(S.DM_CHAT).find((m) => m.at >= click.at - 1000 && m.card?.header?.title?.content === pickedName);
-    c.placeCard = place ? { title: place.card.header.title.content, image: /img_mock_/u.test(JSON.stringify(place.card)), nav: buttons(place.card).some((b) => b.behaviors?.some((x) => x.type === "open_url" && /uri\.amap\.com\/navigation\?to=/u.test(x.default_url))) } : null;
+    const placeWithMap = place ? await withMap(place.id) : null;
+    c.placeCard = place ? { title: place.card.header.title.content, image: Boolean(placeWithMap), nav: buttons(place.card).some((b) => b.behaviors?.some((x) => x.type === "open_url" && /uri\.amap\.com\/navigation\?to=/u.test(x.default_url))) } : null;
     c.imageWhy = [...new Set([...JSON.stringify([sent.transcript, picked.transcript]).matchAll(/imageWhy\\?"\s*:\s*\\?"([\w -]+)/gu)].map((m) => m[1]))];
     c.images = [...(cand.fake.images ?? new Map()).values()].map((i) => i.bytes);
     c.session = (await cand.sessionEntry(dmKey()))?.agentHarnessId ?? null;
@@ -386,7 +403,8 @@ try {
     assert(c.placeCard?.nav, `no place card with navigation for ${pickedName}; tools=${JSON.stringify(c.secondTools)} reply=${c.secondReply}`);
     assert(c.secondReply?.includes(pickedName), "V did not carry on with the picked place");
     assert.equal(c.placesFileHasDistances, false);
-    assert.equal(c.pickCard.image, true, `the pick card has no map: ${JSON.stringify(c.imageWhy)}`);
+    assert.equal(c.pickCard.image, true, "the pick card never got its map");
+    assert.equal(c.placeCard.image, true, "the place card never got its map");
   }
   summary.verdict = "pass";
 } catch (error) {

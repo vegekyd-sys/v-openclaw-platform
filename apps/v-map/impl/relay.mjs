@@ -10,11 +10,14 @@
 //
 // One relay serves text V and voice V: POST /find, /locate, /route (this tool) and /search (the
 // shape voice's recommend_places used before it moved to this tool; kept until voice switches).
+// POST /staticmap answers the map cards' picture as raw image bytes (markers of public places only).
 import { createHash, randomUUID } from "node:crypto";
 import { Agent, createServer, request } from "node:http";
 import { gunzipSync, gzipSync } from "node:zlib";
 
 import { createAmap, errorCode, MapError, text, validPoint } from "./amap.mjs";
+
+const MAX_MARKERS = 6;
 
 const MAX_BODY = 4096;
 const MODES = new Set(["walking", "bicycling", "driving", "transit"]);
@@ -37,6 +40,11 @@ export function relayFields(op, body = {}) {
   if (op === "find" || op === "search") return { query: text(body.query, 40), near: text(body.near, 60), region, here: validPoint(body.here) };
   if (op === "locate") return { name: text(body.name, 60), region };
   if (op === "route") return { from: end(body.from), to: end(body.to), mode: MODES.has(body.mode) ? body.mode : "", region };
+  if (op === "staticmap") {
+    const places = (Array.isArray(body.places) ? body.places : []).slice(0, MAX_MARKERS).map(validPoint);
+    if (!places.length || places.some((p) => !p)) throw new MapError("bad-request");
+    return { places, numbered: body.numbered === true };
+  }
   throw new MapError("bad-op");
 }
 
@@ -89,7 +97,7 @@ export function createRelayServer({ lookup = (key) => createAmap({ key }), now =
   const server = createServer((incoming, response) => {
     // /health, 404, and every /search answer are byte for byte what the v-voice relay sent.
     if (incoming.method === "GET" && incoming.url === "/health") return answer(response, 200, { ok: true });
-    const op = incoming.method === "POST" ? /^\/(find|locate|route|search)$/u.exec(incoming.url ?? "")?.[1] : null;
+    const op = incoming.method === "POST" ? /^\/(find|locate|route|search|staticmap)$/u.exec(incoming.url ?? "")?.[1] : null;
     if (!op) return answer(response, 404, { ok: false, error: "not found" });
     const legacy = op === "search";
     const key = String(incoming.headers["x-amap-key"] ?? "");
@@ -104,11 +112,18 @@ export function createRelayServer({ lookup = (key) => createAmap({ key }), now =
       const id = `${createHash("sha256").update(key).digest("hex").slice(0, 8)}:${op}:${String(incoming.headers["x-request-id"] ?? randomUUID()).slice(0, 64)}`;
       if (!running.has(id)) {
         const amap = lookupFor(key), signal = AbortSignal.timeout(8000);
-        const work = op === "route" ? amap.route({ ...asked, signal }) : op === "locate" ? amap.locate({ ...asked, signal }) : amap.find({ ...asked, signal });
+        const work = op === "route" ? amap.route({ ...asked, signal }) : op === "locate" ? amap.locate({ ...asked, signal }) : op === "staticmap" ? amap.staticMap({ ...asked, signal }) : amap.find({ ...asked, signal });
         running.set(id, op === "search" ? work.then(legacySearch) : work);
         setTimeout(() => running.delete(id), 20000).unref();
       }
       const started = now();
+      if (op === "staticmap") {
+        try {
+          const { bytes, type } = await running.get(id);
+          response.writeHead(200, { "content-type": type, "content-length": bytes.length, "cache-control": "no-store" });
+          return response.end(bytes);
+        } catch (error) { return answer(response, 502, { ok: false, error: errorCode(error) }); }
+      }
       try { answer(response, 200, { ok: true, found: await running.get(id), ms: now() - started }); }
       catch (error) { answer(response, 502, { ok: false, error: legacy ? legacyErrorText(error) : errorCode(error) }); }
     });
@@ -124,8 +139,10 @@ function post(base, op, body, headers, signal) {
       const chunks = [];
       response.on("data", (chunk) => chunks.push(chunk));
       response.on("end", () => {
+        const raw = Buffer.concat(chunks), type = String(response.headers["content-type"] ?? "");
+        if (response.statusCode === 200 && /^image\//u.test(type)) return resolve({ bytes: raw, type });
         try {
-          const raw = Buffer.concat(chunks), value = JSON.parse((response.headers["content-encoding"] === "gzip" ? gunzipSync(raw) : raw).toString("utf8"));
+          const value = JSON.parse((response.headers["content-encoding"] === "gzip" ? gunzipSync(raw) : raw).toString("utf8"));
           if (value?.ok) resolve(value.found);
           else reject(new MapError(response.statusCode === 404 ? "relay-old" : `relay-${/^[A-Za-z0-9_-]{2,60}$/u.test(String(value?.error)) ? value.error : response.statusCode}`));
         } catch { reject(new MapError("relay-bad-answer")); }
@@ -138,14 +155,14 @@ function post(base, op, body, headers, signal) {
 }
 
 /**
- * V's end: the same find/locate/route as createAmap, asked of the relay at each of `urls` at once.
+ * V's end: the same find/locate/route/staticMap as createAmap, asked of the relay at each of `urls` at once.
  * When none answers in `timeoutMs` (or the relay does not know the operation yet), `direct` (Amap
  * asked from V) answers instead. `via` on the result says which did: "relay" | "direct".
  */
 export function createRelayLookup({ urls = [], key = "", direct = null, timeoutMs = 4000, postImpl = post } = {}) {
   const bases = urls.map((url) => String(url).trim()).filter(Boolean);
-  const ask = (op) => async ({ signal, ...asked } = {}) => {
-    const call = () => direct[op]({ ...asked, signal }).then((found) => ({ found, via: "direct" }));
+  const ask = (op, method = op) => async ({ signal, ...asked } = {}) => {
+    const call = () => direct[method]({ ...asked, signal }).then((found) => ({ found, via: "direct" }));
     if (!bases.length) return call();
     // (The slower answer is let finish rather than cut off: cutting it would close that tunnel's kept-open connection.)
     const body = Buffer.from(JSON.stringify(relayFields(op, asked))), id = randomUUID();
@@ -160,5 +177,5 @@ export function createRelayLookup({ urls = [], key = "", direct = null, timeoutM
       return call();
     }
   };
-  return { available: Boolean(key), find: ask("find"), locate: ask("locate"), route: ask("route") };
+  return { available: Boolean(key), find: ask("find"), locate: ask("locate"), route: ask("route"), staticMap: ask("staticmap", "staticMap") };
 }

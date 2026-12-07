@@ -10,12 +10,14 @@ import test from "node:test";
 import { fileURLToPath } from "node:url";
 
 import { createImpl } from "../impl/card-tool.mjs";
+import { createAmap } from "../impl/amap.mjs";
+import { createRelayLookup, createRelayServer } from "../impl/relay.mjs";
 import { cardText, feishuCard, pickText, staticMapUrl } from "../impl/cards.mjs";
 
 const here = path.dirname(fileURLToPath(import.meta.url));
 const PLACES = [0, 1, 2].map((i) => ({ id: `0123456789a${i}`, name: `测试咖啡${i}`, lat: 31.2 + i / 1000, lng: 121.4 + i / 1000, address: `测试路 ${i} 号`, rating: { value: 4.6, of: 5 }, hours: { span: "08:00–22:00", day: "2026-12-07" }, phone: "021-1234567" }));
 
-function world({ image = true } = {}) {
+function world({ image = true, imageDelayMs = 0 } = {}) {
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), "vmap-cards-"));
   const placesFile = path.join(dir, "places.json");
   fs.writeFileSync(placesFile, JSON.stringify(PLACES.map(({ id, ...p }) => [id, p])));
@@ -26,6 +28,7 @@ function world({ image = true } = {}) {
   const fetchImpl = async (url, init = {}) => {
     const u = String(url);
     calls.push({ url: u, body: init.body });
+    if (u.startsWith("https://restapi.amap.com/v3/staticmap")) await new Promise((r) => setTimeout(r, imageDelayMs));
     if (u.startsWith("https://restapi.amap.com/v3/staticmap")) return image ? { ok: true, status: 200, headers: new Headers({ "content-type": "image/png" }), arrayBuffer: async () => new Uint8Array([1, 2, 3]).buffer } : json({ status: "0", info: "INVALID_USER_KEY" });
     if (u.includes("tenant_access_token")) return json({ code: 0, tenant_access_token: "t", expire: 7200 });
     if (u.includes("/im/v1/images")) return json({ code: 0, data: { image_key: "img_v3_map" } });
@@ -116,4 +119,45 @@ test("cards release path: stage, check, switch; a release whose pick rows cannot
   assert.equal(good.code, 0, JSON.stringify(good.out));
   assert.equal(cli("switch", good.out.rev).out.ok, true);
   assert.equal(fs.readFileSync(path.join(root, "current"), "utf8").trim(), good.out.rev);
+});
+
+test("a slow picture: the card goes at once and the map is patched into the same card", async () => {
+  const w = world({ imageDelayMs: 150 });
+  const store = {};
+  const impl = await createImpl({ config: { placesFile: w.placesFile, keyFile: w.keyFile, imageWaitMs: 20 }, store, fetchImpl: w.fetchImpl, now: w.now });
+  const r = await impl.tools.map_card({ messageChannel: "feishu", deliveryContext: { to: "user:ou_test" }, config: w.config }, "call_1", { kind: "pick", ids: PLACES.map((p) => p.id) });
+  assert.equal(r.details.image, "later");
+  assert.doesNotMatch(JSON.stringify(sentCard(w.calls)), /img_key/u, "sent without waiting");
+  await Promise.all([...store.pending]);
+  const patch = w.calls.find((c) => c.url.includes("/im/v1/messages/om_card"));
+  assert.ok(patch, "no patch");
+  const patched = JSON.parse(JSON.parse(patch.body).content);
+  assert.match(JSON.stringify(patched), /"img_key":"img_v3_map"/u);
+  assert.equal(patched.body.elements[0].img_key, "img_v3_map");
+  assert.deepEqual({ ...patched, body: { elements: patched.body.elements.slice(1) } }, sentCard(w.calls), "the same card, plus the map");
+});
+
+test("relay /staticmap: the picture comes through the relay as bytes; an old relay (404) falls back to V", async () => {
+  const png = Buffer.from([0x89, 0x50, 0x4e, 0x47, 1, 2, 3]);
+  const asked = [];
+  const server = createRelayServer({ lookup: (key) => ({ staticMap: async ({ places, numbered }) => { asked.push({ key, places, numbered }); return { bytes: png, type: "image/png" }; } }) });
+  await new Promise((r) => server.listen(0, "127.0.0.1", r));
+  const url = `http://127.0.0.1:${server.address().port}`;
+  try {
+    const client = createRelayLookup({ key: "relay-test-key", urls: [url, url], direct: { staticMap: async () => assert.fail("direct asked") } });
+    const got = await client.staticMap({ places: [{ lat: 31.2, lng: 121.4, name: "dropped" }, { lat: 31.21, lng: 121.41 }], numbered: true });
+    assert.equal(got.via, "relay");
+    assert.deepEqual(got.found.bytes, png);
+    assert.equal(got.found.type, "image/png");
+    assert.equal(asked.length, 1, "both tunnels, one lookup");
+    assert.deepEqual(asked[0].places, [{ lat: 31.2, lng: 121.4 }, { lat: 31.21, lng: 121.41 }], "only points travel");
+    const bad = await fetch(`${url}/staticmap`, { method: "POST", headers: { "x-amap-key": "relay-test-key" }, body: JSON.stringify({ places: [{ lat: "x" }] }) });
+    assert.equal(bad.status, 400);
+  } finally { server.close(); }
+  // a relay that does not know /staticmap yet
+  const old = createRelayLookup({ key: "relay-test-key", urls: ["http://old"], postImpl: async () => { const e = new Error("relay-old"); e.code = "relay-old"; throw e; }, direct: { staticMap: async () => ({ bytes: png, type: "image/png" }) } });
+  assert.equal((await old.staticMap({ places: [{ lat: 31.2, lng: 121.4 }] })).via, "direct");
+  // Amap's own answer (a bad key) through createAmap
+  const w = world({ image: false });
+  await assert.rejects(createAmap({ key: "k", fetchImpl: w.fetchImpl }).staticMap({ places: PLACES }), /amap-INVALID_USER_KEY/u);
 });

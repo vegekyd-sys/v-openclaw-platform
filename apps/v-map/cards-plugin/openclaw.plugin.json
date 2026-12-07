@@ -27,9 +27,29 @@
       },
       "imageTimeoutMs": {
         "type": "integer",
+        "minimum": 1000,
+        "maximum": 120000,
+        "description": "How long the static map may take in all (default 30000); a picture later than imageWaitMs is patched into the sent card."
+      },
+      "imageWaitMs": {
+        "type": "integer",
+        "minimum": 0,
+        "maximum": 10000,
+        "description": "How long the card waits for its picture before it goes without (default 2500)."
+      },
+      "relayUrls": {
+        "type": "array",
+        "items": {
+          "type": "string"
+        },
+        "maxItems": 4,
+        "description": "The Shanghai relay's URLs (the same tunnels as V_MAP_RELAY_URLS): the picture is fetched there first."
+      },
+      "relayImageTimeoutMs": {
+        "type": "integer",
         "minimum": 500,
-        "maximum": 20000,
-        "description": "Static map fetch timeout (default 5000); after it the card goes without the picture."
+        "maximum": 30000,
+        "description": "How long the relay may take for the picture before V fetches it itself (default 8000)."
       }
     }
   }

@@ -7,14 +7,18 @@
 // The places come from the id file v_map writes (V_MAP_STATE_DIR/places.json: Amap's public POI
 // facts, no distances); distances, when the model passes them, are its own reading of the v_map
 // result. The static map is fetched from Amap with the same Web key, markers only (never the
-// caller), then uploaded to Feishu as the bot (cards cannot show outside image URLs).
+// caller): through the Shanghai relay first (as the lookups are; from V the picture alone took
+// 6-60 s), then from V. It is uploaded to Feishu as the bot (cards cannot show outside image URLs).
+// The card does not wait long for it: after `imageWaitMs` it goes without, and the picture is
+// patched into the same card when it arrives.
 // Feishu gets the card; any other channel gets {sent:false, text} and the model sends the text.
 // Never throws; never logs a place or a person.
 import fs from "node:fs";
 
-import { amapFetch } from "./amap.mjs";
-import { cardText, feishuCard, KINDS, MAX_PICK, staticMapUrl } from "./cards.mjs";
+import { amapFetch, createAmap, errorCode } from "./amap.mjs";
+import { cardText, feishuCard, KINDS, MAX_PICK } from "./cards.mjs";
 import { FeishuApi, feishuCredentials, feishuReceiver } from "./feishu.mjs";
+import { createRelayLookup } from "./relay.mjs";
 
 const ID = /^[0-9a-f]{12}$/u;
 const PICK_TTL_MS = 24 * 3600_000;
@@ -26,29 +30,26 @@ function readKey(file) {
   try { return fs.readFileSync(file, "utf8").trim(); } catch { return ""; }
 }
 
-// fetchImpl: Feishu (and, in tests, Amap too). imageFetch: Amap's static map; by default the same
-// transport as the lookups (amap.mjs), since fetch cannot open a connection to Amap from V.
-export async function createImpl({ config = {}, host = {}, store = {}, fetchImpl = globalThis.fetch, imageFetch = fetchImpl === globalThis.fetch ? amapFetch : fetchImpl, now = Date.now } = {}) {
+// fetchImpl: Feishu (and, in tests, Amap too). imageFetch: Amap's static map from V; by default the
+// lookups' transport (amap.mjs), since fetch cannot open a connection to Amap from V. relayPost: the
+// relay client's transport (tests).
+export async function createImpl({ config = {}, host = {}, store = {}, fetchImpl = globalThis.fetch, imageFetch = fetchImpl === globalThis.fetch ? amapFetch : fetchImpl, relayPost, now = Date.now } = {}) {
   store.apis ??= new Map(); // appId -> FeishuApi (keeps the tenant token)
   const result = (text, details) => ({ content: [{ type: "text", text }], details });
 
-  // Returns {bytes, png} or {why}: a short reason (no key, no URL) the details carry when the card
-  // goes out without its picture.
+  store.pending ??= new Set(); // pictures still on their way (tests wait on these)
+  const relayUrls = (Array.isArray(config.relayUrls) ? config.relayUrls : String(config.relayUrls ?? "").split(",")).map((u) => String(u).trim()).filter(Boolean);
+
+  // {bytes, type, via} or {why}: a short reason (no key, no URL) the details carry.
   async function staticMap(places, numbered) {
     const key = readKey(config.keyFile);
     if (!key) return { why: "no-key" };
+    const source = createRelayLookup({ urls: relayUrls, key, timeoutMs: config.relayImageTimeoutMs ?? 8000, direct: createAmap({ key, fetchImpl: imageFetch, timeoutMs: config.imageTimeoutMs ?? 30000 }), ...(relayPost ? { postImpl: relayPost } : {}) });
     try {
-      const res = await imageFetch(staticMapUrl(places, { key, numbered }), { signal: AbortSignal.timeout(config.imageTimeoutMs ?? 6000), accept: "image/*" });
-      const type = res.headers.get("content-type") ?? "";
-      if (!res.ok) return { why: `amap-http-${res.status}` };
-      if (!/^image\//u.test(type)) { // Amap answers errors as JSON
-        const body = await res.json().catch(() => null);
-        return { why: `amap-${String(body?.infocode ?? body?.info ?? type ?? "not-image").replace(/[^\w-]/gu, "").slice(0, 40) || "not-image"}` };
-      }
-      const bytes = Buffer.from(await res.arrayBuffer());
-      return bytes.length > 0 && bytes.length < 5_000_000 ? { bytes, png: type.includes("png") } : { why: `amap-size-${bytes.length}` };
+      const { found, via } = await source.staticMap({ places: places.map(({ lat, lng }) => ({ lat, lng })), numbered });
+      return { ...found, via };
     } catch (error) {
-      return { why: error?.name === "TimeoutError" || error?.name === "AbortError" ? "amap-timeout" : `amap-${String(error?.cause?.code ?? error?.code ?? error?.name ?? "fetch-failed").replace(/[^\w-]/gu, "").slice(0, 40)}` };
+      return { why: errorCode(error) };
     }
   }
 
@@ -76,19 +77,32 @@ export async function createImpl({ config = {}, host = {}, store = {}, fetchImpl
         if (!receiver || !creds) {
           return result(`这个对话发不了地图卡片（${channel || "没有渠道"}）。把下面的文字发给用户：\n${text}`, { ok: true, sent: false, kind, channel: channel || null, text });
         }
-        const started = now();
+        const started = now(), expiresAt = now() + PICK_TTL_MS;
         try {
           let api = store.apis.get(creds.appId);
           if (!api || api.appSecret !== creds.appSecret || api.host !== creds.host) { api = new FeishuApi({ ...creds, fetchImpl, now }); store.apis.set(creds.appId, api); }
-          const image = await staticMap(places, kind === "pick");
-          let imageKey = null, imageWhy = image.why ?? null;
-          if (image.bytes) { try { imageKey = await api.uploadImage(image.bytes, image.png ? "map.png" : "map.jpg"); } catch (error) { imageWhy = /feishu (\w+ \S+) failed: (\d+)/u.exec(String(error?.message))?.slice(1).join(" ") ?? "upload-failed"; } }
-          const card = feishuCard({ kind, places, metres, imageKey, title, today, expiresAt: now() + PICK_TTL_MS, chatType: receiver.receiveIdType === "open_id" ? "p2p" : undefined }); // an oc_ chat can be a DM too: the channel looks it up
-          const messageId = await api.sendCard(receiver, card);
+          const build = (imageKey) => feishuCard({ kind, places, metres, imageKey, title, today, expiresAt, chatType: receiver.receiveIdType === "open_id" ? "p2p" : undefined }); // an oc_ chat can be a DM too: the channel looks it up
+          // The picture: fetched and uploaded while the card waits up to imageWaitMs for it.
+          const picture = staticMap(places, kind === "pick").then(async (img) => {
+            if (!img.bytes) return img;
+            try { return { key: await api.uploadImage(img.bytes, img.type === "image/png" ? "map.png" : "map.jpg"), via: img.via }; }
+            catch (error) { return { why: /feishu (\w+ \S+) failed: (\d+)/u.exec(String(error?.message))?.slice(1).join(" ") ?? "upload-failed" }; }
+          });
+          let timer;
+          const early = await Promise.race([picture, new Promise((resolve) => { timer = setTimeout(resolve, config.imageWaitMs ?? 2500, null); })]);
+          clearTimeout(timer);
+          const messageId = await api.sendCard(receiver, build(early?.key ?? null));
+          let image = Boolean(early?.key), imageWhy = early?.why ?? null;
+          if (!early) {
+            image = "later"; // patched into the card when it arrives
+            const patch = picture.then((late) => (late.key ? api.patchCard(messageId, build(late.key)) : null)).catch(() => null);
+            store.pending.add(patch);
+            patch.finally(() => store.pending.delete(patch));
+          }
           const said = kind === "pick"
             ? `已发目的地卡片（${places.length} 个候选）。不用再逐个列出；用户点「选这家」会发来「我选 N. 名字（id …）」，到时用那个 id 接着办（比如 v_map route）。`
             : `已发地图卡片：${places[0].name}（带导航按钮）。不用再重复地址和链接。`;
-          return result(said, { ok: true, sent: true, kind, channel, messageId, image: Boolean(imageKey), ...(imageWhy ? { imageWhy } : {}), ms: now() - started });
+          return result(said, { ok: true, sent: true, kind, channel, messageId, image, ...(early?.via ? { imageVia: early.via } : {}), ...(imageWhy ? { imageWhy } : {}), ms: now() - started });
         } catch (error) {
           const code = /feishu (\w+ \S+) failed: (\d+)/u.exec(String(error?.message))?.slice(1).join(" ") ?? "send-failed";
           return result(`卡片没发出去（${code}）。把下面的文字发给用户：\n${text}`, { ok: false, sent: false, error: code, text });

@@ -17,7 +17,7 @@ const here = path.dirname(fileURLToPath(import.meta.url));
 const IMPL = ["impl.mjs", "amap.mjs", "relay.mjs"];
 const SHELL = ["index.js", "hotswap-shell.mjs", "surface.json", "openclaw.plugin.json", "package.json"];
 // The map_card release: card-tool.mjs becomes the shell's impl.mjs; its imports sit next to it.
-const CARDS = { "card-tool.mjs": "impl.mjs", "cards.mjs": "cards.mjs", "amap.mjs": "amap.mjs", "feishu.mjs": "feishu.mjs" };
+const CARDS = { "card-tool.mjs": "impl.mjs", "cards.mjs": "cards.mjs", "amap.mjs": "amap.mjs", "feishu.mjs": "feishu.mjs", "relay.mjs": "relay.mjs" };
 
 export function cardsRev() {
   const hash = crypto.createHash("sha256");

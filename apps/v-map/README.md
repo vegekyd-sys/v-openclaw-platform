@@ -15,7 +15,7 @@
 | `relay/server.mjs` | 上海机器上的转发服务入口 |
 | `mcp/server.mjs` | 节点形态：stdio MCP server，由 `openclaw node run` 发布；和插件共用 `impl/`。设了 `V_MAP_ROOT` 就是 releases 模式（见「V 自己更新」） |
 | `mcp/release.mjs` | V 自己发布用的命令：`status / stage / check / switch / rollback`，`cards …` 管卡片插件 |
-| `cards-plugin/` | Gateway 插件 `v-map-cards`（热换外壳），只注册一个工具 `map_card`；实现是 `impl/card-tool.mjs` + `impl/cards.mjs` + `impl/feishu.mjs` |
+| `cards-plugin/` | Gateway 插件 `v-map-cards`（热换外壳），只注册一个工具 `map_card`；实现是 `impl/card-tool.mjs` + `impl/cards.mjs` + `impl/feishu.mjs`（另带 `amap.mjs`、`relay.mjs` 取静态图） |
 | `skill/SKILL.md` | 给 V 的 skill `v-map-maintainer`：能改什么、怎么发布、验证、回退 |
 | `build.mjs` | 组装安装目录：`node apps/v-map/build.mjs <out>`（插件），`--relay`（上海机器），`--mcp`（节点），`--cards`（卡片插件） |
 | `tests/*.test.mjs` | 单测，数据全部编造（`mcp.test.mjs` 是节点形态） |

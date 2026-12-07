@@ -22,13 +22,7 @@ export function markerLink(place) {
   return `https://uri.amap.com/marker?position=${at6(place)}&name=${encodeURIComponent(place.name ?? "")}&coordinate=gaode&callnative=1`;
 }
 
-/** Amap Web static map (restapi /v3/staticmap): the places' markers only, numbered for a pick. */
-export function staticMapUrl(places, { key, numbered = false, width = 750, height = 360 } = {}) {
-  const q = new URLSearchParams({ size: `${width}*${height}`, scale: "2", key });
-  if (places.length === 1) { q.set("location", at6(places[0])); q.set("zoom", "16"); }
-  q.set("markers", places.map((p, i) => `mid,0xE8453C,${numbered ? String(i + 1) : "A"}:${at6(p)}`).join("|"));
-  return `https://restapi.amap.com/v3/staticmap?${q}`;
-}
+export { staticMapUrl } from "./amap.mjs";
 
 /** What tapping 「选这家」 says, as the person who tapped. */
 export const pickText = (i, place) => `我选 ${i + 1}. ${place.name}（id ${place.id}）`;
