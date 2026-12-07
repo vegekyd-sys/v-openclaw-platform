@@ -393,6 +393,26 @@ try {
     p.publicVisitor = { ok: visitor.ok, error: visitor.error, text: visitor.text.slice(0, 120), phoneCalls: phoneCalls.length - vb };
     p.guardLines = cand.logSince(mark, /v-node-tool-guard: (allowed|refused)/u, 6);
 
+    // The voice service's own caller (v-voice lib/iphone/worker.mjs, brought in by the plan when
+    // IPH_VOICE_CALLER names it): createIphoneCaller + gatewayInvoke against this Gateway, the way a live
+    // call runs it. A task through an approval to its answer, then one given up (the call hung up).
+    if (process.env.IPH_VOICE_CALLER) {
+      const voice = await import(pathToFileURL(path.join(runtime, process.env.IPH_VOICE_CALLER)).href);
+      const events = [];
+      const caller = voice.createIphoneCaller({ record: (e) => events.push(e), checkEveryMs: 1000 });
+      const gateway = { request: (method, params, { timeoutMs } = {}) => cand.rpc(method, params, timeoutMs ?? 20_000) };
+      const invokeVoice = voice.gatewayInvoke({ gateway, agentId: "makaron", sessionKey: dmKey() });
+      const stagesSeen = [];
+      const done = await caller.run({ task: `${TASK_CANARY}（Voice 调用方）` }, { invoke: invokeVoice, onStage: (s, o) => stagesSeen.push({ s, detail: o?.detail ?? null }) });
+      const ac = new AbortController();
+      const hangup = caller.run({ task: `${TASK_CANARY}（Voice 挂断）` }, { invoke: invokeVoice, signal: ac.signal });
+      await sleep(1500);
+      ac.abort();
+      const gaveUp = await hangup;
+      const lookAfter = (await invoke("iphone_look", {})).text.split("\n")[0];
+      p.voiceCaller = { done: { status: done.status, result: done.result ?? done.message ?? null, ms: done.ms }, stages: stagesSeen, gaveUp: { status: gaveUp.status }, lookAfter, records: events.map((e) => ({ status: e.status, ...e.timing })) };
+    }
+
     // Update 1: the tool definitions edited in place (no restart: list_changed).
     const toolsFile = path.join(app, "core", "tools.js");
     const original = fs.readFileSync(toolsFile, "utf8");
@@ -439,6 +459,16 @@ try {
     assert.ok(p.voiceLook.allOk, "a voice look failed");
     assert.equal(p.publicVisitor.phoneCalls, 0, "a Public visitor reached the phone");
     assert.ok(p.publicVisitor.ok !== true || /refused|blocked|owner/iu.test(p.publicVisitor.text), `a Public visitor was answered: ${JSON.stringify(p.publicVisitor)}`);
+    if (p.voiceCaller) {
+      const vc = p.voiceCaller;
+      assert.equal(vc.done.status, "done", `voice caller: ${JSON.stringify(vc)}`);
+      assert.match(vc.done.result ?? "", new RegExp(N.voice, "u"), "voice caller: the answer did not come back");
+      assert.ok(vc.stages.some((x) => /等你在手机上确认/u.test(x.s)), `voice caller: the approval was never a stage: ${JSON.stringify(vc.stages)}`);
+      assert.ok(vc.stages.some((x) => /确认已经处理/u.test(x.s)), "voice caller: the approval's end was never a stage");
+      assert.ok(!JSON.stringify(vc.stages).includes(TASK_CANARY) && !JSON.stringify(vc.records).includes(TASK_CANARY), "voice caller: the task leaked into stages or records");
+      assert.equal(vc.gaveUp.status, "cancelled", `voice caller hang-up: ${JSON.stringify(vc.gaveUp)}`);
+      assert.match(vc.lookAfter, /^status: ok/u, "voice caller: the phone was not free after the hang-up");
+    }
     for (const k of ["updateDefinitions", "updateService", "updateNode"]) {
       assert.ok(p[k].gatewayPidSame, `${k}: the Gateway restarted`);
       assert.match(p[k].callAfter, /^status: ok/u, `${k}: the phone did not answer after the update`);
