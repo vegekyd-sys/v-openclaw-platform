@@ -1,0 +1,10 @@
+{
+  "baseRelease": "REPLACE_AT_STAGE",
+  "files": [
+    {
+      "source": "lab/release-files/workboard-cards-list-bounded/runtime-api-1CCazqtv.js",
+      "target": "openclaw/dist/runtime-api-1CCazqtv.js",
+      "before": "5a7bec4f9cd3b3e258cf4b1dc1845ba03e859cb1deae13119cf64b2f335a7663"
+    }
+  ]
+}

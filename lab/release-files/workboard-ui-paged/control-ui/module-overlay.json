@@ -1,0 +1,32 @@
+{
+  "version": 1,
+  "imports": {
+    "assets/control-ui-core-CdoBGPoe.js": "assets/control-ui-core-C8UJuQ1a.js",
+    "assets/control-ui-core-Gxvqyys5.js": "assets/control-ui-core-DrJn59iq.js",
+    "assets/mutations-C6ETBPB6.js": "assets/mutations-DM2Hh4YI.js",
+    "assets/view-card-BvH_meu0.js": "assets/view-card-BLVitEHX.js",
+    "assets/workboard-card-chip.runtime-BngVrVcH.js": "assets/workboard-card-chip.runtime-BC2GGRZw.js",
+    "assets/workboard-card-Dz-6kVGs.js": "assets/workboard-card-DZA8ONf0.js",
+    "assets/workboard-DS9iU6S7.js": "assets/workboard-CkuJbUHE.js",
+    "assets/workboard-mini-CPGOca3G.js": "assets/workboard-mini-VQWsBNKn.js",
+    "assets/workboard-page-KFbti5CT.js": "assets/workboard-page-CHa7UPE9.js",
+    "assets/workboard-widget-D5TLkEu3.js": "assets/workboard-widget-CMs1-djf.js"
+  },
+  "styles": [
+    "assets/view-card-DbG-78_W.css"
+  ],
+  "written": [
+    "assets/card-listing-6mZZeBpw.js",
+    "assets/control-ui-core-C8UJuQ1a.js",
+    "assets/control-ui-core-DrJn59iq.js",
+    "assets/mutations-DM2Hh4YI.js",
+    "assets/view-card-BLVitEHX.js",
+    "assets/view-card-DbG-78_W.css",
+    "assets/workboard-card-chip.runtime-BC2GGRZw.js",
+    "assets/workboard-card-DZA8ONf0.js",
+    "assets/workboard-CkuJbUHE.js",
+    "assets/workboard-mini-VQWsBNKn.js",
+    "assets/workboard-page-CHa7UPE9.js",
+    "assets/workboard-widget-CMs1-djf.js"
+  ]
+}
