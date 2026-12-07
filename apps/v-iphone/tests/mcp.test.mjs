@@ -1,0 +1,124 @@
+// The node MCP server (mcp/server.mjs) against a stand-in control entry: what the node and the
+// Gateway see (names, schemas, list_changed), what reaches the service (operation, args, holder), and a
+// hot update of the tool definitions without a restart.
+import assert from "node:assert/strict";
+import { test } from "node:test";
+import fs from "node:fs";
+import http from "node:http";
+import os from "node:os";
+import path from "node:path";
+import { fileURLToPath, pathToFileURL } from "node:url";
+
+const APP = path.join(path.dirname(fileURLToPath(import.meta.url)), "..");
+
+async function entry(t, answer = (b) => ({ version: 1, operation: b.operation, status: "ok", result: { status: "observed", front: "设置", text: "app: 设置\n  1 Button \"无线局域网\"", ms: 9 } })) {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), "v-iphone-mcp-"));
+  const tokenFile = path.join(dir, "token");
+  fs.writeFileSync(tokenFile, "t".repeat(64), { mode: 0o600 });
+  const seen = [];
+  const server = http.createServer(async (req, res) => {
+    let raw = ""; for await (const c of req) raw += c;
+    const body = JSON.parse(raw);
+    seen.push(body);
+    res.writeHead(200, { "content-type": "application/json" });
+    res.end(JSON.stringify(answer(body)));
+  });
+  await new Promise((r) => server.listen(0, "127.0.0.1", r));
+  t.after(() => { server.close(); fs.rmSync(dir, { recursive: true, force: true }); });
+  return { seen, env: { V_IPHONE_ENDPOINT: `http://127.0.0.1:${server.address().port}/internal/iphone-request`, V_IPHONE_TOKEN_FILE: tokenFile } };
+}
+
+async function mcpFrom(root, opts) {
+  const { createIphoneMcp } = await import(pathToFileURL(path.join(root, "mcp", "server.mjs")).href + `?t=${Date.now()}${Math.random()}`);
+  return createIphoneMcp({ watchMs: 0, ...opts });
+}
+
+test("the node sees four tools named for server \"iphone\", and may be told when they change", async (t) => {
+  const e = await entry(t);
+  const mcp = await mcpFrom(APP, { env: e.env });
+  t.after(() => mcp.close());
+  const init = await mcp.handle({ jsonrpc: "2.0", id: 1, method: "initialize", params: { protocolVersion: "2025-06-18" } });
+  assert.equal(init.result.capabilities.tools.listChanged, true);
+  const list = await mcp.handle({ jsonrpc: "2.0", id: 2, method: "tools/list" });
+  assert.deepEqual(list.result.tools.map((x) => x.name), ["look", "do", "skills", "ask_poki"]);
+  // Codex's strict-compat keeps an explicit additionalProperties: true on action objects.
+  assert.equal(list.result.tools[1].inputSchema.properties.actions.items.additionalProperties, true);
+  for (const tool of list.result.tools) assert.match(tool.description, /本人/u);
+  assert.equal(await mcp.handle({ jsonrpc: "2.0", method: "notifications/initialized" }), null);
+});
+
+test("a model's call goes out as text V's; direct-only arguments never reach the service", async (t) => {
+  const e = await entry(t);
+  const mcp = await mcpFrom(APP, { env: e.env });
+  t.after(() => mcp.close());
+  const out = await mcp.call("look", { full: true });
+  assert.match(out.content[0].text, /^status: ok {2}front: 设置/u);
+  assert.equal(out.structuredContent, undefined);
+  await mcp.call("do", { actions: [{ tap: 1 }], intent: "打开无线局域网" });
+  // holder other than "voice" is dropped (the guard refuses it on model calls anyway).
+  await mcp.call("ask_poki", { task: "放一首歌", holder: "backend" });
+  assert.deepEqual(e.seen, [
+    { operation: "iphone.look", args: { full: true } },
+    { operation: "iphone.do", args: { actions: [{ tap: 1 }], intent: "打开无线局域网" } },
+    { operation: "iphone.ask", args: { task: "放一首歌" } },
+  ]);
+  const bad = await mcp.call("do", { actions: [{ tap: 1 }] });
+  assert.equal(bad.isError, true);
+  assert.match(bad.content[0].text, /intent/u);
+  assert.equal(e.seen.length, 3, "an invalid call never reaches the service");
+});
+
+test("the voice service's direct calls: start a task, poll it by taskId, cancel; holder voice; structured fields", async (t) => {
+  const answers = {
+    "iphone.task": { status: "working", result: { status: "working", taskId: "tab1", state: "working", approvalWaiting: false, approvalId: null, steps: 0, ms: 3, text: "" } },
+    "iphone.taskStatus": { status: "ok", result: { taskId: "tab1", state: "working", approvalWaiting: true, approvalId: "ap-7", steps: 2, ms: 9000, text: "" } },
+    "iphone.taskCancel": { status: "ok", result: { taskId: "tab1", state: "working", approvalWaiting: false, approvalId: null, steps: 2, ms: 9100, text: "" } },
+  };
+  const e = await entry(t, (b) => ({ version: 1, operation: b.operation, ...answers[b.operation] }));
+  const mcp = await mcpFrom(APP, { env: e.env });
+  t.after(() => mcp.close());
+  const started = await mcp.call("ask_poki", { task: "给妈妈发微信", holder: "voice", details: true });
+  assert.deepEqual(started.structuredContent, { status: "working", taskId: "tab1", state: "working", approvalWaiting: false, approvalId: null, steps: 0, ms: 3, text: "" });
+  const polled = await mcp.call("ask_poki", { check: true, taskId: "tab1", holder: "voice", details: true });
+  assert.deepEqual(polled.structuredContent, { status: "ok", taskId: "tab1", state: "working", approvalWaiting: true, approvalId: "ap-7", steps: 2, ms: 9000, text: "" });
+  await mcp.call("ask_poki", { cancel: true, taskId: "tab1", holder: "voice", details: true });
+  assert.deepEqual(e.seen, [
+    { operation: "iphone.task", args: { task: "给妈妈发微信" }, holder: "voice" },
+    { operation: "iphone.taskStatus", args: { taskId: "tab1" }, holder: "voice" },
+    { operation: "iphone.taskCancel", args: { taskId: "tab1" }, holder: "voice" },
+  ]);
+  // Without holder voice, taskId and cancel mean nothing: text V's check is Poki's own.
+  await mcp.call("ask_poki", { check: true, taskId: "tab1", cancel: true });
+  assert.deepEqual(e.seen.at(-1), { operation: "iphone.ask", args: { check: true } });
+});
+
+test("an unreachable service is a state for the model, not a crash", async () => {
+  const mcp = await mcpFrom(APP, { env: { V_IPHONE_ENDPOINT: "http://127.0.0.1:9/internal/iphone-request", V_IPHONE_TOKEN_FILE: "/nonexistent" } });
+  const out = await mcp.call("look", {});
+  mcp.close();
+  assert.match(out.content[0].text, /^status: not_configured/u);
+  const remote = await mcpFrom(APP, { env: { V_IPHONE_ENDPOINT: "https://voice.example.com/internal/iphone-request", V_IPHONE_TOKEN_FILE: "/x" } });
+  assert.match((await remote.call("look", {})).content[0].text, /^status: not_configured\n.*loopback/u);
+  remote.close();
+});
+
+test("updating the tool definitions takes effect without a restart and tells the node (list_changed)", async (t) => {
+  const root = fs.mkdtempSync(path.join(os.tmpdir(), "v-iphone-hot-"));
+  t.after(() => fs.rmSync(root, { recursive: true, force: true }));
+  for (const d of ["mcp", "core"]) fs.cpSync(path.join(APP, d), path.join(root, d), { recursive: true });
+  const e = await entry(t);
+  const frames = [];
+  const mcp = await mcpFrom(root, { env: e.env, notify: (f) => frames.push(f) });
+  t.after(() => mcp.close());
+  assert.equal(await mcp.reloadIfChanged(), false);
+  const file = path.join(root, "core", "tools.js");
+  const before = fs.readFileSync(file, "utf8");
+  fs.writeFileSync(file, before.replace("读手机主人 iPhone 的当前屏幕", "读本人 iPhone 当前屏幕（热更新）"));
+  const later = new Date(Date.now() + 5000);
+  fs.utimesSync(file, later, later);
+  const list = await mcp.handle({ jsonrpc: "2.0", id: 3, method: "tools/list" });
+  assert.match(list.result.tools[0].description, /热更新/u);
+  assert.deepEqual(frames, [{ jsonrpc: "2.0", method: "notifications/tools/list_changed" }]);
+  // Calls after the update still work (the client was rebuilt from the new core).
+  assert.match((await mcp.call("look", {})).content[0].text, /^status: ok/u);
+});
