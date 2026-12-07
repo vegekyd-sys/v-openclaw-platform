@@ -298,7 +298,14 @@ test("relay silent or old: V asks Amap itself; Amap refusing through the relay i
   const directLookup = { find: async () => { direct += 1; return { ok: true, from: "here", places: [] }; } };
   const hang = createRelayLookup({ key: KEY, urls: ["http://127.0.0.1:9"], timeoutMs: 200, direct: directLookup, postImpl: (b, op, body, h, signal) => new Promise((_, reject) => signal.addEventListener("abort", () => reject(signal.reason))) });
   const t0 = Date.now();
-  assert.equal((await hang.find({ query: "甲", here: CALLER })).via, "direct");
+  // AbortSignal.timeout does not hold the event loop open and this fake request has no socket that
+  // would (a real one does); without this, Node 22 ends the test file before the timeout fires.
+  const keepAlive = setInterval(() => {}, 1000);
+  try {
+    assert.equal((await hang.find({ query: "甲", here: CALLER })).via, "direct");
+  } finally {
+    clearInterval(keepAlive);
+  }
   assert.ok(Date.now() - t0 < 1500);
   const old = createRelayLookup({ key: KEY, urls: ["x"], direct: directLookup, postImpl: async () => { throw new MapError("relay-old"); } });
   assert.equal((await old.find({ query: "甲", here: CALLER })).via, "direct");
