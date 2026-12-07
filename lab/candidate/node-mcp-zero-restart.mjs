@@ -278,7 +278,7 @@ if (HARNESS === "vcc") {
   if (!source.includes(defaultLog)) throw new Error("fake-claude.mjs: default log path not found");
   fs.writeFileSync(path.join(fakePkg, "cli.js"), `#!${process.execPath}\n${source.replace(/^#![^\n]*\n/u, "").replace(defaultLog, JSON.stringify(fakeLog))}`, { mode: 0o755 });
   fs.symlinkSync(path.join(fakePkg, "cli.js"), path.join(fakeBin, "claude"));
-  gatewayEnv = { PATH: `${fakeBin}:${process.env.PATH}`, FAKE_CLAUDE_LOG: fakeLog };
+  gatewayEnv = { PATH: `${fakeBin}:${process.env.PATH}`, FAKE_CLAUDE_LOG: fakeLog, ...(process.env.ZR_VCC_PROBE ? { DEBUG_CLAUDE_AGENT_SDK: "1" } : {}) };
   const mcpHttp = fs.readdirSync(cand.dist).find((f) => /^mcp-http-[\w-]+\.js$/u.test(f));
   const bytes = fs.readFileSync(path.join(cand.dist, mcpHttp));
   summary.loopbackPatch = { file: mcpHttp, sha256: sha(bytes), requesterPatch: bytes.includes("v-loopback-hook-requester-v1") };
@@ -318,6 +318,26 @@ async function vccTurn(name, calls, { group = null, sender = OWNER, during } = {
 const okCall = (turn, tool, code) => Boolean(turn.reply?.includes(code)) && turn.fake.calls.some((c) => c.tool === tool && !c.isError);
 const guardSays = (turn, verdict, actor) => turn.guardLog.some((l) => l.includes(`v-node-tool-guard: ${verdict}`) && (!actor || l.includes(`actor=${actor}`)));
 
+// ZR_VCC_PROBE=1: one owner DM turn only, with what the Gateway actually launched for it.
+async function vccProbe() {
+  const gw = cand.gateway.pid;
+  const envOf = (pid) => { try { return Object.fromEntries(fs.readFileSync(`/proc/${pid}/environ`, "utf8").split("\0").filter(Boolean).map((l) => [l.slice(0, l.indexOf("=")), l.slice(l.indexOf("=") + 1)])); } catch (e) { return { error: e.message }; } };
+  const gEnv = envOf(gw);
+  const resolved = spawnSync("sh", ["-c", "command -v claude; ls -la \"$(command -v claude)\""], { env: { PATH: gEnv.PATH ?? "" }, encoding: "utf8" });
+  const seen = new Map();
+  const timer = setInterval(() => {
+    const ps = spawnSync("ps", ["-eo", "pid,ppid,user,args", "--no-headers"], { encoding: "utf8" }).stdout.split("\n");
+    for (const l of ps) if (/claude|fake-claude|cli\.js/u.test(l) && !/ps -eo|grep/u.test(l)) seen.set(l.trim().split(/\s+/u)[0], l.trim().slice(0, 400));
+  }, 200);
+  try { await vccTurn("P1", [["shelf_zr_ping", {}]]); } finally { clearInterval(timer); }
+  summary.probe = {
+    gatewayPid: gw, gatewayPath: gEnv.PATH, gatewayHome: gEnv.HOME, gatewayFakeLog: gEnv.FAKE_CLAUDE_LOG ?? null,
+    claudeOnGatewayPath: (resolved.stdout + resolved.stderr).trim(),
+    processes: [...seen.values()],
+    sdkSpawnLog: cand.logSince(0, /Spawning Claude Code|pathToClaudeCodeExecutable|executable/iu, 20),
+    fakeLogExists: fs.existsSync(fakeLog), fakeTree: spawnSync("ls", ["-laR", path.join(zr, "bin"), fakePkg], { encoding: "utf8" }).stdout.slice(0, 1500),
+  };
+}
 async function vccScenario() {
   const patched = summary.loopbackPatch.requesterPatch;
   const t = summary.turns;
@@ -461,7 +481,7 @@ try {
   summary.phases.A.pingSchema = nodeA.tools.get("shelf_zr_ping")?.parameters;
 
   if (HARNESS === "vcc") {
-    await vccScenario();
+    if (process.env.ZR_VCC_PROBE) await vccProbe(); else await vccScenario();
   } else {
   await ownerTurn("T1", ["1. 调用 shelf_zr_ping（不需要参数），读出返回里 ping 后面那串字符。", "2. 只回复一行：ZR1 <那串字符>。工具不存在就回复 ZR1 NO_SUCH_TOOL，出错就回复 ZR1 FAIL 加错误原文。"], /ZR1/u);
 
