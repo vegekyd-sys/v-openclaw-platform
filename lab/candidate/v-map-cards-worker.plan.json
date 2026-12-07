@@ -25,25 +25,6 @@
       "target": "extensions/v-node-tool-guard/core/policy.js"
     },
     {
-      "source": "lab/release-files/worker-node-plugin-tools/index.mjs",
-      "target": "production-worker/index.mjs",
-      "before": "9619b65fd37f0c9a0c4c7f35079fa6f7128e64dff69af2523f45c8db67e2f532"
-    },
-    {
-      "source": "lab/release-files/worker-node-plugin-tools/worker.mjs",
-      "target": "production-worker/worker.mjs",
-      "before": "f90826ecacbb3bf51a7c0e0899f3e2abacf567632f8d92519c6c72da62ff25b1"
-    },
-    {
-      "source": "lab/release-files/worker-node-plugin-tools/worker-pool.mjs",
-      "target": "production-worker/worker-pool.mjs",
-      "before": "dcfc36ff49d104a3b2fe00cc534f3bb9629a873473d29b44d3edd3b5fcd96350"
-    },
-    {
-      "source": "lab/release-files/worker-node-plugin-tools/node-plugin-tool-sync.mjs",
-      "target": "production-worker/node-plugin-tool-sync.mjs"
-    },
-    {
       "source": "apps/v-map/impl/impl.mjs",
       "target": "v-map-mcp/impl/impl.mjs"
     },
