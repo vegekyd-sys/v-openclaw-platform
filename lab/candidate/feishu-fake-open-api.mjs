@@ -22,9 +22,16 @@ export class FakeFeishu {
     assert.equal(r.status, 0, 'fake Feishu TLS certificate generation failed');
     this.server = https.createServer({cert: fs.readFileSync(this.certFile), key: fs.readFileSync(keyFile)}, async (req, res) => {
       try {
+        const url = new URL(req.url, 'https://127.0.0.1');
+        // Image upload (multipart): keep only the size and a made-up key; cards cite the key.
+        if (url.pathname === '/open-apis/im/v1/images' && req.method === 'POST') {
+          let bytes = 0; for await (const chunk of req) bytes += chunk.length;
+          this.requests.push({at: Date.now(), method: 'POST', path: url.pathname});
+          const key = `img_mock_${++this.next}`; this.images ??= new Map(); this.images.set(key, {bytes, at: Date.now()});
+          res.writeHead(200, {'content-type': 'application/json'}); res.end(JSON.stringify({code: 0, msg: 'ok', data: {image_key: key}})); return;
+        }
         let raw = ''; for await (const chunk of req) raw += chunk;
         const body = raw ? JSON.parse(raw) : {};
-        const url = new URL(req.url, 'https://127.0.0.1');
         const result = this.handle(req.method, url.pathname, body, url.searchParams);
         res.writeHead(result.code ? 400 : 200, {'content-type': 'application/json'});
         res.end(JSON.stringify(result));
