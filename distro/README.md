@@ -280,6 +280,10 @@ node --test distro/build/build.test.mjs distro/install/lib/*.test.mjs distro/ins
 用包里的生成器出 sandbox 配置：`gateway.reload = {mode:"off"}`，`tools.deny` 含 `message`。
 Gateway 仍是 `/opt/v/node/v22.23.1`、进程环境无 nvm；4 个 `@openclaw/ai` 文件与 V 的哈希一致；两个服务 active，保留给飞书验收。
 
+### 正式版 `distro-2026.12.07-agent-root.1`（2026-12-07 14:15–14:21 CST，dev 43ba44a6，#758）
+
+tarSha256 `ffaf8b5a2c27939a27fbcaf2f86a0308dce05ee01a6136d47c447cef82426a00`、tgzSha256 `a1452b835090a6b4019eff1ee16ac0bc1ac6b35f2f313a74fcf9177db603c25c`（`release-build.sh --tag` 两次构建一致）。首尔测试机按小顾的路径从 browser-attach.2 `update.sh --probe` 升级，通过：`NoNewPrivileges=no`，服务用户 `sudo -n true` 退出码 0，`v-self-restart --check` 通过，包装脚本里 `STATE_DB` 是不存在的路径。私聊让 V Clone 重启自己（不带 `--while-stopped`）：空闲 1 秒 → 停 → Codex 清理 `no state db` → 15 秒就绪 → Worker 1/1，结果直发私聊，会话被唤醒。测试机停在这个正式版。
+
 ### Agent 有 root、`v-self-restart`（2026-12-07 13:59–14:12 CST，候选 `2026.12.07-agent-root.rc1`，源码 b6722b23）
 
 车脉：小顾自己换不了 key。单元的 `NoNewPrivileges=true` 让 sudo 无法提权，服务用户也没有 sudo。首尔测试机先在 browser-attach.2 上复现：`sudo -u openclaw sudo -n true` 要密码，`NoNewPrivileges=yes`。然后 `update.sh --probe` 到候选，通过；`units` 写了 `/etc/sudoers.d/v-agent-root`（0440）和 `/usr/local/sbin/v-self-restart`（0755），单元 `NoNewPrivileges=no`、`SupplementaryGroups=adm systemd-journal`，`v-self-restart --check` 通过。在飞书私聊 V Clone（`/vds`）里实测：
