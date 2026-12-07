@@ -83,6 +83,49 @@ Tianyi 12-07 定了方向：手机是 V 的工具，文字 V 直接用，Voice �
    - 用 `tools.invoke` 调 `iphone_ask_poki {task, holder:"voice", details:true}`，结果在 `output.details.structuredContent`。
    - 关掉 Voice 自己的 relay（不再设 `VOICE_IPHONE_CONNECTOR_FILE`）。
 
+## Voice 的接口
+
+Voice 不推进度，自己来拉（和 iPhone 会话 12-07 商定）。这样「等你在手机上确认」这个信号不会丢：12-06 那次微信任务失败，就是因为通话里没人知道 Poki 在等确认。
+
+调用全部走 `tools.invoke`，用这通电话自己的 `agentId` / `sessionKey`，`name: "iphone_ask_poki"`，参数里带 `holder: "voice"` 和 `details: true`。结果在 `output.details.structuredContent`。
+
+| 做什么 | args | 立即返回 |
+| --- | --- | --- |
+| 交出一件事 | `{task, holder:"voice", details:true}` | `{status:"working", taskId, state:"working", approvalWaiting:false, approvalId:null, steps:0, ms, text:""}`；也可能直接回 `status` 为 `busy` / `offline`，这时没有 taskId |
+| 查进度 | `{check:true, taskId, holder:"voice", details:true}` | `{status:"ok", taskId, state, approvalWaiting, approvalId, steps, ms, text}` |
+| 放弃 | `{cancel:true, taskId, holder:"voice", details:true}` | 同上；之后再查，`state` 会变成 `cancelled` |
+
+查进度只读服务进程里已有的状态：不调手机，不占锁，所以可以每 1–5 s 查一次。服务自己每 5 s 读一次 Poki 的 `status`。
+
+`state` 的取值：
+- `working`：还在做。此时 `approvalWaiting:true` 表示有一步在等本人在手机上确认；`approvalId` 变了说明换了一次确认；`steps` 是已做的步数。
+- `done`：做完了，`text` 是结果。
+- `not_done`：没做完，`text` 是原因。
+- `failed`：Poki 没给结果。
+- `still_working`：5 分钟内没做完，后面可以让文字 V 再问。
+- `unavailable`：Poki 的 ask_poki 没开，或者没设模型。`text` 写了怎么打开。
+- `busy`：Poki 自己正在做别的事，这件没开始。
+- `lost`：结果没拿到，手机上可能已经做了。三种情况会这样：连接换过；中途断线；taskId 不认识（服务重启过，或结果已超过 10 分钟被清掉）。
+- `cancelled`：Voice 放弃了。Poki 在手机上做到哪儿不会被撤销。
+
+交出时返回的 `status`：
+- `working`：已经开始。
+- `busy`：手机被占着。可能是文字 V 正在一步步操作（最后一次调用后 2 分钟内），也可能是上一件通话任务还没完。
+- `offline`：手机没连上来。
+
+内容只在 `text` 里，而且只在 `done` / `not_done` / `failed` 这几种结果出来以后才有。进度字段只有 id 和计数，不带确认摘要，也不带步骤内容，因为里面可能有正在输入的文字。
+
+锁按任务算，不按通话算：
+- 从交出开始，到 `state` 不再是 `working` 为止，手机都归这件任务。期间文字 V 的调用会回 `busy`。
+- 挂断不会自动释放。Voice 可以让任务继续做完（phase1 的设计是任务比通话活得长），也可以发 `cancel`。
+- 不管哪种，任务结束锁就放开；最长 5 分钟。
+
+只给本人：
+- 守卫把 `tools.invoke` 直调当成操作员调用（Voice 持有 Gateway 的操作员凭据），不按 sessionKey 判断是不是本人。所以本人这一条要由 Voice 自己守住：只在本人的通话里调用。
+- Public 访客的会话（`:ou_voicepublic…`、`voice:guest:`）一律拒绝，即使是直调也一样。
+
+Gateway 卡住的时候（以前出现过 50–90 s），交出和查进度都会跟着卡住。Voice 应该把这当成「结果暂时拿不到」，而不是失败。任务本身在 v-iphone 服务里继续跑，不依赖 Gateway。
+
 ## 测试
 
 - 单测：
