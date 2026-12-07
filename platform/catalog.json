@@ -296,6 +296,7 @@
         "lab/worker-secret-egress.test.mjs",
         "lab/worker-node-plugin-tools.test.mjs",
         "lab/loopback-hook-requester.test.mjs",
+        "tests/configure-v-node-tool-guard.test.mjs",
         "lab/cron-shared-tool-surface.test.mjs",
         "lab/db91-benchmark-profile.test.mjs",
         "lab/db91-event-loop-p50.test.mjs",

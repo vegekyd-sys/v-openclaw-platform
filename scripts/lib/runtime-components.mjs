@@ -138,6 +138,18 @@ export const COMPONENTS = [
     capture: { base: 'none', sudo: true },
   },
   {
+    // v-node-tool-guard (apps/v-node-tool-guard/plugin; docs/node-mcp-zero-restart-20261207.md):
+    // owner-only node tools. Same layout as the meeting bridge: auto-discovered extensions
+    // directory on V, inactive until scripts/configure-v-node-tool-guard.mjs lists it in both
+    // configs (inside v-self-restart --while-stopped); on VLab only the load path loads it.
+    // Absent on both hosts before #760 ships.
+    id: 'node-tool-guard', kind: 'runtime', label: 'node-tool-guard', suffix: '.node-tool-guard', blocking: true, absentOk: true,
+    target: /^(extensions\/v-node-tool-guard)\/(.+)$/,
+    v: { fixed: `${V_HOME}/extensions/v-node-tool-guard` },
+    vlab: { fixed: 'extensions/v-node-tool-guard' },
+    capture: { base: 'none', sudo: true },
+  },
+  {
     // Blocking since 2026-11-04. It was advisory from 2026-10-05, when V had been
     // installed from a newer commit, and VLab stayed behind for a month: V runs
     // apps/v-desktop-handoff of dev, VLab lacked 9 service files of it.

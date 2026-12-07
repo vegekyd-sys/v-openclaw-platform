@@ -41,7 +41,14 @@ const { OWNER, ROOMS, SECOND_USER, dmKey, groupKey, sleep, redact } = S;
 const HARNESS = process.env.ZR_HARNESS ?? "worker";
 assert(["worker", "vds", "vcodex", "vcc"].includes(HARNESS), `unknown ZR_HARNESS ${HARNESS}`);
 const SLOW_MS = Number(process.env.ZR_SLOW_MS ?? 25_000);
-const summary = { kind: "node-mcp-zero-restart", harness: HARNESS, startedAt: new Date().toISOString(), notes: [], phases: {}, turns: {} };
+// ZR_ACTIVATE=while-stopped rehearses V's one-restart activation: the Gateway first runs with the
+// new files but no guard in its configs (V after promote-to-v --apply), then is stopped, both
+// configs are written by scripts/configure-v-node-tool-guard.mjs apply (what v-self-restart
+// --while-stopped runs on V), and it starts again. That one restart is the last one: every
+// scenario after it runs on that single Gateway pid.
+const ACTIVATE = process.env.ZR_ACTIVATE ?? "";
+assert(["", "while-stopped"].includes(ACTIVATE), `unknown ZR_ACTIVATE ${ACTIVATE}`);
+const summary = { kind: "node-mcp-zero-restart", harness: HARNESS, activate: ACTIVATE || "pre-wired", startedAt: new Date().toISOString(), notes: [], phases: {}, turns: {} };
 const sha = (b) => crypto.createHash("sha256").update(b).digest("hex");
 
 // ------------------------------------------------------------------ candidate + config
@@ -59,7 +66,7 @@ const zr = path.join(cand.data, "zr");
 fs.rmSync(zr, { recursive: true, force: true });
 fs.mkdirSync(path.join(zr, "node-state"), { recursive: true, mode: 0o700 });
 const policyFile = path.join(zr, "node-tool-policy.json");
-fs.writeFileSync(policyFile, JSON.stringify({ owners: [], public: [] }, null, 2));
+if (!ACTIVATE) fs.writeFileSync(policyFile, JSON.stringify({ owners: [], public: [] }, null, 2));
 const guardEntry = { enabled: true, config: { owners: [`feishu:${OWNER}`], policyFile, allNodeTools: true } };
 function wire(cfg) {
   cfg.plugins ??= {};
@@ -70,7 +77,7 @@ function wire(cfg) {
   cfg.plugins.entries["v-node-tool-guard"] = structuredClone(guardEntry);
 }
 const config = JSON.parse(fs.readFileSync(cand.configPath, "utf8"));
-wire(config);
+if (!ACTIVATE) wire(config);
 config.gateway.nodes = { ...(config.gateway.nodes ?? {}), pairing: { ...(config.gateway.nodes?.pairing ?? {}), sshVerify: false, autoApproveCidrs: ["127.0.0.1/32", "::1/128"] } };
 summary.toolPolicy = { tools: Object.fromEntries(Object.entries(config.tools ?? {}).filter(([k]) => ["profile", "allow", "alsoAllow", "deny"].includes(k))), nodes: { pluginTools: config.gateway.nodes.pluginTools ?? null, commandsAllow: config.gateway.nodes.commands?.allow ?? null } };
 let modelOverride = null;
@@ -85,9 +92,11 @@ if (HARNESS === "vcodex") {
 }
 fs.writeFileSync(cand.configPath, `${JSON.stringify(config, null, 2)}\n`, { mode: 0o600 });
 const workerConfigPath = config.plugins.entries["vlab-agent-worker-isolation"].config.workerConfigPath;
-const workerConfig = JSON.parse(fs.readFileSync(workerConfigPath, "utf8"));
-wire(workerConfig);
-fs.writeFileSync(workerConfigPath, `${JSON.stringify(workerConfig, null, 2)}\n`, { mode: 0o600 });
+if (!ACTIVATE) {
+  const workerConfig = JSON.parse(fs.readFileSync(workerConfigPath, "utf8"));
+  wire(workerConfig);
+  fs.writeFileSync(workerConfigPath, `${JSON.stringify(workerConfig, null, 2)}\n`, { mode: 0o600 });
+}
 
 // vcodex: the shared VLab's ChatGPT login, copied before the Gateway starts (iPhone handover note).
 async function copyChatgptLogin() {
@@ -415,7 +424,29 @@ async function vccScenario() {
 
 let gatewayPid = null;
 try {
-  const started = await cand.start({ extraEnv: gatewayEnv });
+  let started = await cand.start({ extraEnv: gatewayEnv });
+  if (ACTIVATE) {
+    const before = { pid: started.pid, starts: cand.starts, guardRegistered: cand.logSince(0, /v-node-tool-guard: registered/u, 4).length };
+    const mark = cand.lines.length;
+    await cand.stop();
+    const script = new URL("../../scripts/configure-v-node-tool-guard.mjs", import.meta.url).pathname;
+    const t0 = Date.now();
+    const r = spawnSync(process.execPath, [script, "apply", "--config", cand.configPath, "--worker-config", workerConfigPath,
+      "--plugin-dir", guardDir, "--policy-file", policyFile, "--unit", "none", "--undo-dir", path.join(zr, "undo")], { encoding: "utf8" });
+    const report = r.status === 0 ? JSON.parse(r.stdout) : null;
+    const workerAfter = JSON.parse(fs.readFileSync(workerConfigPath, "utf8"));
+    const mainAfter = JSON.parse(fs.readFileSync(cand.configPath, "utf8"));
+    summary.activation = {
+      before, applyMs: Date.now() - t0, status: r.status, stderr: r.stderr.slice(-600),
+      result: report?.result, policyCreated: report?.policyCreated === true, changes: report?.changes,
+      guardOwners: mainAfter.plugins?.entries?.["v-node-tool-guard"]?.config?.owners?.length ?? 0,
+      workerGuardEnabled: workerAfter.plugins?.entries?.["v-node-tool-guard"]?.enabled === true,
+      policy: fs.existsSync(policyFile) ? JSON.parse(fs.readFileSync(policyFile, "utf8")) : null,
+    };
+    assert.equal(r.status, 0, `configure-v-node-tool-guard apply failed: ${r.stderr}`);
+    started = await cand.start({ extraEnv: gatewayEnv });
+    summary.activation.after = { pid: started.pid, readyMs: started.readyMs, guardRegistered: cand.logSince(mark, /v-node-tool-guard: registered/u, 4) };
+  }
   gatewayPid = started.pid;
   summary.gateway = { readyMs: started.readyMs, pid: started.pid, startsBeforeReady: cand.starts };
   summary.guardLoaded = cand.logSince(0, /v-node-tool-guard: registered/u, 4);
@@ -552,6 +583,12 @@ try {
     // log "allowed"; a Worker child forwards only warn-level plugin logs.
     T7_strangerCodeModeRefused: !summary.turns.T7 || summary.turns.T7.mcpCallsDuringTurn === 0,
     T6_ownerAllowedByGuard: ["T1", "T2", "T3"].every((k) => t[k].mcpCalls.length > 0 && (HARNESS === "worker" || t[k].guardLog.some((l) => /allowed/u.test(l)))),
+    ...(ACTIVATE ? {
+      A0_noGuardBeforeActivation: summary.activation.before.guardRegistered === 0,
+      A1_bothConfigsWrittenWhileStopped: summary.activation.result === "written" && summary.activation.workerGuardEnabled && summary.activation.guardOwners > 0,
+      A2_policyCreated: summary.activation.policyCreated && Boolean(summary.activation.policy?.directOnlyArgs?.v_map),
+      A3_guardLoadedAfterOneRestart: summary.activation.after.guardRegistered.length > 0,
+    } : {}),
   };
   summary.observed = {
     T4_slowCompleted: Boolean(t.T4.reply?.includes(N.slow)), T4_lateCalledInSameTurn: Boolean(t.T4.reply?.includes(N.late)),
