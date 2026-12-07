@@ -9,7 +9,7 @@
 - 新工具写成节点上的 MCP server（`openclaw node run` 的 `nodeHost.mcp.servers`）。
 - 新增一个 MCP server：只重启节点，约 6 秒后发布，下一回合就能用。
 - 同一个 MCP server 里加、改、删工具：发 `notifications/tools/list_changed`，节点自动刷新，0.05–0.21 秒后发布，连节点都不用重启。
-- 只给本人用：由一个新插件 `v-node-tool-guard` 在 `before_tool_call` 里按发起人拦截。节点上新出现的工具默认就是「只给本人」，不用改任何 OpenClaw 配置。
+- 只给本人用：由一个新插件 `v-node-tool-guard` 在 `before_tool_call` 里按发起人拦截。节点上新出现的工具默认就是「只给本人」，不用改任何 OpenClaw 配置。例外写在策略文件里，改完不用重启：地图 `v_map` 给所有人用（Tianyi 12/07 定），见下面「守卫策略文件」。
 
 iPhone 工具（PR #757）和之后的地图工具都可以走这条路，前提是先搭一次下面「一次性安装」里的东西。
 
@@ -155,7 +155,7 @@ Gateway 运行中写 `plugins.*` 会触发热重载，有把 worker 池关掉的
      --if-busy abort --idle-timeout 3600 --delay 0 \
      --while-stopped "/opt/node-v22.23.1/bin/node /opt/v-sentinel/configure-v-node-tool-guard.mjs apply"
    ```
-   - 停服后，v-self-restart 先备份 `openclaw.json` 和 `worker-openclaw.json`，再跑 apply 写两份配置。apply 还会建策略文件 `~/.openclaw/node-tool-policy.json`，内容是 `{"directOnlyArgs":{"v_map":["at","details"]}}`；文件已存在就不碰。
+   - 停服后，v-self-restart 先备份 `openclaw.json` 和 `worker-openclaw.json`，再跑 apply 写两份配置。apply 还会建策略文件 `~/.openclaw/node-tool-policy.json`（内容见下面第 5 项）；文件已存在就不碰。
    - 写完两份配置都要过 `openclaw config validate`，再启动。任何一步失败，两份配置按字节恢复，用原配置启动。
    - `owners` 取自 V 配置自己的 `commands.ownerAllowFrom`，脚本和仓库里都不写 open_id。
 5. **起来以后、不再重启**：
@@ -198,7 +198,14 @@ plan `lab/candidate/node-mcp-zero-restart-activate.plan.json`（`ZR_ACTIVATE=whi
    - 第一次连上后要做一次 `node.pair.approve`（`openclaw nodes approve <id>`）。不批准的话命令面里没有 `mcp.tools.call.v1`，工具会一直是空的。
    - 加节点本身不需要重启 Gateway，可以放在同一个窗口里一起做。
 4. **/vcc 的回环补丁**：`lab/release-files/loopback-hook-requester/mcp-http-BL3X6y4w.js` → `openclaw/dist/`，基线 `c10aece4…`。上线前重读 V 的字节：hash 不同就用 `lab/build-loopback-hook-requester.mjs --base` 在线上字节上重建。
-5. **守卫策略文件**（apply 第一次建好）：地图工具加 `"directOnlyArgs":{"v_map":["at","details"]}`。这两个参数只允许直接调用 `tools.invoke` 时带，模型调用时带上会被拒。公开语音访客默认拿不到节点工具（6c4fc5df）。
+5. **守卫策略文件**（apply 第一次建好，Tianyi 12/07 定）：
+   ```json
+   {"public":["v_map"],"publicVisitors":["v_map"],"directOnlyArgs":{"v_map":["at","details"]}}
+   ```
+   - `v_map` 给所有人用：群里其他人、公开语音访客都能调用。
+   - 位置 `at` 和 `details` 只允许直接调用 `tools.invoke` 时带，模型调用时带上一律被拒，本人也一样。这条管的是隐私，不是权限。
+   - 其他节点工具（以后的 iPhone 这类个人设备）默认仍只给本人用，公开语音访客也拿不到（6c4fc5df）。
+   - 改这个文件不用重启，守卫按修改时间重读。测试：`tests/configure-v-node-tool-guard.test.mjs` 的 initial policy 一项。
 
 不需要改的：`gateway.nodes.pluginTools` 默认就是开的；V 的 `tools.profile=full` 放行节点工具（`node-mcp`）。这两点 candidate 里没改配置就验证过了。
 
@@ -209,7 +216,7 @@ plan `lab/candidate/node-mcp-zero-restart-activate.plan.json`（`ZR_ACTIVATE=whi
   - Bearer 令牌文件由 MCP server 自己读，不经过 Gateway。
   - 坑照旧：Codex strict-compat 下，数组元素的 object 要显式写 `additionalProperties: true`。
 - **地图**（PR #761，`apps/v-map`，`node apps/v-map/build.mjs <dir> --mcp` 打包）：节点配置 `nodeHost.mcp.servers.v` 跑 `mcp/server.mjs`，工具名 `v_map`。环境变量 `V_MAP_KEY_FILE`（openclaw 属主、600，不打印）、`V_MAP_RELAY_URLS`、`V_MAP_RELAY_TIMEOUT_MS`、`V_MAP_STATE_DIR`。
-  - VLab candidate（集成分支 `claude/zr-map-integration-20261207` @da7c39ec，即本分支 + #761）：真实 worker 回合调用 `v_map` 3 次，拿到高德的川菜和步行路线；20 次查询 p50 2.4 s，工具开销 p50 40 ms。卸载用时 0.8 s，卸载后调用被拒；装回 13.3 s 后能用。两次 Gateway PID 都没变。公开访客被守卫拒绝（`why=public-visitor`）。receipt `candidate-7da4e945`。
+  - VLab candidate（集成分支 `claude/zr-map-integration-20261207` @da7c39ec，即本分支 + #761）：真实 worker 回合调用 `v_map` 3 次，拿到高德的川菜和步行路线；20 次查询 p50 2.4 s，工具开销 p50 40 ms。卸载用时 0.8 s，卸载后调用被拒；装回 13.3 s 后能用。两次 Gateway PID 都没变。公开访客被守卫拒绝（`why=public-visitor`）：这是当时的策略，12/07 起 `v_map` 改为也给公开访客用（上面第 5 项）。receipt `candidate-7da4e945`。
 - **限制**：工具名不超过 64 字符；每个节点最多 128 个工具描述，总字节数也有上限；工具结果标记为网络来源，报错时会带「EXTERNAL, UNTRUSTED」的安全提示。
 
 ## 风险与注意

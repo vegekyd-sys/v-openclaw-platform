@@ -85,3 +85,37 @@ test('refuses to write under a running Gateway, and to point at a missing plugin
   fs.rmSync(path.join(f.pluginDir, 'core'), { recursive: true });
   assert.throws(() => run({ ...base, mode: 'apply', exec: () => 'inactive\n' }), /plugin directory not usable/);
 });
+
+import { decideCall, mergePolicy } from '../apps/v-node-tool-guard/plugin/core/policy.js';
+
+test('the initial policy (Tianyi, 2026-12-07): v_map for everyone, position only by direct call, other node tools owner only', () => {
+  const policy = mergePolicy({ owners: ['feishu:ou_owner'], allNodeTools: true }, JSON.parse(JSON.stringify(INITIAL_POLICY)));
+  const nodes = new Set(['v_map', 'iphone_look']);
+  const owner = { channel: 'feishu', senderId: 'ou_owner' };
+  const member = { channel: 'feishu', senderId: 'ou_member' };
+  const group = 'agent:makaron:feishu:group:oc_test';
+  const visitor = 'agent:makaron:feishu:direct:ou_voicepublic0a1b2c';
+  const call = (toolName, params, toolCallId, requester, sessionKey = group) => decideCall({ toolName, params, toolCallId, requester, sessionKey }, policy, nodes);
+  const allowed = (d) => d === null || d.allowed === true;
+
+  // v_map: anyone, from a group, a DM, a Public voice visitor, or with no requester at all.
+  for (const requester of [owner, member, { channel: 'feishu', senderIsOwner: false }, undefined]) {
+    assert.equal(allowed(call('v_map', { action: 'find', near: '新天地' }, 'call_1', requester)), true);
+  }
+  assert.equal(allowed(call('v_map', { action: 'find', near: '新天地' }, 'call_1', undefined, visitor)), true);
+  assert.equal(allowed(call('v_map', { action: 'find', at: { lat: 31.2, lng: 121.4 } }, 'rpc-agent-1', undefined, visitor)), true);
+
+  // A model call never carries a position, not even the owner's.
+  for (const requester of [owner, member]) {
+    for (const params of [{ action: 'find', at: { lat: 31.2, lng: 121.4 } }, { action: 'find', details: true }]) {
+      assert.equal(call('v_map', params, 'toolu_1', requester).why, 'direct-only-args');
+    }
+  }
+  assert.equal(call('v_map', { at: { lat: 31.2, lng: 121.4 } }, 'call_1', undefined, visitor).why, 'direct-only-args');
+  assert.equal(allowed(call('v_map', { action: 'find', at: { lat: 31.2, lng: 121.4 }, details: true }, 'rpc-agent-1', undefined)), true);
+
+  // Any other node tool stays owner only.
+  assert.equal(call('iphone_look', {}, 'call_1', member).allowed, false);
+  assert.equal(call('iphone_look', {}, 'call_1', owner).allowed, true);
+  assert.equal(call('iphone_look', {}, 'rpc-agent-1', undefined, visitor).why, 'public-visitor');
+});

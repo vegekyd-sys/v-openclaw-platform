@@ -15,9 +15,11 @@
 //
 // owners are the config's own commands.ownerAllowFrom ("feishu:ou_…", one per channel), so the
 // open_id of Tianyi in each Feishu app (V - Makaron, V - Lab) never has to be typed or committed.
-// The policy file starts as {"directOnlyArgs":{"v_map":["at","details"]}} (PR #761: only a direct
-// tools.invoke may send the caller's position); later policy edits go to that file and need no
-// restart (the guard re-reads it by mtime).
+// The policy file starts as INITIAL_POLICY (Tianyi, 2026-12-07): v_map is for everyone (group
+// members and Public voice visitors too), but only a direct tools.invoke may send the caller's
+// position (`at`, `details`; PR #761) - that rule is about privacy, not permission. Every other
+// node tool stays owner only (personal devices such as an iPhone rely on it). Later policy edits go
+// to that file and need no restart (the guard re-reads it by mtime).
 //
 // apply and revert refuse while the Gateway runs: a write to plugins.* under a running Gateway
 // reloads plugins (and may close the Worker pool: memory config-hot-reload-kills-worker-pool).
@@ -45,7 +47,11 @@ export const PLUGIN_ID = "v-node-tool-guard";
 export const TOOL = "configure-v-node-tool-guard";
 export const UNDO_DIR = "/var/backups/v-config";
 export const WORKER_PLUGIN_ID = "vlab-agent-worker-isolation";
-export const INITIAL_POLICY = Object.freeze({ directOnlyArgs: { v_map: ["at", "details"] } });
+export const INITIAL_POLICY = Object.freeze({
+  public: ["v_map"],
+  publicVisitors: ["v_map"],
+  directOnlyArgs: { v_map: ["at", "details"] },
+});
 
 export const HOSTS = Object.freeze({
   // Production V: the Gateway's auto-discovered extensions directory; plugins.allow keeps the
