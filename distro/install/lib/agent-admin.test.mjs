@@ -28,7 +28,7 @@ test('v-self-restart wrapper: V\'s script from the current release with this mac
   assert.match(w, /^export V_SELF_RESTART_CONFIG='\/home\/openclaw\/\.openclaw\/openclaw\.json'$/m);
   // No second Worker config and no state-DB cleanup on v-distro: empty, not V's defaults.
   assert.match(w, /^export V_SELF_RESTART_WORKER_CONFIG=''$/m);
-  assert.match(w, /^export V_SELF_RESTART_STATE_DB=''$/m);
+  assert.match(w, /^export V_SELF_RESTART_STATE_DB='\/nonexistent\/[^']+'$/m);
   assert.match(w, /^export V_SELF_RESTART_RUN_AS='root'$/m);
   assert.match(w, /^export V_SELF_RESTART_OPENCLAW='\/opt\/v\/current\/runtime\/ops\/v-openclaw-cli'$/m);
   assert.match(w, /^export V_SELF_RESTART_AGENT='makaron'$/m);

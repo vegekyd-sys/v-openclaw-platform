@@ -49,7 +49,9 @@ export function selfRestartWrapper({ prefix, home, agentId }) {
     UNIT: 'openclaw-gateway.service',
     CONFIG: path.join(home, '.openclaw', 'openclaw.json'),
     WORKER_CONFIG: '',
-    STATE_DB: '',
+    // A path that never exists: V's script then skips its own Codex cleanup (an empty value would be
+    // passed on as an empty argument and fail). The unit's ExecStartPre does that cleanup on every start.
+    STATE_DB: '/nonexistent/v-distro-codex-cleanup-is-ExecStartPre',
     RUN_AS: 'root',
     RUN_AS_HOME: '/root',
     OPENCLAW: path.join(ops, 'v-openclaw-cli'),
