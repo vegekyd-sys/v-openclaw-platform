@@ -33,7 +33,7 @@ Tianyi 12-07 定了方向：手机是 V 的工具，文字 V 直接用，Voice �
    - 日志只记状态和耗时，不记任务、动作、屏幕或回答。
    - 代码来自 v-voice `lib/iphone`（`iphone-backend-entry` @ e62fa850），搬过来以后改了两处：
      - 新增 `holder:"voice"`；
-     - 新增 `iphone.task`：通话里交出去的任务，在一次调用里等 Poki 把结果交回来，最多 5 分钟。
+     - 新增 `iphone.task` / `iphone.taskStatus` / `iphone.taskCancel`：通话里交出去的任务立即返回 taskId，之后由 Voice 轮询或取消（见下文「Voice 的接口」）。
 2. **节点 MCP server**（`mcp/server.mjs`，工具定义在 `core/`）：
    - 挂在 V 本机工具节点的 `nodeHost.mcp.servers.iphone` 下，Gateway 里的工具名是 `iphone_*`。
    - 它很薄，每次调用都转给服务。
@@ -52,11 +52,11 @@ Tianyi 12-07 定了方向：手机是 V 的工具，文字 V 直接用，Voice �
 
 | 改什么 | 怎么生效 | 实测（VLab） |
 | --- | --- | --- |
-| `core/*.js`：工具描述、参数、操作映射 | 原地换文件。MCP server 每秒检查一次，重新加载后发 `notifications/tools/list_changed`，节点自动刷新 | 见 PR |
-| `mcp/server.mjs` | 只重启节点（约 6 s） | 见 PR |
-| `service/`：relay、Poki 逻辑 | 只重启 v-iphone 服务，手机自己重连 | 见 PR |
+| `core/*.js`：工具描述、参数、操作映射 | 原地换文件。MCP server 每秒检查一次，重新加载后发 `notifications/tools/list_changed`，节点自动刷新 | 0.9 s 后 Gateway 看到新描述 |
+| `mcp/server.mjs` | 只重启节点 | 3.9 s 后工具回来 |
+| `service/`：relay、Poki 逻辑 | 只重启 v-iphone 服务，手机自己重连 | 0.6 s 后手机重连上 |
 
-只有第一次装守卫和节点时需要重启一次 Gateway，做法见 #760（`docs/node-mcp-zero-restart-20261207.md`「一次性安装」）。
+三种更新后 Gateway 的 pid 都没变。只有第一次装守卫和节点时需要重启一次 Gateway，做法见 #760（`docs/node-mcp-zero-restart-20261207.md`「一次性安装」）；守卫和 worker 的节点工具补丁已在 12-07 的 release（`release-20261207-node-mcp-tonight`）里（共享 VLab 12-07 19:36 已装，V 待这个 release 上线）；之后 v-iphone 本身上线和更新都不需要重启 Gateway。
 
 ## 上线（需要 Tianyi 同意）
 
