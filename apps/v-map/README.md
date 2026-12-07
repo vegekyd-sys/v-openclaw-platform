@@ -184,6 +184,7 @@ Tianyi 同意把上海机器当 VLab 用之后，开发阶段就换上了新版�
 | 带 `at` + `details` 的 `tools.invoke` find，20 次 | p50 310 ms，**p90 693 ms**，max 747 ms；`from: here`，`via: relay`（`candidate-7258568c`） |
 | `tools.invoke` + 节点这一跳的开销 | p50 41 ms，p90 47 ms（插件形态 15 / 31 ms） |
 | 守卫 | 直调放行（`basis=direct-invoke`）；不带 `details` 时没有 structuredContent。15:30 这一轮按当时的策略测了 Public 访客被拒；Tianyi 改为谁都能用之后，candidate 改成 `public`/`publicVisitors` 放开、断言访客直调能拿到结果（见下一行） |
+| 放开后的复测（`candidate-95d47abb`，策略 `public`+`publicVisitors`+`directOnlyArgs`，VLab 本机转发、只跑探针） | Public 访客会话直调带 `at`：拿到 12 家、`from: here`；守卫不再按身份拦（无 refused 行）；隐私抽查仍全是 0；卸载 0.8 s / 装回 13.7 s，Gateway pid 不变。延迟这一轮从新加坡直连高德，不代表上海转发的数字 |
 | 隐私 | 测试坐标 8 种写法：Gateway 输出 0、文件日志 0、节点进程输出 0（探针期间节点一行没打）、状态/数据/临时目录 0、32 个 SQLite 0。RPC 日志只有 `tools.invoke` / `node.invoke` 的方法名和耗时 |
 | 卸载 / 装回 | 节点配置删掉 server 再重启节点：0.8 s 后工具消失，`tools.invoke` 被拒；加回：13 s 后可用；Gateway pid 不变 |
 | worker 回合 | 通过（`candidate-7258568c`） |
