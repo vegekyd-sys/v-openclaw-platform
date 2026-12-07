@@ -403,6 +403,9 @@ try {
       const gateway = { request: (method, params, { timeoutMs } = {}) => cand.rpc(method, params, timeoutMs ?? 20_000) };
       const invokeVoice = voice.gatewayInvoke({ gateway, agentId: "makaron", sessionKey: dmKey() });
       const stagesSeen = [];
+      // The looks above were text V's (no holder), so it holds the phone; a live call is told busy until it finishes.
+      const heldByText = await caller.run({ task: `${TASK_CANARY}（文字 V 占着）` }, { invoke: invokeVoice });
+      await invoke("iphone_do", { actions: [], intent: "收尾", finish: true });
       const done = await caller.run({ task: `${TASK_CANARY}（Voice 调用方）` }, { invoke: invokeVoice, onStage: (s, o) => stagesSeen.push({ s, detail: o?.detail ?? null }) });
       const ac = new AbortController();
       const hangup = caller.run({ task: `${TASK_CANARY}（Voice 挂断）` }, { invoke: invokeVoice, signal: ac.signal });
@@ -410,7 +413,7 @@ try {
       ac.abort();
       const gaveUp = await hangup;
       const lookAfter = (await invoke("iphone_look", {})).text.split("\n")[0];
-      p.voiceCaller = { done: { status: done.status, result: done.result ?? done.message ?? null, ms: done.ms }, stages: stagesSeen, gaveUp: { status: gaveUp.status }, lookAfter, records: events.map((e) => ({ status: e.status, ...e.timing })) };
+      p.voiceCaller = { heldByText: { status: heldByText.status }, done: { status: done.status, result: done.result ?? done.message ?? null, ms: done.ms }, stages: stagesSeen, gaveUp: { status: gaveUp.status }, lookAfter, records: events.map((e) => ({ status: e.status, ...e.timing })) };
     }
 
     // Update 1: the tool definitions edited in place (no restart: list_changed).
@@ -461,6 +464,7 @@ try {
     assert.ok(p.publicVisitor.ok !== true || /refused|blocked|owner/iu.test(p.publicVisitor.text), `a Public visitor was answered: ${JSON.stringify(p.publicVisitor)}`);
     if (p.voiceCaller) {
       const vc = p.voiceCaller;
+      assert.equal(vc.heldByText.status, "busy", `voice caller while text V holds the phone: ${JSON.stringify(vc.heldByText)}`);
       assert.equal(vc.done.status, "done", `voice caller: ${JSON.stringify(vc)}`);
       assert.match(vc.done.result ?? "", new RegExp(N.voice, "u"), "voice caller: the answer did not come back");
       assert.ok(vc.stages.some((x) => /等你在手机上确认/u.test(x.s)), `voice caller: the approval was never a stage: ${JSON.stringify(vc.stages)}`);
