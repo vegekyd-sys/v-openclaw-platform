@@ -3,6 +3,7 @@
 //
 //   node apps/v-map/build.mjs <outDir>            plugin shell + releases/<rev>/ + current
 //   node apps/v-map/build.mjs <outDir> --relay    the Shanghai relay (relay/server.mjs + impl/)
+//   node apps/v-map/build.mjs <outDir> --mcp      the node MCP server (mcp/server.mjs + impl/)
 //
 // rev = <package version>-<first 8 hex of the implementation's sha256>, so the same code is the
 // same rev wherever it is built. Prints {rev, files} as JSON.
@@ -23,9 +24,18 @@ export function implRev() {
   return `${version}-${hash.digest("hex").slice(0, 8)}`;
 }
 
-export function build(outDir, { relay = false } = {}) {
+export function build(outDir, { relay = false, mcp = false } = {}) {
   const files = [];
   const copy = (from, to) => { fs.mkdirSync(path.dirname(to), { recursive: true }); fs.copyFileSync(from, to); files.push(path.relative(outDir, to)); };
+  if (mcp) {
+    // A versioned directory per rev; the node config's args name it, so a change is: build the new
+    // rev, point the config at it, restart the node (not the Gateway). Rollback is the same.
+    for (const f of IMPL) copy(path.join(here, "impl", f), path.join(outDir, "impl", f));
+    copy(path.join(here, "mcp", "server.mjs"), path.join(outDir, "mcp", "server.mjs"));
+    copy(path.join(here, "plugin", "surface.json"), path.join(outDir, "mcp", "surface.json"));
+    const hash = crypto.createHash("sha256").update(implRev()).update(fs.readFileSync(path.join(here, "mcp", "server.mjs")));
+    return { rev: `${implRev().split("-")[0]}-mcp-${hash.digest("hex").slice(0, 8)}`, files };
+  }
   if (relay) {
     for (const f of ["amap.mjs", "relay.mjs"]) copy(path.join(here, "impl", f), path.join(outDir, "impl", f));
     copy(path.join(here, "relay", "server.mjs"), path.join(outDir, "relay", "server.mjs"));
@@ -50,6 +60,6 @@ export function build(outDir, { relay = false } = {}) {
 
 if (process.argv[1] && path.resolve(process.argv[1]) === fileURLToPath(import.meta.url)) {
   const out = process.argv[2];
-  if (!out) { console.error("usage: build.mjs <outDir> [--relay]"); process.exit(2); }
-  console.log(JSON.stringify(build(path.resolve(out), { relay: process.argv.includes("--relay") })));
+  if (!out) { console.error("usage: build.mjs <outDir> [--relay | --mcp]"); process.exit(2); }
+  console.log(JSON.stringify(build(path.resolve(out), { relay: process.argv.includes("--relay"), mcp: process.argv.includes("--mcp") })));
 }

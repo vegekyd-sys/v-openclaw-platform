@@ -8,6 +8,9 @@
 // it, and a model that sends it anyway is ignored. The position is used for this one lookup and
 // kept nowhere: not cached, not logged, not in any error text.
 //
+// Two forms share this file: the plugin (plugin/, behind the hot-swap shell) and the node MCP
+// server (mcp/server.mjs, published by `openclaw node run`; adding or removing it restarts no Gateway).
+//
 // Never throws: every failure is a result {ok:false, error:<code>}, so the Gateway has nothing to
 // log (9.1 tools-invoke logs a thrown tool error's text).
 import fs from "node:fs";
@@ -134,8 +137,10 @@ export async function createImpl({ config = {}, store, paths = {}, now = Date.no
     if (isPublicSession(ctx?.sessionKey) && config.allowPublic !== true) throw new MapError("not-available");
     const look = lookup();
     if (!look) throw new MapError("not-configured");
-    // The caller's own position: only from a direct Gateway call, never from a model.
-    const here = isDirectInvoke(toolCallId) ? validPoint(params.at) : null;
+    // The caller's own position: only from a direct Gateway call, never from a model. As a node MCP
+    // server the toolCallId never arrives; there the Gateway's guard (v-node-tool-guard
+    // directOnlyArgs) refuses any non-direct call that carries `at`, so `at` arriving is the proof.
+    const here = config.atFromArgs === true || isDirectInvoke(toolCallId) ? validPoint(params.at) : null;
     const region = text(params.region, 20) || store.cities.get(ctx?.sessionKey) || "";
     let result;
     if (action === "find") {
