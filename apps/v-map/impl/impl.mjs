@@ -49,7 +49,24 @@ function placeLine(place, i) {
   return `${i + 1}. ${bits.join(" · ")}`;
 }
 
-export function contentFor(action, d) {
+// What to do with the places, at the end of the text the model reads. Tool descriptions are fixed
+// until a restart (and in Codex a changed one rebuilds every thread), so the rule lives here.
+const CARD_HINT_PICK = "【回复】推荐 2 家及以上：先 map_card kind=pick（ids 按推荐顺序），文字只补一两句、不再逐条列；只推荐一家用 kind=place。";
+const CARD_HINT_PLACE = "【回复】给用户看这个地方：先 map_card kind=place，文字不重复地址和链接。";
+
+export function cardHint(action, d) {
+  if (!d?.ok || !Array.isArray(d.places) || !d.places.length || action === "route") return null;
+  if (action === "locate" || d.places.length === 1) return CARD_HINT_PLACE;
+  return CARD_HINT_PICK;
+}
+
+export function contentFor(action, d, { hint = true } = {}) {
+  const text = contentText(action, d);
+  const tip = hint ? cardHint(action, d) : null;
+  return tip ? `${text}\n${tip}` : text;
+}
+
+function contentText(action, d) {
   if (!d.ok) return `地图没查到（${d.error}）。不要编地名或数字。`;
   if (d.missing === "location") return "不知道用户现在在哪：请用户说一个地名（带城市），再查。";
   if (d.from === "unknown") return `高德不认识${d.unknown ? `「${d.unknown}」` : "这个地名"}（可能不在中国大陆）。请换个说法，或改用网页搜索。`;
@@ -233,7 +250,9 @@ export async function createImpl({ config = {}, store, paths = {}, now = Date.no
           details = { ok: false, source: "amap", error: errorCode(error) };
         }
         details.ms = now() - started;
-        return { content: [{ type: "text", text: contentFor(params?.action, details) }], details, data: dataFor(params?.action, details) };
+        // A direct caller asking for details (voice) has no cards to send.
+        const text = contentFor(params?.action, details, { hint: params?.details !== true });
+        return { content: [{ type: "text", text }], details, data: dataFor(params?.action, details) };
       },
     },
     async selfTest() {
