@@ -1,8 +1,9 @@
 // lab/release-files/loopback-hook-requester/mcp-http-BL3X6y4w.js: the three edits are in place and
 // the inserted requester helper behaves like the versa source (189489fae06).
 //   node --test lab/loopback-hook-requester.test.mjs
-// With LOOPBACK_HOOK_REQUESTER_BASE=<dir holding V's mcp-http-BL3X6y4w.js> it also rebuilds from
-// V's bytes and requires byte equality with the committed release file.
+// It also rebuilds from V's bytes (capture release-20261206-db91-bounded, linked by
+// `node scripts/captured-store.mjs link`; LOOPBACK_HOOK_REQUESTER_BASE=<dir> overrides) and
+// requires byte equality with the committed release file.
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
@@ -48,8 +49,9 @@ test('header-authenticated callers get only the token-proved owner bit (headers 
   assert.equal(resolve({}, {}), undefined);
 });
 
-test('rebuilding from V bytes reproduces the release file', { skip: !process.env.LOOPBACK_HOOK_REQUESTER_BASE }, () => {
-  const base = fs.readFileSync(path.join(process.env.LOOPBACK_HOOK_REQUESTER_BASE, FILE), 'utf8');
+test('rebuilding from V bytes reproduces the release file', () => {
+  const dir = process.env.LOOPBACK_HOOK_REQUESTER_BASE || path.join(here, '../release/captured/release-20261206-db91-bounded/dist');
+  const base = fs.readFileSync(path.join(dir, FILE), 'utf8');
   assert.equal(sha(base), BASE_SHA256);
   assert.equal(sha(patchMcpHttp(base)), sha(released));
 });

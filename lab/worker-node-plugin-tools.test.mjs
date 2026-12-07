@@ -6,9 +6,11 @@ import { patchIndex, patchWorker, patchWorkerPool } from './patch-worker-node-pl
 
 const read = (p) => fs.readFileSync(new URL(p, import.meta.url), 'utf8');
 const sha = (value) => createHash('sha256').update(value).digest('hex');
-// The 11-08 production-worker bytes have no capture in this repository; pass their directory
-// in WORKER_NODE_PLUGIN_TOOLS_BASE to prove release = base + only this patch.
-const base = process.env.WORKER_NODE_PLUGIN_TOOLS_BASE;
+// release = V's production-worker bytes + only this patch. The base is V's capture
+// release-20261206-db91-bounded.worker (linked by `node scripts/captured-store.mjs link`);
+// WORKER_NODE_PLUGIN_TOOLS_BASE points at another directory holding the same three files.
+const base = process.env.WORKER_NODE_PLUGIN_TOOLS_BASE
+  || new URL('../release/captured/release-20261206-db91-bounded.worker/dist', import.meta.url).pathname;
 const release = './release-files/worker-node-plugin-tools/';
 
 for (const [name, expected, patch] of [
@@ -21,7 +23,7 @@ for (const [name, expected, patch] of [
     assert.equal(patched.split('/* OPENCLAW_WORKER_NODE_PLUGIN_TOOLS_V1 */').length, 2);
     assert.throws(() => patch(patched), /already patched/);
   });
-  test(`release ${name} is the production bytes plus only the node plugin tool sync`, { skip: !base && 'WORKER_NODE_PLUGIN_TOOLS_BASE not set' }, () => {
+  test(`release ${name} is the production bytes plus only the node plugin tool sync`, () => {
     const original = fs.readFileSync(`${base}/${name}`, 'utf8');
     assert.equal(sha(original), expected);
     assert.equal(patch(original), read(release + name));
