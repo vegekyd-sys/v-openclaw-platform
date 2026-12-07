@@ -232,7 +232,10 @@ test("route to an id from an earlier find, also from another process (the id fil
   assert.deepEqual(stub.seen[0].asked.to.point, { name: second.name, lat: second.lat, lng: second.lng, city: second.city, citycode: second.citycode });
   assert.deepEqual(stub.seen[0].asked.from, { here: CALLER });
   // the id file holds public places only: no caller position
-  assert.ok(!fs.readFileSync(path.join(dir, "places.json"), "utf8").includes(String(CALLER.lat)));
+  const idFile = fs.readFileSync(path.join(dir, "places.json"), "utf8");
+  assert.ok(!idFile.includes(String(CALLER.lat)));
+  assert.doesNotMatch(idFile, /"metres"/u, "no distances: from \"near me\" searches they would place the caller");
+  assert.match(idFile, /"address"/u, "the public facts the map cards show");
   assert.equal((await other.tools.map({}, "call_1", { action: "route", to: "0123456789ab" })).details.error, "unknown-id");
   assert.equal((await other.tools.map({}, "call_1", { action: "route", to: "测试乙地" })).details.missing, "location");
 });

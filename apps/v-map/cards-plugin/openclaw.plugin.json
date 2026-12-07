@@ -1,0 +1,36 @@
+{
+  "id": "v-map-cards",
+  "name": "V Map Cards",
+  "description": "Map cards for the v_map tool: one place with a map and navigation, or several to pick from.",
+  "activation": {
+    "onStartup": true
+  },
+  "contracts": {
+    "tools": [
+      "map_card"
+    ]
+  },
+  "configSchema": {
+    "type": "object",
+    "additionalProperties": false,
+    "required": [
+      "placesFile"
+    ],
+    "properties": {
+      "placesFile": {
+        "type": "string",
+        "description": "The id file v_map writes (V_MAP_STATE_DIR/places.json): Amap's public POI facts."
+      },
+      "keyFile": {
+        "type": "string",
+        "description": "A 600 file holding the Amap Web service key, for the static map. Without it cards have no map picture. Never logged."
+      },
+      "imageTimeoutMs": {
+        "type": "integer",
+        "minimum": 500,
+        "maximum": 20000,
+        "description": "Static map fetch timeout (default 5000); after it the card goes without the picture."
+      }
+    }
+  }
+}

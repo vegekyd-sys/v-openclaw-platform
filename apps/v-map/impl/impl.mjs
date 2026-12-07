@@ -138,11 +138,22 @@ export async function createImpl({ config = {}, store, paths = {}, now = Date.no
   };
 
   // Place ids from earlier finds, so "去第二家" needs no second lookup. Workers are separate
-  // processes, so the ids are also kept in a small file (Amap's public POIs: names and coordinates).
+  // processes, so the ids are also kept in a small file: Amap's public POI facts only (name,
+  // coordinates, address, rating, price, today's hours, phone, picture). The map cards
+  // (cards/impl.mjs, map_card) read the same file. Never a distance: distances from "near me"
+  // searches would place the caller.
+  const today = () => new Date(now()).toLocaleDateString("en-CA", { timeZone: "Asia/Shanghai" });
   const rememberPlaces = (places) => {
     for (const p of places) {
+      const kept = store.places.get(p.id) ?? {};
       store.places.delete(p.id);
-      store.places.set(p.id, { name: p.name, lat: p.lat, lng: p.lng, ...(p.city ? { city: p.city } : {}), ...(p.citycode ? { citycode: p.citycode } : {}) });
+      store.places.set(p.id, {
+        ...kept, name: p.name, lat: p.lat, lng: p.lng,
+        ...(p.city ? { city: p.city } : {}), ...(p.citycode ? { citycode: p.citycode } : {}),
+        ...(p.address ? { address: p.address } : {}), ...(p.rating ? { rating: p.rating } : {}), ...(p.price ? { price: p.price } : {}),
+        ...(p.hours ? { hours: { span: p.hours.span, day: today() } } : {}), ...(p.phone ? { phone: p.phone } : {}),
+        ...(p.picture ? { picture: p.picture } : {}), ...(p.kinds ? { kinds: p.kinds } : {}),
+      });
     }
     while (store.places.size > 1000) store.places.delete(store.places.keys().next().value);
     if (!cacheFile || !places.length) return;
@@ -194,7 +205,7 @@ export async function createImpl({ config = {}, store, paths = {}, now = Date.no
         if (PLACE_ID.test(v)) {
           const p = placeById(v);
           if (!p) throw new MapError("unknown-id");
-          return { point: { ...p } };
+          return { point: { name: p.name, lat: p.lat, lng: p.lng, ...(p.city ? { city: p.city } : {}), ...(p.citycode ? { citycode: p.citycode } : {}) } };
         }
         return { name: v };
       };

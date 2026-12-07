@@ -10,6 +10,15 @@
 //                                                           relay/key), then current = <rev>
 //   node release.mjs rollback [<rev>] [--root R]             current = <rev> or last-good
 //
+// The map_card plugin (v-map-cards, Gateway side, behind the hot-swap shell) the same way:
+//   node release.mjs cards status   --cards-root P
+//   node release.mjs cards stage    <apps/v-map dir> --cards-root P   releases/<rev>/ + offline check
+//   node release.mjs cards switch   <rev> --cards-root P              check again, then current = <rev>
+//   node release.mjs cards rollback <rev> --cards-root P
+// The shell itself refuses a rev whose surface differs or whose import/self-test fails (the old
+// one keeps answering), so a bad card release never takes the tool down; `rollback` is for one
+// that loads but draws wrong cards.
+//
 // What a release may change: impl/*.mjs (lookups, wording, data and card shapes) and the surface
 // (tool description/schema; that one needs a node restart, which `switch` reports). What it may
 // not: the tool's name, and `at` in the model's schema (the checks refuse both). The privacy rule
@@ -39,12 +48,13 @@ const sha256 = (buf) => crypto.createHash("sha256").update(buf).digest("hex");
 const out = (value, code = 0) => { process.stdout.write(`${JSON.stringify(value, null, 2)}\n`); process.exit(code); };
 
 function args(argv) {
-  const opts = { root: DEFAULT_ROOT, live: true, nodeConfig: "" };
+  const opts = { root: DEFAULT_ROOT, live: true, nodeConfig: "", cardsRoot: process.env.V_MAP_CARDS_ROOT || "" };
   const rest = [];
   for (let i = 0; i < argv.length; i++) {
     if (argv[i] === "--root") opts.root = path.resolve(argv[++i]);
     else if (argv[i] === "--node-config") opts.nodeConfig = path.resolve(argv[++i]);
     else if (argv[i] === "--no-live") opts.live = false;
+    else if (argv[i] === "--cards-root") opts.cardsRoot = path.resolve(argv[++i]);
     else rest.push(argv[i]);
   }
   return { opts, rest };
@@ -218,11 +228,119 @@ function rollback(rev, root) {
   return { ok: true, current: target, from: before || null };
 }
 
+// ------------------------------------------------------------------ the map_card plugin
+const CARD_FILES = { "card-tool.mjs": "impl.mjs", "cards.mjs": "cards.mjs", "amap.mjs": "amap.mjs", "feishu.mjs": "feishu.mjs" };
+
+export function stageCards(srcDir, pluginRoot) {
+  const surfaceFile = path.join(srcDir, "cards-plugin", "surface.json");
+  const hash = crypto.createHash("sha256");
+  for (const f of Object.keys(CARD_FILES)) hash.update(`${f}\0`).update(fs.readFileSync(path.join(srcDir, "impl", f)));
+  hash.update("surface.json\0").update(fs.readFileSync(surfaceFile));
+  let version = "0";
+  try { version = JSON.parse(fs.readFileSync(path.join(srcDir, "cards-plugin", "package.json"), "utf8")).version || "0"; } catch { /* "0" */ }
+  const rev = `${version}-${hash.digest("hex").slice(0, 8)}`;
+  const dir = path.join(pluginRoot, "releases", rev);
+  if (fs.existsSync(path.join(dir, "impl.mjs"))) return { rev, dir, staged: "already" };
+  const tmp = `${dir}.staging-${process.pid}`;
+  fs.rmSync(tmp, { recursive: true, force: true });
+  fs.mkdirSync(tmp, { recursive: true, mode: 0o755 });
+  for (const [from, to] of Object.entries(CARD_FILES)) fs.copyFileSync(path.join(srcDir, "impl", from), path.join(tmp, to));
+  fs.copyFileSync(surfaceFile, path.join(tmp, "surface.json"));
+  fs.renameSync(tmp, dir);
+  return { rev, dir, staged: "new" };
+}
+
+/** Offline: a made-up places file, a fake Amap image and a fake Feishu; runs in a child process. */
+export async function checkCardsRelease(dir, pluginRoot) {
+  const problems = [];
+  const surface = JSON.parse(fs.readFileSync(path.join(dir, "surface.json"), "utf8"));
+  if (pluginRoot && fs.existsSync(path.join(pluginRoot, "surface.json")) && JSON.stringify(JSON.parse(fs.readFileSync(path.join(pluginRoot, "surface.json"), "utf8"))) !== JSON.stringify(surface)) problems.push("surface.json differs from the installed shell's: the shell would refuse it (that change needs a Gateway restart)");
+  const work = fs.mkdtempSync(path.join(os.tmpdir(), "vmap-cards-check-"));
+  const placesFile = path.join(work, "places.json");
+  const ids = ["0123456789a0", "0123456789a1", "0123456789a2"];
+  fs.writeFileSync(placesFile, JSON.stringify(ids.map((id, i) => [id, { name: `测试咖啡${i}`, lat: 31.2 + i / 1000, lng: 121.4 + i / 1000, address: `测试路 ${i} 号` }])));
+  const keyFile = path.join(work, "key");
+  fs.writeFileSync(keyFile, "check-key\n", { mode: 0o600 });
+  const sent = [];
+  const fetchImpl = async (url, init = {}) => {
+    const u = String(url);
+    const json = (body) => ({ ok: true, status: 200, headers: new Headers({ "content-type": "application/json" }), json: async () => body, arrayBuffer: async () => new ArrayBuffer(0) });
+    if (u.includes("restapi.amap.com/v3/staticmap")) return { ok: true, status: 200, headers: new Headers({ "content-type": "image/png" }), arrayBuffer: async () => new Uint8Array([137, 80, 78, 71]).buffer };
+    if (u.includes("tenant_access_token")) return json({ code: 0, tenant_access_token: "t", expire: 7200 });
+    if (u.includes("/im/v1/images")) return json({ code: 0, data: { image_key: "img_check" } });
+    if (u.includes("/im/v1/messages")) { sent.push(JSON.parse(init.body)); return json({ code: 0, data: { message_id: "om_check" } }); }
+    return { ok: false, status: 404, headers: new Headers(), json: async () => ({ code: 404 }) };
+  };
+  const writes = [];
+  const real = { out: process.stdout.write.bind(process.stdout), err: process.stderr.write.bind(process.stderr), console: { ...console } };
+  process.stdout.write = (c) => { writes.push(String(c)); return true; };
+  process.stderr.write = (c) => { writes.push(String(c)); return true; };
+  for (const k of ["log", "info", "warn", "error", "debug"]) console[k] = (...a) => writes.push(a.join(" "));
+  try {
+    const mod = await import(pathToFileURL(path.join(dir, "impl.mjs")).href);
+    const impl = await mod.createImpl({ config: { placesFile, keyFile }, store: {}, fetchImpl });
+    await impl.selfTest?.();
+    const config = { channels: { feishu: { appId: "cli_check", appSecret: "check-secret", domain: "https://feishu.check" } } };
+    const feishu = { messageChannel: "feishu", deliveryContext: { to: "chat:oc_check" }, config };
+    const pick = await impl.tools.map_card(feishu, "call_1", { kind: "pick", ids, metres: [100, 200, 300] });
+    if (!pick.details?.sent) problems.push(`pick card not sent: ${JSON.stringify(pick.details).slice(0, 200)}`);
+    const card = sent[0] ? JSON.parse(sent[0].content) : null;
+    if (card?.schema !== "2.0") problems.push("pick: not a schema 2.0 card");
+    const text = JSON.stringify(card ?? {});
+    if (!ids.every((id, i) => text.includes(`我选 ${i + 1}. 测试咖啡${i}（id ${id}）`))) problems.push("pick: a row cannot be picked (no quick callback with 「我选 N. 名字（id …）」)");
+    if (!text.includes("img_check")) problems.push("pick: no map picture");
+    const place = await impl.tools.map_card(feishu, "call_2", { kind: "place", ids: [ids[0]] });
+    const placeCard = JSON.stringify(sent[1] ? JSON.parse(sent[1].content) : {});
+    if (!place.details?.sent || !placeCard.includes("uri.amap.com/navigation")) problems.push("place: no card with a navigation button");
+    const other = await impl.tools.map_card({ messageChannel: "telegram", deliveryContext: { to: "123" }, config }, "call_3", { kind: "pick", ids });
+    if (other.details?.sent !== false || !/测试咖啡0/u.test(other.content?.[0]?.text ?? "")) problems.push("other channels: no text fallback");
+    const bad = await impl.tools.map_card(feishu, "call_4", { kind: "pick", ids: ["ffffffffffff", "eeeeeeeeeeee"] });
+    if (bad.details?.ok !== false) problems.push("unknown ids were not refused");
+  } catch (e) {
+    problems.push(`the release threw: ${String(e?.message ?? e).slice(0, 200)}`);
+  } finally {
+    process.stdout.write = real.out; process.stderr.write = real.err; Object.assign(console, real.console);
+    fs.rmSync(work, { recursive: true, force: true });
+  }
+  if (writes.length) problems.push(`the release wrote ${writes.length} line(s) to stdout/stderr/console`);
+  return { ok: problems.length === 0, problems };
+}
+
+function cardsCheckInChild(dir, pluginRoot) {
+  const r = spawnSync(process.execPath, [fileURLToPath(import.meta.url), "_check-cards", dir, pluginRoot ?? ""], { encoding: "utf8", timeout: 60_000, env: { PATH: process.env.PATH ?? "" } });
+  try { return JSON.parse(r.stdout); } catch { return { ok: false, problems: [`check process failed (exit ${r.status}, signal ${r.signal})`] }; }
+}
+
+function cardsCommand(sub, rest, opts) {
+  const root = opts.cardsRoot;
+  if (!root) throw new Error("--cards-root <the v-map-cards plugin directory> is required");
+  const current = readCurrent(path.join(root, "current"));
+  if (sub === "status") return { root, current, releases: fs.existsSync(path.join(root, "releases")) ? fs.readdirSync(path.join(root, "releases")).filter((r) => REV.test(r)).sort() : [] };
+  if (sub === "stage") {
+    const staged = stageCards(path.resolve(rest[0] ?? path.join(here, "..")), root);
+    return { ...staged, check: cardsCheckInChild(staged.dir, root) };
+  }
+  const rev = rest[0];
+  if (!REV.test(rev ?? "") || !fs.existsSync(path.join(root, "releases", rev, "impl.mjs"))) throw new Error(`no staged card release ${rev}`);
+  if (sub === "switch") {
+    const check = cardsCheckInChild(path.join(root, "releases", rev), root);
+    if (!check.ok) return { ok: false, rev, refused: "check", problems: check.problems };
+  } else if (sub !== "rollback") throw new Error(`unknown: cards ${sub}`);
+  const tmp = path.join(root, `.current.${process.pid}.tmp`);
+  fs.writeFileSync(tmp, `${rev}\n`);
+  fs.renameSync(tmp, path.join(root, "current"));
+  fs.appendFileSync(path.join(root, "history.log"), `${new Date().toISOString()} ${sub} ${rev} from ${current || "nothing"}\n`);
+  return { ok: true, rev, from: current || null, next: "every Gateway and worker process picks it up on its next map_card call (the shell checks current); <id>.hotswap.status shows it" };
+}
+const readCurrent = (file) => { try { const r = fs.readFileSync(file, "utf8").trim(); return REV.test(r) ? r : ""; } catch { return ""; } };
+
 if (process.argv[1] && path.resolve(process.argv[1]) === fileURLToPath(import.meta.url)) {
   const [cmd, ...argv] = process.argv.slice(2);
   const { opts, rest } = args(argv);
   try {
     if (cmd === "_check") out(await checkRelease(rest[0]));
+    else if (cmd === "_check-cards") out(await checkCardsRelease(rest[0], rest[1] || null));
+    else if (cmd === "cards") { const r = cardsCommand(rest[0], rest.slice(1), opts); out(r, r.ok === false || r.check?.ok === false ? 1 : 0); }
     else if (cmd === "status") out(status(opts.root));
     else if (cmd === "stage") {
       const staged = stage(path.resolve(rest[0] ?? path.join(here, "..")), opts.root);
