@@ -1,0 +1,34 @@
+{
+  "files": [
+    {
+      "source": "lab/release-files/sessions-list-listable/v-session-entries-matching.mjs",
+      "target": "openclaw/dist/v-session-entries-matching.mjs",
+      "before": "6deffe6234e9356db4510281c4b8291b932c22e53b86183eccb291d185ac3813",
+      "after": "009294ecad627639a44554e851da8a40126655649e28837f28506a0372e1bf63"
+    },
+    {
+      "source": "lab/release-files/sessions-list-listable/combined-store-gateway-BwDhjbIt.js",
+      "target": "openclaw/dist/combined-store-gateway-BwDhjbIt.js",
+      "before": "06cedb0d7252769fe900ec79f9fd99cfd0ed8187c7d663ea75d7f5228f4b4446",
+      "after": "664a9340f8ad48a3445d9cc5e05a7459d3bfed89b49ec8dddff5500291a183bf"
+    },
+    {
+      "source": "lab/release-files/sessions-list-listable/sessions-read-C6mAMxyQ.js",
+      "target": "openclaw/dist/sessions-read-C6mAMxyQ.js",
+      "before": "496c3f4c64f00333309b13972022c31ee58fc381ea71fa43daa223de7136ef74",
+      "after": "fa5eb08bfedb92c9b1065b9ae32469280f5130ccce9cbe1d566d637cb1543d75"
+    },
+    {
+      "source": "lab/release-files/sessions-list-listable/message-handler-D549zpG2.js",
+      "target": "openclaw/dist/message-handler-D549zpG2.js",
+      "before": "27239f8d02de3b47bc3a7fb20a87ef46931f3c23ca08864f72242df8438280d4",
+      "after": "700a45934ceb4972187e44dcbeebe80e401e7fd0f3d814a0975311df6bfbda1c"
+    },
+    {
+      "source": "lab/release-files/sessions-list-listable/openclaw-tools-BODVdJQD.js",
+      "target": "openclaw/dist/openclaw-tools-BODVdJQD.js",
+      "before": "693e19be271d3993b541599296cbc24f57250c0c2ed487c1228cdabc52341e08",
+      "after": "080bd75736d883b07fabb493a2b42c876c76b9648038077d20d3dda443b567c5"
+    }
+  ]
+}
