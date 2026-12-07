@@ -1290,6 +1290,12 @@ export class WorkerPool {
       if (message.error?.code) {
         error.code = message.error.code;
       }
+      // upstream-5xx-fallback-v1: provider failure identity from the worker
+      if (Number.isInteger(message.error?.status)) error.status = message.error.status;
+      if (typeof message.error?.provider === "string") error.provider = message.error.provider;
+      if (typeof message.error?.model === "string") error.model = message.error.model;
+      if (typeof message.error?.failoverReason === "string") error.failoverReason = message.error.failoverReason;
+      if (message.error?.vSettledContinuation === true) error.vSettledContinuation = true; // pi-settled-tool-handoff-v1
       active.reject(error);
     }
 

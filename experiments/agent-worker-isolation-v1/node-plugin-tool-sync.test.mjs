@@ -106,6 +106,8 @@ const tvPlay = { ...tvStatus, name: "xiaomi-tv_tv_play", mcp: { server: "xiaomi-
     workerNative.listConnectedNodePluginTools().map((entry) => [entry.nodeId, entry.displayName, entry.descriptor.name]),
     [["ha-lab", "V HA Lab", "xiaomi-tv_tv_status"], ["ha-lab", "V HA Lab", "xiaomi-tv_tv_play"]],
   );
+  // Plugins in the Worker child read the node tool names from the process global.
+  assert.deepEqual([...globalThis[Symbol.for("openclaw.v.nodePluginToolNames")].names].sort(), ["xiaomi-tv_tv_play", "xiaomi-tv_tv_status"]);
   const callsAfterFull = workerNative.calls.length;
   assert.deepEqual(await dispatch(), { version: full.version });
   assert.equal(workerNative.calls.length, callsAfterFull, "unchanged version must not rewrite worker state");
@@ -119,6 +121,7 @@ const tvPlay = { ...tvStatus, name: "xiaomi-tv_tv_play", mcp: { server: "xiaomi-
   assert.deepEqual(await dispatch(), { version: full.version + 1, tools: [] });
   assert.deepEqual(workerNative.listConnectedNodePluginTools(), []);
   assert.deepEqual(workerNative.calls.at(-1), ["remove", "ha-lab"]);
+  assert.equal(globalThis[Symbol.for("openclaw.v.nodePluginToolNames")].names.size, 0);
 
   // Non-agent requests never carry the field.
   assert.equal(pool.attachNodePluginTools(workerHandle, { id: "p", kind: "ping" }).nodePluginTools, undefined);

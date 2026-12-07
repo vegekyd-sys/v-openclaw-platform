@@ -6,20 +6,25 @@ import { patchIndex, patchWorker, patchWorkerPool } from './patch-worker-node-pl
 
 const read = (p) => fs.readFileSync(new URL(p, import.meta.url), 'utf8');
 const sha = (value) => createHash('sha256').update(value).digest('hex');
-const base = '../release/captured/v-voice-content-product-20261011.worker/dist/';
+// The 11-08 production-worker bytes have no capture in this repository; pass their directory
+// in WORKER_NODE_PLUGIN_TOOLS_BASE to prove release = base + only this patch.
+const base = process.env.WORKER_NODE_PLUGIN_TOOLS_BASE;
 const release = './release-files/worker-node-plugin-tools/';
 
 for (const [name, expected, patch] of [
-  ['index.mjs', '4f6894daccc12dbf923cfc8d4c5e93b04961cdd16d5071bec2b4cfb51cea753c', patchIndex],
-  ['worker.mjs', '8b466a60585f97c5b9230c9afe605a22cf9d206484c3bd680f01262f4757b2ee', patchWorker],
-  ['worker-pool.mjs', '197ec4a877a92e1cbbbe97ceadbdb175e32e4438c69791813f34602c6e5250f6', patchWorkerPool],
+  ['index.mjs', '9619b65fd37f0c9a0c4c7f35079fa6f7128e64dff69af2523f45c8db67e2f532', patchIndex],
+  ['worker.mjs', 'f90826ecacbb3bf51a7c0e0899f3e2abacf567632f8d92519c6c72da62ff25b1', patchWorker],
+  ['worker-pool.mjs', 'dcfc36ff49d104a3b2fe00cc534f3bb9629a873473d29b44d3edd3b5fcd96350', patchWorkerPool],
 ]) {
-  test(`release ${name} is V's bytes plus only the node plugin tool sync`, () => {
-    const original = read(base + name);
-    assert.equal(sha(original), expected);
+  test(`release ${name} is patched exactly once`, () => {
     const patched = read(release + name);
-    assert.equal(patch(original), patched);
+    assert.equal(patched.split('/* OPENCLAW_WORKER_NODE_PLUGIN_TOOLS_V1 */').length, 2);
     assert.throws(() => patch(patched), /already patched/);
+  });
+  test(`release ${name} is the production bytes plus only the node plugin tool sync`, { skip: !base && 'WORKER_NODE_PLUGIN_TOOLS_BASE not set' }, () => {
+    const original = fs.readFileSync(`${base}/${name}`, 'utf8');
+    assert.equal(sha(original), expected);
+    assert.equal(patch(original), read(release + name));
   });
 }
 

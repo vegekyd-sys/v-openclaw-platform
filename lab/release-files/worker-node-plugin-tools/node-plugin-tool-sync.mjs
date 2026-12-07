@@ -120,6 +120,15 @@ export function createGatewayNodePluginToolSnapshot(options = {}) {
   };
 }
 
+// Plugins in the Worker child (v-node-tool-guard) cannot reach api.runtime.nodes there, so the
+// names of the node tools this Worker materializes are published on a process global.
+export const NODE_PLUGIN_TOOL_NAMES_KEY = Symbol.for("openclaw.v.nodePluginToolNames");
+function publishNodePluginToolNames(tools, version) {
+  const names = new Set();
+  for (const entry of tools) if (typeof entry?.descriptor?.name === "string") names.add(entry.descriptor.name.toLowerCase());
+  globalThis[NODE_PLUGIN_TOOL_NAMES_KEY] = Object.freeze({ version, names });
+}
+
 // Worker side. Applies a snapshot only when its version differs from the last
 // applied one; a version-only snapshot is a no-op. Nodes absent from a full
 // snapshot are removed so disconnected nodes do not leave stale tools.
@@ -145,6 +154,7 @@ export function createWorkerNodePluginToolSync(options = {}) {
     // loading the native module at all.
     if (snapshot.tools.length === 0 && appliedNodeIds.size === 0) {
       appliedVersion = snapshot.version;
+      publishNodePluginToolNames([], snapshot.version);
       stats.version = snapshot.version;
       return false;
     }
@@ -180,6 +190,7 @@ export function createWorkerNodePluginToolSync(options = {}) {
     for (const node of byNode.values()) runtime.replaceConnectedNodePluginTools(node);
     appliedNodeIds = new Set(byNode.keys());
     appliedVersion = snapshot.version;
+    publishNodePluginToolNames(snapshot.tools, snapshot.version);
     stats.status = "applied";
     stats.applied += 1;
     stats.version = snapshot.version;

@@ -1,4 +1,8 @@
+import { installHeartbeatV2StreamGuard, withHeartbeatV2Scope, heartbeatV2PreModelFailureResult } from './heartbeat-v2-stream-guard.mjs';
+// upstream-5xx-fallback-v1: @openclaw/ai is loaded from the configured core (both V's and VLab's layouts), see loadAiTransportHost
 import {createVoiceProcessOwner} from './voice-process-owner.mjs';
+import { installWorkerDistEsmResolveFastPath } from "./dist-esm-resolve-fast-path.mjs";
+import { enableWorkerCompileCache, flushWorkerCompileCache } from "./compile-cache.mjs";
 import {Console as FirsttextMetricConsole} from "node:console";
 const ocFirsttextMetricConsole = new FirsttextMetricConsole({stdout: process.stdout, stderr: process.stderr, ignoreErrors: true});
 // OPENCLAW_FIRSTTEXT_WORKER_PHASES_V1
@@ -52,6 +56,9 @@ import {
   resolveOpenClawPreparedModelRuntimePath,
 } from "./runtime-path.mjs";
 
+/* OPENCLAW_WORKER_STARTUP_CACHES_V1 */
+const workerDistResolveFastPath = installWorkerDistEsmResolveFastPath(configuredAgentRuntimePath());
+const workerCompileCache = enableWorkerCompileCache(configuredAgentRuntimePath());
 let agentRuntimePromise;
 let agentEventRuntimePromise;
 let diagnosticRuntimePromise;
@@ -203,6 +210,16 @@ const memoryReportTimer = setInterval(() => {
 memoryReportTimer.unref?.();
 
 function serializeError(error) {
+  // upstream-5xx-fallback-v1: a provider failure keeps its identity (status, provider, model, reason) across IPC
+  const failover =
+    error && typeof error === "object"
+      ? {
+          status: Number.isInteger(error.status) ? error.status : undefined,
+          provider: typeof error.provider === "string" ? error.provider : undefined,
+          model: typeof error.model === "string" ? error.model : undefined,
+          failoverReason: error.name === "FailoverError" && typeof error.reason === "string" ? error.reason : undefined,
+        }
+      : {};
   return {
     message: error instanceof Error ? error.message : String(error),
     stack: error instanceof Error ? error.stack : undefined,
@@ -211,6 +228,7 @@ function serializeError(error) {
       error && typeof error === "object" && "code" in error
         ? error.code
         : undefined,
+    ...failover,
   };
 }
 
@@ -498,6 +516,13 @@ function buildStreamCallbacks(
   );
 }
 
+let aiTransportHostPromise;
+function loadAiTransportHost() {
+  // <core>/dist/plugin-sdk/agent-runtime.js -> <core>/node_modules/@openclaw/ai/dist/index.mjs
+  aiTransportHostPromise ??= import(new URL("../../node_modules/@openclaw/ai/dist/index.mjs", pathToFileURL(configuredAgentRuntimePath())).href);
+  return aiTransportHostPromise;
+}
+
 function configuredAgentRuntimePath() {
   return (
     process.env.VLAB_OPENCLAW_AGENT_RUNTIME ??
@@ -724,6 +749,8 @@ async function runAgent(message, abortSignal) {
       preparedRuntime,
     } = await loadCompactionRuntime();
     ocFirsttextWorkerMark("worker-compaction-runtime-loaded", message.runId);
+    const { configureAiTransportHost, getAiTransportHost } = await loadAiTransportHost();
+    installHeartbeatV2StreamGuard(getAiTransportHost, configureAiTransportHost);
     const config = configRuntime.loadConfig();
     const agentId = message.agentId ?? "makaron";
     const workspaceDir = agentRuntime.resolveAgentWorkspaceDir(config, agentId);
@@ -761,7 +788,7 @@ async function runAgent(message, abortSignal) {
       externalTaskContextsByRunId.set(message.runId, externalTaskContext);
       try {
         ocFirsttextWorkerMark("worker-command-enter", message.runId);
-        result = await nativeAttemptBridge.withPluginGeneration(preparedRuntimeLease.pluginGeneration, () => commandRuntime.agentCommandFromGatewayIngress({
+        result = await withHeartbeatV2Scope(message, () => nativeAttemptBridge.withPluginGeneration(preparedRuntimeLease.pluginGeneration, () => commandRuntime.agentCommandFromGatewayIngress({
       message: message.message,
       transcriptMessage: message.transcriptMessage ?? message.message,
       images: message.images,
@@ -825,7 +852,7 @@ async function runAgent(message, abortSignal) {
       }, undefined, undefined, {}, {
         config,
         pluginGeneration: preparedRuntimeLease.pluginGeneration,
-      }));
+      })));
       ocFirsttextWorkerMark("worker-command-end", message.runId);
       if (message.nativeAttempt91 === true) {
         ocFirsttextWorkerMark("worker-native-drain-enter", message.runId);
@@ -864,6 +891,10 @@ async function runAgent(message, abortSignal) {
     if (streamState.failure) {
       throw streamState.failure;
     }
+  } catch (error) {
+    const preModelFailure = heartbeatV2PreModelFailureResult(error, message);
+    if (preModelFailure && !abortSignal.aborted) return preModelFailure;
+    throw error;
   } finally {
     streamState.closed = true;
     for (const pending of pendingStreamEventAcks.values()) {
@@ -1121,11 +1152,14 @@ process.on("message", async (message) => {
     });
   } catch (error) {
     ocFirsttextWorkerMark("worker-response-error", message.runId, {requestId:message.id});
+    // pi-settled-tool-handoff-v1: the run handed its settled transcript to the fallback model; tell the Gateway
+    const vSettledHandoffState = globalThis[Symbol.for("openclaw.v.settledToolHandoff")] ??= { pending: new Map(), continuing: new Map(), continuations: new Map() };
+    const vSettledHandoff = typeof message.runId === "string" && vSettledHandoffState.pending.delete(message.runId);
     process.send?.({
       type: "response",
       id: message.id,
       ok: false,
-      error: serializeError(error),
+      error: { ...serializeError(error), ...(vSettledHandoff ? { vSettledContinuation: true } : {}) },
       sessionHotset: getSessionHotsetStatus(),
       gatewayOwnedToolProxy: gatewayOwnedToolProxy.status(),
       nodePluginTools: nodePluginToolSync.status(),
@@ -1209,6 +1243,7 @@ if (process.env.OPENCLAW_WORKER_EAGER_PREPARE !== "0") {
       ...(command?.sessionKeysPrepared !== undefined ? { sessionKeysPrepared: command.sessionKeysPrepared, sessionKeysMs: command.sessionKeysMs } : {}),
       ...(command?.sessionKeysError ? { sessionKeysError: command.sessionKeysError } : {}),
       ...(command?.firstTurnModules ? { firstTurnModules: command.firstTurnModules } : {}),
+      ...(command?.secretsPrepared !== undefined ? { secretsPrepared: command.secretsPrepared } : {}),
     };
   } catch (error) {
     const contention = error?.name === "StateDatabaseCoordinatorContentionError" || /another OpenClaw process owns /u.test(String(error?.message ?? ""));
@@ -1230,9 +1265,10 @@ if (process.env.OPENCLAW_WORKER_EAGER_PREPARE !== "0") {
   await new Promise((resolve) => setTimeout(resolve, 250 + Math.floor(Math.random() * 750)));
   }
   clearTimeout(timer);
-  process.stderr.write(`[worker-runtime-prewarm.3] ${JSON.stringify({ pid: process.pid, ...runtimePrewarm })}\n`);
+  process.stderr.write(`[worker-runtime-prewarm.3] ${JSON.stringify({ pid: process.pid, ...runtimePrewarm, distResolveFastPath: workerDistResolveFastPath !== null, compileCache: workerCompileCache.status })}\n`);
 }
 
+setTimeout(() => flushWorkerCompileCache(), 1_000).unref?.();
 process.send?.({
   type: "ready",
   gatewayOwnedToolProxy: gatewayOwnedToolProxy.status(),

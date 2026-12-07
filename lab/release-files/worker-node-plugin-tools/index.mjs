@@ -34,7 +34,7 @@ function ocFirsttextWorkerMark(stage, runId, fields = {}) {
 import { buildVolcengineRtcAgentProvider } from "./volcengine-rtc-agent-provider.mjs";
 import { WorkerPool } from "./worker-pool.mjs";
 import { acquireWorkerRuntime, awaitWorkerRuntime, createWorkerRuntimeLifecycle, rollWorkerRuntime } from "./worker-runtime-lifecycle.mjs";
-import { createWorkerConfigWatch } from "./worker-config-watch.mjs";
+import { createWorkerConfigWatch, readWorkerConfigSnapshot } from "./worker-config-watch.mjs";
 import { performance } from "node:perf_hooks";
 import { buildNativeHarnessData } from './native-harness-data.mjs';
 import { gatewayOwnedEventArgs } from './gateway-owned-terminal.mjs';
@@ -55,6 +55,19 @@ import { createWorkerActiveRunProxy } from "./worker-active-run-proxy.mjs";
 import { createGatewayMessageToolRelay } from "./gateway-message-tool.mjs";
 import { withGatewayCompletionContext } from "./gateway-completion-context.mjs";
 import { buildHarnessFailureAttempt } from "./harness-failure.mjs";
+// luna-fallback-takeover-v1: a Worker reply that only says the model never answered.
+const SILENT_MODEL_TIMEOUT_RE = /^LLM idle timeout \(\d+s\): no response from model$/u;
+function readSilentModelTimeout(attempt, abortSignal) {
+  if (!attempt || abortSignal?.aborted || attempt.externalAbort === true || attempt.promptError) return undefined;
+  if (attempt.replayMetadata?.replaySafe !== true || attempt.replayMetadata?.hadPotentialSideEffects === true) return undefined;
+  if ((attempt.toolMetas?.length ?? 0) > 0 || (attempt.clientToolCalls?.length ?? 0) > 0) return undefined;
+  if (attempt.didSendViaMessagingTool === true || attempt.didDeliverSourceReplyViaMessageTool === true || attempt.yieldDetected === true) return undefined;
+  if ((attempt.assistantTexts ?? []).some((text) => typeof text === "string" && text.trim().length > 0)) return undefined;
+  const assistant = attempt.currentAttemptAssistant ?? attempt.lastAssistant;
+  if (assistant?.role !== "assistant" || assistant.stopReason !== "aborted") return undefined;
+  const message = typeof assistant.errorMessage === "string" ? assistant.errorMessage.trim() : "";
+  return SILENT_MODEL_TIMEOUT_RE.test(message) ? message : undefined;
+}
 import { readNativeSessionMessages } from "./harness-result.mjs";
 import { closeInterruptedToolCalls } from "./transcript-recovery.mjs";
 import { relayWorkerProgress } from "./worker-progress.mjs";
@@ -171,7 +184,7 @@ function operationSnapshot(operation) {
   };
 }
 
-function acquireSharedPool(options) {
+function acquireSharedPool(options, workerConfigPath) {
   const shared = acquireWorkerRuntime(SHARED_POOL_KEY, () => {
     const runtime = {
       pool: new WorkerPool({
@@ -223,6 +236,10 @@ function acquireSharedPool(options) {
         unclassifiedOptions: new Set(),
       },
     };
+    // worker-config-roll.1: the Worker config this generation's Workers start with.
+    runtime.workerConfigSnapshot = workerConfigPath
+      ? readWorkerConfigSnapshot(workerConfigPath)
+      : undefined;
     return runtime;
   });
   if (!shared.harnessEventParity) {
@@ -556,7 +573,7 @@ const plugin = {
         }
       },
     };
-    let sharedPool = acquireSharedPool(poolOptions);
+    let sharedPool = acquireSharedPool(poolOptions, workerConfigPath);
     let pool = sharedPool.pool;
     let nativeRequestsByRunId = sharedPool.nativeRequestsByRunId;
     let nativeLaneProgressBridge = sharedPool.nativeLaneProgressBridge;
@@ -577,7 +594,7 @@ const plugin = {
         harnessEventParity, nativeHarnessStats } = runtime);
     };
     const poolLifecycle = createWorkerRuntimeLifecycle({
-      acquire: () => acquireSharedPool(poolOptions),
+      acquire: () => acquireSharedPool(poolOptions, workerConfigPath),
       bind: bindPoolRuntime,
     });
     // One roll at a time; callers that arrive during a roll share its result.
@@ -587,7 +604,7 @@ const plugin = {
         const previousGeneration = sharedPool.generation;
         const runtime = await rollWorkerRuntime(
           SHARED_POOL_KEY,
-          () => acquireSharedPool(poolOptions),
+          () => acquireSharedPool(poolOptions, workerConfigPath),
           bindPoolRuntime,
         );
         api.logger.info(
@@ -603,6 +620,14 @@ const plugin = {
       deriveWorkerConfigFile({ gatewayConfigPath, workerConfigPath, logger: api.logger });
     const workerConfigWatch = createWorkerConfigWatch({
       gatewayConfigPath,
+      // worker-config-roll.1: roll when the Worker file differs from what the live
+      // generation was spawned with, whichever registration derived it.
+      workerConfigPath,
+      runningWorkerConfig() {
+        const live = globalThis[SHARED_POOL_KEY];
+        if (!live || live.pool.closing || !live.serviceOwner || live.serviceOwner.stopped) return undefined;
+        return live.workerConfigSnapshot;
+      },
       derive: deriveCurrentWorkerConfig,
       logger: api.logger,
       async onWorkerConfigChanged(result) {
@@ -1056,6 +1081,16 @@ const plugin = {
           },
           logger: api.logger,
         });
+        // luna-fallback-takeover-v1: the model went silent (idle timeout) before any tool, text or delivery; report it
+        // as the provider timeout of a hung request so the Gateway can try the fallback model.
+        const silentModelTimeout = readSilentModelTimeout(result.attempt, params.abortSignal);
+        if (silentModelTimeout) {
+          api.logger.warn(`[luna-fallback-takeover-v1] worker run ended silent runId=${String(params.runId)} sessionKey=${sessionKey} error=${silentModelTimeout}`);
+          const silentError = new Error(silentModelTimeout);
+          silentError.name = "FailoverError";
+          silentError.failoverReason = "timeout";
+          throw silentError;
+        }
         workerMessagesSnapshot = result.attempt.messagesSnapshot;
         return result.attempt;
       } catch (error) {
@@ -1147,10 +1182,39 @@ const plugin = {
         // Agent Harness expects a terminal attempt result. Throwing here skips
         // OpenClaw's normal attempt finalization and can leave the Session and
         // per-chat lane active even though the worker already failed.
+        // upstream-5xx-fallback-v1: a provider failure (429/5xx, or a model timeout the worker's run classified) on a
+        // turn that wrote no tool call or tool result since this attempt began can go to the fallback model.
+        let providerFailureWithoutTools = false;
+        const providerStatus = Number.isInteger(error?.status) ? error.status : undefined;
+        const providerReason = typeof error?.failoverReason === "string" ? error.failoverReason : undefined;
+        const answeredProviderFailure = providerReason
+          ? ["server_error", "overloaded", "rate_limit", "timeout"].includes(providerReason)
+          : providerStatus === 429 || (providerStatus >= 500 && providerStatus < 600);
+        if (answeredProviderFailure) {
+          try {
+            const turnMessages = (await readNativeSessionMessages({
+              agentId: params.agentId ?? "makaron", sessionKey, sessionId: finalSession.sessionId,
+            }, { attemptStartedAt: harnessAttemptStartedAt })).filter((message) => {
+              const time = typeof message?.timestamp === "number" ? message.timestamp : Date.parse(message?.timestamp);
+              return Number.isFinite(time) && time >= harnessAttemptStartedAt;
+            });
+            providerFailureWithoutTools = !turnMessages.some((message) =>
+              message?.role === "toolResult" || message?.role === "tool_result" ||
+              (message?.role === "assistant" && Array.isArray(message.content) &&
+                message.content.some((block) => block?.type === "toolCall" || block?.type === "tool_use")));
+          } catch (readError) {
+            api.logger.warn(`[upstream-5xx-fallback-v1] could not read the failed turn for runId=${String(params.runId)}; keeping it not replay-safe: ${readError instanceof Error ? readError.message : String(readError)}`);
+          }
+          // pi-settled-tool-handoff-v1: a hand-off after settled tools is never replay-safe, whatever the transcript read said
+          if (error?.vSettledContinuation === true) providerFailureWithoutTools = false;
+          api.logger.warn(`[upstream-5xx-fallback-v1] worker provider failure runId=${String(params.runId)} status=${providerStatus ?? "-"} reason=${error?.failoverReason ?? "-"} replaySafe=${providerFailureWithoutTools}${error?.vSettledContinuation === true ? " settledHandoff=true" : ""}`);
+        }
         return buildHarnessFailureAttempt(error, {
           ...params,
           sessionId: finalSession.sessionId,
           sessionFile: finalSession.sessionFile,
+          providerFailureWithoutTools,
+          settledContinuation: error?.vSettledContinuation === true, // pi-settled-tool-handoff-v1
         });
       } finally {
         if (!Array.isArray(workerMessagesSnapshot)) {
@@ -1525,6 +1589,7 @@ const plugin = {
         respond(true, {
           ...pool.status(),
           generation: sharedPool.generation,
+          workerConfigSha256: sharedPool.workerConfigSnapshot?.sha256 ?? null,
           openClawConcurrency: {
             maxConcurrent: api.config.agents?.defaults?.maxConcurrent,
             subagentsMaxConcurrent:
