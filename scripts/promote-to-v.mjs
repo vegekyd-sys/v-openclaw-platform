@@ -104,13 +104,17 @@ if(mode==='check'||mode==='install'){
   for(const [i,f] of plan.files.entries()){
     const st=f.before===null?null:fs.statSync(f.vPath),backup=path.join(dir,'backup',String(i));
     if(st){fs.mkdirSync(path.dirname(backup),{recursive:true});fs.copyFileSync(f.vPath,backup);fs.chownSync(backup,st.uid,st.gid);fs.chmodSync(backup,st.mode&0o7777)}
-    const created=[];for(let d=path.dirname(f.vPath);!fs.existsSync(d);d=path.dirname(d))created.unshift(d);
+    const created=[];let anc=path.dirname(f.vPath);for(;!fs.existsSync(anc);anc=path.dirname(anc))created.unshift(anc);
+    // A new file and the directories made for it take the owner of the nearest existing ancestor, like the
+    // VLab installer. Never the owner of the uploaded copy: copyFile carries that over, and a release once put
+    // a plugin on V as the uid of the Mac that packed it, which OpenClaw refuses to load ("suspicious ownership").
+    const own=fs.statSync(anc);
     undo.push({vPath:f.vPath,backup:st?backup:null,...(st?{uid:st.uid,gid:st.gid,mode:st.mode&0o7777}:{}),...(created.length?{createdDirs:created}:{})});
     fs.writeFileSync(path.join(dir,'undo.json'),JSON.stringify(undo,null,1));
     const tmp=f.vPath+'.promote-tmp-'+process.pid;
-    for(const d of created){fs.mkdirSync(d,{mode:0o755});fs.chmodSync(d,0o755)}
+    for(const d of created){fs.mkdirSync(d,{mode:0o755});fs.chmodSync(d,0o755);fs.chownSync(d,own.uid,own.gid)}
     fs.copyFileSync(path.join(dir,'files',String(i)),tmp);
-    if(st){fs.chownSync(tmp,st.uid,st.gid);fs.chmodSync(tmp,st.mode&0o7777)}else fs.chmodSync(tmp,0o644);
+    if(st){fs.chownSync(tmp,st.uid,st.gid);fs.chmodSync(tmp,st.mode&0o7777)}else{fs.chownSync(tmp,own.uid,own.gid);fs.chmodSync(tmp,0o644)}
     fs.renameSync(tmp,f.vPath);
     if(hash(f.vPath)!==f.after)throw Error('installed bytes wrong: '+f.vPath);
   }
@@ -198,7 +202,7 @@ const stamp = new Date().toISOString().replace(/[-:]/g, '').replace(/\..*/, '');
 const dir = `${BACKUPS}/${args.name}-${stamp}`;
 const plan = { release: args.release, name: args.name, sourceCommit: artifact.sourceCommit, files: files.map(({ bytes, ...f }) => f) };
 const tar = packFiles(plan, files);
-ssh(V, `sudo mkdir -p -m 700 ${sq(dir)} && sudo tar -xf - -C ${sq(dir)}`, tar);
+ssh(V, `sudo mkdir -p -m 700 ${sq(dir)} && sudo tar --no-same-owner -xf - -C ${sq(dir)}`, tar);
 try {
   console.log(ssh(V, `sudo ${V_NODE} - check ${sq(dir)}`, REMOTE).trim());
 } catch (e) {
