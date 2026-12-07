@@ -16,8 +16,10 @@
 //            compared op by op and row by row.
 // Flow per arm (each step timed, its longest event-loop gap, the session entry rows it read - every row a statement
 // returns with entry_json, per statement - and, on Linux, its peak RSS): mark (markRestartAbortedMainSessions) -> claim -> validate_foreground -> release_foreground on S1;
-// inspect -> prepare_attempt -> validate_recovery -> admit_recovery on S2; prepare_attempt -> cancel_reservation on
-// S3; inspect of S4 under a key it no longer has (keyed miss, then the scanAliases retry finds it by session id).
+// inspect -> prepare_attempt -> validate_recovery -> admit_recovery on S2; on S3 the failure chain V hit on 2026-12-07
+// (prepare -> an admission for a superseded run is rejected -> abandon_reservation -> a second attempt is admitted);
+// on S4, inspect under a key it no longer has (keyed miss, then the scanAliases retry finds it by session id), then
+// prepare -> cancel_reservation addressed to the old key (found by the reservation's session id).
 // Peak heap per child from --trace-gc (no heap snapshots); peak RSS per child polled from /proc.
 import assert from "node:assert/strict";
 import { execFileSync, spawn, spawnSync } from "node:child_process";
@@ -40,7 +42,7 @@ const MAIN_KEYS = [1, 2, 3, 4].map((i) => `agent:${AGENT}:feishu:direct:ou_raan_
 // Entry rows a narrowed step may read: each candidate row once in the candidate store read and up to twice as an exact
 // CAS row (prepare, and again in the commit transaction for a row it rewrites), plus a keyed retry: 4 per row it touches.
 const rowBound = (kind) => 4 * (kind === "mark" ? MAIN_KEYS.length : 2);
-const ALIAS_OPS = new Set(["validate_foreground", "release_foreground", "validate_recovery", "admit_recovery", "cancel_reservation", "inspect_moved"]);
+const ALIAS_OPS = new Set(["validate_foreground", "release_foreground", "validate_recovery", "admit_recovery", "admit_stale_s3", "abandon_reservation", "admit_recovery_s3_retry", "cancel_reservation", "inspect_moved"]);
 
 if (process.argv[2] === "child") await child(process.argv[3]);
 else if (process.argv[2] === "canon") await canon(process.argv[3]);
@@ -238,8 +240,13 @@ function checkFlow(r, label, check) {
   check(o.validate_recovery === "recovery_validated key2", `${label} validate_recovery: ${o.validate_recovery}`);
   check(o.admit_recovery === "admitted_recovery key2", `${label} admit_recovery: ${o.admit_recovery}`);
   check(o.prepare_attempt_s3 === "reserved key3", `${label} prepare S3: ${o.prepare_attempt_s3}`);
-  check(o.cancel_reservation === "applied key3", `${label} cancel_reservation: ${o.cancel_reservation}`);
+  check(o.admit_stale_s3 === "rejected:stale_reservation key3", `${label} stale admission S3: ${o.admit_stale_s3}`);
+  check(o.abandon_reservation === "applied key3", `${label} abandon_reservation: ${o.abandon_reservation}`);
+  check(o.prepare_attempt_s3_retry === "reserved key3", `${label} retry prepare S3: ${o.prepare_attempt_s3_retry}`);
+  check(o.admit_recovery_s3_retry === "admitted_recovery key3", `${label} retry admission S3: ${o.admit_recovery_s3_retry}`);
   check(o.inspect_moved === "required", `${label} inspect_moved: ${o.inspect_moved}`);
+  check(o.prepare_attempt_s4 === "reserved key4", `${label} prepare S4: ${o.prepare_attempt_s4}`);
+  check(o.cancel_reservation === "applied key4", `${label} cancel_reservation (old key): ${o.cancel_reservation}`);
 }
 
 // Run one arm: --trace-gc on stdout (peak heap), op lines on stderr, peak RSS polled from /proc.
@@ -466,17 +473,25 @@ async function child(stateDir) {
       target: target(s),
     }), (r) => `${r.transition.kind} ${keyName(r.sessionKey)}`);
   };
+  const kindOf = (r) => `${r.transition.kind}${r.transition.reason ? `:${r.transition.reason}` : ""} ${keyName(r.sessionKey)}`;
   await prepare(s2, "prepare_attempt_s2");
-  const admit = (kind) => measure(kind, () => commitMainSessionRecovery({ command: { kind, lifecycleGeneration: generation, now: Date.now(), runId: "recovery-2", sessionId: s2.sessionId }, requireWriteSuccess: true, target: target(s2) }), (r) => `${r.transition.kind} ${keyName(r.sessionKey)}`);
-  await admit("validate_recovery");
-  await admit("admit_recovery");
+  const admit = (kind, s, runId, label = kind) => measure(label, () => commitMainSessionRecovery({ command: { kind, lifecycleGeneration: generation, now: Date.now(), runId, sessionId: s.sessionId }, requireWriteSuccess: true, target: target(s) }), kindOf);
+  await admit("validate_recovery", s2, "recovery-2");
+  await admit("admit_recovery", s2, "recovery-2");
 
-  // S3: a reserved attempt that does not start is cancelled
+  // S3, the failure chain V hit on 2026-12-07 (admit -> settlement fails -> abandon): an admission for a run that no
+  // longer holds the reservation is rejected, the reservation is abandoned, and the next attempt recovers the session
   const reserved = await prepare(s3, "prepare_attempt_s3");
-  await measure("cancel_reservation", () => commitMainSessionRecovery({ command: { kind: "cancel_reservation", reservation: reserved.transition.reservation }, requireWriteSuccess: true, target: target(s3) }), (r) => `${r.transition.kind} ${keyName(r.sessionKey)}`);
+  await admit("admit_recovery", s3, "recovery-3-superseded", "admit_stale_s3");
+  await measure("abandon_reservation", () => commitMainSessionRecovery({ command: { kind: "abandon_reservation", reservation: reserved.transition.reservation }, requireWriteSuccess: true, target: target(s3) }), kindOf);
+  await prepare(s3, "prepare_attempt_s3_retry");
+  await admit("admit_recovery", s3, "recovery-3", "admit_recovery_s3_retry");
 
-  // S4: inspected under a key it no longer has: keyed miss, then the scanAliases retry finds it by session id
+  // S4: inspected under a key it no longer has: keyed miss, then the scanAliases retry finds it by session id; a
+  // reservation cancelled through the old key is found by its session id
   await measure("inspect_moved", () => inspectMainSessionRecoveryRequired({ target: target(s4, `${s4.sessionKey}-before-move`), expectedSessionId: s4.sessionId, lifecycleGeneration: generation }), (r) => r.kind);
+  const reserved4 = await prepare(s4, "prepare_attempt_s4");
+  await measure("cancel_reservation", () => commitMainSessionRecovery({ command: { kind: "cancel_reservation", reservation: reserved4.transition.reservation }, requireWriteSuccess: true, target: target(s4, `${s4.sessionKey}-before-move`) }), kindOf);
   clearInterval(timer);
 
   // final rows of the four sessions, ids and times normalized

@@ -55,8 +55,8 @@ versa 测试 `main-session-recovery-alias-narrow.test.ts`（8 项）：
 1. mark（关机标记）；
 2. S1：claim → validate_foreground → release_foreground；
 3. S2：inspect → prepare_attempt → validate_recovery → admit_recovery；
-4. S3：prepare_attempt → cancel_reservation；
-5. S4：用它已经不再使用的 key 做 inspect，先按 key 找不到，再由 scanAliases 重试按 session id 找到。
+4. S3，即 V 12/07 20:10–20:14 实际走过的故障链：prepare_attempt → 给已被取代的 run 做 admit_recovery，被拒（stale_reservation）→ abandon_reservation → 第二次 prepare_attempt → admit_recovery 成功恢复；
+5. S4：用它已经不再使用的 key 做 inspect（先按 key 找不到，再由 scanAliases 重试按 session id 找到）→ prepare_attempt → 用旧 key 发 cancel_reservation（按 reservation 的 session id 找到）。
 
 A、B 两臂的堆上限都是 4 GB（V 当时是 40 GB）。
 
@@ -64,11 +64,11 @@ A、B 两臂的堆上限都是 4 GB（V 当时是 40 GB）。
 
 | | A（V 现在的字节） | B（本修复） |
 |---|---|---|
-| 结果 | 第一步 mark 就耗尽 JS 堆：`Ineffective mark-compacts near heap limit`，SIGABRT，子进程起来约 87 s 后 | 12 步全部完成，结果都符合预期 |
+| 结果 | 第一步 mark 就耗尽 JS 堆：`Ineffective mark-compacts near heap limit`，SIGABRT，子进程起来约 85 s 后 | 18 步全部完成，结果都符合预期，包括故障链 |
 | 堆峰值（--trace-gc） | 4,050 MB（触顶） | 156 MB |
 | RSS 峰值 | 4,227 MB | 299 MB |
 | mark | 没有完成 | 9.7 s 墙钟，最长阻塞 102 ms，读 16 个完整行 |
-| 每次别名扫描 | 没有走到 | 4–13 ms，最长阻塞 ≤ 8 ms，读 2–4 个完整行 |
+| 每次别名扫描 | 没有走到 | 4–17 ms，最长阻塞 ≤ 12 ms，读 2–4 个完整行 |
 
 **等价性与耗时（small，40,048 行）**：
 
@@ -81,15 +81,21 @@ A、B 两臂的堆上限都是 4 GB（V 当时是 40 GB）。
 | admit_recovery | 8.9 s / 8.8 s / 80,098 | 4 ms / 0 / 4 | 8.2 s / 8.2 s / 80,098 |
 | cancel_reservation | 8.4 s / 8.4 s / 80,098 | 3 ms / 0 / 4 | 8.4 s / 8.4 s / 80,098 |
 | inspect_moved（scanAliases 重试） | 8.6 s / 8.6 s / 80,096 | 2 ms / 0 / 2 | 8.7 s / 8.7 s / 80,096 |
+| S3 admit 被拒（stale_reservation） | 8.4 s / 8.4 s / 80,096 | 1 ms / 0 / 2 | 8.4 s / 8.4 s / 80,096 |
+| S3 abandon_reservation | 8.7 s / 8.6 s / 80,098 | 3 ms / 0 / 4 | 8.4 s / 8.4 s / 80,098 |
+| S3 重试后 admit_recovery | 8.4 s / 8.4 s / 80,098 | 4 ms / 0 / 4 | 8.7 s / 8.7 s / 80,098 |
+| S4 用旧 key 发 cancel_reservation | 8.5 s / 8.5 s / 80,098 | 3 ms / 1 ms / 4 | 8.6 s / 8.6 s / 80,098 |
 | 堆峰值 / RSS 峰值 | 1,753 / 1,902 MB | 179 / 292 MB | 1,740 / 1,889 MB |
 
-- A、B、B0 三臂的 12 步结果逐项相同：mark 标记 4、跳过 0；claimed、foreground_validated、applied、reserved、recovery_validated、admitted_recovery、applied 都命中预期的 key；S4 判为 required。
+- A、B、B0 三臂的 18 步结果逐项相同：mark 标记 4、跳过 0；每一步都命中预期的 key；S3 的过期 admission 被拒（stale_reservation）后 abandon，重试成功恢复（admitted_recovery）；S4 判为 required，用旧 key 发的 cancel 落在新 key 上。
 - 四个会话最终的行完全相同（uuid 和时间戳做了归一化）。
 - 其余 40,044 行的 entry_json 摘要在三臂中都与运行前相同，没有误改别的行。
 - 旧代码每次别名扫描读两遍全表：一遍 `select * … order by session_key`，一遍逐行 `select * … where session_key = ?`。B 只读候选行：每行一次候选读，加一到两次 CAS 精确读。
 - mark 在三臂都有一次 40,048 行的**元数据**读：canonical-key 扫描，SQL 里已去掉 skills 目录，每个数据库句柄一次。这次读与本修复无关，B 的 mark 墙钟 2.4–9.7 s 主要花在这里，但它分批进行，最长阻塞约 100 ms。
 
-回执：第一次全量运行 `candidate-ab6d286a-e99f-4590-bfc8-0d261bd4a06c`（数据如上；只有两条检查失败：mark 读了 16 行，超过最初设的「≤ 8」上限；其实 4 个会话 × 每会话 4 行，是常数）。修正上限后的重跑 `candidate-40ac24bc-5a73-4b16-a373-a33c6607ddf6`：**PASS**，0 条失败。数字与上表一致：v-scale 的 A 臂 85 s 时 OOM，堆峰值 4,043 MB；B 臂堆峰值 153 MB、RSS 290 MB；small 的 A/B/B0 结果相同。
+回执：
+- `candidate-ff2a8ab7-8382-40cc-87b3-894f766fbf3a`：**PASS**，0 条失败，含故障链，上表即这次的数据。v-scale：A 在 mark 时 OOM，堆峰值 4,047 MB；B 堆峰值 158 MB、RSS 305 MB。small 的 B 有两步（release_foreground 208 ms、admit_recovery 146 ms）阻塞在 140–200 ms，读的仍只有 4 行，是 GC 停顿。
+- 之前两次：`candidate-ab6d286a`（不含故障链；只有两条检查失败，是 mark 读 16 行超过了最初设的「≤ 8」上限，其实 4 个会话 × 每会话 4 行，是常数）和 `candidate-40ac24bc`（修正上限后 PASS）。
 
 ## 会话维护为什么没把行数压住，以及清理方案（只出方案，未在 V 上执行）
 
