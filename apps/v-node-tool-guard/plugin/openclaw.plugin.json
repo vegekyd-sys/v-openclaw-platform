@@ -14,7 +14,10 @@
       "policyFile": { "type": "string" },
       "allNodeTools": { "type": "boolean" },
       "ownerOnly": { "type": "array", "items": { "type": "string" } },
-      "public": { "type": "array", "items": { "type": "string" } }
+      "public": { "type": "array", "items": { "type": "string" } },
+      "directInvoke": { "type": "boolean" },
+      "directOnlyArgs": { "type": "object", "additionalProperties": { "type": "array", "items": { "type": "string" } } },
+      "publicVisitors": { "type": "array", "items": { "type": "string" } }
     }
   }
 }
