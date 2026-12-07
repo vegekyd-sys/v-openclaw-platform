@@ -51,8 +51,8 @@ function placeLine(place, i) {
 
 // What to do with the places, at the end of the text the model reads. Tool descriptions are fixed
 // until a restart (and in Codex a changed one rebuilds every thread), so the rule lives here.
-const CARD_HINT_PICK = "【回复方式】把其中 2 家及以上推荐给用户时：先调 map_card（kind=pick，ids 按推荐顺序 2–6 个），再用一两句话补充理由，不要在文字里把店名逐条再列一遍。只推荐一家：map_card kind=place。没有 map_card 工具时照常用文字。";
-const CARD_HINT_PLACE = "【回复方式】要把这个地方给用户看：先调 map_card（kind=place，ids=[这个 id]），文字只补充，不重复地址和链接。没有 map_card 工具时照常用文字。";
+const CARD_HINT_PICK = "【回复】推荐 2 家及以上：先 map_card kind=pick（ids 按推荐顺序），文字只补一两句、不再逐条列；只推荐一家用 kind=place。";
+const CARD_HINT_PLACE = "【回复】给用户看这个地方：先 map_card kind=place，文字不重复地址和链接。";
 
 export function cardHint(action, d) {
   if (!d?.ok || !Array.isArray(d.places) || !d.places.length || action === "route") return null;
