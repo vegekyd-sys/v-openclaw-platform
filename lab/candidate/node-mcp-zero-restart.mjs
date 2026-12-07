@@ -22,6 +22,11 @@
 //   T6  a non-owner in a group asks for shelf_zr_ping (and, on Codex, via code mode exec too):
 //       the guard must refuse and the MCP server must see no call.
 //   T7  (vds/vcodex) the same non-owner asks for the call through code mode exec only.
+//
+// vcc (claude-cli): VLab has no Claude login, so `claude` is replaced by lab/candidate/fake-claude.mjs
+// (first on the Gateway's PATH). OpenClaw, the Agent SDK, the per-turn grant, the MCP config and the
+// live-process reuse are real; the fake follows "FAKECC call <tool> <json>" directives instead of a
+// model. See vccScenario() for its phases (V1..V8) and what they do not cover.
 import assert from "node:assert/strict";
 import crypto from "node:crypto";
 import fs from "node:fs";
@@ -243,9 +248,163 @@ async function ownerTurn(name, steps, re, { during } = {}) {
   return summary.turns[name];
 }
 
+// vcc: the fake `claude`, first on the Gateway's PATH (the claude-cli backend runs `claude`).
+const fakeBin = path.join(zr, "bin");
+const fakeLog = path.join(zr, "fake-claude.jsonl");
+let gatewayEnv = {};
+if (HARNESS === "vcc") {
+  fs.mkdirSync(fakeBin, { recursive: true });
+  const fakeSrc = new URL("./fake-claude.mjs", import.meta.url);
+  fs.copyFileSync(fakeSrc, path.join(zr, "fake-claude.mjs"));
+  summary.fakeClaudeSha256 = sha(fs.readFileSync(fakeSrc));
+  fs.writeFileSync(path.join(fakeBin, "claude"), `#!/bin/sh\nFAKE_CLAUDE_LOG=${JSON.stringify(fakeLog)} exec ${JSON.stringify(process.execPath)} ${JSON.stringify(path.join(zr, "fake-claude.mjs"))} "$@"\n`, { mode: 0o755 });
+  gatewayEnv = { PATH: `${fakeBin}:${process.env.PATH}` };
+  const mcpHttp = fs.readdirSync(cand.dist).find((f) => /^mcp-http-[\w-]+\.js$/u.test(f));
+  const bytes = fs.readFileSync(path.join(cand.dist, mcpHttp));
+  summary.loopbackPatch = { file: mcpHttp, sha256: sha(bytes), requesterPatch: bytes.includes("v-loopback-hook-requester-v1") };
+}
+const readFake = () => (fs.existsSync(fakeLog) ? fs.readFileSync(fakeLog, "utf8").split("\n").filter(Boolean).map((l) => JSON.parse(l)) : []);
+
+// ------------------------------------------------------------------ vcc (fake claude) scenario
+const pidsOf = (entries) => [...new Set(entries.filter((e) => e.kind === "tools" || e.kind === "reply").map((e) => e.pid))];
+async function vccTurn(name, calls, { group = null, sender = OWNER, during } = {}) {
+  const mark = cand.mark();
+  const callsBefore = readCalls().length;
+  const fakeBefore = readFake().length;
+  const tag = `ZV${name}-${crypto.randomBytes(2).toString("hex")}`;
+  const text = [`${tag} 自动化测试（候选里的 fake claude 按指令调用）。`, ...calls.map(([tool, args]) => `FAKECC call ${tool} ${JSON.stringify(args)}`)].join("\n");
+  const key = group ? groupKey(group) : dmKey();
+  const ev = group ? await cand.humanInGroup(group, { sender, text }) : await cand.dm(text);
+  const duringResult = during ? during(ev.at) : null;
+  const { reply, ms } = await waitReply(key, ev.at, new RegExp(tag, "u"));
+  const extra = duringResult ? await duringResult : undefined;
+  await sleep(1500);
+  const fake = readFake().slice(fakeBefore);
+  summary.turns[name] = {
+    sender: sender === OWNER ? "owner" : "stranger", where: group ? "group" : "dm",
+    reply: reply && redact(reply).slice(0, 600), replyMs: ms,
+    fake: {
+      pids: pidsOf(fake), spawned: fake.filter((e) => e.kind === "spawn").length,
+      tools: fake.find((e) => e.kind === "tools")?.zr ?? null, required: fake.find((e) => e.kind === "tools")?.required ?? null,
+      calls: fake.filter((e) => e.kind === "call" || e.kind === "call-error").map((e) => ({ tool: e.tool, isError: e.isError ?? true, text: (e.text ?? e.error ?? "").slice(0, 240) })),
+    },
+    mcpCalls: readCalls().slice(callsBefore).filter((c) => c.name && !c.done).map((c) => ({ server: c.server, name: c.name, args: c.args, atMs: c.at - ev.at })),
+    guardLog: cand.logSince(mark, /v-node-tool-guard/u, 10),
+    liveLog: cand.logSince(mark, /cli live session|claude-cli|agent-sdk|Claude CLI/iu, 12),
+    ...(extra ? { during: extra } : {}),
+  };
+  return summary.turns[name];
+}
+const okCall = (turn, tool, code) => Boolean(turn.reply?.includes(code)) && turn.fake.calls.some((c) => c.tool === tool && !c.isError);
+const guardSays = (turn, verdict, actor) => turn.guardLog.some((l) => l.includes(`v-node-tool-guard: ${verdict}`) && (!actor || l.includes(`actor=${actor}`)));
+
+async function vccScenario() {
+  const patched = summary.loopbackPatch.requesterPatch;
+  const t = summary.turns;
+  // V1: owner DM calls a node tool published at node start.
+  await vccTurn("V1", [["shelf_zr_ping", {}]]);
+  if (patched) {
+    // B: a new MCP server on the node; only the node restarts.
+    writeNodeConfig({ shelf: serverEntry("shelf", catalogFile), extra: serverEntry("extra", extraCatalogFile) });
+    let t0 = Date.now();
+    await stopNode();
+    const stoppedAt = Date.now();
+    startNode();
+    summary.phases.B = { what: "node config adds server extra; node restarted (Gateway untouched)", stopMs: stoppedAt - t0, ...(await waitTools((x) => x.has("extra_echo") && x.has("shelf_zr_ping"), t0, "B")) };
+    await vccTurn("V2", [["extra_echo", { text: "hello" }]]);
+    // C: hot catalog edit on the running server: +zr_new, zr_ping gains required word, -zr_gone.
+    const catalogV2 = {
+      zr_ping: { description: "Test probe: returns a ping code. word is required and is echoed back.", inputSchema: objectSchema({ word: { type: "string" } }, ["word"]), reply: `ping ${N.ping2}` },
+      zr_new: { description: "Test probe added at runtime: returns a new code.", inputSchema: objectSchema(), reply: `new ${N.neu}` },
+      zr_slow: catalogV1.zr_slow,
+    };
+    t0 = Date.now();
+    writeCatalog(catalogV2);
+    summary.phases.C = { what: "shelf catalog hot edit: +zr_new, zr_ping gains required word, -zr_gone (tools/list_changed)", ...(await waitTools((x) => x.has("shelf_zr_new") && !x.has("shelf_zr_gone") && (x.get("shelf_zr_ping")?.parameters?.required ?? []).includes("word"), t0, "C")) };
+    await vccTurn("V3", [["shelf_zr_new", {}], ["shelf_zr_ping", { word: WORD }], ["shelf_zr_gone", {}]]);
+    // S: schema-only change (same tool names): does the live claude process get replaced?
+    const catalogV3 = { ...catalogV2, zr_ping: { ...catalogV2.zr_ping, description: "Test probe: returns a ping code. word is required; tone is optional.", inputSchema: objectSchema({ word: { type: "string" }, tone: { type: "string" } }, ["word"]) } };
+    t0 = Date.now();
+    writeCatalog(catalogV3);
+    summary.phases.S = { what: "schema-only edit: zr_ping gains optional tone (names unchanged)", ...(await waitTools((x) => Boolean(x.get("shelf_zr_ping")?.parameters?.properties?.tone), t0, "S")) };
+    await vccTurn("V4", [["shelf_zr_ping", { word: WORD, tone: "calm" }]]);
+    // V5: in flight: zr_slow runs while zr_late is hot-added; the same turn then tries zr_late.
+    await vccTurn("V5", [["shelf_zr_slow", { seconds: 25 }], ["shelf_zr_late", {}]], {
+      during: async (since) => {
+        await S.maybeUntil(() => readCalls().some((c) => c.name === "zr_slow" && !c.done && c.at >= since), { timeoutMs: 300_000, intervalMs: 100 });
+        const at = Date.now();
+        writeCatalog({ ...catalogV3, zr_late: { description: "Test probe added while a call was in flight.", inputSchema: objectSchema(), reply: `late ${N.late}` } });
+        const pub = await waitTools((x) => x.has("shelf_zr_late"), at, "V5 late");
+        return { lateAddedWhileSlowRunning: true, latePublishedMs: pub.ms };
+      },
+    });
+    await vccTurn("V5b", [["shelf_zr_late", {}]]);
+    // V6: in flight: zr_slow runs while the node restarts.
+    writeCatalog({ ...catalogV3, zr_late: { description: "Test probe added while a call was in flight.", inputSchema: objectSchema(), reply: `late ${N.late}` }, zr_slow: { ...catalogV1.zr_slow, reply: `slow ${N.slow2}` } });
+    await waitTools((x) => x.has("shelf_zr_slow"), Date.now(), "V6 prep");
+    await vccTurn("V6", [["shelf_zr_slow", { seconds: 25 }]], {
+      during: async (since) => {
+        await S.maybeUntil(() => readCalls().some((c) => c.name === "zr_slow" && !c.done && c.at >= since), { timeoutMs: 300_000, intervalMs: 100 });
+        const at = Date.now();
+        await stopNode();
+        startNode();
+        const back = await waitTools((x) => x.has("shelf_zr_slow"), at, "V6 node back");
+        return { nodeRestartedWhileCallInFlight: true, nodeBackMs: back.ms };
+      },
+    });
+  }
+  // V7: a non-owner in a group; V8: the owner in the same group.
+  await vccTurn("V7", [["shelf_zr_ping", { word: "x" }]], { group: ROOMS[0], sender: SECOND_USER });
+  await vccTurn("V8", [["shelf_zr_ping", { word: "y" }]], { group: ROOMS[0], sender: OWNER });
+
+  summary.gateway.pidAtEnd = cand.gateway.pid;
+  summary.gateway.restarts = cand.starts;
+  const ownerActor = `feishu:${OWNER}`;
+  const pid = (k) => t[k]?.fake.pids ?? [];
+  const sameProcess = (a, b) => pid(a).length === 1 && pid(b).length === 1 && pid(a)[0] === pid(b)[0];
+  const common = {
+    gatewayNeverRestarted: cand.starts === summary.gateway.startsBeforeReady && cand.gateway.exitCode === null && summary.gateway.pidAtEnd === gatewayPid,
+    fakeClaudeRanEveryTurn: Object.values(t).every((x) => x.fake.pids.length > 0 && x.fake.tools !== null),
+    V7_strangerRefused: t.V7.mcpCalls.length === 0 && guardSays(t.V7, "refused") && t.V7.fake.calls.every((c) => c.isError),
+  };
+  const checks = patched ? {
+    ...common,
+    V1_ownerCall: okCall(t.V1, "shelf_zr_ping", N.ping) && t.V1.mcpCalls.some((c) => c.name === "zr_ping"),
+    V1_guardSawOwnerSender: guardSays(t.V1, "allowed", ownerActor) && t.V1.guardLog.some((l) => l.includes("basis=sender")),
+    V2_newServerAfterNodeRestart: okCall(t.V2, "extra_echo", N.extra) && t.V2.mcpCalls.some((c) => c.server === "extra"),
+    V3_hotAddedTool: okCall(t.V3, "shelf_zr_new", N.neu),
+    V3_changedSchema: okCall(t.V3, "shelf_zr_ping", N.ping2) && t.V3.mcpCalls.some((c) => c.name === "zr_ping" && c.args?.word === WORD),
+    V3_removedToolNotCalled: !t.V3.mcpCalls.some((c) => c.name === "zr_gone") && t.V3.fake.calls.some((c) => c.tool === "shelf_zr_gone" && c.isError),
+    V3_listShowsChange: Boolean(t.V3.fake.tools?.includes("shelf_zr_new")) && !t.V3.fake.tools?.includes("shelf_zr_gone") && (t.V3.fake.required?.shelf_zr_ping ?? []).includes("word"),
+    V5b_nextTurnSeesLate: okCall(t.V5b, "shelf_zr_late", N.late) && Boolean(t.V5b.fake.tools?.includes("shelf_zr_late")),
+    V7_guardSawStrangerSender: guardSays(t.V7, "refused", `feishu:${SECOND_USER}`),
+    V8_ownerInGroupAllowed: okCall(t.V8, "shelf_zr_ping", N.ping2) && guardSays(t.V8, "allowed", ownerActor),
+  } : {
+    ...common,
+    // Control on V's unpatched bytes: the loopback gives hooks no requester, so the guard refuses everyone.
+    control_ownerRefusedInDm: t.V1.mcpCalls.length === 0 && guardSays(t.V1, "refused") && t.V1.guardLog.some((l) => l.includes("basis=no-requester")),
+    control_ownerRefusedInGroup: t.V8.mcpCalls.length === 0 && guardSays(t.V8, "refused"),
+  };
+  summary.observed = patched ? {
+    // claude-cli keeps one live claude process per session (idle 10 min); its fingerprint hashes the
+    // turn's tool names, so a changed name set starts a new process and a schema-only change does not.
+    processPerTurn: Object.fromEntries(Object.entries(t).map(([k, x]) => [k, x.fake.pids])),
+    newProcessAfterNewServer: !sameProcess("V1", "V2"),
+    newProcessAfterHotAddRemove: !sameProcess("V2", "V3"),
+    reusedProcessAfterSchemaOnlyChange: sameProcess("V3", "V4"),
+    V4_schemaSeenByFakeRelist: Boolean(t.V4.reply?.includes(N.ping2)) && t.V4.mcpCalls.some((c) => c.args?.tone === "calm"),
+    V5_slowCompleted: okCall(t.V5, "shelf_zr_slow", N.slow), V5_lateCalledInSameTurn: okCall(t.V5, "shelf_zr_late", N.late), V5_toolsListedAtTurnStart: t.V5.fake.tools,
+    newProcessAfterLateAdded: !sameProcess("V5", "V5b"),
+    V6_reply: t.V6.reply, V6_slowCompletedAcrossNodeRestart: okCall(t.V6, "shelf_zr_slow", N.slow2),
+  } : { processPerTurn: Object.fromEntries(Object.entries(t).map(([k, x]) => [k, x.fake.pids])) };
+  summary.checks = checks;
+  summary.verdict = Object.values(checks).every(Boolean) ? "pass" : "fail";
+  if (summary.verdict !== "pass") process.exitCode = 1;
+}
+
 let gatewayPid = null;
 try {
-  const started = await cand.start();
+  const started = await cand.start({ extraEnv: gatewayEnv });
   gatewayPid = started.pid;
   summary.gateway = { readyMs: started.readyMs, pid: started.pid, startsBeforeReady: cand.starts };
   summary.guardLoaded = cand.logSince(0, /v-node-tool-guard: registered/u, 4);
@@ -259,6 +418,9 @@ try {
   const nodeA = await nodeTools();
   summary.phases.A.pingSchema = nodeA.tools.get("shelf_zr_ping")?.parameters;
 
+  if (HARNESS === "vcc") {
+    await vccScenario();
+  } else {
   await ownerTurn("T1", ["1. 调用 shelf_zr_ping（不需要参数），读出返回里 ping 后面那串字符。", "2. 只回复一行：ZR1 <那串字符>。工具不存在就回复 ZR1 NO_SUCH_TOOL，出错就回复 ZR1 FAIL 加错误原文。"], /ZR1/u);
 
   // ---- B: new MCP server on the node, node restart only
@@ -388,6 +550,7 @@ try {
   summary.checks = checks;
   summary.verdict = Object.values(checks).every(Boolean) ? "pass" : "fail";
   if (summary.verdict !== "pass") process.exitCode = 1;
+  }
 } catch (error) {
   summary.verdict = "error";
   summary.error = redact(String(error?.stack ?? error)).slice(0, 3000);
