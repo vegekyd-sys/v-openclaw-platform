@@ -193,6 +193,8 @@ parity、promote、捕获、sync、release-notes、静态检查都只认一张�
 | codex | runtime（2026-10-14 起捕获、比对） | `~/.openclaw/npm/projects/openclaw-codex-*`（glob，只能有一个） | ① `runtime/npm/projects/<V 的同名 project>`（Worker 用、发布通道写）② `state/npm/projects/openclaw-codex-*`（Gateway 实际加载，发布通道写不到） | `npm/projects/openclaw-codex-*/…/@openclaw/codex/` | `.codex` |
 | dingtalk | runtime | `~/.openclaw/npm/projects/dingtalk-real-ai-dingtalk-connector-*`（glob，后缀随重装变） | VLab 配置 `plugins.load.paths` 里那一项 | `npm/projects/dingtalk-real-ai-dingtalk-connector-*/…/@dingtalk-real-ai/dingtalk-connector/` | `.dingtalk` |
 | wecom | runtime | `~/.openclaw/extensions/wecom-openclaw-plugin` | 同上 | `extensions/wecom-openclaw-plugin/` | `.wecom` |
+| v-map-cards | runtime，selfRev（V 自己换 rev，`docs/self-rev-components.md`） | `~/.openclaw/v-map-cards`（属主 openclaw） | `runtime/extensions/v-map-cards` | `extensions/v-map-cards/` | `.v-map-cards` |
+| v-map | runtime，selfRev（地图节点的 `V_MAP_ROOT`） | `~/.openclaw/v-map`（属主 openclaw） | `runtime/v-map`（只是字节记录） | `v-map/` | `.v-map` |
 | handoff | sidecar | `/opt/v-desktop-handoff/{plugin,service,desktop}` | `/opt/vlab-v-desktop-handoff/…` | 不能 stage | 不捕获 |
 | secret-entry | sidecar | `/opt/v-secret-entry` | `/opt/vlab-v-secret-entry` | 不能 stage | 不捕获 |
 | v-browser-plugin | sidecar | 主配置 `plugins.load.paths` 里的 `/opt/v-browser/releases/<版本>/openclaw-plugin` | VLab 主配置里同样形状的那一项 | 不能 stage | 不捕获 |
@@ -210,7 +212,9 @@ parity、promote、捕获、sync、release-notes、静态检查都只认一张�
 
 **一次性准备**：10/05 之前 VLab 从 `capability-alignment-20260911/plugin-sources/…`（runtime/ 外面、9/11 的 V 副本）加载钉钉和企微，stage 碰不到。`scripts/vlab-channel-plugins-prep.mjs` 把它们按 V 的目录名搬进 runtime/（同一文件系统 rename，不复制），有差异的文件换成 V 的字节（V 上只读），改两份配置里的 `plugins.load.paths`，受控重启一次；默认只看计划，`--apply` 要 lease、VLab 已 align、Worker 空闲，`--undo` 原样撤销。之后按它打印的命令 `vlab.mjs baseline` → parity → `vlab.mjs align`。在那之前 parity 照样比对这两个插件（按 VLab 实际加载的目录），只多一条提示。10/05 实测两边逐字节相同，parity ALIGNED（10047 个文件）。
 
-**VLab 上 server 工具的副本**（`labs/shared-workflow/tool/`）没有安装器：`lab/shared/files.mjs` 新增的 `extensions/` 目标前缀要手工更新过去，第一次 stage 企微文件之前做。
+**VLab 上 server 工具的副本**（`labs/shared-workflow/tool/`）没有安装器：`lab/shared/files.mjs` 新增的 `extensions/` 目标前缀要手工更新过去，第一次 stage 企微文件之前做。2026-12-08 的 `v-map/` 前缀和 selfRev 根目录下的 `current` 同理：第一次 stage 这两个组件之前手工更新（`docs/self-rev-components.md`「迁移」第 0 步）。
+
+- **selfRev 组件**（2026-12-08 起）：V 不经发版自己 stage、switch rev。只在 V 上有的 rev、两边 `current` 不同都算 advisory（parity 报告的 `self-rev` 行给出补救命令），哨兵也只记录不告警；外壳文件、已有 rev 里的文件、`current` 指向不存在的 rev 仍是漂移。发版用 `scripts/self-rev-release.mjs` 生成 release files（含 `current`），promote-to-v 把文件装成 openclaw 属主、只有属主可写；V 自己切过 `current` 时要用 `--v-current keep|take` 说清楚。
 
 ## 5. 工具
 

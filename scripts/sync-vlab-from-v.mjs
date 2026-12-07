@@ -9,6 +9,10 @@
 //   1. capture V   : scripts/capture-production-runtime.mjs (every captured
 //                    component of scripts/lib/runtime-components.mjs)
 //                    -> PR to dev -> merged. install-v-release-drift.sh with it.
+//                    Components V updates itself (v-map-cards, v-map) are
+//                    the everyday case: V staged or switched a rev on its own.
+//                    Parity reports that as advisory, not drift; this script
+//                    brings those revs and `current` to VLab all the same.
 //   2. this script : node scripts/sync-vlab-from-v.mjs --name <captured release> --owner <o>          # plan
 //                    node scripts/sync-vlab-from-v.mjs --name <captured release> --owner <o> --apply  # do it
 //
@@ -48,7 +52,10 @@ const sha = (b) => createHash('sha256').update(b).digest('hex');
 
 // ---- what differs, and where its bytes are in git ----------------------------
 const parity = runParity();
-if (parity.state === 'ALIGNED') {
+// A rev V staged or switched to itself (a selfRev component) is advisory, so
+// parity can be ALIGNED with V still ahead there: that is what this brings over.
+const selfRevAhead = parity.findings.filter((f) => f.selfRev && (f.kind === 'differs' || f.kind === 'only-on-v'));
+if (parity.state === 'ALIGNED' && !selfRevAhead.length) {
   console.log('VLab already equals V; nothing to sync');
   process.exit(0);
 }
@@ -78,7 +85,10 @@ if (sidecars.length) {
 // channel: a difference there is copied by hand, from V's capture.
 const handCopy = parity.findings.filter((f) => !f.advisory && f.copy);
 for (const f of parity.findings) {
-  if (f.advisory || f.copy) continue;
+  // Advisory findings are skipped, except V's own stage/switch of a selfRev
+  // component (v-map-cards, v-map): bringing that to VLab is this script's job.
+  // A rev only VLab has stays (stage cannot delete); it is advisory and harmless.
+  if ((f.advisory && !(f.selfRev && f.kind !== 'only-on-vlab')) || f.copy) continue;
   if (f.kind !== 'differs' && f.kind !== 'only-on-v') {
     refused.push(`${f.kind} ${f.target}`);
     continue;

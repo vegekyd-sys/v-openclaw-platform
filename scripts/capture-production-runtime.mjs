@@ -21,6 +21,12 @@
 // `--sudo` runs the remote reads as root, for runtimes the ssh user cannot read.
 // Hashing runs at nice 19 / idle IO class: the host is production.
 //
+// `--self-rev <component id>`: a component V updates itself (selfRev in
+// scripts/lib/runtime-components.mjs). Pass its state patterns as --exclude
+// (captureRuns does); the manifest records the layout and the rev `current`
+// named at capture time, which the drift sentinel needs to tell V's own
+// stage/switch from drift.
+//
 // `--base npm:openclaw@2026.9.1[:dist]` diffs against the pristine published
 // package, packed and hashed locally, instead of a directory on the host. Use
 // it whenever the host's own "base" install may have been patched in place:
@@ -198,6 +204,18 @@ for (const file of diff) {
 
 const platformCommit = args.platformCommit ?? tryGit(args.host, args.sourceCheckout);
 
+let selfRev = null;
+if (typeof args['self-rev'] === 'string') {
+  const { byId } = await import('./lib/runtime-components.mjs');
+  const c = byId(args['self-rev']);
+  if (!c.selfRev) { console.error(`FATAL: ${c.id} is not a selfRev component`); process.exit(2); }
+  const missing = c.selfRev.state.filter((g) => !excludes.includes(g));
+  if (missing.length) { console.error(`FATAL: --self-rev ${c.id} needs --exclude for its state files: ${missing.join(' ')}`); process.exit(2); }
+  const current = ssh(`cat ${shq(`${args.runtime}/${c.selfRev.pointer}`)} 2>/dev/null || true`).trim() || null;
+  const { owner, pointer, releases, state } = c.selfRev;
+  selfRev = { component: c.id, owner, pointer, releases, state, current };
+}
+
 const manifest = {
   release: args.release,
   capturedAt: new Date().toISOString(),
@@ -219,6 +237,7 @@ const manifest = {
     residue: residue.length,
   },
   removedFromBase: removed,
+  ...(selfRev ? { selfRev } : {}),
   files: diff,
   residue,
 };

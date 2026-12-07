@@ -26,6 +26,8 @@ test('V directories: core from ExecStart, Worker beside it, Feishu fixed, Codex 
     'session-relay': '/home/openclaw/.openclaw/extensions/v-session-relay',
     'meeting-bridge': '/home/openclaw/.openclaw/extensions/v-meeting-bridge',
     'node-tool-guard': '/home/openclaw/.openclaw/extensions/v-node-tool-guard',
+    'v-map-cards': '/home/openclaw/.openclaw/v-map-cards',
+    'v-map': '/home/openclaw/.openclaw/v-map',
     handoff: '/opt/v-desktop-handoff',
     'secret-entry': '/opt/v-secret-entry',
     'browser-fill': '/opt/v-browser-fill',
@@ -78,7 +80,7 @@ test('promote mapping: existing targets map exactly as before; new channel plugi
 
 test('captures: the three existing runs are unchanged, Codex, DingTalk, WeCom and the session relay are whole-directory captures', () => {
   const runs = captureRuns('rel', vDirs);
-  assert.deepEqual(runs.map((r) => r.suffix), ['', '.worker', '.feishu', '.codex', '.dingtalk', '.wecom', '.session-relay', '.meeting-bridge', '.node-tool-guard']);
+  assert.deepEqual(runs.map((r) => r.suffix), ['', '.worker', '.feishu', '.codex', '.dingtalk', '.wecom', '.session-relay', '.meeting-bridge', '.node-tool-guard', '.v-map-cards', '.v-map']);
   // Exactly the arguments promote-to-v.mjs passed before.
   assert.deepEqual(runs.slice(0, 3).map((r) => [r.release, r.runtime, r.args, r.out]), [
     ['rel', `${V_CORE}/dist`, ['--base', 'npm:openclaw@2026.9.1', '--upstream', '2026.9.1', '--sourceCheckout', '/opt/openclaw-experiments/db91-release-v2026.9.1-db91.6/source'], 'release/captured/rel'],
@@ -96,9 +98,15 @@ test('captures: the three existing runs are unchanged, Codex, DingTalk, WeCom an
     '/home/openclaw/.openclaw/extensions/v-meeting-bridge', ['--base', 'none', '--exclude', 'node_modules', '--sudo'], true]);
   assert.deepEqual([runs[8].release, runs[8].runtime, runs[8].args, runs[8].optional], ['rel.node-tool-guard',
     '/home/openclaw/.openclaw/extensions/v-node-tool-guard', ['--base', 'none', '--exclude', 'node_modules', '--sudo'], true]);
-  assert.deepEqual(runs.filter((r) => r.optional).map((r) => r.id), ['session-relay', 'meeting-bridge', 'node-tool-guard'], 'only our own plugins may be missing on V');
-  assert.deepEqual(captureSuffixes(), ['.worker', '.feishu', '.codex', '.dingtalk', '.wecom', '.session-relay', '.meeting-bridge', '.node-tool-guard']);
-  assert.deepEqual(releaseNoteComponents(), [['core', ''], ['worker', '.worker'], ['feishu', '.feishu'], ['codex', '.codex'], ['dingtalk', '.dingtalk'], ['wecom', '.wecom'], ['session-relay', '.session-relay'], ['meeting-bridge', '.meeting-bridge'], ['node-tool-guard', '.node-tool-guard']]);
+  // Components V updates itself: their state files stay out, and the manifest records the layout.
+  assert.deepEqual([runs[9].release, runs[9].runtime, runs[9].args, runs[9].optional], ['rel.v-map-cards', '/home/openclaw/.openclaw/v-map-cards',
+    ['--base', 'none', '--exclude', 'node_modules', '--sudo', '--exclude', 'history.log', '--exclude', '.current.*', '--exclude', 'current.*.tmp',
+      '--exclude', 'releases/*.staging-*', '--self-rev', 'v-map-cards'], true]);
+  assert.deepEqual([runs[10].release, runs[10].runtime, runs[10].args.slice(-3), runs[10].args.includes('last-good')],
+    ['rel.v-map', '/home/openclaw/.openclaw/v-map', ['releases/*.staging-*', '--self-rev', 'v-map'], true]);
+  assert.deepEqual(runs.filter((r) => r.optional).map((r) => r.id), ['session-relay', 'meeting-bridge', 'node-tool-guard', 'v-map-cards', 'v-map'], 'only our own plugins may be missing on V');
+  assert.deepEqual(captureSuffixes(), ['.worker', '.feishu', '.codex', '.dingtalk', '.wecom', '.session-relay', '.meeting-bridge', '.node-tool-guard', '.v-map-cards', '.v-map']);
+  assert.deepEqual(releaseNoteComponents(), [['core', ''], ['worker', '.worker'], ['feishu', '.feishu'], ['codex', '.codex'], ['dingtalk', '.dingtalk'], ['wecom', '.wecom'], ['session-relay', '.session-relay'], ['meeting-bridge', '.meeting-bridge'], ['node-tool-guard', '.node-tool-guard'], ['v-map-cards', '.v-map-cards'], ['v-map', '.v-map']]);
 });
 
 test('captures: a promotion before the session relay release skips its capture; afterwards it is captured', () => {
@@ -106,7 +114,8 @@ test('captures: a promotion before the session relay release skips its capture; 
   const asked = [];
   const before = presentCaptureRuns(runs, (dir) => { asked.push(dir); return false; });
   assert.deepEqual(before.map((r) => r.suffix), ['', '.worker', '.feishu', '.codex', '.dingtalk', '.wecom']);
-  assert.deepEqual(asked, ['/home/openclaw/.openclaw/extensions/v-session-relay', '/home/openclaw/.openclaw/extensions/v-meeting-bridge', '/home/openclaw/.openclaw/extensions/v-node-tool-guard'], 'only optional components are looked up on V');
+  assert.deepEqual(asked, ['/home/openclaw/.openclaw/extensions/v-session-relay', '/home/openclaw/.openclaw/extensions/v-meeting-bridge', '/home/openclaw/.openclaw/extensions/v-node-tool-guard',
+    '/home/openclaw/.openclaw/v-map-cards', '/home/openclaw/.openclaw/v-map'], 'only optional components are looked up on V');
   assert.deepEqual(presentCaptureRuns(runs, () => true), runs);
   // A required component that is missing still fails loudly in the capture itself, never silently.
   assert.equal(presentCaptureRuns(runs, () => false).find((r) => r.id === 'wecom').runtime, vDirs.wecom);
@@ -160,7 +169,11 @@ test('parity pairs: existing three unchanged; DingTalk/WeCom follow VLab\'s load
   assert.deepEqual([after[9].component, after[9].prefix, after[9].v, after[9].vlab, after[9].blocking, after[9].optional],
     ['node-tool-guard', 'extensions/v-node-tool-guard', '/home/openclaw/.openclaw/extensions/v-node-tool-guard', `${VLAB_RUNTIME}/extensions/v-node-tool-guard`, true, true]);
   assert.equal(after.slice(0, 7).some((p) => p.optional), false, 'every other runtime directory must exist');
-  assert.deepEqual(after.slice(10).map((p) => [p.component, p.prefix, p.v, p.vlab, p.blocking]), [
+  assert.deepEqual(after.slice(10, 12).map((p) => [p.component, p.prefix, p.v, p.vlab, p.blocking, p.optional, p.selfRev, p.exclude.includes('history.log')]), [
+    ['v-map-cards', 'extensions/v-map-cards', '/home/openclaw/.openclaw/v-map-cards', `${VLAB_RUNTIME}/extensions/v-map-cards`, true, true, 'v-map-cards', true],
+    ['v-map', 'v-map', '/home/openclaw/.openclaw/v-map', `${VLAB_RUNTIME}/v-map`, true, true, 'v-map', true],
+  ]);
+  assert.deepEqual(after.slice(12).map((p) => [p.component, p.prefix, p.v, p.vlab, p.blocking]), [
     ['handoff', 'sidecar:handoff/plugin', '/opt/v-desktop-handoff/plugin', '/opt/vlab-v-desktop-handoff/plugin', true],
     ['handoff', 'sidecar:handoff/service', '/opt/v-desktop-handoff/service', '/opt/vlab-v-desktop-handoff/service', true],
     ['handoff', 'sidecar:handoff/desktop', '/opt/v-desktop-handoff/desktop', '/opt/vlab-v-desktop-handoff/desktop', true],
@@ -335,7 +348,8 @@ test('release notes: a component missing from the previous release is a first ap
 test('captures of V channel plugins read as root (they live under /home/openclaw/.openclaw)', () => {
   const vDirs = { core: '/opt/x/core', worker: '/opt/w', feishu: '/opt/f', codex: V_CODEX, dingtalk: '/home/openclaw/.openclaw/npm/projects/d/node_modules/@dingtalk-real-ai/dingtalk-connector', wecom: '/home/openclaw/.openclaw/extensions/wecom-openclaw-plugin',
     'session-relay': '/home/openclaw/.openclaw/extensions/v-session-relay', 'meeting-bridge': '/home/openclaw/.openclaw/extensions/v-meeting-bridge',
-    'node-tool-guard': '/home/openclaw/.openclaw/extensions/v-node-tool-guard' };
+    'node-tool-guard': '/home/openclaw/.openclaw/extensions/v-node-tool-guard', 'v-map-cards': '/home/openclaw/.openclaw/v-map-cards',
+    'v-map': '/home/openclaw/.openclaw/v-map' };
   const runs = Object.fromEntries(captureRuns('r', vDirs).map((r) => [r.id, r.args]));
   assert(runs.codex.includes('--sudo') && runs.dingtalk.includes('--sudo') && runs.wecom.includes('--sudo') && runs['session-relay'].includes('--sudo'));
   assert(!runs.core.includes('--sudo') && !runs.feishu.includes('--sudo'));

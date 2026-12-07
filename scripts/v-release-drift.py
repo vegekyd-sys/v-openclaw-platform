@@ -82,7 +82,87 @@ def whole_capture(expected):
     return expected.get("capturedFrom", {}).get("baseDir") == "none"
 
 
-def find_drift(expected, live, check_process=True, base=None):
+# Components V updates itself (manifest "selfRev", scripts/lib/runtime-components.mjs):
+# a rev it staged or switched to on its own is reported, never alerted on.
+NOTE_KINDS = ("self-rev-staged", "self-rev-switched", "self-rev-pruned")
+
+
+def glob_regex(glob):
+    """`*` within one path segment, like scripts/lib/runtime-components.mjs."""
+    return re.compile("^" + "[^/]*".join(re.escape(x) for x in glob.split("*")) + "$")
+
+
+def self_rev_role(self_rev, path):
+    """('state' | 'pointer' | 'rev' | 'shell', rev) for a ./-relative path."""
+    p = path[2:] if path.startswith("./") else path
+    parts = p.split("/")
+    prefixes = ["/".join(parts[:i + 1]) for i in range(len(parts))]
+    for g in self_rev.get("state", []):
+        rx = glob_regex(g)
+        if any(rx.match(x) for x in prefixes):
+            return ("state", None)
+    if p == self_rev["pointer"]:
+        return ("pointer", None)
+    head = self_rev["releases"] + "/"
+    if p.startswith(head) and "/" in p[len(head):]:
+        return ("rev", p[len(head):].split("/", 1)[0])
+    return ("shell", None)
+
+
+def find_self_rev_drift(expected, live, pointer_text):
+    """Drift of a component V updates itself. Drift: a changed, removed or added
+    shell file; any change inside a rev the capture has (revs are immutable);
+    `current` naming a rev that is not there. Notes (not drift): a rev V staged
+    since the capture, `current` switched to a rev V has, a whole old rev removed."""
+    sr = expected["selfRev"]
+    role = lambda p: self_rev_role(sr, p)
+    declared = {f["path"]: f["sha256"] for f in expected.get("files", []) if role(f["path"])[0] != "state"}
+    live = {p: h for p, h in live.items() if role(p)[0] != "state"}
+    pointer = "./" + sr["pointer"]
+    revs = lambda tree: {role(p)[1] for p in tree if role(p)[0] == "rev"}
+    declared_revs, live_revs = revs(declared), revs(live)
+    current = (pointer_text or "").strip() or None
+    findings = []
+
+    for path, sha in sorted(declared.items()):
+        kind, rev = role(path)
+        if kind == "pointer":
+            continue
+        if kind == "rev" and rev not in live_revs:
+            continue  # a whole rev removed: judged below
+        if path not in live:
+            findings.append(("gone", path))
+        elif live[path] != sha:
+            findings.append(("drifted", path))
+    for path in sorted(live):
+        if path in declared:
+            continue
+        kind, rev = role(path)
+        if kind == "pointer":
+            continue
+        if is_residue(path):
+            findings.append(("new-residue", path))
+        elif kind == "rev" and rev not in declared_revs:
+            continue  # staged by V itself: reported once per rev below
+        else:
+            findings.append(("added", path))
+    for rev in sorted(live_revs - declared_revs):
+        findings.append(("self-rev-staged", "%s/%s" % (sr["releases"], rev)))
+    for rev in sorted(declared_revs - live_revs):
+        if rev == current:
+            continue  # reported as current-missing
+        findings.append(("self-rev-pruned", "%s/%s" % (sr["releases"], rev)))
+
+    if pointer in declared and pointer not in live:
+        findings.append(("gone", pointer))
+    elif current is not None and current not in live_revs:
+        findings.append(("self-rev-current-missing", "%s names %s, which is not in %s/" % (sr["pointer"], current, sr["releases"])))
+    elif current is not None and current != sr.get("current"):
+        findings.append(("self-rev-switched", "%s %s -> %s" % (sr["pointer"], sr.get("current"), current)))
+    return findings
+
+
+def find_drift(expected, live, check_process=True, base=None, pointer_text=None):
     """Compare the live tree against the manifest. Returns ordered findings.
 
     `base` is the hash map of the upstream install the manifest was captured
@@ -91,6 +171,8 @@ def find_drift(expected, live, check_process=True, base=None):
     upstream at capture time could be patched in place unseen -- which is what
     happened on 2026-09-25 04:01 (GPT-6 backport into two untouched bundles).
     """
+    if expected.get("selfRev"):
+        return find_self_rev_drift(expected, live, pointer_text)
     declared = {f["path"]: f["sha256"] for f in expected.get("files", [])}
     known_residue = {f["path"] for f in expected.get("residue", [])}
     findings = []
@@ -204,6 +286,7 @@ def main():
 
     expected = manifests[0][1]
     findings = []
+    notes = []
     total = 0
     for label, manifest in manifests:
         runtime_dir = manifest["capturedFrom"]["runtimeDir"]
@@ -214,8 +297,17 @@ def main():
         live = hash_tree(runtime_dir, skip)
         total += len(live)
         base = base_hashes(manifest.get("capturedFrom", {}).get("baseDir")) if not whole_capture(manifest) else None
-        for kind, detail in find_drift(manifest, live, check_process=(label == "core"), base=base):
-            findings.append((kind, detail if label == "core" else "%s:%s" % (label, detail)))
+        pointer_text = None
+        if manifest.get("selfRev"):
+            try:
+                with open(os.path.join(runtime_dir, manifest["selfRev"]["pointer"])) as f:
+                    pointer_text = f.read(200)
+            except OSError:
+                pointer_text = None
+        for kind, detail in find_drift(manifest, live, check_process=(label == "core"), base=base,
+                                       pointer_text=pointer_text):
+            item = (kind, detail if label == "core" else "%s:%s" % (label, detail))
+            (notes if kind in NOTE_KINDS else findings).append(item)
 
     if mode == "--accept":
         print("live trees have %d files; %d findings against the current manifests"
@@ -230,6 +322,10 @@ def main():
               % (expected.get("release"), total, len(manifests), len(findings)))
         if report:
             print(report)
+        if notes:
+            # V staged or switched a self-updating component itself: allowed, not drift.
+            print("self-rev (not drift; capture V to record it, docs/self-rev-components.md):")
+            print("\n".join("  %-22s %s" % (kind, detail) for kind, detail in notes))
         return 1 if findings else 0
 
     if not findings:

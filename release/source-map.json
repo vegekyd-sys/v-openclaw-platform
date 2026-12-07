@@ -33,6 +33,14 @@
     "node-tool-guard": {
       "exempt": true,
       "note": "our own plugin; source is apps/v-node-tool-guard/plugin in this repo (PR #760)"
+    },
+    "v-map-cards": {
+      "exempt": true,
+      "note": "our own plugin, updated by V itself; source is apps/v-map (cards-plugin + impl) in this repo"
+    },
+    "v-map": {
+      "exempt": true,
+      "note": "the map node's release root, updated by V itself; source is apps/v-map (impl + plugin/surface.json) in this repo"
     }
   },
   "entries": [
