@@ -1,0 +1,134 @@
+// v-node-tool-guard: node-hosted tools (a node's nodeHost.mcp.servers, e.g. the iPhone or map
+// tools) are owner only. Installed once (one Gateway restart); after that, new node tools are
+// guarded without touching OpenClaw config:
+//   - every tool a connected node publishes is owner only by default (allNodeTools), found
+//     through api.runtime.nodes.list in the Gateway (cached for a few seconds) and, in a Worker
+//     child, from the names the worker-node-plugin-tools patch publishes on a process global;
+//   - the policy file (re-read when its mtime changes) adds owners, ownerOnly globs and
+//     public globs. Editing it is not a config change, so no reload and no worker roll.
+// The decision uses only the host's requester context (channel + senderId, or senderIsOwner),
+// never tool parameters. Must be in openclaw.json and worker-openclaw.json: Worker runs execute
+// their tools in the Worker child.
+import fs from "node:fs";
+import { definePluginEntry } from "openclaw/plugin-sdk/plugin-entry";
+
+import { decideRequester, describeRequester, isGuarded, mergePolicy } from "./core/policy.js";
+
+const NODE_TOOL_NAMES_KEY = Symbol.for("openclaw.v.nodePluginToolNames");
+const NODE_CACHE_MS = 3_000;
+const NODE_LIST_TIMEOUT_MS = 2_000;
+
+function createPolicyReader(config, logger) {
+  let cached = { mtimeMs: -1, file: {} };
+  return () => {
+    const file = config.policyFile;
+    if (file) {
+      try {
+        const st = fs.statSync(file);
+        if (st.mtimeMs !== cached.mtimeMs) cached = { mtimeMs: st.mtimeMs, file: JSON.parse(fs.readFileSync(file, "utf8")) };
+      } catch (error) {
+        if (error?.code !== "ENOENT") logger?.warn?.(`v-node-tool-guard: policy file unreadable, keeping last good: ${error.message}`);
+        else cached = { mtimeMs: -1, file: {} };
+      }
+    }
+    return mergePolicy(config, cached.file);
+  };
+}
+
+function createNodeToolNames(api, logger) {
+  let at = 0;
+  let names = null;
+  let inflight = null;
+  let source = "unknown";
+  const load = async () => {
+    const list = api.runtime?.nodes?.list;
+    if (typeof list !== "function") {
+      source = "unavailable";
+      return null;
+    }
+    const result = await Promise.race([
+      list({ connected: true }),
+      new Promise((_, reject) => setTimeout(() => reject(new Error("nodes.list timeout")), NODE_LIST_TIMEOUT_MS)),
+    ]);
+    const set = new Set();
+    for (const node of result?.nodes ?? []) for (const tool of node.nodePluginTools ?? []) if (tool?.name) set.add(String(tool.name).toLowerCase());
+    source = "runtime";
+    return set;
+  };
+  return {
+    get source() {
+      return source;
+    },
+    async get(toolName) {
+      // Worker child: api.runtime.nodes is Gateway-only there. The worker-node-plugin-tools
+      // patch publishes the names of the node tools this process materialized.
+      const published = globalThis[NODE_TOOL_NAMES_KEY];
+      if (published?.names instanceof Set) {
+        source = "worker-snapshot";
+        return published.names;
+      }
+      if (process.env.VLAB_WORKER_CHILD === "1") {
+        // No snapshot yet means this Worker has no node tools to guard (it builds them
+        // only from that snapshot); policy globs still apply.
+        source = "worker-none";
+        return null;
+      }
+      const fresh = Date.now() - at < NODE_CACHE_MS;
+      if (names && (fresh || names.has(toolName))) return names;
+      inflight ??= load()
+        .then((set) => {
+          if (set) {
+            names = set;
+            at = Date.now();
+          }
+          return names;
+        })
+        .catch((error) => {
+          source = "error";
+          logger?.warn?.(`v-node-tool-guard: node list failed (${error.message}); using policy globs only`);
+          return names;
+        })
+        .finally(() => {
+          inflight = null;
+        });
+      return inflight;
+    },
+  };
+}
+
+export default definePluginEntry({
+  id: "v-node-tool-guard",
+  name: "V Node Tool Guard",
+  description: "Node-hosted tools are owner only; the policy file is read live, so new node tools need no restart.",
+  register(api) {
+    const config = api.pluginConfig ?? {};
+    const logger = api.logger;
+    const policy = createPolicyReader(config, logger);
+    const nodeTools = createNodeToolNames(api, logger);
+    const role = process.env.VLAB_WORKER_CHILD === "1" ? "worker" : "gateway";
+    api.on(
+      "before_tool_call",
+      async (event, ctx) => {
+        const toolName = String(event?.toolName ?? ctx?.toolName ?? "").toLowerCase();
+        if (!toolName) return undefined;
+        const current = policy();
+        const names = current.allNodeTools ? await nodeTools.get(toolName) : null;
+        const guarded = isGuarded(toolName, current, names);
+        if (!guarded.guarded) return undefined;
+        const decision = decideRequester(ctx?.requester, current.owners);
+        const line = `v-node-tool-guard: ${decision.allowed ? "allowed" : "refused"} ${toolName} role=${role} why=${guarded.why} basis=${decision.basis} actor=${decision.actor ?? "-"} requester=${describeRequester(ctx?.requester)} nodes=${nodeTools.source}`;
+        if (decision.allowed) {
+          logger?.info?.(line);
+          return undefined;
+        }
+        logger?.warn?.(line);
+        return {
+          block: true,
+          blockReason: `${toolName} is for the owner only (node tool guard): this request is not from the owner, so the tool was not called. 这个工具只给本人用。`,
+        };
+      },
+      { priority: 95, timeoutMs: 5_000 },
+    );
+    logger?.info?.(`v-node-tool-guard: registered role=${role} owners=${mergePolicy(config, {}).owners.length} policyFile=${config.policyFile ? "set" : "none"}`);
+  },
+});
