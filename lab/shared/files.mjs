@@ -23,7 +23,9 @@ export function target(root, rel) {
   // openclaw/dist is compiled code only: its config/sessions/*.js and browser/*.js
   // are modules (#360's reconcile worker), not session or browser state.
   assert(/^openclaw\/dist\//.test(rel)||!/(^|\/)(state|sessions|browser)(\/|$)/i.test(rel),'State or credential target');
-  assert(/\.(js|mjs|cjs|json|wasm|map|node|ts|md)$/.test(rel),'Unsupported code extension');
+  // The Control UI also ships static assets next to its modules: stylesheets and the
+  // precompressed .br/.gz copies the Gateway serves (PR #756). Only under control-ui/.
+  assert(/\.(js|mjs|cjs|json|wasm|map|node|ts|md)$/.test(rel)||/^openclaw\/dist\/control-ui\/.+\.(css|html|svg|br|gz)$/.test(rel),'Unsupported code extension');
   const dest=path.join(root,rel); let ancestor=dest;
   while(!fs.existsSync(ancestor)) ancestor=path.dirname(ancestor);
   assert(fs.realpathSync(ancestor)===ancestor,'Symlink target or parent; use canonical runtime path');
