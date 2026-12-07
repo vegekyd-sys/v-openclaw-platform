@@ -2583,6 +2583,27 @@
       "sha256": "080bd75736d883b07fabb493a2b42c876c76b9648038077d20d3dda443b567c5",
       "source": "versa:b6b6a3a8348",
       "note": "sessions-list-listable (2026-12-07): the sessions_list tool waits 60 s per page instead of the one-shot client's 10 s default, so a slow listing returns to the agent instead of failing and being retried; OPENCLAW_V_SESSIONS_LIST_LISTABLE=0 drops the timeout (versa/port-sessions-list-page-timeout-20261207, on 3466c31b26c); not on V until promoted"
+    },
+    {
+      "layer": "core",
+      "path": "session-accessor-K0XuW6ln.js",
+      "sha256": "1e8c641dea0e3df52b5f340131ca86e9c96c3abab88af2154e2787ee604f5d87",
+      "source": "versa:546611196b9",
+      "note": "recovery-alias-narrow (2026-12-07): V crash-looped at 19:07 and 19:14 CST - after two restarts in a row restart recovery ran the Gateway out of JS heap. Every restart-recovery alias scan (validate/release_foreground, validate/admit_recovery, cancel/abandon_reservation, an inspect or claim retry with scanAliases) and the shutdown restart marker passed no sessionKeys, so each read and cloned all 40,044 makaron rows on the Gateway thread (~30 GB of heap, ~4 min per scan). applySessionEntryReplacements takes aliasCandidates(): the given keys plus every row whose current_session_id is one of the given ids (indexed), fed to the same readSessionEntryStore call; the recovery store passes the target key plus the command session ids, the marker its active runs and this scope's admission identities; release_foreground's claim lookup is narrowed to the claim's session id as upstream #167643 does. OPENCLAW_V_RECOVERY_ALIAS_NARROW=0 reads every row again (versa/port-recovery-alias-narrow-20261207, on 44ec2d67c78); not on V until promoted"
+    },
+    {
+      "layer": "core",
+      "path": "main-session-recovery-store-CPOjGERP.js",
+      "sha256": "717854be846c8a6c8749463c064f53abe632dccef76e46127a6d844c1ee5d3c3",
+      "source": "versa:546611196b9",
+      "note": "recovery-alias-narrow (2026-12-07): V crash-looped at 19:07 and 19:14 CST - after two restarts in a row restart recovery ran the Gateway out of JS heap. Every restart-recovery alias scan (validate/release_foreground, validate/admit_recovery, cancel/abandon_reservation, an inspect or claim retry with scanAliases) and the shutdown restart marker passed no sessionKeys, so each read and cloned all 40,044 makaron rows on the Gateway thread (~30 GB of heap, ~4 min per scan). applySessionEntryReplacements takes aliasCandidates(): the given keys plus every row whose current_session_id is one of the given ids (indexed), fed to the same readSessionEntryStore call; the recovery store passes the target key plus the command session ids, the marker its active runs and this scope's admission identities; release_foreground's claim lookup is narrowed to the claim's session id as upstream #167643 does. OPENCLAW_V_RECOVERY_ALIAS_NARROW=0 reads every row again (versa/port-recovery-alias-narrow-20261207, on 44ec2d67c78); not on V until promoted"
+    },
+    {
+      "layer": "core",
+      "path": "main-session-restart-recovery-marking-UVOGOCs7.js",
+      "sha256": "28d99bb3a6edd43f89557d1f37d9beee33360554555bb767d14c22bb1dc312f9",
+      "source": "versa:546611196b9",
+      "note": "recovery-alias-narrow (2026-12-07): V crash-looped at 19:07 and 19:14 CST - after two restarts in a row restart recovery ran the Gateway out of JS heap. Every restart-recovery alias scan (validate/release_foreground, validate/admit_recovery, cancel/abandon_reservation, an inspect or claim retry with scanAliases) and the shutdown restart marker passed no sessionKeys, so each read and cloned all 40,044 makaron rows on the Gateway thread (~30 GB of heap, ~4 min per scan). applySessionEntryReplacements takes aliasCandidates(): the given keys plus every row whose current_session_id is one of the given ids (indexed), fed to the same readSessionEntryStore call; the recovery store passes the target key plus the command session ids, the marker its active runs and this scope's admission identities; release_foreground's claim lookup is narrowed to the claim's session id as upstream #167643 does. OPENCLAW_V_RECOVERY_ALIAS_NARROW=0 reads every row again (versa/port-recovery-alias-narrow-20261207, on 44ec2d67c78); not on V until promoted"
     }
   ]
 }

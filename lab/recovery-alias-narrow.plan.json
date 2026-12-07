@@ -1,0 +1,22 @@
+{
+  "files": [
+    {
+      "source": "lab/release-files/recovery-alias-narrow/session-accessor-K0XuW6ln.js",
+      "target": "openclaw/dist/session-accessor-K0XuW6ln.js",
+      "before": "923a9cd7cf3f52264ce2fa9d1bd8c2e18dbb37f51a19ebc9ed94b21f57e6573f",
+      "after": "1e8c641dea0e3df52b5f340131ca86e9c96c3abab88af2154e2787ee604f5d87"
+    },
+    {
+      "source": "lab/release-files/recovery-alias-narrow/main-session-recovery-store-CPOjGERP.js",
+      "target": "openclaw/dist/main-session-recovery-store-CPOjGERP.js",
+      "before": "3f1860aff9d215ac4118231917173bd4a06f91c46920ad86cabe7b17c665d40c",
+      "after": "717854be846c8a6c8749463c064f53abe632dccef76e46127a6d844c1ee5d3c3"
+    },
+    {
+      "source": "lab/release-files/recovery-alias-narrow/main-session-restart-recovery-marking-UVOGOCs7.js",
+      "target": "openclaw/dist/main-session-restart-recovery-marking-UVOGOCs7.js",
+      "before": "a243c372b3ca5a63999d28a8397c89acf7fd0769245ac2f410340549ba01d715",
+      "after": "28d99bb3a6edd43f89557d1f37d9beee33360554555bb767d14c22bb1dc312f9"
+    }
+  ]
+}
