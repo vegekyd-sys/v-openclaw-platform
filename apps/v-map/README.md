@@ -102,7 +102,7 @@ v_map 每次都带 MCP `structuredContent`，模型直接拿数据（`impl.mjs` 
 - `places[]`：`id, name, lat, lng`（GCJ-02）、`address, metres, rating, price, hours, phone, kinds, picture, city, navigate`（高德导航链接，起点留给手机自己定位）。
 - `route`：`mode, asked, metres, seconds, from, to, steps`（文字，最多 12 步）、`navigate`。
 - 地点带高德自己的 POI id（`poi`，公开信息）和店铺页链接 `detail`；`places.json` 也记 `poi`。旧接口 `/search` 不带它，逐字节不变。上海转发换新版之前，经转发查到的地点没有 `poi`，卡片退成标记页。
-- 大众点评：手机网页搜索要先登录（实测跳短信登录页），高德也不给点评的店铺 id，所以没做成默认。
+- 不做大众点评（Tianyi 2026-12-08 定）：手机店铺页 `m.dianping.com/shop/<id>` 在飞书里能打开，但拿不到可靠的店铺 id——高德不给，点评没有公开查店接口，网页搜索三家只对上一家、还会搜到同品牌隔壁门店；手机网页搜索要先短信登录，App 搜索页又不是详情页。
 - 来电者的位置不进去：从「我这里」查时没有 `center`，路线没有 `line`，起点是 `{name, here: true}`、不带坐标。
 - 调用方传 `details: true` 时（只有 `tools.invoke` 直调能传，守卫拦模型），`structuredContent` 换成完整的 `details`（语音用）。
 - `places.json` 记下高德的公开信息（地址、评分、人均、营业时间、电话、图片、类别）给卡片用，**不记距离**（多个距离能反推来电者位置）。
