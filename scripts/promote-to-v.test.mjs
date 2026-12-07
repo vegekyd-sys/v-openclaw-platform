@@ -167,6 +167,27 @@ test('a new plugin directory: install creates it (0755) with its files, undo rem
   assert.deepEqual(fs.readdirSync(ext), ['wecom-openclaw-plugin'], 'nothing else in extensions/ was touched');
 }));
 
+test('a new file and the directories made for it take the owner of the nearest existing ancestor, not of the uploaded copy', () => withFiles(dir => {
+  // 2026-12-07: the uploaded copies were the packing Mac's uid (501); copyFile carried it over to the new plugin on V,
+  // and OpenClaw refused to load it ("suspicious ownership"). As root this test reproduces that; otherwise every
+  // owner is the test user's and it still checks the ancestor rule.
+  const ext = path.join(dir, 'extensions'), plugin = path.join(ext, 'v-node-tool-guard');
+  fs.mkdirSync(ext);
+  const root = process.getuid() === 0;
+  if (root) fs.chownSync(ext, 4321, 4322);
+  const rel = ['index.js', 'core/policy.js'];
+  const files = rel.map((r) => ({ vPath: path.join(plugin, r), before: null, after: hash(`${r}\n`) }));
+  fs.mkdirSync(path.join(dir, 'files'));
+  rel.forEach((r, i) => { const f = path.join(dir, 'files', String(i)); fs.writeFileSync(f, `${r}\n`); if (root) fs.chownSync(f, 501, 20); });
+  fs.writeFileSync(path.join(dir, 'plan.json'), JSON.stringify({ files }));
+  const run = remote('install', dir); assert.equal(run.status, 0, run.stderr);
+  const want = { uid: fs.statSync(ext).uid, gid: fs.statSync(ext).gid };
+  for (const p of [plugin, path.join(plugin, 'core'), ...files.map((f) => f.vPath)]) {
+    const st = fs.statSync(p);
+    assert.deepEqual({ uid: st.uid, gid: st.gid }, want, p);
+  }
+}));
+
 test('undo keeps a created directory that something else has put a file into since', () => withFiles(dir => {
   const plugin = path.join(dir, 'extensions', 'v-session-relay');
   fs.mkdirSync(path.join(dir, 'extensions'));
