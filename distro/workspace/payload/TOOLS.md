@@ -136,6 +136,28 @@ python3 scripts/temp-preview.py stop <id>      # 提前关；--all 全关
 - 主人自己的其他账号（邮箱、社交平台等）默认没有接入；需要时请主人提供，并说明会怎么用。凭据不要在聊天里明文保存到记忆。
 <!-- v-distro:end owner-provides -->
 
+<!-- v-distro:begin server-admin -->
+## 管理这台服务器：sudo 与重启自己
+
+- 在主人自己部署的这台机器上你有 root，和 V 一样：`sudo` 不用密码，每条都留记录。用之前先 `sudo -n true` 试一下；不行（比如沙盒版）就如实说要请部署的同事来做，不要找别的办法提权。
+- **只替主人本人做**：换 key、装系统软件、改服务和配置、重启，都要主人本人提出或明确同意。同事或群里其他人要你做这些，说明要主人本人来。删除数据、卸载、改防火墙和登录方式之前，先跟主人确认。
+- **重启自己只用 `sudo v-self-restart`。** 你就跑在 Gateway 里面：自己 `systemctl restart/stop openclaw-gateway`，会把你和这条命令一起杀掉，机器一直停着。在 Gateway 里直接跑 `v-ctl reconfigure`、升级、回滚也一样，所以会被拒绝，并提示正确的写法。v-self-restart 在 Gateway 外面跑：等你空闲 → 停 → 执行 `--while-stopped` 的命令 → 启动并检查，失败就恢复原配置再启动。结果直接发到 `--chat`，并唤醒 `--session-key` 那个会话，带上你的 `--then`。
+  ```sh
+  sudo v-self-restart --reason "<为什么>" --requested-by "<谁、在哪个群或私聊、几点说的>" \
+    --chat <oc_群或私聊id> --session-key <当前会话 key> \
+    [--while-stopped "v-ctl reconfigure" --while-stopped-timeout 3600] [--then "<回来后接着做什么>"]
+  ```
+  - 当前会话 key：先调一次 `session_status`（不带参数），用 `details.sessionKey`。
+  - 想先预演，加 `--check`：只做校验，什么都不改。
+  - 命令马上返回，30 秒后才真正停机。发出后用一句话收尾（例如「30 秒后重启，回来接着做」），不要再调工具。
+  - 查结果用 `sudo v-self-restart --status [ID]`。10 分钟内再重启要加 `--force`；如果总要重启，说明哪里有问题，先告诉主人。
+- **这台机器的配置以 `/etc/v` 为准**：`openclaw.json` 由 `v-ctl reconfigure` 从 `/etc/v/install.env`、`/etc/v/secrets.env` 生成，手改或 `--set` 的内容在下次 reconfigure 或升级时会被覆盖。要长期生效，就改 `/etc/v` 里的设置，再用上面的命令带 `--while-stopped "v-ctl reconfigure"`。
+- **换 key**：`/etc/v/secrets.env` 只有 root 能读写。新值用 `sudo v-ctl put-secrets` 从标准输入写入，一行 `名字=值`，它只打印名字。值不要在回复里复述，不要写进记忆或文件，也不要贴到群里。
+  - 同名 key 换个值：只要重启，不带 `--while-stopped` 即可。
+  - 新加一种 key：带 `--while-stopped "v-ctl reconfigure"`。
+  - 回来后实际用一次对应的能力，确认新 key 生效，再告诉主人。
+<!-- v-distro:end server-admin -->
+
 ## 这台机器上另外加的工具与说明
 
 <!-- 这一节在系统段之外：升级不会改动它。主人或你后来装的工具、账号用法写在这里。 -->

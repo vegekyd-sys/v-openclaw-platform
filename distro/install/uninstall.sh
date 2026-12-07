@@ -37,6 +37,8 @@ while [ $# -gt 0 ]; do
   esac
 done
 [ "$(id -u)" -eq 0 ] || { echo "uninstall: run as root (sudo)" >&2; exit 1; }
+# Never from inside the agent: it removes the agent itself. A person runs it from a shell.
+if [ "$DRY" -eq 0 ] && grep -qs '/openclaw-gateway\.service' /proc/self/cgroup; then echo "uninstall: refused inside the Gateway (the agent's own exec); a person runs it from an SSH shell" >&2; exit 3; fi
 [ "$YES" -eq 1 ] || [ "$DRY" -eq 1 ] || { echo "uninstall: pass --dry-run to see the plan, or --yes to remove V" >&2; exit 2; }
 
 UNITS="openclaw-gateway.service v-memory-indexer.service openclaw-desktop.service v-desktop-handoff.service openclaw-cua-node.service v-cloudflared.service v-browser-gateway.service v-browser-broker.service v-browser-cdp-proxy.service"
@@ -51,6 +53,8 @@ USAGE_UNITS="v-usage.timer v-usage-publish.service v-usage-collect.service v-usa
 UNITS="$UNITS $USAGE_UNITS"
 for u in $USAGE_UNITS; do PATHS+=("/etc/systemd/system/$u"); done
 PATHS+=(/var/lib/v-usage)
+# The agent's sudo and v-self-restart (lib/agent-admin.mjs); its run records.
+PATHS+=(/etc/sudoers.d/v-agent-root /usr/local/sbin/v-self-restart /var/lib/v-self-restart)
 PATHS+=(/etc/systemd/system/openclaw-gateway.service.d)
 case "$BACKUP_DIR" in "$PREFIX"*|/var/lib/v-distro*|/etc/v*|/var/backups/v*|"${V_HOME:-/nonexistent}"*) echo "uninstall: --backup-dir must be outside what is removed" >&2; exit 2 ;; esac
 

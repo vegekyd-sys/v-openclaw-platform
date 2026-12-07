@@ -14,6 +14,8 @@ NODE="$PREFIX/node/current/bin/node"
 VCTL=("$NODE" "$PKG/install/lib/vctl.mjs")
 say() { printf '\n== %s\n' "$*"; }
 [ "$(id -u)" -eq 0 ] || { echo "reconfigure: run as root (sudo)" >&2; exit 1; }
+. "$PKG/install/lib/inside-gateway.sh"
+v_refuse_inside_gateway reconfigure "v-ctl reconfigure"
 
 . "$PKG/install/lib/kit.sh"
 KIT="$(v_recorded_kit)"

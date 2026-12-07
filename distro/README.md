@@ -280,6 +280,17 @@ node --test distro/build/build.test.mjs distro/install/lib/*.test.mjs distro/ins
 用包里的生成器出 sandbox 配置：`gateway.reload = {mode:"off"}`，`tools.deny` 含 `message`。
 Gateway 仍是 `/opt/v/node/v22.23.1`、进程环境无 nvm；4 个 `@openclaw/ai` 文件与 V 的哈希一致；两个服务 active，保留给飞书验收。
 
+### Agent 有 root、`v-self-restart`（2026-12-07 13:59–14:12 CST，候选 `2026.12.07-agent-root.rc1`，源码 b6722b23）
+
+车脉：小顾自己换不了 key。单元的 `NoNewPrivileges=true` 让 sudo 无法提权，服务用户也没有 sudo。首尔测试机先在 browser-attach.2 上复现：`sudo -u openclaw sudo -n true` 要密码，`NoNewPrivileges=yes`。然后 `update.sh --probe` 到候选，通过；`units` 写了 `/etc/sudoers.d/v-agent-root`（0440）和 `/usr/local/sbin/v-self-restart`（0755），单元 `NoNewPrivileges=no`、`SupplementaryGroups=adm systemd-journal`，`v-self-restart --check` 通过。在飞书私聊 V Clone（`/vds`）里实测：
+
+- 用 sudo 列出 `secrets.env` 的 9 个 key 名，没有输出值；`sudo -n true` 退出码 0。
+- 在它自己的 exec 里跑 `sudo v-ctl reconfigure`，退出码 3，输出给出 `sudo v-self-restart … --while-stopped "v-ctl reconfigure"`。
+- 照提示让它重启自己（`--while-stopped "v-ctl reconfigure"`）：等空闲 2 秒 → 停 → reconfigure 85 秒退出码 0 → 配置校验通过 → 就绪 → Worker 1/1。结果直发私聊，会话被唤醒后它自己跑 `v-ctl probe`，`passed:true`。
+- 发现：Codex 清理一步把空的 `V_SELF_RESTART_STATE_DB` 当成空参数，记录里留了一行参数错误（不影响结果，单元的 ExecStartPre 会清）。已改成一个不存在的路径，测试机上 `--clear-codex-orphans` 返回 `skipped: no state db`。
+- `rollback.sh` 回到 browser-attach.2：单元恢复 `NoNewPrivileges=yes`，sudo 被拒（no new privileges）。留下的 sudoers 文件不起作用，下次升级会用到。回滚后的第一个 probe 回合报 `exec host=sandbox requires a sandbox runtime`，30 秒后重跑通过。这和本次改动无关。测试机停在 browser-attach.2。
+- 跨盘装技能（`EXDEV`）只有单元测试，测试机 `/home` 和 `/tmp` 在同一块盘上，没法复现。没在这里验证：员工在群里让它用 sudo 时会不会拒绝（规则写在 TOOLS.md）。
+
 ### 修复包 `2026.12.03-browser-attach.2`（2026-12-03 22:35–22:45 CST，候选源码 c5f835b0）
 
 车脉（小顾）从 browser-attach.1 升到 12-03 版时暴露三处，都是包的问题：V Browser 的 CDP 门面在 `ProtectSystem=strict` 下要建 `/var/lib/nginx/fastcgi`，预装但从没启动过的 nginx 没有这些目录，起不来；Agent 自己的 `CLOUDFLARE_API_TOKEN` 在 secrets.env 时用量看板安装器直接拒绝；Gemini 中转只能手打补丁。首尔测试机照小顾的状态复现：把 `/var/lib/nginx` 换成空目录、`V_BROWSER=1`，在 browser-attach.1 上 reconfigure 得到同样的 `mkdir() "/var/lib/nginx/fastcgi" failed (30: Read-only file system)`；再加 `V_UNREACHABLE=google`、`V_GEMINI_BASE_URL=<Google 官方 v1beta 地址当中转>`、`V_USAGE=1`、secrets.env 里一个假的 `CLOUDFLARE_API_TOKEN`，`update.sh --probe` 到候选：通过（probe ok）；三个 V Browser 服务 active，五个 temp 目录都在 `/run/v-browser-cdp-proxy`；`memory.search.remote.baseUrl` 是中转地址，`memory-check` ok，能力清单向量检索开着；用量看板记一行「secrets.env 有 Agent 自己的令牌，看板只用 usage-cloudflare.env」后本地采集装上，定时器 active。随后 `rollback.sh` 回到 browser-attach.1，`install.env`、`secrets.env`、`/var/lib/nginx` 还原。

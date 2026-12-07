@@ -1,0 +1,16 @@
+#!/usr/bin/env bash
+# v-distro: the OpenClaw CLI as v-self-restart calls it (V_SELF_RESTART_OPENCLAW, lib/agent-admin.mjs).
+# Runs as root: v-memory-indexer-run.py --cli reads the Gateway unit's environment (/etc/v/secrets.env
+# is root's) and then runs the CLI as the service user with exactly that environment, like `v-ctl openclaw`.
+# v-self-restart writes its wake message to a root-owned temp file; hand that one file to the service
+# user, or the CLI cannot read it after dropping privileges.
+set -euo pipefail
+HERE="$(dirname "$(readlink -f "${BASH_SOURCE[0]}")")"
+prev=""
+for a in "$@"; do
+  if [ "$prev" = "--message-file" ] && [ -f "$a" ] && [ "$(id -u)" -eq 0 ]; then
+    case "$a" in /tmp/v-self-restart-wake-*) chown "$(systemctl show openclaw-gateway.service -p User --value)" "$a" ;; esac
+  fi
+  prev="$a"
+done
+exec /usr/bin/python3 "$HERE/v-memory-indexer-run.py" --cli "$@"

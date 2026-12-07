@@ -119,6 +119,8 @@ v-distro-<version>.tgz              解开后是一个目录 v-distro-<version>/
                                         安装器把 V 捕获的包文件盖上去（vctl overlay-plugins），升级/回退时换成目标版本的字节
 /home/openclaw/.openclaw/workspace/     工作区：首次安装从包里 workspace/ 种下，之后不再覆盖
 /var/backups/v/<time>-<version>/        update 前的状态快照
+/etc/sudoers.d/v-agent-root             服务用户免密 sudo + log_output（同 V），vctl units 写、visudo -cf 校验，0440
+/usr/local/sbin/v-self-restart          V 的 v-self-restart（runtime/ops/）加这台机器的路径；记录在 /var/lib/v-self-restart/（0700 root）
 v-gateway.service                       User=openclaw，ExecStart 指 /opt/v/current
 ```
 
@@ -208,3 +210,4 @@ Gateway 只绑回环，其余（模型、Worker、记忆、harness）与 standal
 - 2026-12-01 加可选的 Token 用量看板（`V_USAGE`，包里 `optional/usage`，与 V 的 `apps/v-token-dashboard` 本机模式共用）；它的 Cloudflare 令牌单独放在 `/etc/v/usage-cloudflare.env`。
 - 2026-12-03 加 `/vcodex`、`/vcc`，与 V 相同：`openai` 插件和 `models.providers.openai`（只有模型行，ChatGPT 登录是 OpenClaw 的 auth profile）、Codex `serviceTier: priority`；`anthropic` 插件和 `anthropic/claude-opus-5-5`（claude-cli，不写 provider 行）；`runtime/tools.json` 加 Claude Code 2.1.280（锁 `runtime/locks/claude-code`）；configure 保留 `openclaw.json` 的 `auth`（否则每次 reconfigure 都会把 ChatGPT 登录冲掉），并像 V 一样合并写服务用户的 `~/.claude/settings.json`（`CLAUDE_CODE_AUTO_COMPACT_WINDOW=900000`）。去掉 `/ds-pro` 和 vercel 预设的 `/v` 别名。
 - 2026-12-03 V Browser 与生产 V 当晚的现场同字节：Broker 0.5.4、插件 0.7.0（rev `0.7.0-e1eec371`，V 的热换外壳布局：外壳 + `releases/<rev>/` + `current`，没有 npm 依赖，去掉 `runtime/locks/v-browser-device`）、扩展 0.3.2，均等于 v-browser main 8f29193；Browser Gateway 的 `relay-server-CUTMohH9.js` 换成带 12-02/03 中继补丁的 V 现场字节；技能 `v-browser-device` 跟上 main（`v_browser_acquire` 的 `task`、卡片说法）。`V_AGENT_NAME` 不是 V 时，configure 在插件的模板覆盖目录 `plugins/v-browser-device/templates/` 写一份把「V」换成 Agent 名的配对卡片（V 自己的覆盖机制）。
+- 2026-12-07 Agent 在自己机器上有 root，同 V（车脉：Agent 自己换不了 key）。网关单元 `NoNewPrivileges=false`、`SupplementaryGroups=adm systemd-journal`（V 的 drop-in `25-v-self-maintenance.conf`）；`vctl units` 写 `/etc/sudoers.d/v-agent-root` 和 `/usr/local/sbin/v-self-restart`。`runtime/ops/` 多四个文件：V 的 `v-self-restart.py`、`v-self-restart-gateway.mjs`，以及 v-distro 的 `sentinel.py`（结果直发飞书，应用取自 `/etc/v`）、`v-openclaw-cli`（以网关环境、服务用户跑 CLI）。`reconfigure`、`update`、`rollback` 在网关 cgroup 里拒绝运行（退出码 3），`uninstall` 只允许 `--dry-run`。全局 skill 安装跨文件系统（`EXDEV`）时不再先删旧目录。工作区 `TOOLS.md` 加「管理这台服务器」一节（会追加到已有工作区的末尾）。

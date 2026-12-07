@@ -53,7 +53,13 @@ MemoryAccounting=true
 MemorySwapMax=0
 Delegate=memory
 DelegateSubgroup=foreground
-NoNewPrivileges=true
+# The agent administers this machine with sudo, as V does (V's drop-in 25-v-self-maintenance.conf:
+# NoNewPrivileges=false, SupplementaryGroups=adm systemd-journal; /etc/sudoers.d/v-agent-root is written
+# by `vctl units`). With NoNewPrivileges=true sudo inside the Gateway cannot raise privileges at all
+# (车脉, 2026-12-07: the agent could not change its own keys). Restarting itself goes through
+# `sudo v-self-restart`, never a plain systemctl restart from inside (TOOLS.md, RUNBOOK 8.7).
+NoNewPrivileges=false
+SupplementaryGroups=adm systemd-journal
 ProtectKernelTunables=true
 ProtectKernelModules=true
 RestrictRealtime=true

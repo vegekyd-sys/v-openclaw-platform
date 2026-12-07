@@ -60,9 +60,36 @@ export function skillSources(spec) {
   return [...seen.values()];
 }
 
-function replaceDir(staging, target) {
-  fs.rmSync(target, { recursive: true, force: true });
-  fs.renameSync(staging, target);
+/**
+ * Put staging in place of target. Staging is under os.tmpdir(), and the skills directory may be on
+ * another filesystem (车脉 2026-12-07: the home directory bind-mounted from a data disk), where rename
+ * fails with EXDEV. This used to delete the old directory first, so every skill that hit EXDEV was
+ * gone until the next good install. Now the new copy is made beside the target first, and the old
+ * one is only removed after the new one is in place.
+ */
+export function replaceDir(staging, target) {
+  const dir = path.dirname(target);
+  const side = path.join(dir, `.v-distro-new-${path.basename(target)}`);
+  const old = path.join(dir, `.v-distro-old-${path.basename(target)}`);
+  fs.rmSync(side, { recursive: true, force: true });
+  fs.rmSync(old, { recursive: true, force: true });
+  try {
+    fs.renameSync(staging, side);
+  } catch (e) {
+    if (e.code !== 'EXDEV') throw e;
+    fs.cpSync(staging, side, { recursive: true, verbatimSymlinks: true });
+    fs.rmSync(staging, { recursive: true, force: true });
+  }
+  const hadOld = fs.existsSync(target);
+  if (hadOld) fs.renameSync(target, old);
+  try {
+    fs.renameSync(side, target);
+  } catch (e) {
+    if (hadOld) fs.renameSync(old, target);
+    fs.rmSync(side, { recursive: true, force: true });
+    throw e;
+  }
+  fs.rmSync(old, { recursive: true, force: true });
 }
 
 /**
