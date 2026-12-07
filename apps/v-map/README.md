@@ -41,7 +41,7 @@
 - 模型看到的参数里没有 `at`，而且 schema 是封闭的；模型硬传也会被忽略（单测覆盖）。
 - 文字 V 拿不到位置：「我附近」回 `missing:"location"`，`content` 让模型请用户说个地名。以后飞书的位置消息可以接上。
 - 位置只用于这一次查询：不缓存、不写日志、不进错误文字、不进导航链接（从「我的位置」出发时链接只带终点，高德 App 自己从手机位置出发）。
-- Public 语音访客（会话键里带 `ou_voicepublic`）默认拿不到，配置 `allowPublic: true` 才开，等 Tianyi 定。语音那边的 Public 白名单（`lib/public-voice-gateway.mjs` 的 `PUBLIC_SEARCH_TOOLS`）本来也没有 `map`。
+- 谁都能用（Tianyi 2026-12-07 定）：群里其他人、Public 语音访客（会话键里带 `ou_voicepublic`）都可以，不看发起人。唯一的规则是上面那条：位置只能由 `tools.invoke` 直调传入。插件形态要关掉 Public 访客可以配 `allowPublic: false`。语音那边 Public 访客能用哪些工具由 `lib/public-voice-gateway.mjs` 的 `PUBLIC_SEARCH_TOOLS` 决定，要给访客用得在那里加上 `v_map`（语音侧的改动，不在本 PR）。
 
 ## 隐私核对：来电者的位置不会落盘
 
@@ -65,10 +65,10 @@ Tianyi 要求地图的开启和卸载都不重启 Gateway。插件形态做不�
 
 - 同一份实现，挂在 V 本机工具节点的 `nodeHost.mcp.servers.v` 下；工具在 Gateway 里叫 **`v_map`**（节点的规则是 `<server>_<tool>`，做不到正好叫 `map`）。参数、`content`、`details` 和插件形态一样。
 - 开：节点配置加这个 server，重启节点（约 7–13 秒）。关：删掉它，重启节点（不到 1 秒工具消失）。改代码：`build.mjs --mcp` 出新目录，改节点配置里的路径，重启节点。Gateway 都不动。
-- 节点只把参数传给 MCP server，不传 toolCallId 和会话，所以三条规则放在 Gateway 的守卫 `v-node-tool-guard` 里（分支 `claude/node-guard-direct-invoke`，基于 #760）：
+- 谁都能用（Tianyi 2026-12-07 定）：群里其他人、Public 语音访客都可以，不看发起人。只保留一条隐私规则：位置只能由 `tools.invoke` 直调传入。节点只把参数传给 MCP server，不传 toolCallId 和会话，所以这条规则放在 Gateway 的守卫 `v-node-tool-guard` 里（分支 `claude/node-guard-direct-invoke`，基于 #760；最终策略由 #760 那边定）：
   1. `tools.invoke` 的直调（toolCallId `rpc-…`/`http-…`）是持 Gateway operator 凭据的调用方（语音服务），放行；
-  2. `directOnlyArgs: {"v_map": ["at", "details"]}`：模型调用带了这两个参数就拒绝，所以位置只能来自语音服务；
-  3. Public 语音访客的会话拿不到任何节点工具，除非 `publicVisitors` 列了它（默认不列，等 Tianyi 定）。
+  2. `directOnlyArgs: {"v_map": ["at", "details"]}`：模型调用带了这两个参数就拒绝，所以位置只能来自语音服务。这条对所有人都生效，包括放开给所有人的工具；
+  3. 放开给所有人：`public: ["v_map"]`（不按发起人限制）和 `publicVisitors: ["v_map"]`（Public 语音访客也可以）。
   这些都在守卫的策略文件里，改了即时生效。
 - 模型只读 `content`。`details` 要调用方传 `details: true` 才以 MCP `structuredContent` 返回（OpenClaw 会把 structuredContent 整份 JSON 放到模型面前，所以模型调用不给）。语音拿 `output.details.structuredContent`。
 - `tools.catalog`（`includePlugins: true`）**列不出**节点工具：它只走插件注册表，节点工具是在另一层（`createNodePluginTools`）加进去的。`tools.invoke` 走的是完整的工具解析，能调到。语音不靠 catalog：工具名固定是 `v_map`，要核对是否在线用 `node.list`（`nodePluginTools`）。
@@ -88,7 +88,7 @@ Tianyi 要求地图的开启和卸载都不重启 Gateway。插件形态做不�
   "connectionTimeoutMs": 10000, "requestTimeoutMs": 60000}}}}
 ```
 
-守卫策略文件加一行：`"directOnlyArgs": {"v_map": ["at", "details"]}`。语音调用：`tools.invoke {agentId, sessionKey, name: "v_map", args: {action, …, at: {lat, lng}, details: true}}`，结果在 `output.details.structuredContent`。
+守卫策略文件加：`"public": ["v_map"], "publicVisitors": ["v_map"], "directOnlyArgs": {"v_map": ["at", "details"]}`（以 #760 定的策略格式为准）。语音调用：`tools.invoke {agentId, sessionKey, name: "v_map", args: {action, …, at: {lat, lng}, details: true}}`，结果在 `output.details.structuredContent`。
 
 ## 上海机器的转发
 
@@ -183,10 +183,10 @@ Tianyi 同意把上海机器当 VLab 用之后，开发阶段就换上了新版�
 | `tools.catalog`（includePlugins） | **不列**节点工具（55 个工具里没有）；`tools.invoke` 能调 |
 | 带 `at` + `details` 的 `tools.invoke` find，20 次 | p50 310 ms，**p90 693 ms**，max 747 ms；`from: here`，`via: relay`（`candidate-7258568c`） |
 | `tools.invoke` + 节点这一跳的开销 | p50 41 ms，p90 47 ms（插件形态 15 / 31 ms） |
-| 守卫 | 直调放行（`basis=direct-invoke`）；Public 访客会话被拒（`why=public-visitor`）；不带 `details` 时没有 structuredContent |
+| 守卫 | 直调放行（`basis=direct-invoke`）；不带 `details` 时没有 structuredContent。15:30 这一轮按当时的策略测了 Public 访客被拒；Tianyi 改为谁都能用之后，candidate 改成 `public`/`publicVisitors` 放开、断言访客直调能拿到结果（见下一行） |
 | 隐私 | 测试坐标 8 种写法：Gateway 输出 0、文件日志 0、节点进程输出 0（探针期间节点一行没打）、状态/数据/临时目录 0、32 个 SQLite 0。RPC 日志只有 `tools.invoke` / `node.invoke` 的方法名和耗时 |
 | 卸载 / 装回 | 节点配置删掉 server 再重启节点：0.8 s 后工具消失，`tools.invoke` 被拒；加回：13 s 后可用；Gateway pid 不变 |
 | worker 回合 | 通过（`candidate-7258568c`） |
 | /vds 回合 | 通过，守卫按发起人放行（`candidate-86b79bdb`） |
 | /vcodex 回合 | 通过（`candidate-b484c391`） |
-| /vcc | VLab 未覆盖（另外按 #760 文档，/vcc 走 MCP 回环时钩子拿不到身份，节点工具本人也会被拒，要一处核心补丁） |
+| /vcc | VLab 未覆盖（按 #760 文档，/vcc 走 MCP 回环时钩子拿不到身份；`v_map` 放开给所有人后不再按身份拦，模型调用带 `at` 照样被拒） |

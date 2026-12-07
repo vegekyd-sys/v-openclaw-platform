@@ -208,14 +208,16 @@ test("never throws; failures are short codes without the request", async () => {
   assert.equal((await noKey.tools.map({}, "call_1", { action: "locate", name: "甲" })).details.error, "not-configured");
 });
 
-test("public voice visitors get nothing unless allowed", async () => {
+test("public voice visitors get the tool by default; allowPublic: false turns them away", async () => {
   assert.equal(isPublicSession(`agent:makaron:feishu:direct:ou_voicepublic${"a".repeat(64)}`), true);
   assert.equal(isPublicSession("agent:makaron:feishu:direct:ou_775a"), false);
+  const visitor = `agent:makaron:feishu:direct:ou_voicepublic${"b".repeat(64)}`;
   const { impl } = await implWith();
-  const r = await impl.tools.map({ sessionKey: `agent:makaron:feishu:direct:ou_voicepublic${"b".repeat(64)}` }, "rpc-1", { action: "find", query: "咖啡", at: CALLER });
-  assert.equal(r.details.error, "not-available");
-  const { impl: open } = await implWith({ config: { allowPublic: true } });
-  assert.equal((await open.tools.map({ sessionKey: `x:ou_voicepublic${"b".repeat(64)}` }, "rpc-1", { action: "find", query: "咖啡", at: CALLER })).details.from, "here");
+  assert.equal((await impl.tools.map({ sessionKey: visitor }, "rpc-1", { action: "find", query: "咖啡", at: CALLER })).details.from, "here");
+  // the position rule is the same for them: a model call's `at` is ignored
+  assert.equal((await impl.tools.map({ sessionKey: visitor }, "call_1", { action: "find", query: "咖啡", at: CALLER })).details.missing, "location");
+  const { impl: closed } = await implWith({ config: { allowPublic: false } });
+  assert.equal((await closed.tools.map({ sessionKey: visitor }, "rpc-1", { action: "find", query: "咖啡", at: CALLER })).details.error, "not-available");
 });
 
 test("route to an id from an earlier find, also from another process (the id file)", async () => {

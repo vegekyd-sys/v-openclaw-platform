@@ -9,7 +9,8 @@
 //   - The node passes only the tool's arguments, not the toolCallId or the session. So:
 //     `at` (the caller's position, WGS84) is taken from the arguments, and the Gateway's guard
 //     (v-node-tool-guard, directOnlyArgs) refuses any call that carries it unless it came straight
-//     through tools.invoke; the guard also keeps Public voice visitors out. The "city of this
+//     through tools.invoke. Who may call it at all is the guard's policy too (Tianyi 2026-12-07:
+//     everyone, Public voice visitors included). The "city of this
 //     session's last lookup" default is off (no session here).
 //   - The model reads `content` only. The structured details (places, route line) go back as
 //     MCP structuredContent only when the caller asks with `details: true`, because OpenClaw

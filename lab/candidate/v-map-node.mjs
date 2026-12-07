@@ -9,7 +9,7 @@
 //   - tools.catalog (includePlugins) — does it list the node tool? node.list — its real name.
 //   - tools.invoke "v_map" with `at` (a made-up canary position) and details:true, 20 times;
 //     a no-lookup call 20 times (tools.invoke + node + MCP cost); route to an id; locate.
-//   - a Public voice visitor's session: refused.
+//   - a Public voice visitor's session: answered (Tianyi 2026-12-07: the map is for everyone).
 //   - the canary is searched for in the Gateway's output and file logs, the node's output, the
 //     node's state, every file under the candidate's state/data/tmp and every SQLite file.
 //   - off and on without a Gateway restart: the node's config drops the server, the node restarts,
@@ -61,7 +61,9 @@ fs.rmSync(zr, { recursive: true, force: true });
 fs.mkdirSync(path.join(zr, "node-state"), { recursive: true, mode: 0o700 });
 fs.mkdirSync(path.join(zr, "map-state"), { recursive: true, mode: 0o700 });
 const policyFile = path.join(zr, "node-tool-policy.json");
-fs.writeFileSync(policyFile, JSON.stringify({ directOnlyArgs: { [TOOL]: ["at", "details"] } }, null, 2));
+// Tianyi 2026-12-07: the map is for everyone (group members, Public voice visitors); the one rule
+// kept is that only a direct tools.invoke call may carry the position.
+fs.writeFileSync(policyFile, JSON.stringify({ public: [TOOL], publicVisitors: [TOOL], directOnlyArgs: { [TOOL]: ["at", "details"] } }, null, 2));
 const guardEntry = { enabled: true, config: { owners: [`feishu:${OWNER}`], policyFile, allNodeTools: true } };
 function wire(cfg) {
   cfg.plugins ??= {};
@@ -310,11 +312,11 @@ try {
     p.locate = { wall: locate.wall, ok: locate.details.ok, name: locate.details.places?.[0]?.name };
     const unknown = await invoke({ action: "route", to: "0123456789ab", at: CANARY, details: true });
     p.errorPath = { ok: unknown.details.ok, error: unknown.details.error };
-    // Public voice visitor: refused by the guard, the MCP server never asked.
+    // Public voice visitor: answered, with their own position (direct call).
     const visitorKey = "agent:makaron:feishu:direct:ou_voicepublic0a1b2c3d";
     await cand.ensureSession(visitorKey, { model: modelOverride ?? cand.model }).catch((e) => summary.notes.push(`visitor session: ${e.message}`));
-    const visitor = await invoke({ action: "find", query: "咖啡", near: "上海外滩" }, { sessionKey: visitorKey });
-    p.publicVisitor = { ok: visitor.ok, error: visitor.error, guard: cand.logSince(mark, /v-node-tool-guard: refused/u, 3) };
+    const visitor = await invoke({ action: "find", query: "咖啡", at: CANARY, details: true }, { sessionKey: visitorKey });
+    p.publicVisitor = { ok: visitor.ok, error: visitor.error, from: visitor.details?.from, places: visitor.details?.places?.length, guard: cand.logSince(mark, /v-node-tool-guard: (refused|allowed)/u, 3) };
     p.guardAllowedLines = cand.logSince(mark, /v-node-tool-guard: allowed/u, 2);
 
     // ------------------------------------------------------------ does the position stay off disk?
@@ -357,7 +359,7 @@ try {
     assert.ok(p.findWithAt.errors.length === 0, `find errors: ${p.findWithAt.errors}`);
     assert.equal(p.errorPath.error, "unknown-id");
     assert.equal(p.withoutDetailsFlag.structured, false, "structuredContent without details:true");
-    assert.notEqual(p.publicVisitor.ok, true, "a Public visitor got the tool");
+    assert.equal(p.publicVisitor.from, "here", `a Public visitor did not get the tool: ${p.publicVisitor.error}`);
     assert.equal(p.gatewayLinesWithCanary, 0, "the canary is in the Gateway's output");
     assert.equal(p.nodeLinesWithCanary, 0, "the canary is in the node's output");
     assert.deepEqual(p.fileLogHits, [], "the canary is in a file log");

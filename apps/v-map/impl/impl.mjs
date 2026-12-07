@@ -134,7 +134,7 @@ export async function createImpl({ config = {}, store, paths = {}, now = Date.no
   async function run(ctx, toolCallId, params = {}, signal) {
     const action = ACTIONS.has(params.action) ? params.action : null;
     if (!action) throw new MapError("bad-action");
-    if (isPublicSession(ctx?.sessionKey) && config.allowPublic !== true) throw new MapError("not-available");
+    if (isPublicSession(ctx?.sessionKey) && config.allowPublic === false) throw new MapError("not-available");
     const look = lookup();
     if (!look) throw new MapError("not-configured");
     // The caller's own position: only from a direct Gateway call, never from a model. As a node MCP
