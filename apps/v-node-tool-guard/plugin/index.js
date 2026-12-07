@@ -13,7 +13,7 @@
 import fs from "node:fs";
 import { definePluginEntry } from "openclaw/plugin-sdk/plugin-entry";
 
-import { decideCall, describeRequester, mergePolicy } from "./core/policy.js";
+import { decideCall, decideRequester, describeRequester, matchesAny, mergePolicy } from "./core/policy.js";
 
 const NODE_TOOL_NAMES_KEY = Symbol.for("openclaw.v.nodePluginToolNames");
 const NODE_CACHE_MS = 3_000;
@@ -119,7 +119,15 @@ export default definePluginEntry({
           current,
           names,
         );
-        if (!decision) return undefined;
+        if (!decision) {
+          // A node tool open to everyone (policy `public`) needs no decision, but who used it is
+          // still worth one line: "a non-owner used v_map" is otherwise invisible in the logs.
+          if (names?.has(toolName) && matchesAny(toolName, current.public)) {
+            const who = decideRequester(ctx?.requester, current.owners);
+            logger?.info?.(`v-node-tool-guard: allowed ${toolName} role=${role} why=public basis=${who.basis} actor=${who.actor ?? "-"} owner=${who.allowed} requester=${describeRequester(ctx?.requester)} nodes=${nodeTools.source}`);
+          }
+          return undefined;
+        }
         const line = `v-node-tool-guard: ${decision.allowed ? "allowed" : "refused"} ${toolName} role=${role} why=${decision.why} basis=${decision.basis} actor=${decision.actor ?? "-"} requester=${describeRequester(ctx?.requester)} nodes=${nodeTools.source}`;
         if (decision.allowed) {
           logger?.info?.(line);

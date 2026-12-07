@@ -205,6 +205,7 @@ plan `lab/candidate/node-mcp-zero-restart-activate.plan.json`（`ZR_ACTIVATE=whi
    - `v_map` 给所有人用：群里其他人、公开语音访客都能调用。
    - 位置 `at` 和 `details` 只允许直接调用 `tools.invoke` 时带，模型调用时带上一律被拒，本人也一样。这条管的是隐私，不是权限。
    - 其他节点工具（以后的 iPhone 这类个人设备）默认仍只给本人用，公开语音访客也拿不到（6c4fc5df）。
+   - 放开的工具守卫不拦，但每次调用记一行 `v-node-tool-guard: allowed v_map … why=public actor=feishu:<发起人> owner=<是否本人>`，事后能查到谁用过。
    - 改这个文件不用重启，守卫按修改时间重读。测试：`tests/configure-v-node-tool-guard.test.mjs` 的 initial policy 一项。
 
 不需要改的：`gateway.nodes.pluginTools` 默认就是开的；V 的 `tools.profile=full` 放行节点工具（`node-mcp`）。这两点 candidate 里没改配置就验证过了。
