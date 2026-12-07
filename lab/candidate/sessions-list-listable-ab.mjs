@@ -6,6 +6,7 @@
 // This harness calls the real sessions.list handler in-process, one child process per arm:
 //   A    the runtime as cached (V's bytes; checked against the plan's `before`)
 //   B    the release files from PLAN
+//   A2   A again, after B: what the time-dependent variants change by themselves between runs
 // Data (private, nothing from V): v-scale-session-fixture.mjs inflated to V's 2026-12-06 makaron size (39,663 rows,
 // ~105 KB of entry JSON a row), 72.5 % archived like V (28,754 / 39,663), plus lineage: 30 unarchived parents near the
 // top of the list, each with 4 archived and some unarchived children (spawnedBy = parentSessionKey = parent, status
@@ -13,8 +14,9 @@
 // archived), and subagent_runs grown to V's size. Every arm gets its own copy.
 // Measured per call: wall time, longest event-loop gap (5 ms timer), worker threads started, peak heap growth.
 // Checks:
-//   - every variant's payload is identical in A and B, and in B with OPENCLAW_V_SESSIONS_LIST_LISTABLE=0 (every row,
-//     same process, right after);
+//   - every variant's payload is identical in A and B (apart from `ts` and the arm's own state path; the two variants
+//     whose rows depend on the time of the listing may differ only where A differs from A2), and in B with
+//     OPENCLAW_V_SESSIONS_LIST_LISTABLE=0 (every row, same process, right after);
 //   - the fixture exercises the risk: some selected parent lists an archived child;
 //   - B: four concurrent tool listings start at most two worker reads; three callers that leave before their read
 //     starts cost no read and get UNAVAILABLE; a lone caller that leaves during its read skips the main-thread rows.
@@ -33,7 +35,11 @@ const PLAN = JSON.parse(fs.readFileSync(path.resolve(process.env.PLAN ?? "lab/se
 const sha = (v) => createHash("sha256").update(v).digest("hex");
 const AGENT = "makaron";
 // variants whose payloads are kept for the A/B comparison (other variants compare by digest)
-const SAMPLES = ["toolPage", "archivedTrue", "spawnedByParent"];
+const SAMPLES = ["toolPage", "archivedTrue", "spawnedByParent", "everyUnarchived", "activeWindow"];
+// Variants whose rows depend on the time of the listing (the activeMinutes cutoff; child links of finished children
+// expire 30 min after they ended, among 10,000 rows some always cross while the arms run): A and B are compared
+// beyond what A differs from itself in a second run (arm A2).
+const TIME_DEPENDENT = new Set(["everyUnarchived", "activeWindow"]);
 const SUBAGENT_RUNS = Number(process.env.SUBAGENT_RUNS ?? 22033);
 const ARCHIVED_SHARE = Number(process.env.ARCHIVED_SHARE ?? 0.725);
 const PARENTS = 30;
@@ -127,15 +133,31 @@ async function parent() {
   const failures = [];
   const check = (ok, message) => { if (!ok) failures.push(message); };
   const diffs = {};
+  const sample = (arm, name) => JSON.parse(fs.readFileSync(path.join(WORK, `${arm}-${name}.json`), "utf8"));
   if (results.A && results.B) {
     for (const name of SAMPLES) {
-      const a = JSON.parse(fs.readFileSync(path.join(WORK, `A-${name}.json`), "utf8"));
-      const b = JSON.parse(fs.readFileSync(path.join(WORK, `B-${name}.json`), "utf8"));
-      diffs[name] = diffPaths(a, b);
+      diffs[name] = { AB: diffPaths(sample("A", name), sample("B", name)) };
+      if (results.A2) diffs[name].AA2 = diffPaths(sample("A", name), sample("A2", name));
     }
-    log("A/B sample differences", diffs);
-    for (const [name, digest] of Object.entries(results.A.digests)) check(results.B.digests[name] === digest, `variant ${name} differs between A and B`);
-    for (const [name, paths] of Object.entries(diffs)) check(paths.filter((d) => !isVolatile(d.path)).length === 0, `variant ${name}: A and B differ beyond time fields: ${JSON.stringify(paths.slice(0, 5))}`);
+    log("sample differences (A vs B, A vs A2)", diffs);
+    for (const [name, digest] of Object.entries(results.A.digests)) {
+      if (TIME_DEPENDENT.has(name)) continue;
+      check(results.B.digests[name] === digest, `variant ${name} differs between A and B`);
+    }
+    for (const [name, d] of Object.entries(diffs)) {
+      const ab = d.AB.filter((x) => !isVolatile(x.path));
+      if (!TIME_DEPENDENT.has(name)) {
+        check(ab.length === 0, `variant ${name}: A and B differ beyond time fields: ${JSON.stringify(ab.slice(0, 5))}`);
+        continue;
+      }
+      // a time-dependent variant: A and B may differ only where A also differs from A2, the same code run later
+      check(Boolean(results.A2), `variant ${name} needs arm A2`);
+      if (!results.A2) continue;
+      const aa2 = d.AA2.filter((x) => !isVolatile(x.path));
+      const aa2Paths = new Set(aa2.map((x) => x.path));
+      const unexplained = ab.filter((x) => !aa2Paths.has(x.path));
+      check(unexplained.length === 0, `variant ${name}: A and B differ where A and A2 do not: ${JSON.stringify(unexplained.slice(0, 5))}`);
+    }
   }
   if (results.B) {
     for (const [name, pair] of Object.entries(results.B.pairs)) check(pair.on === pair.off, `variant ${name}: B differs from B with the switch off`);
@@ -162,7 +184,7 @@ function isVolatile(at) {
   return at === "ts" || at === "path";
 }
 function diffPaths(a, b, at = "", out = []) {
-  if (out.length >= 200) return out;
+  if (out.length >= 5000) return out;
   if (a === b) return out;
   if (typeof a !== "object" || typeof b !== "object" || a === null || b === null || Array.isArray(a) !== Array.isArray(b)) {
     out.push({ path: at.replace(/\.\d+(?=\.|$)/gu, "[]"), a: JSON.stringify(a)?.slice(0, 80), b: JSON.stringify(b)?.slice(0, 80) });

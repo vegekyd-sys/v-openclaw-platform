@@ -64,7 +64,35 @@ versa 测试：
 
 ## VLab candidate（V 规模）
 
-CANDIDATE_RESULTS
+脚本：`lab/candidate/sessions-list-listable-ab.mjs`，基线 release-20261206-db91-bounded。每个臂各起一个子进程，在进程内直接调用真实的 sessions.list handler。
+
+**夹具**（私有数据，不含任何 V 数据），按 2026-12-06 V 上 makaron 的形状构造：
+- 39,663 行，entry JSON 共 3.7 GB，平均每行 96 KB；
+- 已归档 29,574 行（75 %），其中带血缘的 175 行（V 上是 115 行）；克隆行从模板带来的 spawnedBy 已按 V 的分布清掉；
+- 30 个最近更新的未归档父会话，各挂 4 个已归档的运行中子会话，每 3 个父会话再挂 1 个未归档子会话，这些子会话都没有 subagent run，属于 stored child；
+- 2 行尚未校验；subagent_runs 22,033 行。
+
+**计时**：receipt `candidate-07d21513-0703-4de7-8f95-6d73cc27a7a3`。阻塞指 5 ms 定时器测到的最长事件循环间隔。
+
+| 操作 | A（V 字节） | B（补丁） |
+|---|---|---|
+| 工具单页，冷（先清页缓存） | 64.0 s，阻塞 9.4 s，heap +157 MB | 31.4 s，阻塞 8.9 s，heap +90 MB |
+| 工具单页，热 | 11.6 s，阻塞 1.7 s | 5.2 s，阻塞 1.15 s |
+| 4 个缓存无法合并的并发请求 | 46.4 s（11.8 / 23.3 / 34.8 / 46.4 s 依次返回），worker 4 个 | 6.0 s（4 个都在 5.8–6.0 s 返回），worker 1 个 |
+| 1 个留下 + 3 个 50 ms 后离开 | 47.3 s，worker 4 个，4 个都拿到结果 | 5.2 s，worker 1 个，3 个回 UNAVAILABLE |
+| 唯一调用方在读取中途离开 | 11.6 s，阻塞 1.6 s，heap +160 MB | 4.1 s，阻塞 0.1 s，heap +29 MB，回 UNAVAILABLE |
+
+**等价性**：
+- 13 种请求变体：工具页、limit 8、offset 200、全部未归档（limit 10000）、不带 archived、search、agentId、configuredAgentsOnly、archived true、archived "all"、spawnedBy 父会话、activeMinutes、带标题字段。
+- B 开关开和开关关（整库读）在同一进程内紧接着比较，13 种全部逐字节一致。
+- A 与 B 跨进程比较，去掉 `ts` 和各臂自己的状态目录后，11 种一致。另外两种不一致：「全部未归档」和 activeMinutes。这两种的行依赖列表时刻：activeMinutes 有时间窗；已结束子会话的 stored child 链接在结束 30 分钟后过期。两个臂相隔约 7 分钟运行。
+  - 状态：加了 A2 臂（A 的字节在 B 之后再跑一遍）来证明这两种差异只来自时间。这一轮（`candidate-c8629afb`）因为 VLab 上同时有别的 candidate，页缓存被挤掉，跑得很慢，还没出结果；出结果后补到这里。在此之前，B 开关开和开关关的同进程比较是这两种变体的等价证据。
+- 有 30 行父会话的 childSessions 列出了已归档的子会话，A 和 B 完全一样。这说明 listable 读取的血缘行确实生效：只读未归档行会把这些子会话漏掉。
+
+**结论与限制**：
+- 读取量减少约 74 %，热读快一倍，并发请求从 N 次读取降到 1 次，调用方离开后不再读库也不再逐行计算。
+- 冷读时第一次调用的主线程阻塞约 9 s，两个臂一样，说明它与读取量无关。推测是进程内第一次调用的一次性开销，比如加载 subagent run 索引，没有证实。V 上的 Gateway 是长驻进程，这部分不会每次都出现。
+- 4 核 VLab 上的计时只能说明相对改善，不等于 V 上的绝对数字。
 
 ## 上线
 

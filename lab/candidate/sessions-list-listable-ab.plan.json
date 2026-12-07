@@ -18,7 +18,7 @@
   "timeoutSeconds": 7200,
   "user": "lab-db91-parity",
   "env": {
-    "ARMS": "A,B",
+    "ARMS": "A,B,A2",
     "PLAN": "lab/sessions-list-listable.plan.json"
   }
 }
