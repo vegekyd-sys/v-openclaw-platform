@@ -255,6 +255,23 @@ test("content lines are short and name the ids", () => {
   assert.ok(text.length < 200);
 });
 
+test("the text ends with how to reply: a pick card for two or more, a place card for one, nothing for routes or voice", async () => {
+  const a = placeFromAmap(poi(1), { now: NOON }), b = placeFromAmap(poi(2), { now: NOON });
+  assert.match(contentFor("find", { ok: true, from: "named", anchor: "测试广场", places: [a, b] }), /map_card（kind=pick/u);
+  assert.match(contentFor("find", { ok: true, from: "named", anchor: "测试广场", places: [a] }), /map_card（kind=place/u);
+  assert.match(contentFor("locate", { ok: true, places: [a] }), /map_card（kind=place/u);
+  assert.doesNotMatch(contentFor("find", { ok: true, from: "named", anchor: "测试广场", places: [] }), /map_card/u);
+  assert.doesNotMatch(contentFor("find", { ok: false, error: "timeout" }), /map_card/u);
+  assert.doesNotMatch(contentFor("find", { ok: true, from: "named", anchor: "测试广场", places: [a, b] }, { hint: false }), /map_card/u);
+  const { impl } = await implWith();
+  const route = await impl.tools.map({ sessionKey: "s3" }, "call_1", { action: "route", from: "测试甲地", to: "测试乙地" });
+  assert.doesNotMatch(route.content[0].text, /map_card/u);
+  const found = await impl.tools.map({ sessionKey: "s3" }, "call_2", { action: "find", query: "咖啡", near: "测试广场" });
+  assert.match(found.content[0].text, /map_card/u);
+  const voice = await impl.tools.map({ sessionKey: "s3" }, "rpc-1", { action: "find", query: "咖啡", near: "测试广场", details: true });
+  assert.doesNotMatch(voice.content[0].text, /map_card/u);
+});
+
 // ------------------------------------------------------------------ relay.mjs
 test("relay fields keep only what each operation takes", () => {
   assert.deepEqual(relayFields("find", { query: "甲", here: { lat: "x" }, extra: 1 }), { query: "甲", near: "", region: "", here: null });

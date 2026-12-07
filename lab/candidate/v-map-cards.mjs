@@ -7,6 +7,8 @@
 //     (signed card.action.trigger) arrives as 「我选 2. …」 in the same session → V sends the
 //     place card with the navigation button.
 //   MAP_HARNESS = worker | vds | vcodex     MAP_SKIP_TURN = 1 (release path only)
+//   MAP_TRIGGER = 1: instead, does V send cards unprompted? The same natural questions (no word
+//     「卡片」) with v_map's card hint off, then (release switch, nothing restarts) on; each in a fresh session.
 //   MAP_RELAY_URLS = Shanghai tunnels (else a relay here)
 import assert from "node:assert/strict";
 import crypto from "node:crypto";
@@ -23,6 +25,7 @@ const HARNESS = process.env.MAP_HARNESS ?? "worker";
 assert(["worker", "vds", "vcodex"].includes(HARNESS), `unknown MAP_HARNESS ${HARNESS}`);
 const PROBE = process.env.MAP_PROBE === "1";
 const SKIP_TURN = process.env.MAP_SKIP_TURN === "1";
+const TRIGGER = process.env.MAP_TRIGGER === "1";
 const SERVER = "v";
 const TOOL = `${SERVER}_map`;
 const summary = { kind: "v-map-cards", harness: HARNESS, probe: PROBE, tool: TOOL, startedAt: new Date().toISOString(), notes: [], turns: {} };
@@ -280,6 +283,82 @@ const CARD_PROMPT = [
   "之后如果我发来「我选 N. 名字（id …）」，就调用 map_card，kind 为 place，ids 只放那个 id，然后只回复一行：PICKED <名字>。",
 ].join("\n");
 
+// ------------------------------------------------------------------ MAP_TRIGGER: unprompted cards
+// Natural questions, none says 「卡片」: how often does V send map_card on its own?
+const QUESTIONS = [
+  { q: "上海新天地附近有什么好吃的川菜？推荐几家", want: "pick" },
+  { q: "静安寺附近想找个安静点的咖啡馆坐坐，有推荐吗", want: "pick" },
+  { q: "徐家汇附近有没有适合带小孩吃饭的地方", want: "pick" },
+  { q: "外滩附近找个人均两百左右的西餐厅", want: "pick" },
+  { q: "五角场那边有什么好吃的日料", want: "pick" },
+  { q: "上海博物馆在哪", want: "place" },
+  { q: "从人民广场走到新天地要多久", want: "none" },
+];
+const cardKind = (card) => (JSON.stringify(card ?? {}).includes("我选 1.") ? "pick" : "place");
+// The turn is over when the last message is the assistant's text and nothing changed for 9 s.
+async function waitTurnEnd(key, since, timeoutMs = 300_000) {
+  let last = [], prev = "", still = 0;
+  const done = await S.maybeUntil(async () => {
+    const h = await cand.history(key, 60);
+    if (!Array.isArray(h)) return null;
+    last = h.filter((m) => (m.atMs ?? 0) >= since - 2000);
+    const sig = JSON.stringify(last.map((m) => [m.role, (m.text ?? "").length, (m.tools ?? []).length]));
+    still = sig === prev ? still + 1 : 0;
+    prev = sig;
+    const tail = last.at(-1);
+    return tail?.role === "assistant" && (tail.text ?? "").trim() && !(tail.tools ?? []).length && still >= 3 ? tail : null;
+  }, { timeoutMs, intervalMs: 3000 });
+  return { reply: done?.text ?? null, transcript: last };
+}
+async function askFresh(question) {
+  const key = dmKey();
+  const reset = await cand.rpc("sessions.reset", { key, reason: "new" }).then(() => true, (e) => S.redact(e?.message ?? e).slice(0, 120));
+  await cand.ensureSession(key, { model: modelOverride ?? cand.model });
+  const before = new Set(cardsIn(S.DM_CHAT).map((m) => m.id));
+  const ev = await cand.dm(question.q);
+  const end = await waitTurnEnd(key, ev.at);
+  await sleep(3000); // a card sent at the very end
+  const cards = cardsIn(S.DM_CHAT).filter((m) => !before.has(m.id)).map((m) => cardKind(m.card));
+  const reply = end.reply ?? "";
+  const tools = S.toolCalls(end.transcript).map((x) => x.name);
+  const got = cards.includes("pick") ? "pick" : cards.includes("place") ? "place" : "none";
+  return {
+    q: question.q, want: question.want, got, cards, tools, reset: reset === true ? undefined : reset,
+    replyChars: reply.length, listLines: reply.split("\n").filter((l) => /^\s*(\d+[.、)]|[-•*])\s*\S/u.test(l)).length,
+    reply: redact(reply).slice(0, 300), ms: Date.now() - ev.at, timedOut: end.reply === null,
+  };
+}
+async function triggerRun() {
+  const t = (summary.trigger = { questions: QUESTIONS.length, variants: {} });
+  // Variant "before": the same release with the hint switched off (what V runs today).
+  const off = await release("stage", variantSource((src) => src.replace("const tip = hint ? cardHint(action, d) : null;", "const tip = null;")), "--root", mapRoot);
+  assert.equal(off.code, 0, `stage hint-off: ${JSON.stringify(off.out)}`);
+  const pidG = cand.gateway.pid, pidN = node.pid;
+  // Variant "after": the first release (this branch, hint on), switched back to the same way V would.
+  for (const [name, rev] of [["before", off.out.rev], ["after", summary.release.stage.rev]]) {
+    const sw = await release("switch", rev, "--root", mapRoot, "--node-config", nodeConfigPath);
+    assert.equal(sw.code, 0, `switch ${name}: ${JSON.stringify(sw.out)}`);
+    const probe = await invoke({ action: "find", query: "咖啡", near: "上海新天地" });
+    const hinted = /map_card/u.test(probe.text);
+    assert.equal(hinted, name === "after", `${name}: the release in use ${hinted ? "has" : "lacks"} the hint`);
+    const rows = [];
+    for (const q of QUESTIONS) rows.push(await askFresh(q));
+    const multi = rows.filter((r) => r.want === "pick");
+    t.variants[name] = {
+      rev: fs.readFileSync(path.join(mapRoot, "current"), "utf8").trim(),
+      pickRate: `${multi.filter((r) => r.got === "pick").length}/${multi.length}`,
+      anyCardRate: `${multi.filter((r) => r.got !== "none").length}/${multi.length}`,
+      placeOk: rows.find((r) => r.want === "place")?.got === "place",
+      routeNoCard: rows.find((r) => r.want === "none")?.got === "none",
+      listLinesWhenPick: rows.filter((r) => r.got === "pick").map((r) => r.listLines),
+      rows,
+    };
+  }
+  t.gatewayPidSame = cand.gateway.pid === pidG && cand.gateway.exitCode === null;
+  t.nodePidSame = node.pid === pidN && node.exitCode === null;
+  assert.ok(t.gatewayPidSame && t.nodePidSame, "something restarted");
+}
+
 let gatewayPid = null;
 try {
   // ---------------------------------------------------------------- V's release path: first release
@@ -301,110 +380,113 @@ try {
   const catalog = await cand.rpc("tools.catalog", { agentId: "makaron", includePlugins: true });
   summary.catalogHasMapCard = (catalog.groups ?? []).some((g) => (g.tools ?? []).some((tool) => tool.id === "map_card"));
 
-  // ---------------------------------------------------------------- self-update under a live node
-  const u = (summary.selfUpdate = {});
-  const nodePid = node.pid;
-  // VLab asks Amap from Singapore (loopback relay): an evening timeout is the link, not the release; ask again.
-  u.lookupTimeouts = 0;
-  const ask = async () => {
-    for (let i = 0; ; i++) {
-      const r = await invoke({ action: "find", query: "咖啡", near: "上海新天地" });
-      if (i >= 2 || !/地图没查到（timeout）/u.test(r.text ?? "")) return r;
-      u.lookupTimeouts++;
+  if (TRIGGER) await triggerRun();
+  else {
+    // ---------------------------------------------------------------- self-update under a live node
+    const u = (summary.selfUpdate = {});
+    const nodePid = node.pid;
+    // VLab asks Amap from Singapore (loopback relay): an evening timeout is the link, not the release; ask again.
+    u.lookupTimeouts = 0;
+    const ask = async () => {
+      for (let i = 0; ; i++) {
+        const r = await invoke({ action: "find", query: "咖啡", near: "上海新天地" });
+        if (i >= 2 || !/地图没查到（timeout）/u.test(r.text ?? "")) return r;
+        u.lookupTimeouts++;
+      }
+    };
+    // OpenClaw puts the structuredContent JSON in front of the text: take the summary line by content.
+    const head = (r) => r.text.split("\n").find((l) => /附近（高德/u.test(l)) ?? r.text.slice(0, 120);
+    const a1 = await ask();
+    u.before = head(a1);
+    assert.match(u.before, /家，距离从/u, `first answer: ${a1.error ?? a1.text.slice(0, 200)}`);
+    assert.ok(a1.details?.places?.[0]?.navigate, "the model's data has no navigation link");
+    u.dataSample = Object.keys(a1.details.places[0]);
+    const srcB = variantSource((s) => s.replace("家，距离从", "处，距离从"));
+    const stB = await release("stage", srcB, "--root", mapRoot);
+    assert.equal(stB.code, 0, `stage B: ${JSON.stringify(stB.out)}`);
+    const swB = await release("switch", stB.out.rev, "--root", mapRoot, "--node-config", nodeConfigPath);
+    u.switchB = { ok: swB.out.ok, live: swB.out.live, needsNodeRestart: swB.out.needsNodeRestart };
+    assert.equal(swB.code, 0, `switch B: ${JSON.stringify(swB.out)}`);
+    const a2 = await ask();
+    u.afterSwitch = head(a2);
+    assert.match(u.afterSwitch, /处，距离从/u, "the switch did not take effect on the next call");
+    const rb = await release("rollback", revA, "--root", mapRoot);
+    const a3 = await ask();
+    u.afterRollback = head(a3);
+    assert.match(u.afterRollback, /家，距离从/u, "rollback did not take effect");
+    // a broken release put in place by hand (skipping the checks): the server goes back on its own
+    const stC = await release("stage", variantSource((s) => `${s}\nthis is not javascript(\n`), "--root", mapRoot);
+    u.brokenRefusedByCheck = stC.code !== 0;
+    fs.writeFileSync(path.join(mapRoot, "current"), `${stC.out.rev}\n`);
+    const a4 = await ask();
+    u.afterBroken = head(a4);
+    u.currentAfterBroken = fs.readFileSync(path.join(mapRoot, "current"), "utf8").trim() === revA ? "back to A" : "not back";
+    u.history = fs.readFileSync(path.join(mapRoot, "history.log"), "utf8").trim().split("\n").map((l) => l.replace(/^\S+ /u, "")).slice(-8);
+    u.nodePidSame = node.pid === nodePid && node.exitCode === null;
+    u.gatewayPidSame = cand.gateway.pid === gatewayPid && cand.gateway.exitCode === null;
+    assert.match(u.afterBroken, /家，距离从/u, "the broken release answered");
+    assert.equal(u.currentAfterBroken, "back to A");
+    assert.ok(u.nodePidSame && u.gatewayPidSame, "something restarted");
+
+    // ---------------------------------------------------------------- the cards, with a real model
+    // The static map from this host, the same request map_card makes (status, type, size, time; no key, no URL).
+    {
+      const { staticMapUrl } = await import(pathToFileURL(path.join(mapDir, "impl", "cards.mjs")).href);
+      const { amapFetch } = await import(pathToFileURL(path.join(mapDir, "impl", "amap.mjs")).href);
+      const key = fs.readFileSync(KEY_FILE, "utf8").trim();
+      const places = [{ lat: 31.2196, lng: 121.4759 }, { lat: 31.2215, lng: 121.4768 }];
+      const t = Date.now();
+      try {
+        const res = await amapFetch(staticMapUrl(places, { key, numbered: true }), { signal: AbortSignal.timeout(20_000), accept: "image/*" });
+        const type = res.headers.get("content-type") ?? "";
+        const body = /^image\//u.test(type) ? { bytes: (await res.arrayBuffer()).byteLength } : { info: (await res.json().catch(() => ({})))?.infocode ?? null };
+        summary.staticMapProbe = { status: res.status, type, ...body, ms: Date.now() - t };
+      } catch (e) { summary.staticMapProbe = { error: e?.name === "TimeoutError" ? "timeout" : String(e?.cause?.code ?? e?.code ?? e?.name), ms: Date.now() - t }; }
     }
-  };
-  // OpenClaw puts the structuredContent JSON in front of the text: take the summary line by content.
-  const head = (r) => r.text.split("\n").find((l) => /附近（高德/u.test(l)) ?? r.text.slice(0, 120);
-  const a1 = await ask();
-  u.before = head(a1);
-  assert.match(u.before, /家，距离从/u, `first answer: ${a1.error ?? a1.text.slice(0, 200)}`);
-  assert.ok(a1.details?.places?.[0]?.navigate, "the model's data has no navigation link");
-  u.dataSample = Object.keys(a1.details.places[0]);
-  const srcB = variantSource((s) => s.replace("家，距离从", "处，距离从"));
-  const stB = await release("stage", srcB, "--root", mapRoot);
-  assert.equal(stB.code, 0, `stage B: ${JSON.stringify(stB.out)}`);
-  const swB = await release("switch", stB.out.rev, "--root", mapRoot, "--node-config", nodeConfigPath);
-  u.switchB = { ok: swB.out.ok, live: swB.out.live, needsNodeRestart: swB.out.needsNodeRestart };
-  assert.equal(swB.code, 0, `switch B: ${JSON.stringify(swB.out)}`);
-  const a2 = await ask();
-  u.afterSwitch = head(a2);
-  assert.match(u.afterSwitch, /处，距离从/u, "the switch did not take effect on the next call");
-  const rb = await release("rollback", revA, "--root", mapRoot);
-  const a3 = await ask();
-  u.afterRollback = head(a3);
-  assert.match(u.afterRollback, /家，距离从/u, "rollback did not take effect");
-  // a broken release put in place by hand (skipping the checks): the server goes back on its own
-  const stC = await release("stage", variantSource((s) => `${s}\nthis is not javascript(\n`), "--root", mapRoot);
-  u.brokenRefusedByCheck = stC.code !== 0;
-  fs.writeFileSync(path.join(mapRoot, "current"), `${stC.out.rev}\n`);
-  const a4 = await ask();
-  u.afterBroken = head(a4);
-  u.currentAfterBroken = fs.readFileSync(path.join(mapRoot, "current"), "utf8").trim() === revA ? "back to A" : "not back";
-  u.history = fs.readFileSync(path.join(mapRoot, "history.log"), "utf8").trim().split("\n").map((l) => l.replace(/^\S+ /u, "")).slice(-8);
-  u.nodePidSame = node.pid === nodePid && node.exitCode === null;
-  u.gatewayPidSame = cand.gateway.pid === gatewayPid && cand.gateway.exitCode === null;
-  assert.match(u.afterBroken, /家，距离从/u, "the broken release answered");
-  assert.equal(u.currentAfterBroken, "back to A");
-  assert.ok(u.nodePidSame && u.gatewayPidSame, "something restarted");
 
-  // ---------------------------------------------------------------- the cards, with a real model
-  // The static map from this host, the same request map_card makes (status, type, size, time; no key, no URL).
-  {
-    const { staticMapUrl } = await import(pathToFileURL(path.join(mapDir, "impl", "cards.mjs")).href);
-    const { amapFetch } = await import(pathToFileURL(path.join(mapDir, "impl", "amap.mjs")).href);
-    const key = fs.readFileSync(KEY_FILE, "utf8").trim();
-    const places = [{ lat: 31.2196, lng: 121.4759 }, { lat: 31.2215, lng: 121.4768 }];
-    const t = Date.now();
-    try {
-      const res = await amapFetch(staticMapUrl(places, { key, numbered: true }), { signal: AbortSignal.timeout(20_000), accept: "image/*" });
-      const type = res.headers.get("content-type") ?? "";
-      const body = /^image\//u.test(type) ? { bytes: (await res.arrayBuffer()).byteLength } : { info: (await res.json().catch(() => ({})))?.infocode ?? null };
-      summary.staticMapProbe = { status: res.status, type, ...body, ms: Date.now() - t };
-    } catch (e) { summary.staticMapProbe = { error: e?.name === "TimeoutError" ? "timeout" : String(e?.cause?.code ?? e?.code ?? e?.name), ms: Date.now() - t }; }
-  }
-
-  if (!SKIP_TURN) {
-    const c = (summary.cards = {});
-    const mark = cand.mark();
-    const before = cardsIn(S.DM_CHAT).length;
-    const ev = await cand.dm(CARD_PROMPT);
-    const sent = await waitReply(dmKey(), ev.at, /CARDS_SENT/u);
-    c.firstReply = sent.reply && redact(sent.reply).slice(0, 200);
-    c.firstTools = S.toolCalls(sent.transcript).map((x) => x.name);
-    const pick = cardsIn(S.DM_CHAT).slice(before).find((m) => JSON.stringify(m.card ?? {}).includes("我选 1."));
-    assert(pick, `no pick card in the DM; tools=${JSON.stringify(c.firstTools)} reply=${c.firstReply} log=${JSON.stringify(cand.logSince(mark, /map_card|v-map-cards/u, 6))}`);
-    // The picture may come after the card (patched into it): wait for it a while.
-    const withMap = (id) => S.maybeUntil(async () => cardsIn(S.DM_CHAT).find((m) => m.id === id && /img_mock_/u.test(JSON.stringify(m.card ?? {}))) ?? null, { timeoutMs: 45_000, intervalMs: 1000 });
-    const pickMapAt = Date.now();
-    const pickWithMap = await withMap(pick.id);
-    c.pickMapWaitMs = pickWithMap ? Date.now() - pickMapAt : null;
-    const pickButtons = buttons(pick.card).filter((b) => b.behaviors?.some((x) => x.type === "callback"));
-    c.pickCard = { title: pick.card.header?.title?.content, rows: pickButtons.length, image: Boolean(pickWithMap), navLinks: (JSON.stringify(pick.card).match(/uri\.amap\.com\/navigation/gu) ?? []).length, distances: /\d+ m|\d+(\.\d)? km/u.test(JSON.stringify(pick.card)) };
-    assert.equal(c.pickCard.rows, 3, "the pick card has no 3 tappable rows");
-    const chosen = pickButtons.find((b) => b.behaviors.find((x) => x.type === "callback").value.q.startsWith("我选 2."));
-    const value = chosen.behaviors.find((x) => x.type === "callback").value;
-    c.tapped = value.q;
-    const pickedName = /^我选 2\. (.+)（id [0-9a-f]{12}）$/u.exec(value.q)?.[1];
-    const click = await cardClick({ messageId: pick.id, chatId: S.DM_CHAT, value });
-    c.clickHttp = click.status;
-    const picked = await waitReply(dmKey(), click.at, /PICKED/u);
-    c.secondReply = picked.reply && redact(picked.reply).slice(0, 200);
-    c.userTurnSeen = picked.transcript.some((m) => m.role === "user" && (m.text ?? "").includes(value.q));
-    c.secondTools = S.toolCalls(picked.transcript).map((x) => x.name);
-    const place = cardsIn(S.DM_CHAT).find((m) => m.at >= click.at - 1000 && m.card?.header?.title?.content === pickedName);
-    const placeWithMap = place ? await withMap(place.id) : null;
-    c.placeCard = place ? { title: place.card.header.title.content, image: Boolean(placeWithMap), nav: buttons(place.card).some((b) => b.behaviors?.some((x) => x.type === "open_url" && /uri\.amap\.com\/navigation\?to=/u.test(x.default_url))) } : null;
-    c.imageWhy = [...new Set([...JSON.stringify([sent.transcript, picked.transcript]).matchAll(/imageWhy\\?"\s*:\s*\\?"([\w -]+)/gu)].map((m) => m[1]))];
-    c.images = [...(cand.fake.images ?? new Map()).values()].map((i) => i.bytes);
-    c.session = (await cand.sessionEntry(dmKey()))?.agentHarnessId ?? null;
-    const idFile = fs.readFileSync(path.join(zr, "map-state", "places.json"), "utf8");
-    c.placesFileHasDistances = /"metres"/u.test(idFile);
-    assert.equal(c.userTurnSeen, true, "the tap did not arrive as the user's message");
-    assert(c.placeCard?.nav, `no place card with navigation for ${pickedName}; tools=${JSON.stringify(c.secondTools)} reply=${c.secondReply}`);
-    assert(c.secondReply?.includes(pickedName), "V did not carry on with the picked place");
-    assert.equal(c.placesFileHasDistances, false);
-    assert.equal(c.pickCard.image, true, "the pick card never got its map");
-    assert.equal(c.placeCard.image, true, "the place card never got its map");
+    if (!SKIP_TURN) {
+      const c = (summary.cards = {});
+      const mark = cand.mark();
+      const before = cardsIn(S.DM_CHAT).length;
+      const ev = await cand.dm(CARD_PROMPT);
+      const sent = await waitReply(dmKey(), ev.at, /CARDS_SENT/u);
+      c.firstReply = sent.reply && redact(sent.reply).slice(0, 200);
+      c.firstTools = S.toolCalls(sent.transcript).map((x) => x.name);
+      const pick = cardsIn(S.DM_CHAT).slice(before).find((m) => JSON.stringify(m.card ?? {}).includes("我选 1."));
+      assert(pick, `no pick card in the DM; tools=${JSON.stringify(c.firstTools)} reply=${c.firstReply} log=${JSON.stringify(cand.logSince(mark, /map_card|v-map-cards/u, 6))}`);
+      // The picture may come after the card (patched into it): wait for it a while.
+      const withMap = (id) => S.maybeUntil(async () => cardsIn(S.DM_CHAT).find((m) => m.id === id && /img_mock_/u.test(JSON.stringify(m.card ?? {}))) ?? null, { timeoutMs: 45_000, intervalMs: 1000 });
+      const pickMapAt = Date.now();
+      const pickWithMap = await withMap(pick.id);
+      c.pickMapWaitMs = pickWithMap ? Date.now() - pickMapAt : null;
+      const pickButtons = buttons(pick.card).filter((b) => b.behaviors?.some((x) => x.type === "callback"));
+      c.pickCard = { title: pick.card.header?.title?.content, rows: pickButtons.length, image: Boolean(pickWithMap), navLinks: (JSON.stringify(pick.card).match(/uri\.amap\.com\/navigation/gu) ?? []).length, distances: /\d+ m|\d+(\.\d)? km/u.test(JSON.stringify(pick.card)) };
+      assert.equal(c.pickCard.rows, 3, "the pick card has no 3 tappable rows");
+      const chosen = pickButtons.find((b) => b.behaviors.find((x) => x.type === "callback").value.q.startsWith("我选 2."));
+      const value = chosen.behaviors.find((x) => x.type === "callback").value;
+      c.tapped = value.q;
+      const pickedName = /^我选 2\. (.+)（id [0-9a-f]{12}）$/u.exec(value.q)?.[1];
+      const click = await cardClick({ messageId: pick.id, chatId: S.DM_CHAT, value });
+      c.clickHttp = click.status;
+      const picked = await waitReply(dmKey(), click.at, /PICKED/u);
+      c.secondReply = picked.reply && redact(picked.reply).slice(0, 200);
+      c.userTurnSeen = picked.transcript.some((m) => m.role === "user" && (m.text ?? "").includes(value.q));
+      c.secondTools = S.toolCalls(picked.transcript).map((x) => x.name);
+      const place = cardsIn(S.DM_CHAT).find((m) => m.at >= click.at - 1000 && m.card?.header?.title?.content === pickedName);
+      const placeWithMap = place ? await withMap(place.id) : null;
+      c.placeCard = place ? { title: place.card.header.title.content, image: Boolean(placeWithMap), nav: buttons(place.card).some((b) => b.behaviors?.some((x) => x.type === "open_url" && /uri\.amap\.com\/navigation\?to=/u.test(x.default_url))) } : null;
+      c.imageWhy = [...new Set([...JSON.stringify([sent.transcript, picked.transcript]).matchAll(/imageWhy\\?"\s*:\s*\\?"([\w -]+)/gu)].map((m) => m[1]))];
+      c.images = [...(cand.fake.images ?? new Map()).values()].map((i) => i.bytes);
+      c.session = (await cand.sessionEntry(dmKey()))?.agentHarnessId ?? null;
+      const idFile = fs.readFileSync(path.join(zr, "map-state", "places.json"), "utf8");
+      c.placesFileHasDistances = /"metres"/u.test(idFile);
+      assert.equal(c.userTurnSeen, true, "the tap did not arrive as the user's message");
+      assert(c.placeCard?.nav, `no place card with navigation for ${pickedName}; tools=${JSON.stringify(c.secondTools)} reply=${c.secondReply}`);
+      assert(c.secondReply?.includes(pickedName), "V did not carry on with the picked place");
+      assert.equal(c.placesFileHasDistances, false);
+      assert.equal(c.pickCard.image, true, "the pick card never got its map");
+      assert.equal(c.placeCard.image, true, "the place card never got its map");
+    }
   }
   summary.verdict = "pass";
 } catch (error) {

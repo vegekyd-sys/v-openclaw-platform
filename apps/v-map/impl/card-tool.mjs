@@ -100,7 +100,7 @@ export async function createImpl({ config = {}, host = {}, store = {}, fetchImpl
             patch.finally(() => store.pending.delete(patch));
           }
           const said = kind === "pick"
-            ? `已发目的地卡片（${places.length} 个候选）。不用再逐个列出；用户点「选这家」会发来「我选 N. 名字（id …）」，到时用那个 id 接着办（比如 v_map route）。`
+            ? `已发目的地卡片（${places.length} 个候选）。不用再逐个列出；用户点「选这家」会发来「我选 N. 名字（id …）」，到时先用 map_card（kind=place，ids=[那个 id]）发那一家的地图卡片，再接着办（比如 v_map route）。`
             : `已发地图卡片：${places[0].name}（带导航按钮）。不用再重复地址和链接。`;
           return result(said, { ok: true, sent: true, kind, channel, messageId, image, ...(early?.via ? { imageVia: early.via } : {}), ...(imageWhy ? { imageWhy } : {}), ms: now() - started });
         } catch (error) {
