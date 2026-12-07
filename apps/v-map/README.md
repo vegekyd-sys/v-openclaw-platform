@@ -13,9 +13,11 @@
 | `plugin/` | 热换外壳（`docs/plugin-hotswap-plan-20261202.md`）：`index.js`、vendored `hotswap-shell.mjs`（与 `platform/plugin-hotswap/` 逐字节相同，测试会比对）、`surface.json`（注册面）、`openclaw.plugin.json`、`package.json` |
 | `impl/` | 实现，打包后放进 `releases/<rev>/`：`impl.mjs`（工具本身）、`amap.mjs`（高德查询，不依赖 OpenClaw）、`relay.mjs`（上海机器两端的协议） |
 | `relay/server.mjs` | 上海机器上的转发服务入口 |
+| `mcp/server.mjs` | 节点形态：stdio MCP server，由 `openclaw node run` 发布；和插件共用 `impl/` |
 | `build.mjs` | 组装安装目录：`node apps/v-map/build.mjs <out>`（插件），`--relay`（上海机器） |
-| `tests/map.test.mjs` | 单测，数据全部编造 |
-| `../../lab/candidate/v-map-*.plan.json` | VLab candidate：四个 harness 各一份，worker 那份同时跑语音路径的探针 |
+| `tests/*.test.mjs` | 单测，数据全部编造（`mcp.test.mjs` 是节点形态） |
+| `../../lab/candidate/v-map-*.plan.json` | VLab candidate，插件形态：四个 harness 各一份，worker 那份同时跑语音路径的探针 |
+| `../../lab/candidate/v-map-node-*.plan.json` | VLab candidate，节点形态（要在合了 #760 和守卫分支的树上跑） |
 
 `rev = <package 版本>-<实现文件 sha256 前 8 位>`。实现模块不 import `openclaw/*`。以后只改 `impl/` 就是一个新 rev，热发布、不重启；改 `surface.json`（工具说明、参数）、`openclaw.plugin.json` 或外壳才要重启。
 
@@ -57,6 +59,37 @@
 
 结论和数字见「VLab 结果」。没有发现落盘的地方，所以不需要另设「不进记录的参数」，也不需要把位置截到 100 m。
 
+## 节点形态（推荐上线这个）：开、关都不重启 Gateway
+
+Tianyi 要求地图的开启和卸载都不重启 Gateway。插件形态做不到（9.1 的插件工具清单启动时锁死）；节点形态可以（PR #760，`docs/node-mcp-zero-restart-20261207.md`）。
+
+- 同一份实现，挂在 V 本机工具节点的 `nodeHost.mcp.servers.v` 下；工具在 Gateway 里叫 **`v_map`**（节点的规则是 `<server>_<tool>`，做不到正好叫 `map`）。参数、`content`、`details` 和插件形态一样。
+- 开：节点配置加这个 server，重启节点（约 7–13 秒）。关：删掉它，重启节点（不到 1 秒工具消失）。改代码：`build.mjs --mcp` 出新目录，改节点配置里的路径，重启节点。Gateway 都不动。
+- 节点只把参数传给 MCP server，不传 toolCallId 和会话，所以三条规则放在 Gateway 的守卫 `v-node-tool-guard` 里（分支 `claude/node-guard-direct-invoke`，基于 #760）：
+  1. `tools.invoke` 的直调（toolCallId `rpc-…`/`http-…`）是持 Gateway operator 凭据的调用方（语音服务），放行；
+  2. `directOnlyArgs: {"v_map": ["at", "details"]}`：模型调用带了这两个参数就拒绝，所以位置只能来自语音服务；
+  3. Public 语音访客的会话拿不到任何节点工具，除非 `publicVisitors` 列了它（默认不列，等 Tianyi 定）。
+  这些都在守卫的策略文件里，改了即时生效。
+- 模型只读 `content`。`details` 要调用方传 `details: true` 才以 MCP `structuredContent` 返回（OpenClaw 会把 structuredContent 整份 JSON 放到模型面前，所以模型调用不给）。语音拿 `output.details.structuredContent`。
+- `tools.catalog`（`includePlugins: true`）**列不出**节点工具：它只走插件注册表，节点工具是在另一层（`createNodePluginTools`）加进去的。`tools.invoke` 走的是完整的工具解析，能调到。语音不靠 catalog：工具名固定是 `v_map`，要核对是否在线用 `node.list`（`nodePluginTools`）。
+- 地点 id 的缓存：MCP server 是常驻进程，内存里有；也写 `V_MAP_STATE_DIR/places.json`。没有「这个会话上次的城市」（拿不到会话），模型要自己带 `region` 或地名带城市。
+
+节点配置片段（V 本机工具节点的 `openclaw.json`；路径是例子）：
+
+```json
+"nodeHost": {"mcp": {"servers": {"v": {
+  "enabled": true, "transport": "stdio",
+  "command": "/usr/bin/node", "args": ["/opt/v-map/mcp-<rev>/mcp/server.mjs"],
+  "env": {
+    "V_MAP_KEY_FILE": "/home/openclaw/.openclaw/secrets/amap-web-key",
+    "V_MAP_RELAY_URLS": "http://127.0.0.1:26496,http://127.0.0.1:26498",
+    "V_MAP_RELAY_TIMEOUT_MS": "4000",
+    "V_MAP_STATE_DIR": "<节点状态目录>/v-map"},
+  "connectionTimeoutMs": 10000, "requestTimeoutMs": 60000}}}}
+```
+
+守卫策略文件加一行：`"directOnlyArgs": {"v_map": ["at", "details"]}`。语音调用：`tools.invoke {agentId, sessionKey, name: "v_map", args: {action, …, at: {lat, lng}, details: true}}`，结果在 `output.details.structuredContent`。
+
 ## 上海机器的转发
 
 - 一份服务，文字 V 和语音 V 共用：`relay/server.mjs`，监听本机 26497，`POST /find`、`/locate`、`/route`，以及语音 `recommend_places` 用的旧 `/search`（返回形状不变，语音切过来之前继续能用）。
@@ -75,7 +108,7 @@ Tianyi 同意把上海机器当 VLab 用之后，开发阶段就换上了新版�
 - VLab 专用 key：`vamaprelay` 的 `authorized_keys` 第 2 行（注释 `vlab-v-map-relay`），选项和 V 那把一样只许转发到 `127.0.0.1:26497`；私钥在 vlab91 的 `/root/vlab-vmap-relay/`（root，700）。留不留由 Tianyi 定；删掉就是删这一行和那个目录。
 - 高德 Web 服务 key：个人 key 每秒只能几次，文字 V 和语音共用。地名结果缓存 300 条、24 小时（转发服务和 V 直连各一份）；每秒超限时 0.4 s 后重试一次。
 
-## 配置（主配置和 `worker-openclaw.json` 两处都要写）
+## 插件形态的配置（主配置和 `worker-openclaw.json` 两处都要写）
 
 ```json
 "plugins": {
@@ -92,7 +125,14 @@ Tianyi 同意把上海机器当 VLab 用之后，开发阶段就换上了新版�
 
 ## 上线（需要 Tianyi 同意）
 
-第一次装要重启一次 Gateway（9.1 的工具清单在启动时锁死）。那一次要装的：
+**节点形态**：V 本身只需要 #760 的一次性安装（守卫要带 `claude/node-guard-direct-invoke` 的规则、worker 同步补丁、本机工具节点），这一次要重启 Gateway。之后地图的开关都在节点上：
+1. `node apps/v-map/build.mjs <dir> --mcp` 从 dev 提交打包，装到 `/opt/v-map/mcp-<rev>/`（root 属主）。
+2. key 文件同下。
+3. 守卫策略文件加 `directOnlyArgs`（见上），节点配置加 `servers.v`（见上），重启节点。
+4. 核对：`node.list` 里有 `v_map`；一次带 `at` 的 `tools.invoke`；各 harness 一次回合；Gateway pid 不变。
+5. 在 V 上重量一次端到端 p90。语音切到 `v_map`。
+
+**插件形态**（不推荐，开关都要重启 Gateway）。第一次装要重启一次 Gateway（9.1 的工具清单在启动时锁死）。那一次要装的：
 
 1. `node apps/v-map/build.mjs <dir>` 从 dev 提交打包，装到 V 的 `/opt/v-map/plugin`（root 属主，`current` 指向首个 rev）。
 2. key 文件 `/home/openclaw/.openclaw/secrets/amap-web-key`（openclaw，600）。
@@ -132,3 +172,21 @@ Tianyi 同意把上海机器当 VLab 用之后，开发阶段就换上了新版�
 | /vcc（claude-cli） | — | — | **VLab 未覆盖**：VLab 的 Claude 登录已过期，按 Tianyi 的决定没有重新登录 |
 
 前一轮失败的两次都不是工具的问题：worker 那次模型把第二、三步换了顺序，是判定脚本按位置取结果，已改成按内容取；/vcodex 那次转发跑在 VLab 本机、从新加坡直连高德超时（工具照规矩回了 `timeout`，模型回 MAP_FAIL、没有编造）。
+
+### 节点形态（2026-12-07 15:30–15:50 CST）
+
+在合了 #760 和 `claude/node-guard-direct-invoke` 的本地树上跑（`lab/candidate/v-map-node-*.plan.json`），真实 `openclaw node run` + 本 MCP server，经上海转发。
+
+| 项目 | 结果 |
+|---|---|
+| 工具在 Gateway 里的名字 | `v_map`（`node.list`）；参数和插件形态一样，说明 140 字 |
+| `tools.catalog`（includePlugins） | **不列**节点工具（55 个工具里没有）；`tools.invoke` 能调 |
+| 带 `at` + `details` 的 `tools.invoke` find，20 次 | p50 310 ms，**p90 693 ms**，max 747 ms；`from: here`，`via: relay`（`candidate-7258568c`） |
+| `tools.invoke` + 节点这一跳的开销 | p50 41 ms，p90 47 ms（插件形态 15 / 31 ms） |
+| 守卫 | 直调放行（`basis=direct-invoke`）；Public 访客会话被拒（`why=public-visitor`）；不带 `details` 时没有 structuredContent |
+| 隐私 | 测试坐标 8 种写法：Gateway 输出 0、文件日志 0、节点进程输出 0（探针期间节点一行没打）、状态/数据/临时目录 0、32 个 SQLite 0。RPC 日志只有 `tools.invoke` / `node.invoke` 的方法名和耗时 |
+| 卸载 / 装回 | 节点配置删掉 server 再重启节点：0.8 s 后工具消失，`tools.invoke` 被拒；加回：13 s 后可用；Gateway pid 不变 |
+| worker 回合 | 通过（`candidate-7258568c`） |
+| /vds 回合 | 通过，守卫按发起人放行（`candidate-86b79bdb`） |
+| /vcodex 回合 | 通过（`candidate-b484c391`） |
+| /vcc | VLab 未覆盖（另外按 #760 文档，/vcc 走 MCP 回环时钩子拿不到身份，节点工具本人也会被拒，要一处核心补丁） |
