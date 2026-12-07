@@ -65,6 +65,11 @@ export function hoursToday(value, now) {
   return { span, open };
 }
 
+// Amap's own POI id (public; e.g. B0KKH77Q1R): the key to its detail page.
+const POI_ID = /^[A-Z0-9]{6,20}$/u;
+/** Amap's page for one store (photos, reviews, hours; opens the Amap app on a phone that has it), or null. */
+export const detailLink = (place) => (POI_ID.test(String(place?.poi ?? "")) ? `https://uri.amap.com/poidetail?poiid=${place.poi}&callnative=1` : null);
+
 /** One Amap POI as every surface sees it: facts only, each from Amap. */
 export function placeFromAmap(poi, { now = Date.now() } = {}) {
   const point = lngLat(poi?.location), name = text(poi?.name, 60);
@@ -77,6 +82,7 @@ export function placeFromAmap(poi, { now = Date.now() } = {}) {
   const metres = Number(poi.distance);
   return {
     id: placeId(poi.id ?? name + poi.location), name, lat: point.lat, lng: point.lng,
+    ...(POI_ID.test(String(poi.id ?? "")) ? { poi: String(poi.id) } : {}),
     ...(Number.isFinite(metres) && poi.distance !== "" ? { metres: Math.round(metres) } : {}),
     ...(Number.isFinite(rating) && rating > 0 ? { rating: { value: Math.round(rating * 10) / 10, of: 5, source: "高德" } } : {}),
     ...(Number.isFinite(cost) && cost > 0 ? { price: `人均 ¥${Math.round(cost)}` } : {}),
@@ -124,16 +130,47 @@ export function navigationLink({ from, to, mode }) {
   return `https://uri.amap.com/navigation?${start}to=${end(to)}&mode=${m}&coordinate=gaode&callnative=1`;
 }
 
+// ------------------------------------------------------------------ static map
+/**
+ * Amap Web static map (restapi /v3/staticmap): the places' markers only (never the caller),
+ * numbered for a pick. scale 1 is about 75 KB; scale 2 (about 280 KB) took a minute from V.
+ */
+export function staticMapUrl(places, { key, numbered = false, width = 750, height = 360, scale = 1 } = {}) {
+  const q = new URLSearchParams({ size: `${width}*${height}`, scale: String(scale), key });
+  if (places.length === 1) { q.set("location", at6(places[0])); q.set("zoom", "16"); }
+  q.set("markers", places.map((p, i) => `mid,0xE8453C,${numbered ? String(i + 1) : "A"}:${at6(p)}`).join("|"));
+  return `https://restapi.amap.com/v3/staticmap?${q}`;
+}
+/** The static map's bytes: {bytes, type}. Amap answers errors as JSON (status 0 and an info code). */
+export async function fetchStaticMap({ key = "", places = [], numbered = false, signal, fetchImpl = amapFetch } = {}) {
+  if (!key) throw new MapError("no-key");
+  const response = await fetchImpl(staticMapUrl(places, { key, numbered }), { signal, accept: "image/*" });
+  if (!response.ok) throw new MapError(`http-${response.status}`);
+  const type = String(response.headers?.get?.("content-type") ?? "").split(";")[0].trim();
+  if (!/^image\/(png|jpeg)$/u.test(type)) {
+    const info = String((await response.json().catch(() => null))?.info ?? "");
+    throw new MapError(/^[A-Z_]{3,40}$/u.test(info) ? `amap-${info}` : "amap-not-image");
+  }
+  const bytes = Buffer.from(await response.arrayBuffer());
+  if (!bytes.length || bytes.length > 5_000_000) throw new MapError("amap-image-size");
+  return { bytes, type };
+}
+
 // ------------------------------------------------------------------ transport
 // Amap is in mainland China and V is not: a connection takes 0.3-2 s to open, so requests go on
 // one kept-alive connection, and each address is given 3 s to answer (v-voice, 12-06).
 const keepAlive = new Agent({ keepAlive: true, keepAliveMsecs: 15000, maxSockets: 4 });
-export function amapFetch(url, { signal } = {}) {
+// (Not fetch: its 250 ms per address times every address out from V, UND_ERR_CONNECT_TIMEOUT.)
+export function amapFetch(url, { signal, accept = "application/json" } = {}) {
   return new Promise((resolve, reject) => {
-    const sent = request(url, { agent: keepAlive, autoSelectFamilyAttemptTimeout: 3000, headers: { accept: "application/json" }, signal }, (response) => {
+    const sent = request(url, { agent: keepAlive, autoSelectFamilyAttemptTimeout: 3000, headers: { accept }, signal }, (response) => {
       const chunks = [];
       response.on("data", (chunk) => chunks.push(chunk));
-      response.on("end", () => resolve({ ok: response.statusCode >= 200 && response.statusCode < 300, status: response.statusCode, json: async () => JSON.parse(Buffer.concat(chunks).toString("utf8")) }));
+      response.on("end", () => {
+        const body = Buffer.concat(chunks);
+        // fetch's shape, as far as the callers use it (the static map reads the type and the bytes).
+        resolve({ ok: response.statusCode >= 200 && response.statusCode < 300, status: response.statusCode, headers: { get: (name) => response.headers[String(name).toLowerCase()] ?? null }, json: async () => JSON.parse(body.toString("utf8")), arrayBuffer: async () => body.buffer.slice(body.byteOffset, body.byteOffset + body.length) });
+      });
       response.on("error", reject);
     });
     // Node's own errors name Amap's address, never the query; still, callers report only a code.
@@ -150,6 +187,9 @@ export class MapError extends Error {
 export function errorCode(error) {
   if (error instanceof MapError || error?.name === "MapError") return String(error.code);
   if (error?.name === "TimeoutError" || error?.name === "AbortError" || /timed? ?out|ETIMEDOUT/iu.test(String(error?.message))) return "timeout";
+  // A bug in this code, not the network (fetch's own failure is a TypeError "fetch failed"): the
+  // node MCP server rolls a fresh release back after a few of these (mcp/server.mjs).
+  if (error instanceof ReferenceError || error instanceof SyntaxError || error instanceof RangeError || (error instanceof TypeError && !/fetch|network|socket|ECONN|ENOTFOUND|EAI_AGAIN/iu.test(String(error.message)))) return "internal";
   return "network";
 }
 
@@ -234,6 +274,9 @@ export function createAmap({ key = "", fetchImpl = amapFetch, now = Date.now, ti
 
   return {
     available: Boolean(key),
+
+    /** The static map of these places (markers only): {bytes, type}. */
+    staticMap: ({ places, numbered, signal } = {}) => fetchStaticMap({ key, places, numbered, signal: signal ? AbortSignal.any([signal, AbortSignal.timeout(timeoutMs)]) : AbortSignal.timeout(timeoutMs), fetchImpl }),
 
     /** Places for `query` around the caller (`here`, WGS84) or a named place (`near`). */
     async find({ query, near = "", here = null, region = "", signal } = {}) {

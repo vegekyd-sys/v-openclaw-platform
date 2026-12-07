@@ -1,5 +1,6 @@
 // The node MCP form: same tool, protocol frames on stdout only, nothing on stderr; `at` taken from
-// the arguments (the Gateway's guard keeps it direct-only); structuredContent only on details:true.
+// the arguments (the Gateway's guard keeps it direct-only); the model gets the facts as data
+// (structuredContent) without the caller's position; details:true (direct only) gets everything.
 import assert from "node:assert/strict";
 import { spawn } from "node:child_process";
 import fs from "node:fs";
@@ -33,7 +34,7 @@ test("tools/list: one tool `map`, the plugin's description and schema", async ()
   assert.equal((await mcp.handle({ jsonrpc: "2.0", id: 3, method: "nope" })).error.code, -32601);
 });
 
-test("`at` from the arguments; structuredContent only with details:true; never thrown", async () => {
+test("`at` from the arguments; data for the model without the caller's position; details:true gets all; never thrown", async () => {
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), "vmap-mcp-"));
   const key = path.join(dir, "key");
   fs.writeFileSync(key, "test-key\n", { mode: 0o600 });
@@ -46,7 +47,13 @@ test("`at` from the arguments; structuredContent only with details:true; never t
   assert.match(withAt.content[0].text, /用户附近/u);
   assert.doesNotMatch(withAt.content[0].text, /31\.23|121\.47/u, "no coordinates for the model");
   const plain = await call({ action: "find", query: "咖啡", near: "上海外滩" });
-  assert.equal(plain.structuredContent, undefined);
+  assert.equal(plain.structuredContent.places[0].name, "测试咖啡");
+  assert.equal(plain.structuredContent.places[0].lat, 31.2, "a place's own coordinates are data");
+  assert.match(plain.structuredContent.places[0].navigate, /^https:\/\/uri\.amap\.com\/navigation\?to=121\.400000,31\.200000,/u);
+  const modelHere = await call({ action: "find", query: "咖啡", at: { lat: 31.2304, lng: 121.4737 } });
+  assert.equal(modelHere.structuredContent.from, "here");
+  assert.equal(modelHere.structuredContent.center, undefined, "no search center when it is the caller");
+  assert.doesNotMatch(JSON.stringify(modelHere), /31\.23|121\.47/u);
   const missing = await call({ action: "find", query: "咖啡", details: true });
   assert.equal(missing.structuredContent.missing, "location");
   const bad = await call({ action: "nope", details: true });

@@ -13,11 +13,15 @@
 | `plugin/` | 热换外壳（`docs/plugin-hotswap-plan-20261202.md`）：`index.js`、vendored `hotswap-shell.mjs`（与 `platform/plugin-hotswap/` 逐字节相同，测试会比对）、`surface.json`（注册面）、`openclaw.plugin.json`、`package.json` |
 | `impl/` | 实现，打包后放进 `releases/<rev>/`：`impl.mjs`（工具本身）、`amap.mjs`（高德查询，不依赖 OpenClaw）、`relay.mjs`（上海机器两端的协议） |
 | `relay/server.mjs` | 上海机器上的转发服务入口 |
-| `mcp/server.mjs` | 节点形态：stdio MCP server，由 `openclaw node run` 发布；和插件共用 `impl/` |
-| `build.mjs` | 组装安装目录：`node apps/v-map/build.mjs <out>`（插件），`--relay`（上海机器） |
+| `mcp/server.mjs` | 节点形态：stdio MCP server，由 `openclaw node run` 发布；和插件共用 `impl/`。设了 `V_MAP_ROOT` 就是 releases 模式（见「V 自己更新」） |
+| `mcp/release.mjs` | V 自己发布用的命令：`status / stage / check / switch / rollback`，`cards …` 管卡片插件 |
+| `cards-plugin/` | Gateway 插件 `v-map-cards`（热换外壳），只注册一个工具 `map_card`；实现是 `impl/card-tool.mjs` + `impl/cards.mjs` + `impl/feishu.mjs`（另带 `amap.mjs`、`relay.mjs` 取静态图） |
+| `skill/SKILL.md` | 给 V 的 skill `v-map-maintainer`：能改什么、怎么发布、验证、回退 |
+| `build.mjs` | 组装安装目录：`node apps/v-map/build.mjs <out>`（插件），`--relay`（上海机器），`--mcp`（节点），`--cards`（卡片插件） |
 | `tests/*.test.mjs` | 单测，数据全部编造（`mcp.test.mjs` 是节点形态） |
 | `../../lab/candidate/v-map-*.plan.json` | VLab candidate，插件形态：四个 harness 各一份，worker 那份同时跑语音路径的探针 |
 | `../../lab/candidate/v-map-node-*.plan.json` | VLab candidate，节点形态（要在合了 #760 和守卫分支的树上跑） |
+| `../../lab/candidate/v-map-cards*.{mjs,plan.json}` | VLab candidate：V 自己更新（节点 releases 模式）+ 卡片往返（选、点、再发地图卡） |
 
 `rev = <package 版本>-<实现文件 sha256 前 8 位>`。实现模块不 import `openclaw/*`。以后只改 `impl/` 就是一个新 rev，热发布、不重启；改 `surface.json`（工具说明、参数）、`openclaw.plugin.json` 或外壳才要重启。
 
@@ -90,6 +94,46 @@ Tianyi 要求地图的开启和卸载都不重启 Gateway。插件形态做不�
 
 守卫策略文件加：`"public": ["v_map"], "publicVisitors": ["v_map"], "directOnlyArgs": {"v_map": ["at", "details"]}`（以 #760 定的策略格式为准）。语音调用：`tools.invoke {agentId, sessionKey, name: "v_map", args: {action, …, at: {lat, lng}, details: true}}`，结果在 `output.details.structuredContent`。
 
+## V 自己更新、结构化数据和卡片（2026-12-07 晚，Tianyi 21:30 的需求）
+
+### 结构化数据
+
+v_map 每次都带 MCP `structuredContent`，模型直接拿数据（`impl.mjs` 的 `dataFor`）：
+- `places[]`：`id, name, lat, lng`（GCJ-02）、`address, metres, rating, price, hours, phone, kinds, picture, city, navigate`（高德导航链接，起点留给手机自己定位）。
+- `route`：`mode, asked, metres, seconds, from, to, steps`（文字，最多 12 步）、`navigate`。
+- 地点带高德自己的 POI id（`poi`，公开信息）和店铺页链接 `detail`；`places.json` 也记 `poi`。旧接口 `/search` 不带它，逐字节不变。上海转发换新版之前，经转发查到的地点没有 `poi`，卡片退成标记页。
+- 不做大众点评（Tianyi 2026-12-08 定）：手机店铺页 `m.dianping.com/shop/<id>` 在飞书里能打开，但拿不到可靠的店铺 id——高德不给，点评没有公开查店接口，网页搜索三家只对上一家、还会搜到同品牌隔壁门店；手机网页搜索要先短信登录，App 搜索页又不是详情页。
+- 来电者的位置不进去：从「我这里」查时没有 `center`，路线没有 `line`，起点是 `{name, here: true}`、不带坐标。
+- 调用方传 `details: true` 时（只有 `tools.invoke` 直调能传，守卫拦模型），`structuredContent` 换成完整的 `details`（语音用）。
+- `places.json` 记下高德的公开信息（地址、评分、人均、营业时间、电话、图片、类别）给卡片用，**不记距离**（多个距离能反推来电者位置）。
+
+### 卡片：`map_card`
+
+节点上的 MCP server 拿不到会话和飞书凭据，所以卡片由 Gateway 上一个很小的插件 `v-map-cards` 发，工具名 `map_card`：
+- `{kind: "place", ids: [id], metres?: [m]}`：地图卡。高德静态图（只画这个地点）、名字、地址、距离、评分、人均、今天的营业时间、电话；按钮「导航」（高德导航）和「店铺详情」（高德的店铺页：照片、评价、营业时间，手机上装了高德就直接开 App；地点没有高德 POI id 时退成「在高德查看」）。点图也进店铺页。
+- `{kind: "pick", ids: [2–6 个 id], metres?: [...]}`：目的地卡。一张静态图，标号 1–N；每家一行，点店名那一块进高德店铺页，右边「选这家」（实心）+「导航」（带框）。点「选这家」用 OpenClaw 飞书的 quick 回调，以**点的人**的身份在同一个会话里发「我选 N. 名字（id …）」，V 接着办（比如发地图卡、查路线）。24 小时后点无效。
+- 静态图：高德 `restapi /v3/staticmap`（同一把 Web key，scale 1，约 75 KB），先经上海转发取（新增 `POST /staticmap`，回原始图片字节；旧版转发回 404 就从 V 直接取），再以机器人身份上传到飞书（`im/v1/images`，卡片不能引用外部图片）。卡片最多等图 2.5 s（`imageWaitMs`）：没到就先发不带图的，图到了再把**同一张卡片**改成带图的（`details.image` 为 `"later"`）。取不到图卡片照样能用，`details.imageWhy` 写原因（不含 key 和 URL）。
+  - 为什么这么做：从 VLab（新加坡）直连高德，scale 2 的图（282 KB）要 58 s，scale 1（74 KB）6–9 s，一次查询 2.4 s（2026-12-07 22:00 CST 前后实测）。Node 的 `fetch` 每个地址只等 250 ms，从新加坡连高德全部超时（`UND_ERR_CONNECT_TIMEOUT`），所以图和查询一样走 `amap.mjs` 自己的连接（每个地址 3 s、长连接）。
+- 不是飞书的会话（Telegram、语音、CLI）：返回 `{sent: false, text}`，模型把文字发出去（序号列表，「回复序号选择」）。
+- 地点只认 `places.json` 里的 id；不认识的 id 拒绝。
+
+### V 自己更新
+
+两半都能热换，都不重启 Gateway：
+
+| | 发布根目录 | 切换 | 自动回退 |
+|---|---|---|---|
+| `v_map`（节点 MCP server） | `V_MAP_ROOT`（`releases/<rev>/`、`current`、`last-good`、`history.log`） | server 每次调用读 `current`，下一次调用就是新 rev，节点不重启 | 新 rev 加载失败，或连续 3 次内部错误（代码错，不算高德/网络错）→ 切回 `last-good` |
+| `map_card`（Gateway 插件） | 插件目录（热换外壳的 `releases/<rev>/`、`current`） | 外壳每次调用跟随 `current` | 新 rev 导入或自检失败时外壳不换，旧的继续用 |
+
+`mcp/release.mjs`：
+- `stage <apps/v-map>`：复制实现进 `releases/<rev>/`，在子进程里用假高德离线检查。拒绝：改工具名、参数里出现 `at`、schema 不封闭、说明超过 160 字、来电者坐标（WGS84/GCJ、5–6 位小数）出现在内容/结构化数据/写的文件里、往 stdout/stderr 打印、`find` 没地点或没导航链接。卡片（`cards stage`）用假高德和假飞书检查：目的地卡每行能点、点了说「我选 N. …」、有图、地图卡有导航、Telegram 退文字、不认识的 id 拒绝、注册面和已装的外壳一致。
+- `switch <rev>`：先经真实转发查一次「上海外滩」（`--node-config` 给出节点的环境），通过才改 `current`。注册面（工具说明、参数）变了会报 `needsNodeRestart`——只重启节点，不重启 Gateway。
+- `rollback [<rev>]`：回到 `last-good` 或指定 rev。
+- `history.log` 只记 rev、动作和原因，不记请求内容。
+
+V 的 skill `skill/SKILL.md`（`v-map-maintainer`）写明能改什么、步骤、只在 Tianyi 私聊验证、出问题怎么回退、当天回 git 提 PR。
+
 ## 上海机器的转发
 
 - 一份服务，文字 V 和语音 V 共用：`relay/server.mjs`，监听本机 26497，`POST /find`、`/locate`、`/route`，以及语音 `recommend_places` 用的旧 `/search`（返回形状不变，语音切过来之前继续能用）。
@@ -131,6 +175,13 @@ Tianyi 同意把上海机器当 VLab 用之后，开发阶段就换上了新版�
 3. 守卫策略文件加 `directOnlyArgs`（见上），节点配置加 `servers.v`（见上），重启节点。
 4. 核对：`node.list` 里有 `v_map`；一次带 `at` 的 `tools.invoke`；各 harness 一次回合；Gateway pid 不变。
 5. 在 V 上重量一次端到端 p90。语音切到 `v_map`。
+
+**V 自己更新和卡片**（在节点形态上线之后）：
+1. 节点配置的 `servers.v.env` 加 `V_MAP_ROOT`（openclaw 可写，比如 `~/.openclaw/v-map`），`args` 指向一个固定位置的 `server.mjs`；第一次用 `release.mjs stage` + `switch` 放进首个 rev。重启节点，Gateway 不动。
+2. 上海转发换成带 `/staticmap` 的版本（`build.mjs --relay`，做法同下面「插件形态」第 6 步；旧的查询接口逐字节不变）。不换也能用，只是图从 V 直取，经常要「先发卡片、后补图」。一张图约 75 KB；上海机器上行约 3 Mbit、还承载语音设备，一张图约占 0.2 s。
+3. 卡片插件 `v-map-cards`：`node apps/v-map/build.mjs <dir> --cards` 装到 `/opt/v-map/cards`（或 openclaw 可写的目录，V 才能自己换 rev），主配置和 `worker-openclaw.json` 两份都加：`plugins.load.paths` 加插件目录，`plugins.allow` 加 `v-map-cards`，`plugins.entries.v-map-cards = {enabled: true, config: {placesFile: <V_MAP_STATE_DIR>/places.json, keyFile, relayUrls: [<同 V_MAP_RELAY_URLS>]}}`（与 VLab candidate 一致）。**这一步要重启一次 Gateway**（9.1 插件工具清单启动时锁死），之后卡片代码热换。用 `--while-stopped` 停机时写配置。
+4. skill：`skill/SKILL.md` 装进 V 的 skills。
+5. 核对：`v-map-cards.hotswap.status`；Tianyi 私聊里一次「附近咖啡发卡片让我选」→ 点一行 → 地图卡；四个 harness 各一次（/vcc 在 VLab 测不了，见下）。
 
 **插件形态**（不推荐，开关都要重启 Gateway）。第一次装要重启一次 Gateway（9.1 的工具清单在启动时锁死）。那一次要装的：
 
@@ -191,3 +242,22 @@ Tianyi 同意把上海机器当 VLab 用之后，开发阶段就换上了新版�
 | /vds 回合 | 通过，守卫按发起人放行（`candidate-86b79bdb`） |
 | /vcodex 回合 | 通过（`candidate-b484c391`） |
 | /vcc | VLab 未覆盖（按 #760 文档，/vcc 走 MCP 回环时钩子拿不到身份；`v_map` 放开给所有人后不再按身份拦，模型调用带 `at` 照样被拒） |
+
+### V 自己更新和卡片（2026-12-07 21:50–22:14 CST）
+
+`lab/candidate/v-map-cards-{worker,vds,vcodex}.plan.json`，源码 617e7826 / dc8dcd21（后者只多了文档），每个 harness 跑一遍，结论都是 pass。转发是 VLab 本机的（VLab 连不到上海机器），所以图和查询都是从新加坡直连高德。
+
+| | worker | /vds | /vcodex | /vcc |
+|---|---|---|---|---|
+| 运行时 / 模型 | vlab-worker / DeepSeek Flash | codex / DeepSeek Flash | codex / gpt-6.2-sol | VLab 未覆盖（Claude 登录已过期，按 Tianyi 的决定没有重新登录） |
+| 节点在线时 stage → switch（经转发实查一次） | ✓ | ✓ | ✓ | |
+| 下一次调用就是新版本；回退立即生效 | ✓ | ✓ | ✓ | |
+| 坏版本：检查拒绝；手工硬切过去后自动回到 last-good（`load-failed`） | ✓ | ✓ | ✓ | |
+| 节点、Gateway pid 都没变 | ✓ | ✓ | ✓ | |
+| 真实回合：v_map → map_card pick，3 行可点、3 个导航、有距离、有图 | ✓ | ✓ | ✓ | |
+| 模拟点第 2 行 → 「我选 2. …」以用户身份进同一个会话 → map_card place（有图、有导航）→ `PICKED <名字>` | ✓ | ✓ | ✓ | |
+| `places.json` 没有距离 | ✓ | ✓ | ✓ | |
+
+- 图：每张约 74–77 KB，候选从 VLab 直取约 2.3–4.0 s。
+- /vds 那一轮有 1 次高德查询超时（新加坡直连，重试后通过），与发布无关。
+- 前一轮三个 harness 并行跑时，卡片往返都通过，但没有图（`fetch` 连不上高德），/vds、/vcodex 的自更新检查也撞上了高德超时。改为走 `amap.mjs` 的连接、scale 1、经转发取图、先发后补之后，就是上面这一轮。
