@@ -43,6 +43,7 @@ import { spawnSync } from 'node:child_process';
 import { fileURLToPath, pathToFileURL } from 'node:url';
 import { verifyPackage, installRelease, installTools, installLibs, readJson, copyTree, overlayStatePlugins } from './release.mjs';
 import * as vbrowser from './vbrowser.mjs';
+import { installAgentAdmin } from './agent-admin.mjs';
 
 export const PATHS = {
   prefix: process.env.V_PREFIX || '/opt/v',
@@ -1282,8 +1283,10 @@ function cmdUnits() {
     fs.writeFileSync(vbDropIn, dropText, { mode: 0o644 });
     written.push(`openclaw-gateway.service.d/${vbrowser.VB.gatewayDropIn}`);
   } else removeVBrowserUnits();
+  // The agent's sudo and `sudo v-self-restart`, the other half of the unit's NoNewPrivileges=false (agent-admin.mjs).
+  const admin = installAgentAdmin({ user: P.user, prefix: P.prefix, home: P.home, agentId: readJson(path.join(P.current, 'manifest.json')).agentId || 'makaron', root: process.env.V_ADMIN_ROOT || '' });
   if (!process.env.V_NO_SYSTEMCTL) run('systemctl', ['daemon-reload']);
-  out({ step: 'units', written, desktop, vbrowser: vbOn, tunnel, heapMb: vars['@HEAP_MB@'] });
+  out({ step: 'units', written, desktop, vbrowser: vbOn, tunnel, heapMb: vars['@HEAP_MB@'], agentAdmin: admin });
 }
 
 /** Stop and remove V Browser's units and the Gateway's drop-in (V_BROWSER off, or a release without it). State stays. */

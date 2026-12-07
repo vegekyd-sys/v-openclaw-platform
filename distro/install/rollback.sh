@@ -19,6 +19,8 @@ while [ $# -gt 0 ]; do
 done
 die() { echo "rollback: $*" >&2; exit 1; }
 [ "$(id -u)" -eq 0 ] || die "run as root (sudo)"
+. "$(dirname "$(readlink -f "${BASH_SOURCE[0]}")")/lib/inside-gateway.sh"
+v_refuse_inside_gateway rollback "$(readlink -f "${BASH_SOURCE[0]}")${RESTORE:+ --restore-state $RESTORE}"
 NODE="$PREFIX/node/current/bin/node"
 # This script's own release (resolved now: the current symlink moves below).
 SELF_VCTL="$(dirname "$(readlink -f "${BASH_SOURCE[0]}")")/lib/vctl.mjs"

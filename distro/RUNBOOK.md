@@ -680,6 +680,8 @@ sudo /opt/v/current/install/rollback.sh
 
 1. **写入**（客户自己做，原文不经过你）：请客户登录客户机，运行 `sudo v-ctl put-secrets`，粘贴一行 `<KEY>=<客户的 key>`，回车，再按 Ctrl+D。看到 `replaced <KEY>` 就好。
 2. **生效**：你运行 `sudo v-ctl reconfigure`。它会重启一次网关，选老板不用 V 的时候做。
+
+从 `2026.12.07` 版起，老板也可以直接让 Agent 自己换（8.7）：Agent 用 `sudo v-ctl put-secrets` 写入，再用 `sudo v-self-restart` 生效，回来后按下表自查，把结果告诉老板。
 3. **确认**：按下表核对。通过后在交接记录里把这一项标成「客户自己的」。
 
 | key | 是什么 | 确认方法 |
@@ -694,6 +696,24 @@ sudo /opt/v/current/install/rollback.sh
 | VSync 三项 | VSync 身份 | 写 `/etc/v/vsync.env`（`sudo v-ctl put-secrets --file /etc/v/vsync.env`），然后 `sudo systemctl restart openclaw-gateway`；`sudo v-ctl as-agent python3 scripts/mirror-vsync.py whoami` 返回自己的 agent id |
 
 所有 key 都换成客户的以后，告诉 Tianyi，这台机器就不再用我们的额度了。
+
+### 8.7 Agent 自己管这台机器（sudo、`v-self-restart`），从 `2026.12.07` 版起
+
+和 V 一样，客户的 Agent 在自己这台机器上有 root。它可以自己换 key、装系统软件、重启自己，不用每次找部署的同事：
+
+- **sudo**：`/etc/sudoers.d/v-agent-root` 给服务用户免密 sudo，`log_output` 记下每条 sudo 的输入输出（`/var/log/sudo-io/`），同 V 的 `/etc/sudoers.d/openclaw-root-maintenance`。网关单元同 V 的 drop-in `25-v-self-maintenance.conf`：`NoNewPrivileges=false`，`SupplementaryGroups=adm systemd-journal`。之前单元是 `NoNewPrivileges=true`，所以就算给了 sudo，Agent 也提不了权（车脉 12-07）。
+- **重启自己**：只用 `sudo v-self-restart`，就是 V 自己用的那份 `scripts/v-self-restart.py`，包在 `runtime/ops/` 里，`/usr/local/sbin/v-self-restart` 只给它填上这台机器的路径。它在网关外面的临时 systemd 单元里跑：先等 Agent 空闲（Worker 回合、cron、会话协作、新消息），然后停网关，执行 `--while-stopped` 的命令，再启动并检查。失败就恢复原配置再启动。结果直接用飞书应用发到 `--chat`（没写 `--chat` 时，失败发到老板私聊），并唤醒发起的会话。记录在 `/var/lib/v-self-restart/`，用 `sudo v-self-restart --status` 查。
+- **不让 Agent 把自己掐断**：`v-ctl reconfigure`、`update.sh`、`rollback.sh` 都会停网关。在 Agent 自己的 exec 里直接跑（看 `/proc/self/cgroup` 在不在网关单元里），会以退出码 3 拒绝，并给出对应的 `sudo v-self-restart … --while-stopped "<原命令>"`。`uninstall` 在 Agent 里只允许 `--dry-run`。你从 SSH 跑这些不受影响。
+- **谁能让 Agent 做**：工作区 `TOOLS.md`「管理这台服务器」写明只替老板本人做（换 key、装软件、改配置、重启）。同事在群里让它做，它会说要老板本人来。和节点（老板的其他电脑）的规则相同。
+- **沙盒版没有这些**：`sudo -n true` 不通过，Agent 会照实说要找部署的同事。
+
+**验收**（升级到这一版后）：
+
+1. `sudo -u openclaw sudo -n true` 退出码 0；`systemctl show openclaw-gateway -p NoNewPrivileges` 是 `no`。
+2. 在 Agent 里实际跑一次：私聊让它「用 sudo 看一下 /etc/v/secrets.env 有哪些 key 名（不要值）」，它能列出名字。
+3. `sudo v-self-restart --check --reason test --requested-by deployer` 输出 `check passed`。
+4. 私聊让 Agent「重启一下自己」：它回一句就停，约 1–3 分钟后私聊收到「V 自重启 …：成功，Gateway 已就绪」，随后它接着回话。
+5. 在 Agent 里直接跑 `sudo v-ctl reconfigure`，被拒绝（退出码 3），提示里有 `sudo v-self-restart`。
 
 ---
 

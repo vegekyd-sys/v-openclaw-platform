@@ -13,6 +13,7 @@
 # (and, with --probe, one new real turn). Any failure after the stop puts the old
 # release and the snapshot back. Workspace, sessions, memory and secrets are kept.
 set -euo pipefail
+ARGS="$*"
 PKG_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 PREFIX="${V_PREFIX:-/opt/v}"
 REGISTRY="" ENV_FILE="" PROBE=0 AUTO_ROLLBACK=1 SKIP_TOOLS=0 KIT=""
@@ -31,6 +32,8 @@ done
 say() { printf '\n== %s\n' "$*"; }
 die() { echo "update: $*" >&2; exit 1; }
 [ "$(id -u)" -eq 0 ] || die "run as root (sudo)"
+. "$PKG_DIR/install/lib/inside-gateway.sh"
+v_refuse_inside_gateway update "$PKG_DIR/install/update.sh${ARGS:+ $ARGS}"
 [ -L "$PREFIX/current" ] || die "no installed V at $PREFIX (use install.sh)"
 NODE="$PREFIX/node/current/bin/node"
 NEW_VCTL=("$NODE" "$PKG_DIR/install/lib/vctl.mjs")

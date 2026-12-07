@@ -6,7 +6,7 @@ import os from 'node:os';
 import path from 'node:path';
 import crypto from 'node:crypto';
 import { spawnSync } from 'node:child_process';
-import { verifySkillDir, larkSkillFiles, installSkills, skillSources, skillTarballName } from './skills.mjs';
+import { verifySkillDir, larkSkillFiles, installSkills, skillSources, skillTarballName, replaceDir } from './skills.mjs';
 
 const sha = (s) => crypto.createHash('sha256').update(s).digest('hex');
 const tmpdir = (t, p) => { const d = fs.mkdtempSync(path.join(os.tmpdir(), p)); t.after(() => fs.rmSync(d, { recursive: true, force: true })); return d; };
@@ -112,4 +112,25 @@ test('offline bundle: with V_SKILLS_TARBALL_DIR the pinned tarball is used inste
   assert.deepEqual(r.failed, {});
   const without = installSkills({ releaseDir: release, toolsRoot: path.join(root, 'tools'), home: path.join(root, 'home2'), user: 'nobody', uid: process.getuid(), gid: process.getgid(), nodeBin: path.dirname(process.execPath), run });
   assert.match(without.failed.good, /no GitHub here/, 'without the bundle the failure is reported, not fatal');
+});
+
+test('replaceDir: staging on another filesystem (EXDEV) is copied beside the target; the old skill stays until the new one is in', (t) => {
+  const d = tmpdir(t, 'v-replace-');
+  const staging = path.join(d, 'tmp', 'npm-x'); write(path.join(staging, 'SKILL.md'), 'new'); write(path.join(staging, 'bin/run'), '#!/bin/sh\n', 0o755);
+  const target = path.join(d, 'skills', 'x'); write(path.join(target, 'SKILL.md'), 'old');
+  const real = fs.renameSync;
+  t.after(() => { fs.renameSync = real; });
+  // The 车脉 layout: os.tmpdir() on the system disk, the home directory on a data disk.
+  fs.renameSync = (a, b) => { if (String(a).startsWith(path.join(d, 'tmp'))) { const e = new Error('EXDEV: cross-device link not permitted'); e.code = 'EXDEV'; throw e; } return real(a, b); };
+  replaceDir(staging, target);
+  assert.equal(fs.readFileSync(path.join(target, 'SKILL.md'), 'utf8'), 'new');
+  assert.equal(fs.statSync(path.join(target, 'bin/run')).mode & 0o777, 0o755);
+  assert.deepEqual(fs.readdirSync(path.join(d, 'skills')), ['x']);
+  assert.ok(!fs.existsSync(staging));
+  // The swap itself fails: the old version is put back, nothing half-made is left.
+  const staging2 = path.join(d, 'tmp', 'npm-y'); write(path.join(staging2, 'SKILL.md'), 'newer');
+  fs.renameSync = (a, b) => { if (String(b) === target && String(a).includes('.v-distro-new-')) { const e = new Error('EIO'); e.code = 'EIO'; throw e; } return real(a, b); };
+  assert.throws(() => replaceDir(staging2, target), /EIO/);
+  assert.equal(fs.readFileSync(path.join(target, 'SKILL.md'), 'utf8'), 'new');
+  assert.deepEqual(fs.readdirSync(path.join(d, 'skills')), ['x']);
 });
