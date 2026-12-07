@@ -111,7 +111,7 @@ v_map 每次都带 MCP `structuredContent`，模型直接拿数据（`impl.mjs` 
 - `{kind: "place", ids: [id], metres?: [m]}`：地图卡。高德静态图（只画这个地点）、名字、地址、距离、评分、人均、今天的营业时间、电话；按钮「导航」（高德导航）和「在高德查看」。
 - `{kind: "pick", ids: [2–6 个 id], metres?: [...]}`：目的地卡。一张静态图，标号 1–N；每家一行，「选这家」+「导航」。点「选这家」用 OpenClaw 飞书的 quick 回调，以**点的人**的身份在同一个会话里发「我选 N. 名字（id …）」，V 接着办（比如发地图卡、查路线）。24 小时后点无效。
 - 静态图：高德 `restapi /v3/staticmap`（同一把 Web key，scale 1，约 75 KB），先经上海转发取（新增 `POST /staticmap`，回原始图片字节；旧版转发回 404 就从 V 直接取），再以机器人身份上传到飞书（`im/v1/images`，卡片不能引用外部图片）。卡片最多等图 2.5 s（`imageWaitMs`）：没到就先发不带图的，图到了再把**同一张卡片**改成带图的（`details.image` 为 `"later"`）。取不到图卡片照样能用，`details.imageWhy` 写原因（不含 key 和 URL）。
-  - 为什么这么做：从 VLab（新加坡）直连高德，scale 2 的图（282 KB）要 58 s，scale 1（74 KB）6–9 s，一次查询 2.4 s（2026-12-07 22:2x CST 实测）。Node 的 `fetch` 每个地址只等 250 ms，从新加坡连高德全部超时（`UND_ERR_CONNECT_TIMEOUT`），所以图和查询一样走 `amap.mjs` 自己的连接（每个地址 3 s、长连接）。
+  - 为什么这么做：从 VLab（新加坡）直连高德，scale 2 的图（282 KB）要 58 s，scale 1（74 KB）6–9 s，一次查询 2.4 s（2026-12-07 22:00 CST 前后实测）。Node 的 `fetch` 每个地址只等 250 ms，从新加坡连高德全部超时（`UND_ERR_CONNECT_TIMEOUT`），所以图和查询一样走 `amap.mjs` 自己的连接（每个地址 3 s、长连接）。
 - 不是飞书的会话（Telegram、语音、CLI）：返回 `{sent: false, text}`，模型把文字发出去（序号列表，「回复序号选择」）。
 - 地点只认 `places.json` 里的 id；不认识的 id 拒绝。
 
@@ -240,3 +240,22 @@ Tianyi 同意把上海机器当 VLab 用之后，开发阶段就换上了新版�
 | /vds 回合 | 通过，守卫按发起人放行（`candidate-86b79bdb`） |
 | /vcodex 回合 | 通过（`candidate-b484c391`） |
 | /vcc | VLab 未覆盖（按 #760 文档，/vcc 走 MCP 回环时钩子拿不到身份；`v_map` 放开给所有人后不再按身份拦，模型调用带 `at` 照样被拒） |
+
+### V 自己更新和卡片（2026-12-07 21:50–22:14 CST）
+
+`lab/candidate/v-map-cards-{worker,vds,vcodex}.plan.json`，源码 617e7826 / dc8dcd21（后者只多了文档），每个 harness 跑一遍，结论都是 pass。转发是 VLab 本机的（VLab 连不到上海机器），所以图和查询都是从新加坡直连高德。
+
+| | worker | /vds | /vcodex | /vcc |
+|---|---|---|---|---|
+| 运行时 / 模型 | vlab-worker / DeepSeek Flash | codex / DeepSeek Flash | codex / gpt-6.2-sol | VLab 未覆盖（Claude 登录已过期，按 Tianyi 的决定没有重新登录） |
+| 节点在线时 stage → switch（经转发实查一次） | ✓ | ✓ | ✓ | |
+| 下一次调用就是新版本；回退立即生效 | ✓ | ✓ | ✓ | |
+| 坏版本：检查拒绝；手工硬切过去后自动回到 last-good（`load-failed`） | ✓ | ✓ | ✓ | |
+| 节点、Gateway pid 都没变 | ✓ | ✓ | ✓ | |
+| 真实回合：v_map → map_card pick，3 行可点、3 个导航、有距离、有图 | ✓ | ✓ | ✓ | |
+| 模拟点第 2 行 → 「我选 2. …」以用户身份进同一个会话 → map_card place（有图、有导航）→ `PICKED <名字>` | ✓ | ✓ | ✓ | |
+| `places.json` 没有距离 | ✓ | ✓ | ✓ | |
+
+- 图：每张约 74–77 KB，候选从 VLab 直取约 2.3–4.0 s。
+- /vds 那一轮有 1 次高德查询超时（新加坡直连，重试后通过），与发布无关。
+- 前一轮三个 harness 并行跑时，卡片往返都通过，但没有图（`fetch` 连不上高德），/vds、/vcodex 的自更新检查也撞上了高德超时。改为走 `amap.mjs` 的连接、scale 1、经转发取图、先发后补之后，就是上面这一轮。
