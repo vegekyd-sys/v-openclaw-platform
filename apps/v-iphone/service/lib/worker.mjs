@@ -84,6 +84,8 @@ export function createPokiWorker({relay, label, record = () => {}, now = () => p
    */
   function follow(trace, signal, stage) {
     const seen = trace.seen = {reads: 0, steps: 0, approvals: 0, approvalWaitMs: 0, firstStepMs: null};
+    // What a caller polling the task may read (startTask/taskStatus): ids and counts, never content.
+    const live = trace.live ?? {};
     const stop = new AbortController(), both = AbortSignal.any([stop.signal, ...(signal ? [signal] : [])]);
     let last = null, approvalId = null, approvalSince = null, stageNow = '已交给手机上的 Poki';
     const steps = () => seen.steps ? {detail: `已做 ${seen.steps} 步`} : {};
@@ -96,6 +98,8 @@ export function createPokiWorker({relay, label, record = () => {}, now = () => p
         catch { continue; }
         const stepped = Boolean(status.running && status.running !== last);
         if (stepped) { seen.steps++; seen.firstStepMs ??= Math.round(now() - trace.started); }
+        live.steps = seen.steps;
+        live.approvalId = status.approval?.id ?? null;
         last = status.running;
         // A change of state is a new stage; a step within one only updates its count.
         if (status.approval && status.approval.id !== approvalId) {
@@ -139,13 +143,13 @@ export function createPokiWorker({relay, label, record = () => {}, now = () => p
    * kind: 'task' {task} | 'look' {full} | 'do' {actions, intent, finish} | 'ask' {task} or {check}
    * | 'skills' {action, ...}. holder 'backend': the backend V's entry (see backendUntil).
    */
-  async function run(kind, args = {}, {signal, onStage = () => {}, holder = null} = {}) {
+  async function run(kind, args = {}, {signal, onStage = () => {}, holder = null, live = null} = {}) {
     if (kind === 'task' && busy) return {status: 'busy', message: '手机上一件事还没做完。'};
     if (kind === 'task' && now() < backendUntil) return {status: 'busy', message: '后台的 V 正在用手机，这件没有开始。'};
     if (holder === 'backend' && busy) return {status: 'busy', message: '手机正在做通话里交代的事，稍后再试。'};
     if (!relay.connected(labelNow())) return {status: 'offline', message: '手机上的 Poki 没有连到 V（Poki 需要开着，并已设置 V 的连接）。'};
     if (holder === 'backend') backendUntil = now() + backendHoldMs;
-    const trace = {kind, started: now(), calls: 0, waits: 0};
+    const trace = {kind, started: now(), calls: 0, waits: 0, live};
     const stage = (text, options = {}) => { try { onStage(`手机：${text}`, options); } catch {} };
     if (kind === 'task') busy = true;
     try {
@@ -171,6 +175,40 @@ export function createPokiWorker({relay, label, record = () => {}, now = () => p
     }
   }
 
+  // A live call's task, followed here while the caller polls (12-07, the voice service through the
+  // Gateway: a pushed stage cannot cross tools.invoke, so the voice service pulls). startTask answers at
+  // once; taskStatus reads only what this process already knows (no phone call, no lock); the phone
+  // stays the call's until Poki's result is in, maxMs passes, or the caller cancels.
+  const tasks = new Map();
+  let sequence = 0, latest = null;
+  const stateOf = outcome => outcome.status === 'unknown' ? 'lost' : outcome.status;
+  function snapshot(entry) {
+    if (!entry) return {taskId: null, state: 'lost', approvalWaiting: false, approvalId: null, steps: 0, ms: null, text: '没有这件任务（服务重启过或已经过期），手机上可能已经做了。'};
+    const working = entry.state === 'working';
+    return {taskId: entry.id, state: entry.state, approvalWaiting: working && Boolean(entry.live.approvalId), approvalId: working ? entry.live.approvalId : null,
+      steps: entry.live.steps, ms: entry.outcome?.ms ?? Math.round(now() - entry.started), text: entry.outcome ? String(entry.outcome.result ?? entry.outcome.message ?? '') : ''};
+  }
+  function startTask(task, {keepMs = 600_000} = {}) {
+    if (busy) return {status: 'busy', message: '手机上一件事还没做完。'};
+    if (now() < backendUntil) return {status: 'busy', message: '后台的 V 正在用手机，这件没有开始。'};
+    if (!relay.connected(labelNow())) return {status: 'offline', message: '手机上的 Poki 没有连到 V（Poki 需要开着，并已设置 V 的连接）。'};
+    const entry = {id: `t${Date.now().toString(36)}${(++sequence).toString(36)}`, started: now(), state: 'working', outcome: null, live: {approvalId: null, steps: 0}, controller: new AbortController()};
+    tasks.set(entry.id, entry);
+    latest = entry.id;
+    void run('task', {task}, {signal: entry.controller.signal, live: entry.live}).then(outcome => {
+      entry.outcome = outcome;
+      entry.state = stateOf(outcome);
+      setTimeout(() => tasks.delete(entry.id), keepMs).unref?.();
+    });
+    return {status: 'working', ...snapshot(entry)};
+  }
+  const taskStatus = id => snapshot(tasks.get(id ?? latest));
+  function cancelTask(id) {
+    const entry = tasks.get(id);
+    if (entry?.state === 'working') entry.controller.abort();
+    return snapshot(entry);
+  }
+
   // configured: the owner's phone is in the connector file (it may still be offline).
-  return {run, connected: () => relay.connected(labelNow()), configured: () => Boolean(labelNow())};
+  return {run, startTask, taskStatus, cancelTask, connected: () => relay.connected(labelNow()), configured: () => Boolean(labelNow())};
 }

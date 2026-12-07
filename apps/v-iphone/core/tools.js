@@ -97,12 +97,15 @@ export function operationFor(name, params = {}) {
     return ["iphone.skills", args];
   }
   if (name === "iphone_ask_poki") {
-    if (p.check === true) return ["iphone.ask", { check: true }];
+    // A live call (the voice service's direct tools.invoke, holder "voice"): the task starts at once
+    // and is polled by its taskId; cancel gives the phone back (README "Voice 的接口").
+    const voice = p.holder === "voice";
+    const taskId = typeof p.taskId === "string" ? { taskId: p.taskId } : {};
+    if (voice && p.cancel === true) return ["iphone.taskCancel", taskId];
+    if (p.check === true) return voice ? ["iphone.taskStatus", taskId] : ["iphone.ask", { check: true }];
     const task = typeof p.task === "string" ? p.task.trim() : "";
     if (!task || task.length > 1000) throw new Error("iphone_ask_poki needs task (one complete sentence, at most 1000 characters), or check: true.");
-    // A live call (the voice service's direct tools.invoke) waits for Poki's result in one call.
-    if (p.holder === "voice") return ["iphone.task", { task }];
-    return ["iphone.ask", { task }];
+    return [voice ? "iphone.task" : "iphone.ask", { task }];
   }
   throw new Error(`Unknown iPhone tool ${name}`);
 }

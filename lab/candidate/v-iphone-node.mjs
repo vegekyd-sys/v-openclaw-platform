@@ -157,15 +157,22 @@ const N = { look: nonce("L"), do: nonce("D"), skill: nonce("S"), ask: nonce("A")
 const TASK_CANARY = `亮度调到四十${crypto.randomBytes(2).toString("hex")}`;
 const phoneCalls = [];
 const screen = (lines) => `app: 备忘录   read: ${new Date().toISOString()} (300 ms)\n${lines.join("\n")}`;
-let lastTask = "";
+let lastTask = "", voiceStatusReads = 0;
 function answer({ name, arguments: args = {} }) {
+  const voiceTask = lastTask.includes(TASK_CANARY);
   if (name === "look") return screen([`  1 StaticText "暗号 ${N.look}"`, '  2 Button "新建备忘录"']);
   if (name === "do") return screen([`  1 StaticText "回执 ${N.do}"`, `  2 TextView "已执行：${String(args.intent ?? "").slice(0, 40)}"`]);
   if (name === "skills") return args.action === "save" ? `skills: saved "${String(args.name ?? "").slice(0, 40)}" (1 steps in com.apple.mobilenotes). 技能号 ${N.skill}` : "skills (0):";
-  if (name === "status") return "idle";
+  // A live call's task first waits on an approval on the phone (the 12-06 WeChat case), then goes on.
+  if (name === "status") {
+    if (!voiceTask) return "idle";
+    voiceStatusReads++;
+    return voiceStatusReads <= 2 ? `running: do: typing\napproval waiting on the phone: 发送「${TASK_CANARY}」 (send, id ap-${N.voice})` : "running: do: next";
+  }
   if (name === "ask_poki") {
-    if (!args.check) { lastTask = String(args.task ?? ""); return "working: started"; }
-    return lastTask.includes(TASK_CANARY) ? `result: done: 调好了\n答案 ${N.voice}\nPoki said: 好了` : `result: done: 读完了\n答案 ${N.ask}\nPoki said: 今天的待办已读出`;
+    if (!args.check) { lastTask = String(args.task ?? ""); voiceStatusReads = 0; return "working: started"; }
+    if (voiceTask && voiceStatusReads < 4) { return new Promise((r) => setTimeout(() => r("working: still"), 1000)); }
+    return voiceTask ? `result: done: 调好了\n答案 ${N.voice}\nPoki said: 好了` : `result: done: 读完了\n答案 ${N.ask}\nPoki said: 今天的待办已读出`;
   }
   return `error: unknown tool ${name}`;
 }
@@ -196,7 +203,7 @@ function dialPhone() {
         else if (body.method === "notifications/initialized") reply(null);
         else if (body.method === "tools/call") {
           if (body.params.name !== "status") phoneCalls.push({ at: Date.now(), name: body.params.name, arguments: body.params.arguments });
-          reply({ content: [{ type: "text", text: answer(body.params) }], isError: false });
+          Promise.resolve(answer(body.params)).then((text) => reply({ content: [{ type: "text", text }], isError: false }));
         }
       }
     });
@@ -348,13 +355,33 @@ try {
     const mark = cand.mark();
     // Right after the owner's turn text V still holds the phone (it ended on ask_poki, not finish).
     const held = await invoke("iphone_ask_poki", { task: `${TASK_CANARY}（通话里）`, holder: "voice", details: true });
-    p.voiceWhileTextHolds = { ok: held.ok, error: held.error, status: held.details?.status, text: held.text.slice(0, 80) };
+    p.voiceWhileTextHolds = { ok: held.ok, error: held.error, details: held.details };
     // Text V finishes (a direct call without holder counts as text V), then the live call gets the phone.
     const fin = await invoke("iphone_do", { actions: [], intent: "收尾", finish: true });
     p.textFinish = { ok: fin.ok, error: fin.error, head: fin.text.split("\n")[0] };
     const before = phoneCalls.length;
-    const voice = await invoke("iphone_ask_poki", { task: `${TASK_CANARY}（通话里）`, holder: "voice", details: true });
-    p.voiceTask = { ok: voice.ok, error: voice.error, wall: voice.wall, details: voice.details, phone: phoneCalls.slice(before).map((c) => c.arguments?.check ? "check" : c.name) };
+    const start = await invoke("iphone_ask_poki", { task: `${TASK_CANARY}（通话里）`, holder: "voice", details: true });
+    const taskId = start.details?.taskId;
+    // The voice service's loop: poll every second; a change of state is a stage for the call.
+    const polls = [];
+    let textWhileVoice = null, last = start.details;
+    for (let i = 0; i < 90 && taskId; i++) {
+      await sleep(1000);
+      const r = await invoke("iphone_ask_poki", { check: true, taskId, holder: "voice", details: true });
+      polls.push({ wall: r.wall, state: r.details?.state, approvalWaiting: r.details?.approvalWaiting, steps: r.details?.steps });
+      last = r.details;
+      if (i === 1) textWhileVoice = (await invoke("iphone_look", {})).text.split("\n")[0];
+      if (last?.state !== "working") break;
+    }
+    const stages = polls.map((x) => `${x.state}${x.approvalWaiting ? "+approval" : ""}`).filter((x, i, a) => a[i - 1] !== x);
+    p.voiceTask = { start: { wall: start.wall, error: start.error, details: start.details }, stages, polls: polls.length, pollWall: { max: Math.max(...polls.map((x) => x.wall)) }, last, textWhileVoice, phone: phoneCalls.slice(before).map((c) => c.arguments?.check ? "check" : c.name) };
+    // Cancel: the call hangs up and gives the phone back.
+    const second = await invoke("iphone_ask_poki", { task: `${TASK_CANARY}（挂断）`, holder: "voice", details: true });
+    await sleep(500);
+    const cancelled = await invoke("iphone_ask_poki", { cancel: true, taskId: second.details?.taskId, holder: "voice", details: true });
+    let afterCancel = null;
+    for (let i = 0; i < 20; i++) { await sleep(500); afterCancel = (await invoke("iphone_ask_poki", { check: true, taskId: second.details?.taskId, holder: "voice", details: true })).details; if (afterCancel?.state !== "working") break; }
+    p.voiceCancel = { started: second.details?.state, cancelReply: cancelled.details?.taskId === second.details?.taskId, settled: afterCancel?.state, textLookAfter: (await invoke("iphone_look", {})).text.split("\n")[0] };
     const looks = [];
     for (let i = 0; i < 10; i++) looks.push(await invoke("iphone_look", { holder: "voice" }));
     p.voiceLook = { p50: [...looks.map((l) => l.wall)].sort((a, b) => a - b)[4], max: Math.max(...looks.map((l) => l.wall)), allOk: looks.every((l) => /^status: ok/u.test(l.text)) };
@@ -398,11 +425,17 @@ try {
     p.nodeLinesWithContent = nodeLines.filter((l) => l.includes(TASK_CANARY) || Object.values(N).some((n) => l.includes(n))).length;
     p.serviceLineSample = serviceLines.slice(-4).map((l) => l.slice(0, 160));
 
-    assert.equal(p.voiceWhileTextHolds.status, "busy", `a live call was not told busy while text V held the phone: ${JSON.stringify(p.voiceWhileTextHolds)}`);
+    assert.equal(p.voiceWhileTextHolds.details?.status, "busy", `a live call was not told busy while text V held the phone: ${JSON.stringify(p.voiceWhileTextHolds)}`);
     assert.match(p.textFinish.head, /^status: ok/u, `text V's finish failed: ${JSON.stringify(p.textFinish)}`);
-    assert.equal(p.voiceTask.details?.status, "ok", `voice task: ${JSON.stringify(p.voiceTask)}`);
-    assert.match(p.voiceTask.details?.text ?? "", new RegExp(N.voice, "u"), "the voice task's answer did not come back in one call");
-    assert.deepEqual(p.voiceTask.phone, ["ask_poki", "check"], "the voice task did not go to Poki whole");
+    assert.equal(p.voiceTask.start.details?.state, "working", `voice task did not start: ${JSON.stringify(p.voiceTask.start)}`);
+    assert.ok(p.voiceTask.start.wall < 5000, "starting a voice task waited on the phone");
+    assert.ok(p.voiceTask.stages.includes("working+approval"), `the approval never reached the poller: ${JSON.stringify(p.voiceTask.stages)}`);
+    assert.equal(p.voiceTask.last?.state, "done", `voice task: ${JSON.stringify(p.voiceTask)}`);
+    assert.match(p.voiceTask.last?.text ?? "", new RegExp(N.voice, "u"), "the voice task's answer did not come back");
+    assert.ok(!JSON.stringify(p.voiceTask).includes(TASK_CANARY), "the approval summary or the task leaked into the poll answers");
+    assert.match(p.voiceTask.textWhileVoice ?? "", /^status: busy/u, "text V was not told busy during the call's task");
+    assert.equal(p.voiceCancel.settled, "cancelled", `cancel: ${JSON.stringify(p.voiceCancel)}`);
+    assert.match(p.voiceCancel.textLookAfter, /^status: ok/u, "the phone was not free after the cancel");
     assert.ok(p.voiceLook.allOk, "a voice look failed");
     assert.equal(p.publicVisitor.phoneCalls, 0, "a Public visitor reached the phone");
     assert.ok(p.publicVisitor.ok !== true || /refused|blocked|owner/iu.test(p.publicVisitor.text), `a Public visitor was answered: ${JSON.stringify(p.publicVisitor)}`);

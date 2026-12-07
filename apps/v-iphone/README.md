@@ -1,64 +1,93 @@
-# v-iphone：后台 V 用本人的 iPhone
+# v-iphone：本人的 iPhone 是 V 的工具
 
-OpenClaw 工具插件。后台 V（飞书等渠道，通话外）经 Voice 服务的 Poki relay 使用 Tianyi 本人 iPhone 上的 Poki。
+Tianyi 12-07 定了方向：手机是 V 的工具，文字 V 直接用，Voice 服务作为调用方来用，和地图（`apps/v-map` 的节点形态）是同一个路子。另一个要求是：装好以后，更新它不需要重启 V 的 Gateway。
 
 | 工具 | 参数 | 做什么 |
 | --- | --- | --- |
-| `iphone_look` | `{full?}` | 读当前屏幕：前台 App 和带编号的元素 |
-| `iphone_do` | `{actions, intent, finish?}` | 执行 Poki 动作，返回之后的屏幕；`intent` 必填；`{actions:[], finish:true}` 收尾（手机回到任务开始时的 App） |
-| `iphone_skills` | `{action, name?, description?, rename?, expect?, read?, steps?}` | Poki 技能库：`save` 把本任务以来的 do 动作存成技能，`list/show/edit/forget` 管理。export/import、remember/write_page 不开 |
-| `iphone_ask_poki` | `{task}` 或 `{check:true}` | 整件事交给 Poki 自己的智能体；回 `working:` 时稍后 `{check:true}` 取结果 |
+| `iphone_look` | `{full?}` | 读当前屏幕：前台 App，加上带编号的元素 |
+| `iphone_do` | `{actions, intent, finish?}` | 执行 Poki 动作，返回执行后的屏幕；`intent` 必填。`{actions:[], finish:true}` 用来收尾，手机会回到任务开始时的 App |
+| `iphone_skills` | `{action, name?, description?, rename?, expect?, read?, steps?}` | Poki 技能库：`save` 把本任务开始以来的 do 动作存成技能，`list`/`show`/`edit`/`forget` 管理已存的。export/import、remember/write_page 不开放 |
+| `iphone_ask_poki` | `{task}` 或 `{check:true}` | 把整件事交给 Poki 自己的智能体；回 `working:` 时，稍后用 `{check:true}` 取结果 |
 
-用法（写在工具描述里）：新的或难的手机任务，V 先用 look/do 一步步做通，做成后**先** `iphone_skills save`，**再** `iphone_do {actions:[], finish:true}`（finish 或空闲超时会结束这个任务，之后再存就拿不到步骤了；finish 本身不存技能）。以后同类的事用 `iphone_ask_poki` 或 `{"run":"技能名"}` 一步重放。发消息、付款、删除前 Poki 会请本人在手机上批准。
+用法写在工具描述里：
+- 遇到新的或难的手机任务，V 先用 look/do 一步步做通。
+- 做成后**先** `iphone_skills save`，**再** `iphone_do {actions:[], finish:true}`。finish 本身不存技能，而 finish 或空闲超时都会结束这个任务，之后再存就拿不到步骤了。
+- 以后同类的事，用 `iphone_ask_poki` 或 `{"run":"技能名"}` 一步重放。
+- 发消息、付款、删除之前，Poki 会请本人在手机上确认。
 
-后台用手机期间（最后一次调用后 2 分钟内，或直到带 finish 的 do），语音交给 Poki 的任务会回 busy；语音任务进行中，这里的工具回 `status: busy`。同一台手机、同一个 Poki 会话，交错操作会互相干扰，存出来的技能也会混进对方的步骤。
-
-## 链路
+## 三部分
 
 ```
-飞书 → Gateway / Worker 里的 v-iphone 工具
-     → POST http://127.0.0.1:<Voice 端口>/internal/iphone-request（Bearer 令牌）
-     → Voice 服务：lib/iphone/backend-entry.mjs → Poki worker → relay
-     → 手机上的 Poki（手机主动拨入 relay，Ed25519 签名）
+飞书 → Gateway / Worker（守卫：只给本人）           Voice 服务（通话里，tools.invoke + holder:"voice"）
+     → 节点上的 MCP server「iphone」(mcp/server.mjs)  ←┘
+     → POST http://127.0.0.1:<端口>/internal/iphone-request（Bearer 令牌）
+     → v-iphone 服务 (service/server.mjs)：Poki worker（队列、互斥）→ relay
+     → 手机上的 Poki（手机主动拨入 /v1/<label>/connect，Ed25519 签名的 hello）
 ```
 
-Voice 侧入口在 v-voice `lib/iphone/backend-entry.mjs`（分支 `iphone-backend-entry`，基于 PR #354）。它和通话里 device-request 租约的 `iphone.*` 是同一套操作，只是不依附通话：租约按通话发放、挂断即失效，飞书里的后台 V 拿不到。
+1. **v-iphone 服务**（`service/`）：
+   - 一个独立进程，依赖只有 `ws`。
+   - 手机拨入的 relay、唯一的 Poki 会话和它前面的队列都在这里。所以文字 V 和语音 V 是轮流用手机，不会交错。
+   - 控制入口只收本机请求：对端和 Host 都必须是回环地址，带代理头或 Origin 的请求直接拒绝，令牌文件必须是 600，比较用 timingSafeEqual。
+   - 只操作 `V_IPHONE_OWNER` 那一台手机。
+   - 日志只记状态和耗时，不记任务、动作、屏幕或回答。
+   - 代码来自 v-voice `lib/iphone`（`iphone-backend-entry` @ e62fa850），搬过来以后改了两处：
+     - 新增 `holder:"voice"`；
+     - 新增 `iphone.task`：通话里交出去的任务，在一次调用里等 Poki 把结果交回来，最多 5 分钟。
+2. **节点 MCP server**（`mcp/server.mjs`，工具定义在 `core/`）：
+   - 挂在 V 本机工具节点的 `nodeHost.mcp.servers.iphone` 下，Gateway 里的工具名是 `iphone_*`。
+   - 它很薄，每次调用都转给服务。
+3. **守卫**（`apps/v-node-tool-guard`，#760）：
+   - 节点工具默认只给本人。陌生人、Public 语音访客都会被拒，手机收不到请求。
+   - `holder`、`details` 写进策略文件的 `directOnlyArgs`，只有 Gateway 直调（`tools.invoke`）能传，模型传就拒。
 
-## 只给本人
+## 互斥
 
-- 发起人取自渠道上下文，不取自模型参数：`requesterSenderId` + `messageChannel` → `feishu:ou_…`。
-- 没有 `requesterSenderId` 时（claude-cli 的 MCP 回环曾经如此），只在 Gateway 判定 `senderIsOwner` 时按 `commands.ownerAllowFrom` 取本人 id，和 v-desktop-handoff 的兜底相同。
-- 必须在配置 `owners` 里才放行。CLI、cron、只有 session key 的回合一律拒绝。
-- 群里别人调用：工具报错「只有本人能用」，手机和 Voice 入口都收不到请求。
+- **文字 V 在用手机时**（最后一次调用后 2 分钟内，或直到带 finish 的 do），通话里交给 Poki 的任务回 `busy`。
+- 文字 V 交给 Poki 的任务还在 working 时，手机最长占 5 分钟。
+- **通话里的任务进行中**，文字 V 的调用回 `status: busy`。
+- 为什么要互斥：两边用的是同一台手机、同一个 Poki 会话，交错操作会互相干扰，存出来的技能也会混进对方的步骤。
 
-已知边界：这是工具层的规则。V 的 agent 自己有 shell，能读到同一用户下的令牌文件；与 V Browser、桌面接管的处境相同。
+## 更新不重启 Gateway
 
-## 配置
+| 改什么 | 怎么生效 | 实测（VLab） |
+| --- | --- | --- |
+| `core/*.js`：工具描述、参数、操作映射 | 原地换文件。MCP server 每秒检查一次，重新加载后发 `notifications/tools/list_changed`，节点自动刷新 | 见 PR |
+| `mcp/server.mjs` | 只重启节点（约 6 s） | 见 PR |
+| `service/`：relay、Poki 逻辑 | 只重启 v-iphone 服务，手机自己重连 | 见 PR |
 
-两处都要写：主配置 `openclaw.json` 和 Worker 子进程读的 `experiments/agent-worker-isolation-v1/worker-openclaw.json`（Worker 回合里工具在子进程执行）。
+只有第一次装守卫和节点时需要重启一次 Gateway，做法见 #760（`docs/node-mcp-zero-restart-20261207.md`「一次性安装」）。
 
-```json
-"plugins": {
-  "load": { "paths": [".../extensions/v-iphone"] },
-  "allow": ["…", "v-iphone"],
-  "entries": {
-    "v-iphone": {
-      "enabled": true,
-      "config": {
-        "endpoint": "http://127.0.0.1:<Voice 端口>/internal/iphone-request",
-        "tokenFile": "<私有令牌文件，600>",
-        "owners": ["feishu:<Tianyi 的 open_id>"]
-      }
-    }
-  }
-}
-```
+## 上线（需要 Tianyi 同意）
 
-Voice 服务设 `VOICE_IPHONE_BACKEND_TOKEN_FILE` 指向同一个令牌文件（至少 32 字符）。令牌、open_id、端口只放在 V 的私有配置里，不进 git。
+1. 合入 dev 后，从 dev 的提交打包，装到 V 的 `/opt/v-iphone/`（`core/`、`mcp/`、`service/`），然后在 `service/` 里跑 `npm ci --omit=dev`。
+2. 私有文件放在 openclaw 用户下，权限都是 600：
+   - connector 文件：`{"phones":[{"owner":"tianyi","label":…,"secretHash":…}]}`，只存哈希，不存 secret 原文；
+   - 令牌：至少 32 字符。
+3. systemd 单元 `v-iphone.service`：以 openclaw 用户运行 `node /opt/v-iphone/service/server.mjs`，环境变量是 `V_IPHONE_PORT`、`V_IPHONE_CONNECTOR_FILE`、`V_IPHONE_TOKEN_FILE`，`Restart=always`。
+4. 节点配置加上 server `iphone`：
 
-上线时 `plugins.*` 不在运行中的 Gateway 上写，插件代码在 9.1 上也不能热换：用 `v-self-restart --while-stopped`，在副本上改好两份配置，停机后一次替换。顺序：VLab → Tianyi 批准合 dev → 安装 → align。
+   ```json
+   {"command": "<node>", "args": ["/opt/v-iphone/mcp/server.mjs"],
+    "env": {"V_IPHONE_ENDPOINT": "http://127.0.0.1:<端口>/internal/iphone-request", "V_IPHONE_TOKEN_FILE": "<令牌文件>"},
+    "requestTimeoutMs": 330000}
+   ```
+
+   改完重启节点，不碰 Gateway。
+5. 在守卫的策略文件里加 `"directOnlyArgs": {"iphone_*": ["holder", "details"]}`。这个文件按 mtime 现读，不用重启。
+6. 手机的公网入口（Tianyi 12-07 已批）：
+   - VLab 阶段沿用现在的 cloudflare 地址。
+   - 正式上线时换成 tianyi.live，并把 ingress 指到 v-iphone 服务的端口，不再指向 Voice。
+   - 做法：先备份 ingress，再改 ingress、重启 cloudflared，放在没有通话的时段。
+7. Voice 改成调用方：
+   - 用 `tools.invoke` 调 `iphone_ask_poki {task, holder:"voice", details:true}`，结果在 `output.details.structuredContent`。
+   - 关掉 Voice 自己的 relay（不再设 `VOICE_IPHONE_CONNECTOR_FILE`）。
 
 ## 测试
 
-- 单测：`node --test apps/v-iphone/plugin/tests/*.test.mjs`
-- 候选（四个 harness 各一次）：`lab/candidate/v-iphone-harnesses.mjs`，plan 为 `lab/candidate/v-iphone-{worker,vds,vcc,vcodex}.plan.json`。`<scratch>/iph/v-voice-iphone.tgz` 是 `git archive <v-voice 提交> lib/iphone`。
+- 单测：
+  - `node --test apps/v-iphone/tests/*.test.mjs`：工具定义、客户端、MCP server（含热更新）。
+  - `cd apps/v-iphone/service && npm ci && node --test tests/*.test.mjs`：relay、worker、控制入口、互斥。
+- 候选：
+  - 脚本 `lab/candidate/v-iphone-node.mjs`，plan 是 `lab/candidate/v-iphone-node-{worker,vds,vcodex}.plan.json`。
+  - worker 那个 plan 还带探针：Voice 那条路、互斥、Public 访客、三种更新，每一步都核对 Gateway pid 没变。

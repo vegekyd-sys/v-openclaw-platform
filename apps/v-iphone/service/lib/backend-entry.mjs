@@ -4,12 +4,16 @@
 // Moved from v-voice lib/iphone/backend-entry.mjs (iphone-backend-entry @ e62fa850).
 //
 //   POST /internal/iphone-request   Authorization: Bearer <token>
-//   {"operation":"iphone.look"|"iphone.do"|"iphone.ask"|"iphone.skills"|"iphone.task"|"iphone.status","args":{...},"holder"?:"voice"}
+//   {"operation":"iphone.look"|"iphone.do"|"iphone.ask"|"iphone.skills"|"iphone.status"
+//              |"iphone.task"|"iphone.taskStatus"|"iphone.taskCancel" (a live call's, holder "voice"),
+//    "args":{...},"holder"?:"voice"}
 //   -> {version:1, operation, status:"ok"|"failed"|"unknown"|"offline"|"unavailable"|"busy"|"cancelled"|"not_done"|"still_working", result}
 //
 // holder "voice" marks a call made for a live call (the voice service, through the Gateway's
 // tools.invoke); everything else is text V working the screen step by step, which holds the phone
-// (worker.mjs). Only from this host: loopback peer, loopback Host, no proxy headers (the public
+// (worker.mjs). A live call's task answers at once with a taskId; the voice service then polls
+// iphone.taskStatus (state, approvalWaiting, steps; read from this process, no phone call) and may
+// cancel it. The contract is in ../../README.md "Voice 的接口". Only from this host: loopback peer, loopback Host, no proxy headers (the public
 // tunnel adds cf-connecting-ip / x-forwarded-for), no browser Origin. The token file is private (600)
 // and read again when it changes, so it can be rotated without a restart; with no file the entry is
 // closed. Who may use the phone (the owner only) is decided before this, by the Gateway's node tool
@@ -80,9 +84,19 @@ export function createIphoneBackendEntry({operator, token, maxBody = 32_000} = {
       if (operation === 'iphone.status') {
         return reply(res, 200, {version: 1, operation, status: 'ok', result: {configured: operator.configured(), connected: operator.connected()}});
       }
-      if (operation === 'iphone.task' && holder !== 'voice') return reply(res, 400, {error: 'iphone.task is for a live call (holder "voice"); text V uses iphone.ask'});
+      const callOnly = ['iphone.task', 'iphone.taskStatus', 'iphone.taskCancel'];
+      if (callOnly.includes(operation) && holder !== 'voice') return reply(res, 400, {error: `${operation} is for a live call (holder "voice"); text V uses iphone.ask`});
       let parsed;
       try { parsed = iphoneOperation(operation, args); } catch (error) { return reply(res, 400, {error: String(error?.message ?? error)}); }
+      // A live call's task: answered at once (working + taskId), then polled; never waits on the phone here.
+      if (parsed[0] === 'task') {
+        const started = operator.startTask(parsed[1].task);
+        return reply(res, 200, {version: 1, operation, status: started.status, result: started});
+      }
+      if (parsed[0] === 'taskStatus' || parsed[0] === 'taskCancel') {
+        const snap = parsed[0] === 'taskStatus' ? operator.taskStatus(parsed[1].taskId) : operator.cancelTask(parsed[1].taskId);
+        return reply(res, 200, {version: 1, operation, status: 'ok', result: snap});
+      }
       // The caller hung up (its own timeout or the turn was stopped): stop following the phone.
       const controller = new AbortController();
       res.on('close', () => { if (!res.writableEnded) controller.abort(); });

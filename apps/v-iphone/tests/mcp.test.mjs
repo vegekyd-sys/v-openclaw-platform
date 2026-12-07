@@ -68,14 +68,28 @@ test("a model's call goes out as text V's; direct-only arguments never reach the
   assert.equal(e.seen.length, 3, "an invalid call never reaches the service");
 });
 
-test("the voice service's direct call: holder voice, a whole task in one call, details as structuredContent", async (t) => {
-  const e = await entry(t, (b) => ({ version: 1, operation: b.operation, status: "ok", result: { status: "done", result: "亮度 40%", ms: 4200 } }));
+test("the voice service's direct calls: start a task, poll it by taskId, cancel; holder voice; structured fields", async (t) => {
+  const answers = {
+    "iphone.task": { status: "working", result: { status: "working", taskId: "tab1", state: "working", approvalWaiting: false, approvalId: null, steps: 0, ms: 3, text: "" } },
+    "iphone.taskStatus": { status: "ok", result: { taskId: "tab1", state: "working", approvalWaiting: true, approvalId: "ap-7", steps: 2, ms: 9000, text: "" } },
+    "iphone.taskCancel": { status: "ok", result: { taskId: "tab1", state: "working", approvalWaiting: false, approvalId: null, steps: 2, ms: 9100, text: "" } },
+  };
+  const e = await entry(t, (b) => ({ version: 1, operation: b.operation, ...answers[b.operation] }));
   const mcp = await mcpFrom(APP, { env: e.env });
   t.after(() => mcp.close());
-  const out = await mcp.call("ask_poki", { task: "把亮度调到 40%", holder: "voice", details: true });
-  assert.deepEqual(e.seen, [{ operation: "iphone.task", args: { task: "把亮度调到 40%" }, holder: "voice" }]);
-  assert.deepEqual(out.structuredContent, { status: "ok", front: null, ms: 4200, state: "done", text: "亮度 40%" });
-  assert.match(out.content[0].text, /亮度 40%/u);
+  const started = await mcp.call("ask_poki", { task: "给妈妈发微信", holder: "voice", details: true });
+  assert.deepEqual(started.structuredContent, { status: "working", taskId: "tab1", state: "working", approvalWaiting: false, approvalId: null, steps: 0, ms: 3, text: "" });
+  const polled = await mcp.call("ask_poki", { check: true, taskId: "tab1", holder: "voice", details: true });
+  assert.deepEqual(polled.structuredContent, { status: "ok", taskId: "tab1", state: "working", approvalWaiting: true, approvalId: "ap-7", steps: 2, ms: 9000, text: "" });
+  await mcp.call("ask_poki", { cancel: true, taskId: "tab1", holder: "voice", details: true });
+  assert.deepEqual(e.seen, [
+    { operation: "iphone.task", args: { task: "给妈妈发微信" }, holder: "voice" },
+    { operation: "iphone.taskStatus", args: { taskId: "tab1" }, holder: "voice" },
+    { operation: "iphone.taskCancel", args: { taskId: "tab1" }, holder: "voice" },
+  ]);
+  // Without holder voice, taskId and cancel mean nothing: text V's check is Poki's own.
+  await mcp.call("ask_poki", { check: true, taskId: "tab1", cancel: true });
+  assert.deepEqual(e.seen.at(-1), { operation: "iphone.ask", args: { check: true } });
 });
 
 test("an unreachable service is a state for the model, not a crash", async () => {

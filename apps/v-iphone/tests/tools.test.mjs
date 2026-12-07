@@ -22,6 +22,8 @@ test("operations: do needs an intent; ask needs a task or check", () => {
   assert.deepEqual(operationFor("iphone_look", {}), ["iphone.look", {}]);
   // A live call (direct tools.invoke from the voice service) waits for the result in one call.
   assert.deepEqual(operationFor("iphone_ask_poki", { task: " 放一首歌 ", holder: "voice" }), ["iphone.task", { task: "放一首歌" }]);
+  assert.deepEqual(operationFor("iphone_ask_poki", { check: true, taskId: "t1", holder: "voice" }), ["iphone.taskStatus", { taskId: "t1" }]);
+  assert.deepEqual(operationFor("iphone_ask_poki", { cancel: true, taskId: "t1", holder: "voice" }), ["iphone.taskCancel", { taskId: "t1" }]);
   assert.deepEqual(operationFor("iphone_ask_poki", { task: "放一首歌", holder: "backend" }), ["iphone.ask", { task: "放一首歌" }]);
 });
 

@@ -197,20 +197,42 @@ test('a token file that is not private keeps the entry closed and says so', () =
 });
 
 // 12-07: the phone is V's tool and the voice service a caller. Voice calls come through the same entry
-// (the Gateway's tools.invoke → node MCP server) marked holder "voice".
-test('a live call (holder "voice") hands a whole task over and gets the result in one request', async t => {
+// (the Gateway's tools.invoke → node MCP server) marked holder "voice"; a task answers at once and is
+// polled, so "an approval is waiting on the phone" reaches the call (the 12-06 WeChat failure).
+const poll = async (h, taskId, until = s => s.state !== 'working', tries = 200) => {
+  for (let i = 0; i < tries; i++) {
+    const r = await h.post({operation: 'iphone.taskStatus', args: taskId ? {taskId} : {}, holder: 'voice'});
+    if (until(r.body.result)) return r;
+    await new Promise(resolve => setTimeout(resolve, 10));
+  }
+  throw new Error('task never settled');
+};
+
+test('a live call starts a task (working + taskId at once) and polls it to the result', async t => {
   const h = await setup(t);
   const r = await h.post({operation: 'iphone.task', args: {task: '把亮度调到 40%'}, holder: 'voice'});
   assert.equal(r.status, 200);
-  assert.equal(r.body.status, 'ok');
-  assert.equal(r.body.result.status, 'done');
-  assert.match(r.body.result.result, /亮度 40%/u);
+  assert.equal(r.body.status, 'working');
+  assert.match(r.body.result.taskId, /^t[0-9a-z]+$/u);
+  assert.equal(r.body.result.state, 'working');
+  const done = await poll(h, r.body.result.taskId);
+  assert.equal(done.body.status, 'ok');
+  assert.equal(done.body.result.state, 'done');
+  assert.equal(done.body.result.approvalWaiting, false);
+  assert.match(done.body.result.text, /亮度 40%/u);
   assert.deepEqual(h.calls.filter(c => c.name === 'ask_poki').map(c => c.arguments), [{task: '把亮度调到 40%'}, {check: true}]);
+  // Without a taskId: the latest task. An unknown id: lost (the service restarted, or it expired).
+  assert.equal((await h.post({operation: 'iphone.taskStatus', args: {}, holder: 'voice'})).body.result.taskId, r.body.result.taskId);
+  assert.equal((await h.post({operation: 'iphone.taskStatus', args: {taskId: 'tzzzz'}, holder: 'voice'})).body.result.state, 'lost');
 });
 
-test('iphone.task is for a live call only; holder is "voice" or absent', async t => {
+test('the live-call operations need holder "voice"; holder is "voice" or absent', async t => {
   const h = await setup(t);
   assert.equal((await h.post({operation: 'iphone.task', args: {task: 'x'}})).status, 400);
+  assert.equal((await h.post({operation: 'iphone.taskStatus', args: {}})).status, 400);
+  assert.equal((await h.post({operation: 'iphone.taskCancel', args: {taskId: 't1'}})).status, 400);
+  assert.equal((await h.post({operation: 'iphone.taskCancel', args: {}, holder: 'voice'})).status, 400);
+  assert.equal((await h.post({operation: 'iphone.taskStatus', args: {taskId: '../x'}, holder: 'voice'})).status, 400);
   assert.equal((await h.post({operation: 'iphone.look', args: {}, holder: 'backend'})).status, 400);
   assert.equal((await h.post({operation: 'iphone.look', args: {}, holder: 'anyone'})).status, 400);
   assert.equal(h.calls.length, 0);
@@ -221,10 +243,59 @@ test('text V working the screen holds the phone: a live call is told busy until 
   assert.equal((await h.post({operation: 'iphone.look', args: {}})).body.status, 'ok');
   const voice = await h.post({operation: 'iphone.task', args: {task: '放一首歌'}, holder: 'voice'});
   assert.equal(voice.body.status, 'busy');
+  assert.equal(voice.body.result.taskId, undefined);
   assert.equal((await h.post({operation: 'iphone.do', args: {actions: [], intent: '收尾', finish: true}})).body.status, 'ok');
   const after = await h.post({operation: 'iphone.task', args: {task: '放一首歌'}, holder: 'voice'});
-  assert.equal(after.body.status, 'ok');
-  // A voice look does not take the hold either: holder "voice" is not text V.
+  assert.equal(after.body.status, 'working');
+  // While the call's task runs, text V is told busy; once Poki's result is in, the phone is free.
+  assert.equal((await h.post({operation: 'iphone.look', args: {}})).body.status, 'busy');
+  await poll(h, after.body.result.taskId);
   assert.equal((await h.post({operation: 'iphone.look', args: {}, holder: 'voice'})).body.status, 'ok');
-  assert.equal((await h.post({operation: 'iphone.task', args: {task: '再放一首'}, holder: 'voice'})).body.status, 'ok');
+  assert.equal((await h.post({operation: 'iphone.task', args: {task: '再放一首'}, holder: 'voice'})).body.status, 'working');
+});
+
+test('a polled task says when an approval waits on the phone, with ids and counts only; cancel frees the phone', async () => {
+  let phase = 'approval';
+  const said = [];
+  const relay = {
+    connected: () => true,
+    async callTool(_label, name, args, {signal} = {}) {
+      // Like the relay: a cancelled caller's request is dropped.
+      if (signal?.aborted) throw Object.assign(new Error('cancelled'), {code: 'cancelled'});
+      said.push(name);
+      // Poki's check takes a moment on the phone; an instant answer would spin without yielding to timers.
+      await new Promise(r => setTimeout(r, 2));
+      const text = name === 'status'
+        ? (phase === 'approval' ? 'running: do: typing\napproval waiting on the phone: 给妈妈发「晚上回家吃饭」 (send, id ap-7)' : 'running: do: next')
+        : args.check ? (phase === 'done' ? 'result: done: 发了\nPoki said: 好' : 'working: still') : 'working: started';
+      return {content: [{type: 'text', text}], isError: false};
+    },
+  };
+  const operator = createPokiWorker({relay, label: 'x', statusEveryMs: 5});
+  const until = async pred => { for (let i = 0; i < 400; i++) { const s = operator.taskStatus(); if (pred(s)) return s; await new Promise(r => setTimeout(r, 5)); } throw new Error('never'); };
+  const started = operator.startTask('给妈妈发微信');
+  assert.equal(started.status, 'working');
+  const waiting = await until(s => s.approvalWaiting);
+  assert.deepEqual({state: waiting.state, approvalId: waiting.approvalId}, {state: 'working', approvalId: 'ap-7'});
+  assert.ok(!JSON.stringify(waiting).includes('晚上回家吃饭'), 'the approval summary (text being typed) is not passed on');
+  phase = 'approved';
+  const going = await until(s => !s.approvalWaiting && s.steps >= 2);
+  assert.equal(going.state, 'working');
+  phase = 'done';
+  const done = await until(s => s.state !== 'working');
+  assert.equal(done.state, 'done');
+  assert.equal(done.approvalWaiting, false);
+
+  // Cancel: the call hung up and gives the phone back; Poki's own task is not undone.
+  phase = 'approval';
+  const second = operator.startTask('再发一条');
+  assert.equal(operator.startTask('第三件').status, 'busy');
+  const cancelled = operator.cancelTask(second.taskId);
+  assert.equal(cancelled.taskId, second.taskId);
+  const settled = await until(s => s.taskId === second.taskId && s.state !== 'working');
+  assert.equal(settled.state, 'cancelled');
+  const third = operator.startTask('第三件');
+  assert.equal(third.status, 'working');
+  operator.cancelTask(third.taskId);
+  await until(s => s.taskId === third.taskId && s.state !== 'working');
 });

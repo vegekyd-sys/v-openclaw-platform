@@ -46,10 +46,15 @@ export function iphoneOperation(operation, args = {}) {
     return ['ask', {task: args.task.trim()}];
   }
   if (operation === 'iphone.skills') return ['skills', skillsArgs(args)];
-  // A live call's whole task, followed until Poki's result is back (worker.mjs handOff, up to maxMs).
+  // A live call's task: started at once, then polled (worker.mjs startTask / taskStatus / cancelTask).
   if (operation === 'iphone.task') {
     if (typeof args.task !== 'string' || !args.task.trim() || args.task.length > 1000) throw Error('iphone.task takes a task (at most 1000 characters)');
     return ['task', {task: args.task.trim()}];
+  }
+  if (operation === 'iphone.taskStatus' || operation === 'iphone.taskCancel') {
+    if (args.taskId !== undefined && (typeof args.taskId !== 'string' || !/^t[0-9a-z]{1,24}$/u.test(args.taskId))) throw Error(`${operation} takes a taskId from iphone.task`);
+    if (operation === 'iphone.taskCancel' && !args.taskId) throw Error('iphone.taskCancel needs the taskId');
+    return [operation === 'iphone.taskStatus' ? 'taskStatus' : 'taskCancel', args.taskId ? {taskId: args.taskId} : {}];
   }
   throw Error('Unknown iPhone operation');
 }

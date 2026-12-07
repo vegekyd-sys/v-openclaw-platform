@@ -8,9 +8,11 @@
 // token. Who may call is the Gateway's node tool guard (owner only, the default for node tools; Public
 // voice visitors refused). Two arguments are for direct calls only (the guard's directOnlyArgs, so a
 // model cannot send them):
-//   holder: "voice"  the call is for a live call: it takes the phone the voice way (the service's
-//                    queue), and ask_poki {task} waits for Poki's result in one call (iphone.task).
-//   details: true    the answer also comes back as MCP structuredContent {status, front, ms, text}.
+//   holder: "voice"  the call is for a live call: ask_poki {task} starts the task and answers at once
+//                    (working + taskId); {check:true, taskId} polls it (state, approvalWaiting, steps;
+//                    no phone call); {cancel:true, taskId} gives the phone back. README "Voice 的接口".
+//   details: true    the answer also comes back as MCP structuredContent.
+// (taskId and cancel mean something only with holder "voice".)
 //
 // Updates without a restart: the tool definitions and the client (../core/*.js) are read again when
 // their files change, and the node is told with notifications/tools/list_changed (it refreshes in
@@ -87,7 +89,13 @@ export async function createIphoneMcp({ env = process.env, clientFactory = null,
     const out = { content: [{ type: "text", text }] };
     if (wantDetails) {
       const r = body?.result ?? {};
-      out.structuredContent = { status: body?.status ?? "failed", front: r.front ?? null, ms: Number.isFinite(r.ms) ? r.ms : null, state: r.status ?? null, text: [r.text, r.result, r.message].find((x) => typeof x === "string" && x) ?? "" };
+      const status = body?.status ?? "failed";
+      const text = [r.text, r.result, r.message].find((x) => typeof x === "string" && x) ?? "";
+      const ms = Number.isFinite(r.ms) ? r.ms : null;
+      // A live call's task (iphone.task / taskStatus / taskCancel): the fields the voice service polls.
+      out.structuredContent = operation.startsWith("iphone.task")
+        ? { status, taskId: r.taskId ?? null, state: r.state ?? status, approvalWaiting: r.approvalWaiting === true, approvalId: r.approvalId ?? null, steps: Number.isFinite(r.steps) ? r.steps : 0, ms, text }
+        : { status, front: r.front ?? null, ms, state: r.status ?? null, text };
     }
     return out;
   }
