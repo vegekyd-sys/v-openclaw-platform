@@ -95,6 +95,8 @@ ssh vlab91 'sudo cp -a /srv/vlab-production-mirror/labs/shared-workflow/tool/fil
 
 然后把 dev 的 `lab/shared/files.mjs` 拷过去（root 0644），用 `node lab/vlab.mjs read-code --target v-map/current` 确认能用（文件不存在时返回 `sha256: null`，不报 "Not a runtime code target"）。
 
+**02:1x CST 用本分支跑了一次只读 parity，V 上两个目录都已经装好**：`v-map-cards` 在跑 `0.1.0-bc21822d`，`v-map` 在跑 `0.1.0-36294977`。和本分支 `build.mjs --cards` / `--map-root` 的产出对比，字节全部相同，只有一处例外：`v-map/releases/0.1.0-36294977/manifest.json` 是旧版 `release.mjs` 写的，带 `stagedAt`。parity 是 DIVERGED，原因只有一个：`v-map-cards` 的 5 个外壳文件 VLab 上没有。两个 rev 和 `current` 都按设计报成 advisory，并给出补救命令。所以按 A 走。
+
 **A. 已经手工装好（预计是这种）**：V 已经领先，按「V 自己改了」接管。
 
 1. 核对属主和权限，有不对的就改：
