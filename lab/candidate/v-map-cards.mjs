@@ -337,6 +337,20 @@ try {
   assert.ok(u.nodePidSame && u.gatewayPidSame, "something restarted");
 
   // ---------------------------------------------------------------- the cards, with a real model
+  // The static map from this host, the same request map_card makes (status, type, size, time; no key, no URL).
+  {
+    const { staticMapUrl } = await import(pathToFileURL(path.join(mapDir, "impl", "cards.mjs")).href);
+    const key = fs.readFileSync(KEY_FILE, "utf8").trim();
+    const places = [{ lat: 31.2196, lng: 121.4759 }, { lat: 31.2215, lng: 121.4768 }];
+    const t = Date.now();
+    try {
+      const res = await fetch(staticMapUrl(places, { key, numbered: true }), { signal: AbortSignal.timeout(20_000) });
+      const type = res.headers.get("content-type") ?? "";
+      const body = /^image\//u.test(type) ? { bytes: (await res.arrayBuffer()).byteLength } : { info: (await res.json().catch(() => ({})))?.infocode ?? null };
+      summary.staticMapProbe = { status: res.status, type, ...body, ms: Date.now() - t };
+    } catch (e) { summary.staticMapProbe = { error: e?.name === "TimeoutError" ? "timeout" : String(e?.cause?.code ?? e?.name), ms: Date.now() - t }; }
+  }
+
   if (!SKIP_TURN) {
     const c = (summary.cards = {});
     const mark = cand.mark();
@@ -362,6 +376,7 @@ try {
     c.secondTools = S.toolCalls(picked.transcript).map((x) => x.name);
     const place = cardsIn(S.DM_CHAT).find((m) => m.at >= click.at - 1000 && m.card?.header?.title?.content === pickedName);
     c.placeCard = place ? { title: place.card.header.title.content, image: /img_mock_/u.test(JSON.stringify(place.card)), nav: buttons(place.card).some((b) => b.behaviors?.some((x) => x.type === "open_url" && /uri\.amap\.com\/navigation\?to=/u.test(x.default_url))) } : null;
+    c.imageWhy = [...new Set([...JSON.stringify([sent.transcript, picked.transcript]).matchAll(/imageWhy\\?"\s*:\s*\\?"([\w -]+)/gu)].map((m) => m[1]))];
     c.images = [...(cand.fake.images ?? new Map()).values()].map((i) => i.bytes);
     c.session = (await cand.sessionEntry(dmKey()))?.agentHarnessId ?? null;
     const idFile = fs.readFileSync(path.join(zr, "map-state", "places.json"), "utf8");

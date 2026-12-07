@@ -29,17 +29,23 @@ export async function createImpl({ config = {}, host = {}, store = {}, fetchImpl
   store.apis ??= new Map(); // appId -> FeishuApi (keeps the tenant token)
   const result = (text, details) => ({ content: [{ type: "text", text }], details });
 
+  // Returns {bytes, png} or {why}: a short reason (no key, no URL) the details carry when the card
+  // goes out without its picture.
   async function staticMap(places, numbered) {
     const key = readKey(config.keyFile);
-    if (!key) return null;
+    if (!key) return { why: "no-key" };
     try {
       const res = await fetchImpl(staticMapUrl(places, { key, numbered }), { signal: AbortSignal.timeout(config.imageTimeoutMs ?? 5000) });
       const type = res.headers.get("content-type") ?? "";
-      if (!res.ok || !/^image\//u.test(type)) return null; // Amap answers errors as JSON
+      if (!res.ok) return { why: `amap-http-${res.status}` };
+      if (!/^image\//u.test(type)) { // Amap answers errors as JSON
+        const body = await res.json().catch(() => null);
+        return { why: `amap-${String(body?.infocode ?? body?.info ?? type ?? "not-image").replace(/[^\w-]/gu, "").slice(0, 40) || "not-image"}` };
+      }
       const bytes = Buffer.from(await res.arrayBuffer());
-      return bytes.length > 0 && bytes.length < 5_000_000 ? { bytes, png: type.includes("png") } : null;
-    } catch {
-      return null;
+      return bytes.length > 0 && bytes.length < 5_000_000 ? { bytes, png: type.includes("png") } : { why: `amap-size-${bytes.length}` };
+    } catch (error) {
+      return { why: error?.name === "TimeoutError" || error?.name === "AbortError" ? "amap-timeout" : `amap-${String(error?.cause?.code ?? error?.name ?? "fetch-failed").replace(/[^\w-]/gu, "").slice(0, 40)}` };
     }
   }
 
@@ -72,14 +78,14 @@ export async function createImpl({ config = {}, host = {}, store = {}, fetchImpl
           let api = store.apis.get(creds.appId);
           if (!api || api.appSecret !== creds.appSecret || api.host !== creds.host) { api = new FeishuApi({ ...creds, fetchImpl, now }); store.apis.set(creds.appId, api); }
           const image = await staticMap(places, kind === "pick");
-          let imageKey = null;
-          if (image) { try { imageKey = await api.uploadImage(image.bytes, image.png ? "map.png" : "map.jpg"); } catch { imageKey = null; } }
+          let imageKey = null, imageWhy = image.why ?? null;
+          if (image.bytes) { try { imageKey = await api.uploadImage(image.bytes, image.png ? "map.png" : "map.jpg"); } catch (error) { imageWhy = /feishu (\w+ \S+) failed: (\d+)/u.exec(String(error?.message))?.slice(1).join(" ") ?? "upload-failed"; } }
           const card = feishuCard({ kind, places, metres, imageKey, title, today, expiresAt: now() + PICK_TTL_MS, chatType: receiver.receiveIdType === "open_id" ? "p2p" : undefined }); // an oc_ chat can be a DM too: the channel looks it up
           const messageId = await api.sendCard(receiver, card);
           const said = kind === "pick"
             ? `已发目的地卡片（${places.length} 个候选）。不用再逐个列出；用户点「选这家」会发来「我选 N. 名字（id …）」，到时用那个 id 接着办（比如 v_map route）。`
             : `已发地图卡片：${places[0].name}（带导航按钮）。不用再重复地址和链接。`;
-          return result(said, { ok: true, sent: true, kind, channel, messageId, image: Boolean(imageKey), ms: now() - started });
+          return result(said, { ok: true, sent: true, kind, channel, messageId, image: Boolean(imageKey), ...(imageWhy ? { imageWhy } : {}), ms: now() - started });
         } catch (error) {
           const code = /feishu (\w+ \S+) failed: (\d+)/u.exec(String(error?.message))?.slice(1).join(" ") ?? "send-failed";
           return result(`卡片没发出去（${code}）。把下面的文字发给用户：\n${text}`, { ok: false, sent: false, error: code, text });

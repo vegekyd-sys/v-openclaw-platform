@@ -85,6 +85,7 @@ test("map_card: no picture is no failure; unknown ids refused; other channels ge
   const r = await impl.tools.map_card(group, "call_1", { kind: "pick", ids: PLACES.map((p) => p.id) });
   assert.equal(r.details.sent, true);
   assert.equal(r.details.image, false);
+  assert.equal(r.details.imageWhy, "amap-INVALID_USER_KEY");
   assert.match(w.calls.find((c) => c.url.includes("/im/v1/messages")).url, /receive_id_type=chat_id/u);
   assert.doesNotMatch(JSON.stringify(sentCard(w.calls)), /"t":"p2p"/u, "an oc_ chat is left to the channel to type");
   assert.equal((await impl.tools.map_card(group, "call_2", { kind: "pick", ids: ["ffffffffffff", PLACES[0].id] })).details.error, "unknown-id");
