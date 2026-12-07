@@ -111,3 +111,8 @@ test('a release that adds a plugin directory: deploy creates it like its parent,
  fs.mkdirSync(payload+'/s/after',{recursive:true});fs.writeFileSync(payload+'/s/after/0','x');
  installFiles(root,solo,payload+'/s','after');installFiles(root,solo,payload+'/s','before');assert(fs.existsSync(root+'/extensions'));
 });
+test('Control UI static assets (css, precompressed br/gz) are targets only under openclaw/dist/control-ui/',t=>{
+ const root=fixture(t);
+ for(const p of ['openclaw/dist/control-ui/assets/view-card-DbG-78_W.css','openclaw/dist/control-ui/assets/workboard-CkuJbUHE.js.br','openclaw/dist/control-ui/assets/workboard-CkuJbUHE.js.gz','openclaw/dist/control-ui/index.html'])target(root,p);
+ for(const p of ['openclaw/dist/a.css','openclaw/dist/a.js.br','extensions/x/a.gz','openclaw/dist/control-ui/a.sh','openclaw/dist/control-ui/.env','production-worker/a.css'])assert.throws(()=>target(root,p),undefined,p);
+});
