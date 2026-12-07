@@ -12,7 +12,9 @@
   - 谁能用哪个节点工具，仍由已上线的 `v-node-tool-guard` 管，策略文件热读。
 - **VLab candidate 四种 runtime 全部通过**（worker、/vds、/vcodex 用真模型；/vcc 用假 claude 走真回环）：Gateway 和节点 pid 全程不变，新工具名上架 0.3–0.6 s、下架 0.06–0.4 s，下一回合就能用或就没有；坏版本被拒或自动退回；卡片带图带按钮、点击回到同一会话；`v-render` 自己也热换成功。地图验收在三个真模型 runtime 上通过（第 6 节）。
 - **首装：1 次 Gateway 重启**（装 `v-render` 插件，两份配置都要写），可以搭下一次排队的重启，不单独为它重启。之后新增、修改、删除工具，包括带卡片的工具，都是 0 次。
-- **地图卡片可以不重启上线。** `map_card` 改成工具宿主里地图模块的第二个工具 `v_map_card`，卡片经 `v_card` 发出。地图的开、改、关不再碰 Gateway；#766 的 `v-map-cards` 插件不必安装，原计划为它做的那次重启，换成装 `v-render` 的那次。
+- **地图卡片：按本方案可以不重启上线**（三个真模型 runtime 已验证）。`map_card` 改成工具宿主里地图模块的第二个工具 `v_map_card`，卡片经 `v_card` 发出，地图的开、改、关不再碰 Gateway。
+  - 现状：#766 的 `v-map-cards` 已在 12-08 凌晨按「重启一次」装上 V（`docs/v-map-cards-golive-20261208.md`），所以地图这一次的重启已经花掉了。本方案的价值在之后：装 `v-render` 的那一次重启之后，**下一个**带卡片的功能（以及地图卡片的新工具名）都不用再重启。
+  - `v-map-cards` 本身也在热换外壳里，改它的代码不用重启；它做不到的是加新工具名。
 - **做不到零重启的**：新的钩子（hook）、新的 Gateway 方法、新的渠道。9.1 在启动时锁定插件的注册面，没有公开机制绕开；要么在 `v-render` 的固定注册面里预留通用入口（每加一种仍要一次重启），要么等升级到 9.5+ 用上游的热重载（第 3 节）。
 - 上游 9.5 的 `server-plugin-reload` **不建议移植**：它依赖 9.5 整套「代」模型，移植等于把 9.5 插件运行时搬回 9.1，还会和我们现有的几十个 dist 补丁重叠（第 3 节 c）。
 
@@ -125,7 +127,7 @@ V 可以自己做这几步（同 `v-map-maintainer` skill 的做法：只在 Tia
   - `v_map_card`：`kind=place|pick`，读模块状态目录里的 `places.json`，生成同样的飞书卡片，静态图经上海转发取、写进 spool；返回 ref。
 - 策略文件把 `v_map_card` 也加进 `public`（和 `v_map` 一样谁都能用）。
 - V 上现在的 `v-map-node.service` 跑的是 #766 的 `mcp/server.mjs`（server `v`）。迁移：节点配置里 server `v` 换成工具宿主（`V_TOOL_ROOT`、`V_RENDER_SPOOL`、`V_TOOL_ENV_MAP_*`），`vtool add map <pack 目录>`，**重启一次节点**，Gateway 不动。之后地图的更新走 `vtool`，不再用 `release.mjs`。
-- `v-map-cards` 插件不装。
+- `v-map-cards` 已在 V 上（12-08）。迁移后它不再被用到，可以在之后某次排队的重启里顺手摘掉（摘插件要改 `plugins.*`，同样要重启，不单独为它做）；在那之前两套并存无害，守卫策略里只把 `v_map_card` 放进 `public`，模型按工具说明选 `v_map_card` + `v_card`。
 
 ## 6. VLab candidate 证据
 
