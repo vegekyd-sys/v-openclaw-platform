@@ -68,7 +68,11 @@
   "ops": {
     "scripts/v-memory-indexer.mjs": "real-time memory_search index sync (V: /opt/v-sentinel)",
     "scripts/v-memory-indexer-run.py": "runs the indexer with the Gateway unit's node, dist and environment",
-    "scripts/v-codex-orphan-cleanup.py": "Gateway ExecStartPre: drop Codex app-server registrations whose processes are gone (V: /opt/v-ops)"
+    "scripts/v-codex-orphan-cleanup.py": "Gateway ExecStartPre: drop Codex app-server registrations whose processes are gone (V: /opt/v-ops)",
+    "scripts/v-self-restart.py": "sudo v-self-restart: the agent restarts its own Gateway (V: /opt/v-sentinel/self-restart.py), wrapped with this machine's paths by vctl units",
+    "scripts/v-self-restart-gateway.mjs": "v-self-restart's read-only Gateway query for the idle gate and post-restart checks (V: /opt/v-sentinel)",
+    "distro/install/ops/sentinel.py": "v-distro stand-in for V's sentinel module: v-self-restart's result goes straight to Feishu with the app from /etc/v",
+    "distro/install/ops/v-openclaw-cli": "the OpenClaw CLI for v-self-restart: Gateway environment, service user (through v-memory-indexer-run.py --cli)"
   },
   "redactions": [
     {
