@@ -128,12 +128,17 @@ export function navigationLink({ from, to, mode }) {
 // Amap is in mainland China and V is not: a connection takes 0.3-2 s to open, so requests go on
 // one kept-alive connection, and each address is given 3 s to answer (v-voice, 12-06).
 const keepAlive = new Agent({ keepAlive: true, keepAliveMsecs: 15000, maxSockets: 4 });
-export function amapFetch(url, { signal } = {}) {
+// (Not fetch: its 250 ms per address times every address out from V, UND_ERR_CONNECT_TIMEOUT.)
+export function amapFetch(url, { signal, accept = "application/json" } = {}) {
   return new Promise((resolve, reject) => {
-    const sent = request(url, { agent: keepAlive, autoSelectFamilyAttemptTimeout: 3000, headers: { accept: "application/json" }, signal }, (response) => {
+    const sent = request(url, { agent: keepAlive, autoSelectFamilyAttemptTimeout: 3000, headers: { accept }, signal }, (response) => {
       const chunks = [];
       response.on("data", (chunk) => chunks.push(chunk));
-      response.on("end", () => resolve({ ok: response.statusCode >= 200 && response.statusCode < 300, status: response.statusCode, json: async () => JSON.parse(Buffer.concat(chunks).toString("utf8")) }));
+      response.on("end", () => {
+        const body = Buffer.concat(chunks);
+        // fetch's shape, as far as the callers use it (the static map reads the type and the bytes).
+        resolve({ ok: response.statusCode >= 200 && response.statusCode < 300, status: response.statusCode, headers: { get: (name) => response.headers[String(name).toLowerCase()] ?? null }, json: async () => JSON.parse(body.toString("utf8")), arrayBuffer: async () => body.buffer.slice(body.byteOffset, body.byteOffset + body.length) });
+      });
       response.on("error", reject);
     });
     // Node's own errors name Amap's address, never the query; still, callers report only a code.

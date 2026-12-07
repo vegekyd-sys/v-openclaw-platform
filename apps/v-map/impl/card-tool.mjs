@@ -12,6 +12,7 @@
 // Never throws; never logs a place or a person.
 import fs from "node:fs";
 
+import { amapFetch } from "./amap.mjs";
 import { cardText, feishuCard, KINDS, MAX_PICK, staticMapUrl } from "./cards.mjs";
 import { FeishuApi, feishuCredentials, feishuReceiver } from "./feishu.mjs";
 
@@ -25,7 +26,9 @@ function readKey(file) {
   try { return fs.readFileSync(file, "utf8").trim(); } catch { return ""; }
 }
 
-export async function createImpl({ config = {}, host = {}, store = {}, fetchImpl = globalThis.fetch, now = Date.now } = {}) {
+// fetchImpl: Feishu (and, in tests, Amap too). imageFetch: Amap's static map; by default the same
+// transport as the lookups (amap.mjs), since fetch cannot open a connection to Amap from V.
+export async function createImpl({ config = {}, host = {}, store = {}, fetchImpl = globalThis.fetch, imageFetch = fetchImpl === globalThis.fetch ? amapFetch : fetchImpl, now = Date.now } = {}) {
   store.apis ??= new Map(); // appId -> FeishuApi (keeps the tenant token)
   const result = (text, details) => ({ content: [{ type: "text", text }], details });
 
@@ -35,7 +38,7 @@ export async function createImpl({ config = {}, host = {}, store = {}, fetchImpl
     const key = readKey(config.keyFile);
     if (!key) return { why: "no-key" };
     try {
-      const res = await fetchImpl(staticMapUrl(places, { key, numbered }), { signal: AbortSignal.timeout(config.imageTimeoutMs ?? 5000) });
+      const res = await imageFetch(staticMapUrl(places, { key, numbered }), { signal: AbortSignal.timeout(config.imageTimeoutMs ?? 6000), accept: "image/*" });
       const type = res.headers.get("content-type") ?? "";
       if (!res.ok) return { why: `amap-http-${res.status}` };
       if (!/^image\//u.test(type)) { // Amap answers errors as JSON
@@ -45,7 +48,7 @@ export async function createImpl({ config = {}, host = {}, store = {}, fetchImpl
       const bytes = Buffer.from(await res.arrayBuffer());
       return bytes.length > 0 && bytes.length < 5_000_000 ? { bytes, png: type.includes("png") } : { why: `amap-size-${bytes.length}` };
     } catch (error) {
-      return { why: error?.name === "TimeoutError" || error?.name === "AbortError" ? "amap-timeout" : `amap-${String(error?.cause?.code ?? error?.name ?? "fetch-failed").replace(/[^\w-]/gu, "").slice(0, 40)}` };
+      return { why: error?.name === "TimeoutError" || error?.name === "AbortError" ? "amap-timeout" : `amap-${String(error?.cause?.code ?? error?.code ?? error?.name ?? "fetch-failed").replace(/[^\w-]/gu, "").slice(0, 40)}` };
     }
   }
 

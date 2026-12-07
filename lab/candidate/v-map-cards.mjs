@@ -340,15 +340,16 @@ try {
   // The static map from this host, the same request map_card makes (status, type, size, time; no key, no URL).
   {
     const { staticMapUrl } = await import(pathToFileURL(path.join(mapDir, "impl", "cards.mjs")).href);
+    const { amapFetch } = await import(pathToFileURL(path.join(mapDir, "impl", "amap.mjs")).href);
     const key = fs.readFileSync(KEY_FILE, "utf8").trim();
     const places = [{ lat: 31.2196, lng: 121.4759 }, { lat: 31.2215, lng: 121.4768 }];
     const t = Date.now();
     try {
-      const res = await fetch(staticMapUrl(places, { key, numbered: true }), { signal: AbortSignal.timeout(20_000) });
+      const res = await amapFetch(staticMapUrl(places, { key, numbered: true }), { signal: AbortSignal.timeout(20_000), accept: "image/*" });
       const type = res.headers.get("content-type") ?? "";
       const body = /^image\//u.test(type) ? { bytes: (await res.arrayBuffer()).byteLength } : { info: (await res.json().catch(() => ({})))?.infocode ?? null };
       summary.staticMapProbe = { status: res.status, type, ...body, ms: Date.now() - t };
-    } catch (e) { summary.staticMapProbe = { error: e?.name === "TimeoutError" ? "timeout" : String(e?.cause?.code ?? e?.name), ms: Date.now() - t }; }
+    } catch (e) { summary.staticMapProbe = { error: e?.name === "TimeoutError" ? "timeout" : String(e?.cause?.code ?? e?.code ?? e?.name), ms: Date.now() - t }; }
   }
 
   if (!SKIP_TURN) {
@@ -385,6 +386,7 @@ try {
     assert(c.placeCard?.nav, `no place card with navigation for ${pickedName}; tools=${JSON.stringify(c.secondTools)} reply=${c.secondReply}`);
     assert(c.secondReply?.includes(pickedName), "V did not carry on with the picked place");
     assert.equal(c.placesFileHasDistances, false);
+    assert.equal(c.pickCard.image, true, `the pick card has no map: ${JSON.stringify(c.imageWhy)}`);
   }
   summary.verdict = "pass";
 } catch (error) {
