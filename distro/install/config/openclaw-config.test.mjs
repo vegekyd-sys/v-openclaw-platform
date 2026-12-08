@@ -400,7 +400,8 @@ test('dual agent: management sees staff memory and sessions, never the other way
   const cfg = make(DUAL);
   assert.deepEqual(cfg.agents.entries.management.memory.search.extraPaths, ['/home/openclaw/.openclaw/workspace/memory']);
   assert.equal(cfg.agents.entries.makaron.memory, undefined);
-  assert.deepEqual(cfg.tools.agentToAgent, { enabled: true, allow: ['management'] });
+  assert.deepEqual(cfg.tools.agentToAgent, { enabled: true, allow: ['management', 'makaron'] });
+  for (const t of ['sessions_list', 'sessions_history', 'sessions_search', 'sessions_send', 'sessions_spawn', 'subagents']) assert.ok(cfg.agents.entries.makaron.tools.deny.includes(t), t);
   assert.equal(cfg.tools.sessions.visibility, 'all');
 });
 

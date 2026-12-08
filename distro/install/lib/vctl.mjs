@@ -1288,6 +1288,8 @@ function cmdUnits() {
     // argv[1] with their own resolved path, and do nothing (exit 0) when started through current/.
     // units is rerun on every switch, update and rollback, so this follows the active release.
     '@RELEASE@': fs.realpathSync(P.current),
+    // The real-time memory indexer follows every agent (V_DUAL_AGENT=1 adds the management agent).
+    '@INDEX_AGENTS@': [readJson(path.join(P.current, 'manifest.json')).agentId || 'makaron', ...(staff.dualEnabled(allEnv()) ? [staff.MANAGEMENT_ID] : [])].join(' '),
   };
   const written = [];
   for (const name of fs.readdirSync(tpl).filter((f) => f.endsWith('.service'))) {

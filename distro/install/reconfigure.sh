@@ -48,6 +48,8 @@ systemctl restart openclaw-gateway.service
 "${VCTL[@]}" desktop-services
 # V_DUAL_AGENT=1: the staff agent's exec node (paired once, then its own credential); removed when off.
 "${VCTL[@]}" staff-services
+# The real-time memory indexer reads its agent list from the unit (V_DUAL_AGENT adds the management agent).
+systemctl try-restart v-memory-indexer.service || true
 # Starts V Browser when it is on; removes its units when it was turned off.
 "${VCTL[@]}" vbrowser-services
 if [ "$TUNNEL" -eq 1 ]; then systemctl enable -q v-cloudflared.service; systemctl restart v-cloudflared.service; fi

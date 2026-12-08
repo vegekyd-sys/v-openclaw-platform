@@ -175,7 +175,9 @@ export const STAFF = Object.freeze({ user: 'v-staff', home: '/home/v-staff', nod
 // devices and desktop, secrets, conversations outside its own, and anything writing global skills.
 export const STAFF_DENY = Object.freeze([
   'gateway', 'cron', 'nodes', 'elevated', 'openclaw', 'secrets',
-  'sessions', 'sessions_list', 'sessions_history', 'sessions_search', 'sessions_send', 'subagents', 'agents_list',
+  // sessions_spawn: agentToAgent.allow has to list both agents (requester and target must match), so a
+  // staff session could otherwise start a management one.
+  'sessions', 'sessions_list', 'sessions_history', 'sessions_search', 'sessions_send', 'sessions_spawn', 'subagents', 'agents_list',
   'conversations_list', 'conversations_send', 'conversations_turn',
   'desktop_handoff_request', 'desktop_handoff_status', 'desktop_handoff_end', 'computer', 'mobile_ui',
   'codex_plugins', 'skill_workshop', 'dashboard', 'terminal', 'portal',
@@ -512,7 +514,8 @@ export function createConfig(o) {
       memory: { search: { extraPaths: [path.join(o.workspace, 'memory')] } },
     };
     cfg.bindings = managementBindings(dual);
-    cfg.tools.agentToAgent = { enabled: true, allow: [MANAGEMENT_ID] };
+    // Both ids: OpenClaw checks requester and target against the list. The staff side has no session tools.
+    cfg.tools.agentToAgent = { enabled: true, allow: [MANAGEMENT_ID, staffId] };
   }
   return cfg;
 }
