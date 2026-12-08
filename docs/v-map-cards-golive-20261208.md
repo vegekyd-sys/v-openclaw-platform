@@ -4,9 +4,9 @@
 
 - 变更内容：PR #766（`apps/v-map`：卡片插件 `v-map-cards`、v_map 节点改成 releases 模式、skill `v-map-maintainer`）。合入 dev 的提交是 `96d3c5417f68aef0d6d4555f8b25c56d658ce2c7`。
 - 授权：Tianyi 在地图会话里说「地图这个版本我们先上一版，让线上的地图卡片可以用，按照gateway重启一次的方式做，通知monitor合入」。决定手工安装之后，又在 Monitor 会话里说「可以，按手工装继续」。
-- 上线后又做了两次不重启的更新，见「上线后的更新（都没有重启 Gateway）」一节。截至 2026-12-08 03:07 CST，V 上在用的版本如下：
+- 上线后又做了三次不重启的更新，见「上线后的更新（都没有重启 Gateway）」一节。截至 2026-12-08 15:23 CST，V 上在用的版本如下：
   - v_map `0.1.0-0714592e`
-  - 卡片 `0.1.0-ef9f37ea`
+  - 卡片 `0.1.0-f5ccf275`（PR #776：打电话 / 打车过去 / 导航）
   - 上海转发 `v-map-0.1.0-c7d0946d`
 
 ## 为什么手工装，不走 promote-to-v
@@ -187,16 +187,69 @@ staged 文件的 sha256（V 和本机一致）：
 | `plugin/surface.json`（v_map，未变） | `dffdc13ccd57923c6e78926634efd1d11e2e1718df705b02c8ef6622d8d3a224` |
 | `cards-plugin/surface.json`（未变） | `bd3e67a6a9e18b924bc1f34e4dcb534ce5b4635658cc8c80e679656410758cc0` |
 
+### 卡片按钮改成 打电话 / 打车过去 / 导航（PR #776，12-08 15:15）
+
+| 部分 | 原来 | 现在 | 来源 |
+|---|---|---|---|
+| 卡片（`/home/openclaw/.openclaw/v-map-cards/current`） | `0.1.0-ef9f37ea` | `0.1.0-f5ccf275` | PR #776，dev `39bc4492` |
+| 发布脚本（新目录，和旧的并排） | `/opt/v-map/mcp-0.1.0-mcp-2a919a86/mcp/release.mjs`（还在，节点仍从这里跑 `server.mjs`） | `/opt/v-map/mcp-0.1.0-mcp-3e0265a5/mcp/release.mjs` | 同上，`build.mjs --mcp` |
+
+**改了什么**
+- 每个地点都有三个按钮：
+  - 打电话（`tel://`）；
+  - 打车过去：quick 回调，以点的人的身份发「帮我打车去 名字（城市地址），先报价，我确认了再叫」；
+  - 导航。
+- 地址单独一行灰字，长按可复制。
+- 去掉「选这家」。
+- 旧的 `release.mjs` 会检查「我选 N.」，新卡片过不了，所以新的发布脚本装进了新目录。`server.mjs` 字节不变（`8632fd0d…`），节点没有换。
+- v_map 不用换：它的 rev 会变，只是因为 `cards.mjs` 被打包进了它的 releases，运行时用不到。
+- `cards-plugin/surface.json` 没改，工具说明里还写着「我选 N.」，留到下一次计划内的重启再改。
+
+**授权**：Tianyi「批准 不要重启gateway」（经 Monitor 转达）。
+
+**合入前**：
+- CI 在 head `ace5e295` 上全绿，用 `--match-head-commit` 合入。
+- VLab candidate /vds 通过（`lab/candidate/v-map-cards.mjs` 改为点第 2 行的「打车过去」）：
+  - 目的地卡 3 行，每行有打车过去和导航，有电话的 2 行带打电话，没有「选这家」；
+  - 点击后「帮我打车去 …，先报价，我确认了再叫」以用户身份进了同一个会话；
+  - V 发了那一家的地图卡（打电话 / 打车过去 / 导航），两张卡都有图；
+  - 共享 VLab 没动。
+
+| 时间（CST） | 事件 |
+|---|---|
+| 15:15 | 新发布脚本装进 `/opt/v-map/mcp-0.1.0-mcp-3e0265a5`（root 属主，0755/0644），和本机构建逐字节一致；旧目录没动。 |
+| 15:15:37 | **切换前**：Gateway pid 3517016，hotswap `rev`/`current` 都是 `0.1.0-ef9f37ea`，lastError 为 null。<br>`cards stage`（新脚本）：`0.1.0-f5ccf275`，check ok。 |
+| 15:15:43 | **`cards switch 0.1.0-f5ccf275`**：ok，from `0.1.0-ef9f37ea`。 |
+| 15:16 | **直调**：`tools.invoke` 不走飞书地调一次 `map_card`（pick，3 个 id），没发任何消息。<br>返回的文字版带上了电话。hotswap `rev`/`current` 都是 `0.1.0-f5ccf275`，`active` 只有这一个，lastError 为 null。 |
+| 15:16 | **私聊**：以 Tianyi 身份在私聊发「新天地附近有什么咖啡馆？（测试新版地图卡片）」。<br>V（/vds）发出新版目的地卡，带地图、每家地址和「打车过去」「导航」按钮。 |
+| 15:20:49 | **打车（只到报价）**：Tianyi 不在电脑前，没有在客户端上点按钮。改为以他的身份发出按钮会发的原话：「帮我打车去 Manner Coffee(上海新天地南北里店)（上海市马当路119号103室(新天地)），先报价，我确认了再叫」。<br>V 读了滴滴 skill，15:22 回复「滴滴 MCP Key 失效了，请用滴滴出行 App 扫码重新获取」，并附重新授权二维码。没有报价，也没有下单。 |
+| 15:23 | **复核**：Gateway pid 3517016、v-map-node pid 3519895，都和切换前相同。hotswap `rev`/`current` `0.1.0-f5ccf275`，lastError null。 |
+
+staged 文件的 sha256（V 和本机构建一致）：
+
+| 文件 | sha256 |
+|---|---|
+| `impl.mjs`（即 `card-tool.mjs`） | `a4e98228b705e37ccb92cf3a008eaa244b68258a5615ee0a3f51ce6f312f3af5` |
+| `cards.mjs` | `b35ec0f263c51d8910746816e81cfb640efba6d2902001db70a45e8193c03f90` |
+| `amap.mjs` / `feishu.mjs` / `relay.mjs` / `surface.json` | 未变（同上表） |
+| `/opt/v-map/mcp-0.1.0-mcp-3e0265a5/mcp/release.mjs` | `0a1112c18492ef00d4dd2c871f03e69f621212f2e495d7d565ae6dda9c1456b0` |
+
 ## 已知差异与待办
 
-- **「选这家」还没有真人点过。** 留给 Tianyi 在 V 私聊里点一次。点击后会以点击者的身份发「我选 N. …」，V 接着发地图卡。
+- **滴滴 MCP Key 已失效**（12-08 15:22 V 报告）：「打车过去」要等 Tianyi 用滴滴出行 App 扫 V 发来的码重新授权后才能报价。卡片这一侧已经通了。
+- **「打车过去」「打电话」还没有在手机上真人点过。** 按钮回调已在 VLab 验证过（签名的 card.action.trigger）；V 上这次是直接发原话代替的。
+- `cards-plugin/surface.json` 的工具说明还是「pick=…点了会发来「我选 N. …」」，下一次计划内重启时改掉。
+- ~~「选这家」还没有真人点过~~：PR #776 已经去掉了「选这家」。
 - ~~V 上的店名行暂时不能进高德店铺页~~：12-08 02:17 换了上海转发（c7d0946d）后已带 POI id，静态图也改走转发。
 - /vcc、worker、/vcodex 这次都没有在 V 上逐个验收；VLab candidate 跑过 worker、vds、vcodex。
 - PR #767 这次没有机会验证。
 
 ## 回退
 
-- **卡片代码（不重启）**：`node /opt/v-map/mcp-0.1.0-mcp-2a919a86/mcp/release.mjs cards rollback <rev> --cards-root /home/openclaw/.openclaw/v-map-cards`。要撤回 #774，`<rev>` 填 `0.1.0-bc21822d`。
+- **卡片代码（不重启）**：`node /opt/v-map/mcp-0.1.0-mcp-3e0265a5/mcp/release.mjs cards rollback <rev> --cards-root /home/openclaw/.openclaw/v-map-cards`（以 openclaw 身份、`/opt/node-v22.23.1/bin/node` 运行）。
+  - 要撤回 #776（回到「选这家」那一版），`<rev>` 填 `0.1.0-ef9f37ea`；
+  - 要撤回 #774，`<rev>` 填 `0.1.0-bc21822d`。
+  - 回退只是把 `current` 改回已 staged 的旧 rev，不重新检查，新旧脚本都能用。
 - **v_map 代码（不重启）**：`node …/mcp/release.mjs rollback [<rev>] --root /home/openclaw/.openclaw/v-map`。要撤回 #774，`<rev>` 填 `0.1.0-36294977`。
 - **上海转发（只重启转发）**：`ssh voice-devices-via-v 'cd /opt/v-voice-amap-relay && sudo -n ln -sfn /opt/v-voice-amap-relay/v-map-0.1.0-fdbf9e18 current.new && sudo -n mv -T current.new current && sudo -n systemctl restart v-voice-amap-relay'`。
 - **节点退回固定目录形态（只重启节点）**：
