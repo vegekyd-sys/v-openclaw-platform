@@ -3,6 +3,8 @@
 把生产 V 的某个 release 打成一个可以装到别的机器上的包：客户单独部署（Ubuntu 24.04 + systemd + 原生飞书）
 和沙盒版 Mirror V（mirror-v-portal 消费同一个包）共用。包的接口见 [CONTRACT.md](CONTRACT.md)。
 
+改安装包、出新版本、给部署方写升级说明，按 [RELEASING.md](RELEASING.md)。
+
 这条线**不改** V 自己的发布流程：`promote-to-v.mjs`、VLab、捕获和哨兵照旧。它只读 `release/captured/` 和
 `captured-store` 分支里已经捕获的 V 字节。
 
