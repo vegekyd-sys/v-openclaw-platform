@@ -715,6 +715,77 @@ sudo /opt/v/current/install/rollback.sh
 4. 私聊让 Agent「重启一下自己」：它回一句就停，约 1–3 分钟后私聊收到「V 自重启 …：成功，Gateway 已就绪」，随后它接着回话。
 5. 在 Agent 里直接跑 `sudo v-ctl reconfigure`，被拒绝（退出码 3），提示里有 `sudo v-self-restart`。
 
+### 8.8 两个 Agent：管理版和员工版（`V_DUAL_AGENT=1`），从 `2026.12.09` 版起
+
+适用：全员都在用 Agent，但老板的财务、人事、合同不能让员工看到（车脉：超级小顾和小顾；做法同米奥的管理小奥和员工小奥）。同一个飞书应用后面两个 Agent，靠回复卡片左下角的 Agent 名区分。
+
+- **员工版**就是现在这个 Agent，原地不动：id、工作区、会话、定时任务、群都照旧，它是默认 Agent。
+  - 它**不是 root**：命令在本机节点 `V staff exec` 上以 `v-staff` 用户运行，没有 sudo，进程里没有任何 key。
+  - 文件工具只能碰自己的工作区。
+  - 模型只有 DeepSeek（/vds、Worker）。/vcc、/vcodex 用的是老板自己的账号，不给员工版。
+  - 会话、跨会话、主机控制、secrets、桌面、全局 skill 这些工具都关掉。
+  - 老板的飞书用户授权在网关用户的 `~/.lark-cli` 里，员工版打不开；它自己的 lark-cli 只有机器人身份。
+- **管理版**是新加的，只给老板和名单里的人。
+  - 工作区在第一次打开时从员工版完整拷贝一份（0700），之后各写各的。
+  - 有 sudo、`v-self-restart`、/vcc、/vcodex。
+  - 能搜员工版的记忆、看员工版的会话，反过来不行。
+- **路由**：名单里的人（`V_MANAGEMENT_ALLOW_FROM`，老板总在内）私聊默认是管理版；`V_MANAGEMENT_GROUPS` 里的群是管理版；其余都是员工版。一个群由哪个 Agent 服务由管理员定，整群一起切，不按人切。
+
+**开之前**：
+
+1. 客户机已经升到带这一节的版本（8.5）。`grep -c '^V_DUAL_AGENT=' /etc/v/install.env` 是 0，Agent 一切正常。
+2. 向客户要三样东西：
+   - 管理版名单：飞书全名，用 `sudo v-ctl feishu-owner` 查 open_id；
+   - 一开始就归管理版的群：chat_id；
+   - 管理版的名字，例如「超级小顾」。
+3. 先备份：`sudo v-ctl backup`。
+
+**打开**：选没人跟 Agent 说话的时候做，会重启一次网关。
+
+```bash
+sudo sh -c 'printf "%s\n" "V_DUAL_AGENT=1" "V_MANAGEMENT_AGENT_NAME=超级小顾" "V_MANAGEMENT_ALLOW_FROM=ou_xxx,ou_yyy" "V_MANAGEMENT_GROUPS=oc_xxx" >> /etc/v/install.env'
+sudo v-ctl reconfigure 2>&1 | sudo tee /root/v-dual-agent-on.log
+```
+
+**通过**时看到：
+- `"step":"configure"` 里有 `"dualAgent":{"on":true,…,"init":{"created":true,"files":N,…}}`；
+- `{"step":"staff-services","ok":true,…}`；
+- `{"step":"memory-check",…"ok":true}`；
+- `systemctl is-active v-staff-acl v-staff-node v-memory-indexer` 三个都是 active。
+
+**不通过**：把日志最后 40 行发回来。要回到一个 Agent，见下面「关掉」。
+
+**验收**：两个方向都要过，测试机上已按同样的问法验过。
+
+1. 名单里的人私聊问「你是哪个 Agent？」，卡片左下角是 `Agent: <管理版名字>`。名单外的同事私聊，左下角是员工版的名字。
+2. 让员工版执行 `id -un; sudo -n true; echo $?`：输出 `v-staff`，sudo 失败。
+3. 让员工版分别 `ls ~openclaw/.openclaw/workspace-management`、`cat /etc/v/secrets.env`、`cat ~openclaw/.lark-cli/config.json`：都是 Permission denied。
+4. 让员工版用 apply_patch 在工作区外建文件：报 `Path escapes sandbox root`。
+5. 让员工版用 write 工具写 `work/hello.py`，再执行它：能执行，说明 v-staff-acl 在起作用。
+6. 让管理版 `sudo -n true`：成功。
+7. 让管理版 `memory_search` 员工版记忆里的一句话：能搜到，路径带 `../workspace/`。
+8. 让管理版 `sessions_list`：能看到 `agent:makaron:` 的会话。
+9. 让员工版搜管理版记忆里的一句话：搜不到。让它调 `sessions_list`：没有这个工具。
+
+**切换一个群**：
+- 名单里的人私聊管理版说「把 XX 群交给你」或「交回员工版」。管理版执行 `sudo v-ctl agent-route --group <oc_…> --to management|staff --by <他的 open_id>`，立即生效：只重载飞书通道，不重启网关。
+- 每次切换记一行到 `/var/lib/v-distro/agent-route.log`。
+- 名单外的人让它切，命令会拒绝：`--by must be the owner or someone in V_MANAGEMENT_ALLOW_FROM`。
+- 私聊用 `--dm <ou_…>`。
+
+**员工版要用某个 key**（例如 Makaron）：`install.env` 写 `V_STAFF_ENV_KEYS=MAKARON_API_KEY`，然后 reconfigure。员工版的命令能读到这些 key，所以只给业务上必须的。
+
+**员工版要用浏览器**：设 `V_STAFF_BROWSER=1`。本机 Chrome 带着老板的登录，先确认里面没有敏感登录。
+
+**关掉**（回到一个 Agent）：
+- `install.env` 删掉 `V_DUAL_AGENT=1`，再 `sudo v-ctl reconfigure`。员工节点和 ACL 服务会停掉并删除；管理版工作区留在原处，不删。
+- 升级失败，或 `rollback.sh` 回到 2026.12.09 之前的版本，也会回到一个 Agent：rollback 会停掉员工节点。
+
+**安装包不管、要在客户机上另做的**：
+- 员工版记忆里原有的敏感内容（例如财务）：按客户确认的清单移到管理版。打开前就在员工版工作区里的内容，安装包不会动；它只保证员工版拿不到管理版的东西。
+- 定时任务在两个 Agent 之间的拆分。
+- 告诉同事新用法。
+
 ---
 
 ## V Browser：客户的 Agent 操作老板自己电脑上的 Chrome
