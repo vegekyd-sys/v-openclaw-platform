@@ -386,12 +386,13 @@ test('dual agent: the existing agent stays (same id and workspace) and is the de
   assert.equal(mgmt.tools, undefined, 'management keeps the defaults: host exec, sudo, every model');
 });
 
-test('dual agent: staff exec runs on the local non-root node, files stay in its workspace, Worker pool only', () => {
+test('dual agent: staff exec runs on the local non-root node, files stay in its workspace, DeepSeek only (/vds, Worker)', () => {
   const staff = make(DUAL).agents.entries.makaron;
   assert.deepEqual(staff.tools.exec, { host: 'node', node: 'V staff exec', security: 'full', ask: 'off' });
   assert.deepEqual(staff.tools.fs, { workspaceOnly: true });
-  assert.deepEqual(staff.model, { primary: 'deepseek/deepseek-flash' });
-  assert.deepEqual(staff.modelPolicy, { allow: ['deepseek/deepseek-flash'] });
+  assert.deepEqual(staff.model, { primary: 'deepseek/vds-deepseek-flash', fallbacks: ['deepseek/deepseek-flash'] });
+  assert.deepEqual(staff.modelPolicy.allow.sort(), ['deepseek/deepseek-flash', 'deepseek/vds-deepseek-flash']);
+  assert.ok(!staff.modelPolicy.allow.some((x) => /openai|anthropic/.test(x)), 'no /vcodex, no /vcc');
   for (const t of ['gateway', 'cron', 'openclaw', 'secrets', 'sessions_list', 'sessions_history', 'sessions_send', 'conversations_send', 'skill_workshop', 'desktop_handoff_request', 'computer', 'file_fetch', 'browser']) assert.ok(staff.tools.deny.includes(t), t);
   assert.ok(!make({ ...DUAL, V_STAFF_BROWSER: '1' }).agents.entries.makaron.tools.deny.includes('browser'));
 });

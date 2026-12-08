@@ -166,8 +166,8 @@ export function geminiRelay(env) {
  * and the people listed in V_MANAGEMENT_ALLOW_FROM. Its own DMs and the groups in V_MANAGEMENT_GROUPS
  * route to it (`bindings`, as on V); everything else stays with the staff agent.
  * The staff agent is never root: its exec runs on a local node host as STAFF.user (vctl staff-*),
- * its file tools stay in its workspace, and it uses the Worker pool only, because the Codex and
- * Claude Code harnesses run commands on this host themselves.
+ * its file tools stay in its workspace. It has /vds and the Worker pool (with exec on a node, Codex's
+ * own shell is hidden and Codex gets node_exec), not /vcodex or /vcc: those run on the owner's accounts.
  */
 export const MANAGEMENT_ID = 'management';
 export const STAFF = Object.freeze({ user: 'v-staff', home: '/home/v-staff', nodeName: 'V staff exec' });
@@ -239,6 +239,8 @@ export function createConfig(o) {
   const vcc = !!o.claudeCommand;
   const codex = vds || vcodex;
   const m = modelSetup(preset, env, vds);
+  // DeepSeek (/vds and the Worker pool) only: /vcodex and /vcc run on the owner's own accounts.
+  const ownModels = Object.keys(m.models);
   if (vcodex) {
     const vc = vcodexSetup();
     m.providers.openai = vc.provider;
@@ -501,8 +503,10 @@ export function createConfig(o) {
     const staffId = Object.keys(cfg.agents.entries)[0];
     const staff = cfg.agents.entries[staffId];
     staff.default = true;
-    staff.model = { primary: m.fastModel };
-    staff.modelPolicy = { allow: [m.fastModel] };
+    // /vds as on V (Tianyi 2026-12-09): with exec on a node, OpenClaw hides Codex's own shell and Codex gets
+    // node_exec only (plugins/codex-harness.md), so its commands land on the staff node too.
+    staff.model = m.model;
+    staff.modelPolicy = { allow: ownModels };
     // browser: the host's Chrome runs as the Gateway user with the owner's sign-ins (desktop takeover);
     // there is no per-agent profile limit in 2026.9.1, so staff gets it only when asked for.
     const deny = [...STAFF_DENY, ...(env.V_STAFF_BROWSER === '1' ? [] : ['browser'])];
