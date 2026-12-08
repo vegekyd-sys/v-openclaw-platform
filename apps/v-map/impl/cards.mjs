@@ -1,7 +1,7 @@
 // The map cards, as plain functions (no I/O): a Feishu card (schema 2.0) and the text for channels
 // without cards. Two kinds:
 //   place: one place — a static map with its marker, name, distance, rating, price, today's hours,
-//          the address (in a code block, which Feishu gives a copy button), the phone number, and
+//          the address (a line of its own, for a long press to copy), the phone number, and
 //          the actions.
 //   pick:  2–6 places — one static map with numbered markers and, per place, the name (tapping it
 //          opens the store's Amap page), the facts line, the address (copyable, as above) and the
@@ -68,8 +68,9 @@ function button(label, type, { url, value }) {
 const tappable = (elements, url) => ({ tag: "interactive_container", width: "fill", corner_radius: "8px", has_border: false, padding: "0px", behaviors: [{ type: "open_url", default_url: url }], elements });
 const buttonRow = (buttons) => ({ tag: "column_set", flex_mode: "none", horizontal_spacing: "8px", columns: buttons.map((b) => ({ tag: "column", width: "auto", vertical_align: "center", elements: [b] })) });
 
-// The address in a code block: Feishu gives it a copy button, so it goes into other apps whole.
-const addressBlock = (p) => (p.address ? { tag: "markdown", content: "```\n" + esc(p.address).replace(/\n/gu, " ") + "\n```" } : null);
+// The address on a line of its own, outside the tappable area and with nothing else in it, so a
+// long press copies the address alone (Feishu cards have no copy action; a code block looked heavy).
+const addressBlock = (p) => (p.address ? { tag: "markdown", content: `<font color='grey'>${esc(p.address).replace(/\n/gu, " ")}</font>` } : null);
 
 function actions(p, { expiresAt, chatType }) {
   const tel = dialNumber(p.phone);
