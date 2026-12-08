@@ -258,7 +258,7 @@ export async function checkCardsRelease(dir, pluginRoot) {
   const work = fs.mkdtempSync(path.join(os.tmpdir(), "vmap-cards-check-"));
   const placesFile = path.join(work, "places.json");
   const ids = ["0123456789a0", "0123456789a1", "0123456789a2"];
-  fs.writeFileSync(placesFile, JSON.stringify(ids.map((id, i) => [id, { name: `测试咖啡${i}`, lat: 31.2 + i / 1000, lng: 121.4 + i / 1000, address: `测试路 ${i} 号` }])));
+  fs.writeFileSync(placesFile, JSON.stringify(ids.map((id, i) => [id, { name: `测试咖啡${i}`, lat: 31.2 + i / 1000, lng: 121.4 + i / 1000, address: `测试路 ${i} 号`, phone: "021-0000000" }])));
   const keyFile = path.join(work, "key");
   fs.writeFileSync(keyFile, "check-key\n", { mode: 0o600 });
   const sent = [];
@@ -287,7 +287,10 @@ export async function checkCardsRelease(dir, pluginRoot) {
     const card = sent[0] ? JSON.parse(sent[0].content) : null;
     if (card?.schema !== "2.0") problems.push("pick: not a schema 2.0 card");
     const text = JSON.stringify(card ?? {});
-    if (!ids.every((id, i) => text.includes(`我选 ${i + 1}. 测试咖啡${i}（id ${id}）`))) problems.push("pick: a row cannot be picked (no quick callback with 「我选 N. 名字（id …）」)");
+    // Every row: 「打车过去」 (a quick callback naming the place) and 「导航」; 「打电话」 where there is a number.
+    if (!ids.every((_, i) => text.includes(`"q":"帮我打车去 测试咖啡${i}（`))) problems.push("pick: a row has no 「打车过去」 (quick callback with 「帮我打车去 名字（地址）…」)");
+    if ((text.match(/uri\.amap\.com\/navigation/gu) ?? []).length < ids.length) problems.push("pick: a row has no navigation button");
+    if (!text.includes("tel://021-0000000")) problems.push("pick: no 「打电话」 for a place with a phone number");
     if (!text.includes("img_check")) problems.push("pick: no map picture");
     const place = await impl.tools.map_card(feishu, "call_2", { kind: "place", ids: [ids[0]] });
     const placeCard = JSON.stringify(sent[1] ? JSON.parse(sent[1].content) : {});

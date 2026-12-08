@@ -17,7 +17,7 @@ description: Change and ship V's own map tool (v_map lookups and map_card cards,
 ## 能改什么
 
 - 可以改：`impl/*.mjs` 里的查询、文字、结构化数据、卡片布局和文案。
-- 不能改（检查会拒绝）：工具名 `map`；把 `at` 放进模型能看到的参数；让来电者的位置出现在给模型的内容、结构化数据、日志或状态文件里；往 stdout/stderr 打印；目的地卡片不能点选。
+- 不能改（检查会拒绝）：工具名 `map`；把 `at` 放进模型能看到的参数；让来电者的位置出现在给模型的内容、结构化数据、日志或状态文件里；往 stdout/stderr 打印；卡片上的地点缺「打车过去」或「导航」，或者有电话却没有「打电话」。
 - 改 `plugin/surface.json`（工具说明、参数）可以，但 `switch` 会提示「要重启节点」——只重启节点（几秒），不重启 Gateway。`cards-plugin/surface.json` 改了要重启 Gateway，先问 Tianyi。
 - 隐私规则本身不在这里：Gateway 的守卫只允许 `tools.invoke` 直调带 `at`，发布改不了它。
 
@@ -40,7 +40,7 @@ node $R cards switch <rev> --cards-root <v-map-cards 插件目录>
 ## 怎么验证
 
 1. `status` 里 `current` 是新 rev；切换后第一次正常回答会把它记为 `last-good`（`history.log` 有 `proven`）。
-2. 在 Tianyi 私聊（不在业务群）问一次「上海新天地附近的咖啡，发卡片让我选」：要有 v_map 结果、一张目的地卡片；点「选这家」后 V 接着发地图卡片。
+2. 在 Tianyi 私聊（不在业务群）问一次「上海新天地附近的咖啡，发卡片让我选」：要有 v_map 结果、一张目的地卡片，每家带地址、「打电话」「打车过去」「导航」。点「打车过去」后 V 用滴滴先报价，**不要确认下单**。
 3. 卡片：`openclaw gateway call v-map-cards.hotswap.status` 看到新 rev 在用。
 
 ## 出问题

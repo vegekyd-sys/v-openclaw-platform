@@ -1,6 +1,7 @@
 // The map cards (impl/cards.mjs) and the map_card tool (impl/card-tool.mjs): Feishu gets a native
-// card (static map uploaded as the bot, navigation buttons, pick rows that post 「我选 …」 as the
-// person who taps); other channels get text; the caller's position is never drawn or linked.
+// card (static map uploaded as the bot; per place the address, 「打电话」, 「打车过去」 (posts a ride request
+// as the person who taps) and 「导航」); other channels get text; the caller's position is never
+// drawn or linked.
 import assert from "node:assert/strict";
 import { spawnSync } from "node:child_process";
 import fs from "node:fs";
@@ -12,7 +13,7 @@ import { fileURLToPath } from "node:url";
 import { createImpl } from "../impl/card-tool.mjs";
 import { createAmap } from "../impl/amap.mjs";
 import { createRelayLookup, createRelayServer } from "../impl/relay.mjs";
-import { cardText, feishuCard, pickText, staticMapUrl } from "../impl/cards.mjs";
+import { cardText, dialNumber, feishuCard, rideText, staticMapUrl } from "../impl/cards.mjs";
 
 const here = path.dirname(fileURLToPath(import.meta.url));
 const PLACES = [0, 1, 2].map((i) => ({ id: `0123456789a${i}`, name: `测试咖啡${i}`, lat: 31.2 + i / 1000, lng: 121.4 + i / 1000, address: `测试路 ${i} 号`, rating: { value: 4.6, of: 5 }, hours: { span: "08:00–22:00", day: "2026-12-07" }, phone: "021-1234567" }));
@@ -48,19 +49,39 @@ test("static map: the places' markers only, numbered for a pick", () => {
   assert.equal(one.searchParams.get("location"), "121.400000,31.200000");
 });
 
-test("pick card: one row per place, 「选这家」 posts 「我选 N. 名字（id …）」, a navigation link each", () => {
+const buttons = (card) => card.body.elements.filter((e) => e.tag === "column_set").map((row) => row.columns.map((c) => c.elements[0]));
+const labels = (row) => row.map((b) => [b.text.content, b.type]);
+
+test("pick card: per place the address on its own line, then 打电话 / 打车过去 / 导航; no 「选这家」", () => {
   const card = feishuCard({ kind: "pick", places: PLACES, metres: [120, 450, 1300], imageKey: "img", today: "2026-12-07", expiresAt: 1, chatType: "p2p" });
   const text = JSON.stringify(card);
   assert.equal(card.schema, "2.0");
+  const rows = buttons(card);
+  assert.equal(rows.length, 3);
   for (const [i, p] of PLACES.entries()) {
-    assert.ok(text.includes(JSON.stringify({ oc: "ocf1", k: "quick", a: "feishu.payload.button", q: pickText(i, p), c: { e: 1, t: "p2p" } }).slice(1, -1)));
+    assert.deepEqual(labels(rows[i]), [["打电话", "primary_filled"], ["打车过去", "default"], ["导航", "default"]]);
+    assert.equal(rows[i][0].behaviors[0].default_url, "tel://021-1234567");
+    assert.deepEqual(rows[i][1].behaviors, [{ type: "callback", value: { oc: "ocf1", k: "quick", a: "feishu.payload.button", q: rideText(p), c: { e: 1, t: "p2p" } } }]);
+    assert.match(rows[i][2].behaviors[0].default_url, /uri\.amap\.com\/navigation/u);
+    // the address alone on its line (a long press copies just it), outside the tappable area
+    assert.ok(card.body.elements.some((e) => e.tag === "markdown" && e.content === `<font color='grey'>${p.address}</font>`));
   }
-  assert.equal(pickText(1, PLACES[1]), "我选 2. 测试咖啡1（id 0123456789a1）");
+  assert.equal(rideText({ ...PLACES[1], city: "上海市" }), "帮我打车去 测试咖啡1（上海市测试路 1 号），先报价，我确认了再叫");
+  assert.doesNotMatch(text, /选这家|我选|```/u);
   assert.match(text, /120 m · 4\.6 分 · 今天 08:00–22:00/u);
   assert.equal((text.match(/uri\.amap\.com\/navigation/gu) ?? []).length, 3);
   // yesterday's hours are not shown as today's
   assert.doesNotMatch(JSON.stringify(feishuCard({ kind: "pick", places: PLACES, today: "2026-12-08" })), /今天/u);
-  assert.match(cardText({ kind: "pick", places: PLACES, today: "2026-12-07" }), /^1\. 测试咖啡0[\s\S]*回复序号选择。$/u);
+  assert.match(cardText({ kind: "pick", places: PLACES, today: "2026-12-07" }), /^1\. 测试咖啡0[\s\S]*电话 021-1234567[\s\S]*回复序号选择。$/u);
+});
+
+test("no phone number: 「打车过去」 leads; the dialled number is the first Amap lists", () => {
+  const [row] = buttons(feishuCard({ kind: "place", places: [{ ...PLACES[0], phone: "" }], today: "2026-12-07" }));
+  assert.deepEqual(labels(row), [["打车过去", "primary_filled"], ["导航", "default"]]);
+  assert.equal(dialNumber("021-63355999;13800000000"), "021-63355999");
+  assert.equal(dialNumber("（021）6335 5999"), "02163355999");
+  assert.equal(dialNumber("暂无"), null);
+  assert.equal(dialNumber(undefined), null);
 });
 
 test("map_card on Feishu: static map uploaded as the bot, card sent to the conversation", async () => {
@@ -108,13 +129,16 @@ test("cards release path: stage, check, switch; a release whose pick rows cannot
   fs.cpSync(path.join(here, "..", "impl"), path.join(src, "impl"), { recursive: true });
   fs.cpSync(path.join(here, "..", "cards-plugin"), path.join(src, "cards-plugin"), { recursive: true });
   const f = path.join(src, "impl", "cards.mjs");
-  fs.writeFileSync(f, fs.readFileSync(f, "utf8").replace("export const pickText = (i, place) => `我选 ${i + 1}. ${place.name}（id ${place.id}）`;", "export const pickText = (i, place) => `选 ${place.name}`;"));
+  const RIDE = "export const rideText = (place) => `帮我打车去 ${place.name}（${[place.city, place.address].filter(Boolean).join(\"\")}），先报价，我确认了再叫`;";
+  const original = fs.readFileSync(f, "utf8");
+  assert.ok(original.includes(RIDE));
+  fs.writeFileSync(f, original.replace(RIDE, "export const rideText = (place) => `打车`;"));
   const bad = cli("stage", src);
   assert.equal(bad.code, 1);
-  assert.ok(bad.out.check.problems.some((p) => /cannot be picked|pick card is off/u.test(p)), JSON.stringify(bad.out)); // its own self-test or the check
+  assert.ok(bad.out.check.problems.some((p) => /打车过去|pick card is off/u.test(p)), JSON.stringify(bad.out)); // its own self-test or the check
   assert.equal(cli("switch", bad.out.rev).code, 1);
   // a wording change is fine and takes over `current`
-  fs.writeFileSync(f, fs.readFileSync(f, "utf8").replace("export const pickText = (i, place) => `选 ${place.name}`;", "export const pickText = (i, place) => `我选 ${i + 1}. ${place.name}（id ${place.id}）`;").replace("点「选这家」告诉 V 你的选择。", "点「选这家」告诉 V。"));
+  fs.writeFileSync(f, original.replace("点店名看详情。", "点店名进高德。"));
   const good = cli("stage", src);
   assert.equal(good.code, 0, JSON.stringify(good.out));
   assert.equal(cli("switch", good.out.rev).out.ok, true);
@@ -162,26 +186,24 @@ test("relay /staticmap: the picture comes through the relay as bytes; an old rel
   await assert.rejects(createAmap({ key: "k", fetchImpl: w.fetchImpl }).staticMap({ places: PLACES }), /amap-INVALID_USER_KEY/u);
 });
 
-test("store pages: a row opens the store's Amap page (its POI id), 「导航」 is a bordered button; the place card links the page too", () => {
+test("store pages: a row's name opens the store's Amap page (its POI id); the place card links the page too", () => {
   const withPoi = PLACES.map((p, i) => ({ ...p, poi: `B0TEST000${i}` }));
   const pick = feishuCard({ kind: "pick", places: withPoi, today: "2026-12-07" });
-  const rows = pick.body.elements.filter((e) => e.tag === "column_set");
-  assert.equal(rows.length, 3);
-  for (const [i, row] of rows.entries()) {
-    const [left, right] = row.columns;
-    assert.equal(left.elements[0].tag, "interactive_container");
-    assert.equal(left.elements[0].behaviors[0].default_url, `https://uri.amap.com/poidetail?poiid=B0TEST000${i}&callnative=1`);
-    assert.deepEqual(right.elements.map((b) => [b.text.content, b.type]), [["选这家", "primary_filled"], ["导航", "default"]]);
+  const names = pick.body.elements.filter((e) => e.tag === "interactive_container");
+  assert.equal(names.length, 3);
+  for (const [i, c] of names.entries()) {
+    assert.equal(c.behaviors[0].default_url, `https://uri.amap.com/poidetail?poiid=B0TEST000${i}&callnative=1`);
+    assert.match(c.elements[0].content, new RegExp(`^\\*\\*${i + 1}\\. 测试咖啡${i}\\*\\*`, "u"));
   }
   assert.match(JSON.stringify(pick), /点店名看详情/u);
   const place = feishuCard({ kind: "place", places: [withPoi[0]], imageKey: "img", today: "2026-12-07" });
   const text = JSON.stringify(place);
-  assert.match(text, /"content":"店铺详情"[\s\S]*poidetail\?poiid=B0TEST0000/u);
-  assert.doesNotMatch(text, /在高德查看/u);
-  // without an Amap POI id: no row link, the marker page instead
+  assert.match(text, /poidetail\?poiid=B0TEST0000[^\]]*\],"elements":\[\{"tag":"markdown","content":"[^"]*店铺详情 ›/u);
+  assert.match(text, /电话 \[021-1234567\]\(tel:\/\/021-1234567\)/u);
+  // without an Amap POI id: no row link; the place card's picture opens the marker page instead
   const bare = feishuCard({ kind: "pick", places: PLACES, today: "2026-12-07" });
-  assert.equal(bare.body.elements.find((e) => e.tag === "column_set").columns[0].elements[0].tag, "markdown");
-  assert.match(JSON.stringify(feishuCard({ kind: "place", places: [PLACES[0]], today: "2026-12-07" })), /在高德查看/u);
+  assert.equal(bare.body.elements.filter((e) => e.tag === "interactive_container").length, 0);
+  assert.match(JSON.stringify(feishuCard({ kind: "place", places: [PLACES[0]], imageKey: "img", today: "2026-12-07" })), /uri\.amap\.com\/marker/u);
   // an id that is not Amap's shape gives no link
   assert.doesNotMatch(JSON.stringify(feishuCard({ kind: "pick", places: [{ ...PLACES[0], poi: "x\"><a" }, PLACES[1]], today: "2026-12-07" })), /poidetail/u);
 });

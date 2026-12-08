@@ -110,8 +110,12 @@ v_map 每次都带 MCP `structuredContent`，模型直接拿数据（`impl.mjs` 
 ### 卡片：`map_card`
 
 节点上的 MCP server 拿不到会话和飞书凭据，所以卡片由 Gateway 上一个很小的插件 `v-map-cards` 发，工具名 `map_card`：
-- `{kind: "place", ids: [id], metres?: [m]}`：地图卡。高德静态图（只画这个地点）、名字、地址、距离、评分、人均、今天的营业时间、电话；按钮「导航」（高德导航）和「店铺详情」（高德的店铺页：照片、评价、营业时间，手机上装了高德就直接开 App；地点没有高德 POI id 时退成「在高德查看」）。点图也进店铺页。
-- `{kind: "pick", ids: [2–6 个 id], metres?: [...]}`：目的地卡。一张静态图，标号 1–N；每家一行，点店名那一块进高德店铺页，右边「选这家」（实心）+「导航」（带框）。点「选这家」用 OpenClaw 飞书的 quick 回调，以**点的人**的身份在同一个会话里发「我选 N. 名字（id …）」，V 接着办（比如发地图卡、查路线）。24 小时后点无效。
+- 每个地点都一样（2026-12-08 Tianyi 定）：电话和地址最重要。
+  - **地址**单独一行灰字，不和别的内容放在一起、也不在可点区域里，手机上长按能只复制出地址，贴到别的软件里。飞书卡片没有复制动作；代码块能复制，但在手机上太重，没用。
+  - 三个按钮：**打电话**（实心，`tel://` 链接，拨高德列的第一个号码；只在手机上能拨）、**打车过去**（带框，用 OpenClaw 飞书的 quick 回调，以**点的人**的身份在同一个会话里发「帮我打车去 名字（城市地址），先报价，我确认了再叫」，V 用滴滴官方 skill 办，24 小时后点无效）、**导航**（带框，高德导航，从手机自己的位置出发）。没有电话时「打车过去」变成实心。
+  - 原来的「选这家」去掉了：选了再出一张卡没有用。
+- `{kind: "place", ids: [id], metres?: [m]}`：地图卡。高德静态图（只画这个地点）、距离、评分、人均、今天的营业时间、「店铺详情 ›」（高德的店铺页：照片、评价，手机上装了高德就直接开 App；点图也进店铺页，没有高德 POI id 时点图进高德的标点页）、一行可点的电话、地址、三个按钮。
+- `{kind: "pick", ids: [2–6 个 id], metres?: [...]}`：目的地卡。一张静态图，标号 1–N；每家：店名和概况（点了进高德店铺页）、地址、三个按钮。
 - 静态图：高德 `restapi /v3/staticmap`（同一把 Web key，scale 1，约 75 KB），先经上海转发取（新增 `POST /staticmap`，回原始图片字节；旧版转发回 404 就从 V 直接取），再以机器人身份上传到飞书（`im/v1/images`，卡片不能引用外部图片）。卡片最多等图 2.5 s（`imageWaitMs`）：没到就先发不带图的，图到了再把**同一张卡片**改成带图的（`details.image` 为 `"later"`）。取不到图卡片照样能用，`details.imageWhy` 写原因（不含 key 和 URL）。
   - 为什么这么做：从 VLab（新加坡）直连高德，scale 2 的图（282 KB）要 58 s，scale 1（74 KB）6–9 s，一次查询 2.4 s（2026-12-07 22:00 CST 前后实测）。Node 的 `fetch` 每个地址只等 250 ms，从新加坡连高德全部超时（`UND_ERR_CONNECT_TIMEOUT`），所以图和查询一样走 `amap.mjs` 自己的连接（每个地址 3 s、长连接）。
 - 不是飞书的会话（Telegram、语音、CLI）：返回 `{sent: false, text}`，模型把文字发出去（序号列表，「回复序号选择」）。
@@ -127,7 +131,7 @@ v_map 每次都带 MCP `structuredContent`，模型直接拿数据（`impl.mjs` 
 | `map_card`（Gateway 插件） | 插件目录（热换外壳的 `releases/<rev>/`、`current`） | 外壳每次调用跟随 `current` | 新 rev 导入或自检失败时外壳不换，旧的继续用 |
 
 `mcp/release.mjs`：
-- `stage <apps/v-map>`：复制实现进 `releases/<rev>/`，在子进程里用假高德离线检查。拒绝：改工具名、参数里出现 `at`、schema 不封闭、说明超过 160 字、来电者坐标（WGS84/GCJ、5–6 位小数）出现在内容/结构化数据/写的文件里、往 stdout/stderr 打印、`find` 没地点或没导航链接。卡片（`cards stage`）用假高德和假飞书检查：目的地卡每行能点、点了说「我选 N. …」、有图、地图卡有导航、Telegram 退文字、不认识的 id 拒绝、注册面和已装的外壳一致。
+- `stage <apps/v-map>`：复制实现进 `releases/<rev>/`，在子进程里用假高德离线检查。拒绝：改工具名、参数里出现 `at`、schema 不封闭、说明超过 160 字、来电者坐标（WGS84/GCJ、5–6 位小数）出现在内容/结构化数据/写的文件里、往 stdout/stderr 打印、`find` 没地点或没导航链接。卡片（`cards stage`）用假高德和假飞书检查：目的地卡每家有「打车过去」（quick 回调说「帮我打车去 名字（…」）、有导航、有电话的有「打电话」、有图、地图卡有导航、Telegram 退文字、不认识的 id 拒绝、注册面和已装的外壳一致。
 - `switch <rev>`：先经真实转发查一次「上海外滩」（`--node-config` 给出节点的环境），通过才改 `current`。注册面（工具说明、参数）变了会报 `needsNodeRestart`——只重启节点，不重启 Gateway。
 - `rollback [<rev>]`：回到 `last-good` 或指定 rev。
 - `history.log` 只记 rev、动作和原因，不记请求内容。
@@ -181,7 +185,7 @@ Tianyi 同意把上海机器当 VLab 用之后，开发阶段就换上了新版�
 2. 上海转发换成带 `/staticmap` 的版本（`build.mjs --relay`，做法同下面「插件形态」第 6 步；旧的查询接口逐字节不变）。不换也能用，只是图从 V 直取，经常要「先发卡片、后补图」。一张图约 75 KB；上海机器上行约 3 Mbit、还承载语音设备，一张图约占 0.2 s。
 3. 卡片插件 `v-map-cards`：`node apps/v-map/build.mjs <dir> --cards` 装到 `/opt/v-map/cards`（或 openclaw 可写的目录，V 才能自己换 rev），主配置和 `worker-openclaw.json` 两份都加：`plugins.load.paths` 加插件目录，`plugins.allow` 加 `v-map-cards`，`plugins.entries.v-map-cards = {enabled: true, config: {placesFile: <V_MAP_STATE_DIR>/places.json, keyFile, relayUrls: [<同 V_MAP_RELAY_URLS>]}}`（与 VLab candidate 一致）。**这一步要重启一次 Gateway**（9.1 插件工具清单启动时锁死），之后卡片代码热换。用 `--while-stopped` 停机时写配置。
 4. skill：`skill/SKILL.md` 装进 V 的 skills。
-5. 核对：`v-map-cards.hotswap.status`；Tianyi 私聊里一次「附近咖啡发卡片让我选」→ 点一行 → 地图卡；四个 harness 各一次（/vcc 在 VLab 测不了，见下）。
+5. 核对：`v-map-cards.hotswap.status`；Tianyi 私聊里一次「附近咖啡发卡片让我选」→ 目的地卡；四个 harness 各一次（/vcc 在 VLab 测不了，见下）。
 
 **插件形态**（不推荐，开关都要重启 Gateway）。第一次装要重启一次 Gateway（9.1 的工具清单在启动时锁死）。那一次要装的：
 
