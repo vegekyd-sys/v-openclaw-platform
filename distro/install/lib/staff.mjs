@@ -21,6 +21,9 @@ import crypto from 'node:crypto';
 export const STAFF = Object.freeze({ user: 'v-staff', home: '/home/v-staff', nodeName: 'V staff exec' });
 export const MANAGEMENT_ID = 'management';
 export const NODE_UNIT = 'v-staff-node.service';
+// The ACL keeper starts first: OpenClaw's file tools create files 0600 (staff-acl-watch.py).
+export const ACL_UNIT = 'v-staff-acl.service';
+export const UNITS = Object.freeze([ACL_UNIT, NODE_UNIT]);
 export const ROUTE_LOG = 'agent-route.log';
 
 export const dualEnabled = (env) => String(env?.V_DUAL_AGENT ?? '').trim() === '1';

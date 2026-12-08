@@ -1349,15 +1349,17 @@ function cmdUnits() {
   } else removeVBrowserUnits();
   // The staff agent's exec node exists only while V_DUAL_AGENT=1 (staff.mjs).
   const dualOn = staff.dualEnabled(allEnv()) && fs.existsSync(path.join(tpl, 'staff', staff.NODE_UNIT));
-  if (dualOn) {
-    const text = staff.fillUnit(fs.readFileSync(path.join(tpl, 'staff', staff.NODE_UNIT), 'utf8'), {
-      ...vars, '@STAFF_USER@': staff.STAFF.user, '@STAFF_HOME@': staff.STAFF.home, '@WORKSPACE@': P.workspace, '@NODE_NAME@': staff.STAFF.nodeName,
-    });
-    fs.writeFileSync(path.join(P.units, staff.NODE_UNIT), text, { mode: 0o644 });
-    written.push(staff.NODE_UNIT);
-  } else if (fs.existsSync(path.join(P.units, staff.NODE_UNIT))) {
-    if (!process.env.V_NO_SYSTEMCTL) spawnSync('systemctl', ['disable', '--now', staff.NODE_UNIT], { stdio: 'ignore' });
-    fs.rmSync(path.join(P.units, staff.NODE_UNIT), { force: true });
+  for (const unit of staff.UNITS) {
+    if (dualOn) {
+      const text = staff.fillUnit(fs.readFileSync(path.join(tpl, 'staff', unit), 'utf8'), {
+        ...vars, '@STAFF_USER@': staff.STAFF.user, '@STAFF_HOME@': staff.STAFF.home, '@WORKSPACE@': P.workspace, '@NODE_NAME@': staff.STAFF.nodeName,
+      });
+      fs.writeFileSync(path.join(P.units, unit), text, { mode: 0o644 });
+      written.push(unit);
+    } else if (fs.existsSync(path.join(P.units, unit))) {
+      if (!process.env.V_NO_SYSTEMCTL) spawnSync('systemctl', ['disable', '--now', unit], { stdio: 'ignore' });
+      fs.rmSync(path.join(P.units, unit), { force: true });
+    }
   }
   // The agent's sudo and `sudo v-self-restart`, the other half of the unit's NoNewPrivileges=false (agent-admin.mjs).
   const admin = installAgentAdmin({ user: P.user, prefix: P.prefix, home: P.home, agentId: readJson(path.join(P.current, 'manifest.json')).agentId || 'makaron', root: process.env.V_ADMIN_ROOT || '' });
@@ -1547,6 +1549,8 @@ async function cmdStaffServices(opts) {
   const paired = () => (openclawCli(['devices', 'list', '--json']).paired ?? []);
   let deviceId = staffDeviceId();
   const steps = [];
+  run('systemctl', ['enable', staff.ACL_UNIT]);
+  run('systemctl', ['restart', staff.ACL_UNIT]);
   // Old entries under the same name (a reinstall made a new key) would make exec.node ambiguous.
   for (const d of paired().filter((x) => x.displayName === name && x.deviceId !== deviceId)) { openclawCli(['devices', 'remove', d.deviceId, '--json']); steps.push(`removed old device ${d.deviceId.slice(0, 12)}`); }
   if (!deviceId || !paired().some((x) => x.deviceId === deviceId)) {

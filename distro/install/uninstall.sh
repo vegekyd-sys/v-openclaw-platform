@@ -41,7 +41,7 @@ done
 if [ "$DRY" -eq 0 ] && grep -qs '/openclaw-gateway\.service' /proc/self/cgroup; then echo "uninstall: refused inside the Gateway (the agent's own exec); a person runs it from an SSH shell" >&2; exit 3; fi
 [ "$YES" -eq 1 ] || [ "$DRY" -eq 1 ] || { echo "uninstall: pass --dry-run to see the plan, or --yes to remove V" >&2; exit 2; }
 
-UNITS="openclaw-gateway.service v-staff-node.service v-memory-indexer.service openclaw-desktop.service v-desktop-handoff.service openclaw-cua-node.service v-cloudflared.service v-browser-gateway.service v-browser-broker.service v-browser-cdp-proxy.service"
+UNITS="openclaw-gateway.service v-staff-node.service v-staff-acl.service v-memory-indexer.service openclaw-desktop.service v-desktop-handoff.service openclaw-cua-node.service v-cloudflared.service v-browser-gateway.service v-browser-broker.service v-browser-cdp-proxy.service"
 VB_USER=vbrowser
 V_HOME="$(getent passwd "$V_USER" | cut -d: -f6 || true)"
 PORT="$(sed -n 's/^V_GATEWAY_PORT=//p' /etc/v/install.env 2>/dev/null | tail -1)"; PORT="${PORT:-18789}"

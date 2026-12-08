@@ -121,3 +121,11 @@ test('the node unit runs as the staff user, without the Gateway token, and fills
   assert.match(unit, /^EnvironmentFile=-\/etc\/v\/staff\.env$/m);
   assert.throws(() => staff.fillUnit(tpl, {}), /unfilled/);
 });
+
+test('the ACL keeper unit runs the watcher on the staff workspace for both users', () => {
+  assert.deepEqual([...staff.UNITS], ['v-staff-acl.service', 'v-staff-node.service']);
+  const tpl = fs.readFileSync(new URL('../systemd/staff/v-staff-acl.service', import.meta.url), 'utf8');
+  const unit = staff.fillUnit(tpl, { '@PREFIX@': '/opt/v', '@USER@': 'openclaw', '@STAFF_USER@': 'v-staff', '@WORKSPACE@': '/home/openclaw/.openclaw/workspace' });
+  assert.match(unit, /staff-acl-watch\.py \/home\/openclaw\/\.openclaw\/workspace openclaw v-staff$/m);
+  assert.ok(fs.existsSync(new URL('./staff-acl-watch.py', import.meta.url)));
+});
