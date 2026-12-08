@@ -46,6 +46,8 @@ systemctl restart openclaw-gateway.service
 "${VCTL[@]}" health --deadline-ms 600000
 "${VCTL[@]}" overlay-plugins --restart
 "${VCTL[@]}" desktop-services
+# V_DUAL_AGENT=1: the staff agent's exec node (paired once, then its own credential); removed when off.
+"${VCTL[@]}" staff-services
 # Starts V Browser when it is on; removes its units when it was turned off.
 "${VCTL[@]}" vbrowser-services
 if [ "$TUNNEL" -eq 1 ]; then systemctl enable -q v-cloudflared.service; systemctl restart v-cloudflared.service; fi
