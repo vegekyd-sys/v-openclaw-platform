@@ -915,7 +915,7 @@ async function writeConfig(opts = {}) {
   if (fs.existsSync(file)) fs.copyFileSync(file, `${file}.before-vctl`);
   Object.assign(cfg, keptFromLiveConfig(fs.existsSync(file) ? readJson(file) : null));
   fs.writeFileSync(file, `${JSON.stringify(cfg, null, 2)}\n`, { mode: 0o600 });
-  run('chown', [`${P.user}:${P.user}`, file, `${file}.before-vctl`].filter((f) => fs.existsSync(f)));
+  run('chown', [`${P.user}:${P.user}`, ...[file, `${file}.before-vctl`].filter((f) => fs.existsSync(f))]);
   return { cfg, env, profile, tools, file, releaseDir };
 }
 
