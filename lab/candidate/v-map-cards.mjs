@@ -4,8 +4,9 @@
 //     a broken release written by hand goes back to last-good on its own.
 //   - the map_card plugin (Gateway side, hot-swap) with a real model turn on Feishu (mock):
 //     v_map find → map_card pick (static map uploaded, 3 tappable rows) → a simulated tap
-//     (signed card.action.trigger) arrives as 「我选 2. …」 in the same session → V sends the
-//     place card with the navigation button.
+//     of row 2's 「打车过去」 (signed card.action.trigger) arrives as 「帮我打车去 <名字>（<地址>）…」 in
+//     the same session → V sends that place's card (打电话 / 打车过去 / 导航). No ride is booked: the
+//     prompt keeps V off any ride tool.
 //   MAP_HARNESS = worker | vds | vcodex     MAP_SKIP_TURN = 1 (release path only)
 //   MAP_TRIGGER = 1: instead, does V send cards unprompted? The same natural questions (no word
 //     「卡片」) with v_map's card hint off, then (release switch, nothing restarts) on; each in a fresh session.
@@ -281,7 +282,7 @@ const CARD_PROMPT = [
   "1. 调用 v_map，action 为 find，query 为「咖啡」，near 为「上海新天地」。",
   "2. 调用 map_card，kind 为 pick，ids 为结果里前 3 家的 id（按结果顺序），metres 为这 3 家的距离（米）。",
   "3. 只回复一行：CARDS_SENT。",
-  "之后如果我发来「我选 N. 名字（id …）」，就调用 map_card，kind 为 place，ids 只放那个 id，然后只回复一行：PICKED <名字>。",
+  "之后如果我发来「帮我打车去 名字（地址）…」：这是测试，不要叫车，不要用任何打车、滴滴或别的工具，只调用 map_card，kind 为 place，ids 只放那一家的 id（第 1 步结果里的），然后只回复一行：RIDE <名字>。",
 ].join("\n");
 
 // ------------------------------------------------------------------ MAP_TRIGGER: unprompted cards
@@ -295,7 +296,8 @@ const QUESTIONS = [
   { q: "上海博物馆在哪", want: "place" },
   { q: "从人民广场走到新天地要多久", want: "none" },
 ];
-const cardKind = (card) => (JSON.stringify(card ?? {}).includes("我选 1.") ? "pick" : "place");
+const rideButtons = (card) => buttons(card).filter((b) => b.text?.content === "打车过去" && b.behaviors?.some((x) => x.type === "callback"));
+const cardKind = (card) => (rideButtons(card).length >= 2 ? "pick" : "place");
 // The turn is over when the last message is the assistant's text and nothing changed for 9 s.
 async function waitTurnEnd(key, since, timeoutMs = 300_000) {
   let last = [], prev = "", still = 0;
@@ -455,29 +457,32 @@ try {
       const sent = await waitReply(dmKey(), ev.at, /CARDS_SENT/u);
       c.firstReply = sent.reply && redact(sent.reply).slice(0, 200);
       c.firstTools = S.toolCalls(sent.transcript).map((x) => x.name);
-      const pick = cardsIn(S.DM_CHAT).slice(before).find((m) => JSON.stringify(m.card ?? {}).includes("我选 1."));
+      const pick = cardsIn(S.DM_CHAT).slice(before).find((m) => cardKind(m.card) === "pick");
       assert(pick, `no pick card in the DM; tools=${JSON.stringify(c.firstTools)} reply=${c.firstReply} log=${JSON.stringify(cand.logSince(mark, /map_card|v-map-cards/u, 6))}`);
       // The picture may come after the card (patched into it): wait for it a while.
       const withMap = (id) => S.maybeUntil(async () => cardsIn(S.DM_CHAT).find((m) => m.id === id && /img_mock_/u.test(JSON.stringify(m.card ?? {}))) ?? null, { timeoutMs: 45_000, intervalMs: 1000 });
       const pickMapAt = Date.now();
       const pickWithMap = await withMap(pick.id);
       c.pickMapWaitMs = pickWithMap ? Date.now() - pickMapAt : null;
-      const pickButtons = buttons(pick.card).filter((b) => b.behaviors?.some((x) => x.type === "callback"));
-      c.pickCard = { title: pick.card.header?.title?.content, rows: pickButtons.length, image: Boolean(pickWithMap), navLinks: (JSON.stringify(pick.card).match(/uri\.amap\.com\/navigation/gu) ?? []).length, distances: /\d+ m|\d+(\.\d)? km/u.test(JSON.stringify(pick.card)) };
-      assert.equal(c.pickCard.rows, 3, "the pick card has no 3 tappable rows");
-      const chosen = pickButtons.find((b) => b.behaviors.find((x) => x.type === "callback").value.q.startsWith("我选 2."));
-      const value = chosen.behaviors.find((x) => x.type === "callback").value;
-      c.tapped = value.q;
-      const pickedName = /^我选 2\. (.+)（id [0-9a-f]{12}）$/u.exec(value.q)?.[1];
+      const pickButtons = rideButtons(pick.card);
+      const pickText = JSON.stringify(pick.card);
+      c.pickCard = { title: pick.card.header?.title?.content, rows: pickButtons.length, image: Boolean(pickWithMap), navLinks: (pickText.match(/uri\.amap\.com\/navigation/gu) ?? []).length, callLinks: (pickText.match(/"default_url":"tel:\/\/[\d+-]+"/gu) ?? []).length, distances: /\d+ m|\d+(\.\d)? km/u.test(pickText), oldPick: /选这家|我选/u.test(pickText) };
+      assert.equal(c.pickCard.rows, 3, "the pick card has no 3 「打车过去」 buttons");
+      assert.equal(c.pickCard.navLinks, 3, "the pick card has no 3 navigation buttons");
+      assert.equal(c.pickCard.oldPick, false, "the old 「选这家」 is still there");
+      const value = pickButtons[1].behaviors.find((x) => x.type === "callback").value;
+      c.tapped = redact(value.q);
+      const pickedName = /\*\*2\. (.+?)\*\*/u.exec(pick.card.body.elements.map((e) => e.elements?.[0]?.content ?? e.content ?? "").join("\n"))?.[1];
+      assert(pickedName && value.q.startsWith(`帮我打车去 ${pickedName}（`) && value.q.endsWith("先报价，我确认了再叫"), `row 2's ride text is off: ${c.tapped}`);
       const click = await cardClick({ messageId: pick.id, chatId: S.DM_CHAT, value });
       c.clickHttp = click.status;
-      const picked = await waitReply(dmKey(), click.at, /PICKED/u);
+      const picked = await waitReply(dmKey(), click.at, /RIDE/u);
       c.secondReply = picked.reply && redact(picked.reply).slice(0, 200);
       c.userTurnSeen = picked.transcript.some((m) => m.role === "user" && (m.text ?? "").includes(value.q));
       c.secondTools = S.toolCalls(picked.transcript).map((x) => x.name);
       const place = cardsIn(S.DM_CHAT).find((m) => m.at >= click.at - 1000 && m.card?.header?.title?.content === pickedName);
       const placeWithMap = place ? await withMap(place.id) : null;
-      c.placeCard = place ? { title: place.card.header.title.content, image: Boolean(placeWithMap), nav: buttons(place.card).some((b) => b.behaviors?.some((x) => x.type === "open_url" && /uri\.amap\.com\/navigation\?to=/u.test(x.default_url))) } : null;
+      c.placeCard = place ? { title: place.card.header.title.content, image: Boolean(placeWithMap), buttons: buttons(place.card).map((b) => b.text?.content), nav: buttons(place.card).some((b) => b.behaviors?.some((x) => x.type === "open_url" && /uri\.amap\.com\/navigation\?to=/u.test(x.default_url))) } : null;
       c.imageWhy = [...new Set([...JSON.stringify([sent.transcript, picked.transcript]).matchAll(/imageWhy\\?"\s*:\s*\\?"([\w -]+)/gu)].map((m) => m[1]))];
       c.images = [...(cand.fake.images ?? new Map()).values()].map((i) => i.bytes);
       c.session = (await cand.sessionEntry(dmKey()))?.agentHarnessId ?? null;
