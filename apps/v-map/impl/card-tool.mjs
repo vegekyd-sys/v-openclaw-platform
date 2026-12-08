@@ -100,8 +100,8 @@ export async function createImpl({ config = {}, host = {}, store = {}, fetchImpl
             patch.finally(() => store.pending.delete(patch));
           }
           const said = kind === "pick"
-            ? `已发目的地卡片（${places.length} 个候选）。不用再逐个列出；用户点「选这家」会发来「我选 N. 名字（id …）」，到时先用 map_card（kind=place，ids=[那个 id]）发那一家的地图卡片，再接着办（比如 v_map route）。`
-            : `已发地图卡片：${places[0].name}（带导航按钮）。不用再重复地址和链接。`;
+            ? `已发目的地卡片（${places.length} 个候选，每家带地址、打电话、打车过去、导航）。不用再逐个列出。用户点「打车过去」会发来「帮我打车去 名字（地址），先报价…」，按那句话用滴滴打车办。`
+            : `已发地图卡片：${places[0].name}（带地址、打电话、打车过去、导航）。不用再重复地址、电话和链接。`;
           return result(said, { ok: true, sent: true, kind, channel, messageId, image, ...(early?.via ? { imageVia: early.via } : {}), ...(imageWhy ? { imageWhy } : {}), ms: now() - started });
         } catch (error) {
           const code = /feishu (\w+ \S+) failed: (\d+)/u.exec(String(error?.message))?.slice(1).join(" ") ?? "send-failed";
@@ -110,8 +110,8 @@ export async function createImpl({ config = {}, host = {}, store = {}, fetchImpl
       },
     },
     async selfTest() {
-      const card = feishuCard({ kind: "pick", places: [{ id: "0123456789ab", name: "甲", lat: 31.2, lng: 121.4 }, { id: "0123456789ac", name: "乙", lat: 31.21, lng: 121.41 }], today: "2026-01-01" });
-      if (card.schema !== "2.0" || !JSON.stringify(card).includes("我选 2. 乙（id 0123456789ac）")) throw new Error("pick card is off");
+      const card = feishuCard({ kind: "pick", places: [{ id: "0123456789ab", name: "甲", lat: 31.2, lng: 121.4 }, { id: "0123456789ac", name: "乙", lat: 31.21, lng: 121.41, address: "某路 1 号" }], today: "2026-01-01" });
+      if (card.schema !== "2.0" || !JSON.stringify(card).includes("帮我打车去 乙（某路 1 号）")) throw new Error("pick card is off");
     },
   };
 }
