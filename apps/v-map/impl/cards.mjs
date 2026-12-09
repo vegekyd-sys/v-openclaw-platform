@@ -81,9 +81,21 @@ function actions(p, { expiresAt, chatType }) {
   ]);
 }
 
+/** Validated Dianping mobile shop page URL (no-login H5, auto-prompts Dianping app), or null. */
+const DIANPING_URL = /^https:\/\/m\.dianping\.com\/(?:shop\/\d{4,16}|shopshare\/[A-Za-z0-9]{12,32})$/u;
+export const dianpingLink = (place) => (DIANPING_URL.test(String(place?.dianpingUrl ?? "")) ? String(place.dianpingUrl) : null);
+
+/** Preferred store detail link: Dianping mobile page when matched, else Amap POI page. */
+export function placeDetail(place) {
+  const dp = dianpingLink(place);
+  if (dp) return { url: dp, source: "dianping" };
+  const amap = detailLink(place);
+  return amap ? { url: amap, source: "amap" } : null;
+}
+
 /**
  * @param kind place | pick
- * @param places [{id, name, lat, lng, city?, address?, rating?, price?, hours?, phone?, poi?}] (GCJ-02)
+ * @param places [{id, name, lat, lng, city?, address?, rating?, price?, hours?, phone?, poi?, dianpingUrl?}] (GCJ-02)
  * @param metres distances in the same order (optional)
  * @param imageKey the uploaded static map (optional: the card works without it)
  */
@@ -93,11 +105,11 @@ export function feishuCard({ kind, places, metres = [], imageKey, title, today, 
   const push = (...e) => elements.push(...e.filter(Boolean));
   if (kind === "place") {
     const p = places[0];
-    const page = detailLink(p);
-    if (image) push(tappable([image], page ?? markerLink(p)));
+    const page = placeDetail(p);
+    if (image) push(tappable([image], page?.url ?? markerLink(p)));
     const facts = factsLine(p, metres[0], today);
     const tel = dialNumber(p.phone);
-    if (page) push(tappable([{ tag: "markdown", content: [facts, "<font color='grey'>店铺详情 ›</font>"].filter(Boolean).join("\n") }], page));
+    if (page) push(tappable([{ tag: "markdown", content: [facts, `<font color='grey'>${page.source === "dianping" ? "大众点评详情 ›" : "店铺详情 ›"}</font>`].filter(Boolean).join("\n") }], page.url));
     else if (facts) push({ tag: "markdown", content: facts });
     if (tel) push({ tag: "markdown", content: `电话 [${esc(p.phone)}](tel://${tel})` });
     push(addressBlock(p), actions(p, { expiresAt, chatType }));
@@ -106,10 +118,12 @@ export function feishuCard({ kind, places, metres = [], imageKey, title, today, 
   push(image);
   places.forEach((p, i) => {
     if (i > 0) push({ tag: "hr" });
-    const text = [`**${i + 1}. ${esc(p.name)}**${detailLink(p) ? " <font color='grey'>›</font>" : ""}`, factsLine(p, metres[i], today)].filter(Boolean).join("\n");
-    push(detailLink(p) ? tappable([{ tag: "markdown", content: text }], detailLink(p)) : { tag: "markdown", content: text }, addressBlock(p), actions(p, { expiresAt, chatType }));
+    const page = placeDetail(p);
+    const badge = page ? (page.source === "dianping" ? " <font color='grey'>大众点评 ›</font>" : " <font color='grey'>›</font>") : "";
+    const text = [`**${i + 1}. ${esc(p.name)}**${badge}`, factsLine(p, metres[i], today)].filter(Boolean).join("\n");
+    push(page ? tappable([{ tag: "markdown", content: text }], page.url) : { tag: "markdown", content: text }, addressBlock(p), actions(p, { expiresAt, chatType }));
   });
-  push({ tag: "markdown", content: `<font color='grey'>${places.some((p) => detailLink(p)) ? "点店名看详情。" : ""}「打车过去」由 V 用滴滴叫车：先报价，你确认后才下单。</font>` });
+  push({ tag: "markdown", content: `<font color='grey'>${places.some((p) => placeDetail(p)) ? "点店名看详情。" : ""}「打车过去」由 V 用滴滴叫车：先报价，你确认后才下单。</font>` });
   return { schema: "2.0", config: { update_multi: true }, header: { title: plain(title || `${places.length} 个候选`), template: "blue" }, body: { elements } };
 }
 

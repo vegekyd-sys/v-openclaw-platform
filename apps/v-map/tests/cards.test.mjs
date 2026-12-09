@@ -10,7 +10,7 @@ import path from "node:path";
 import test from "node:test";
 import { fileURLToPath } from "node:url";
 
-import { createImpl } from "../impl/card-tool.mjs";
+import { createImpl, dianpingMobileUrl, matchesDianpingTitle } from "../impl/card-tool.mjs";
 import { createAmap } from "../impl/amap.mjs";
 import { createRelayLookup, createRelayServer } from "../impl/relay.mjs";
 import { cardText, dialNumber, feishuCard, rideText, staticMapUrl } from "../impl/cards.mjs";
@@ -206,4 +206,88 @@ test("store pages: a row's name opens the store's Amap page (its POI id); the pl
   assert.match(JSON.stringify(feishuCard({ kind: "place", places: [PLACES[0]], imageKey: "img", today: "2026-12-07" })), /uri\.amap\.com\/marker/u);
   // an id that is not Amap's shape gives no link
   assert.doesNotMatch(JSON.stringify(feishuCard({ kind: "pick", places: [{ ...PLACES[0], poi: "x\"><a" }, PLACES[1]], today: "2026-12-07" })), /poidetail/u);
+});
+
+test("Dianping mobile URL normalization, title matching and card rendering", () => {
+  assert.equal(dianpingMobileUrl("https://www.dianping.com/shop/22311104/photos"), "https://m.dianping.com/shop/22311104");
+  assert.equal(dianpingMobileUrl("http://m.dianping.com/shop/128346843?msource=applemaps"), "https://m.dianping.com/shop/128346843");
+  assert.equal(dianpingMobileUrl("https://www.dianping.com/shop/l811Wh6mvC4cOYSo/photos"), "https://m.dianping.com/shopshare/l811Wh6mvC4cOYSo");
+  assert.equal(dianpingMobileUrl("https://m.dianping.com/ugcdetail/296011306"), null);
+
+  assert.equal(matchesDianpingTitle({ name: "PAOPAO Bakery&Cafe(新天地时尚店)", address: "马当路245号新天地时尚二期B1层" }, "【PAOPAO Bakery&Café(新天地店)】电话_地址_价格_新天地/马当路面包蛋糕团购"), true);
+  assert.equal(matchesDianpingTitle({ name: "% Arabica阿拉比卡咖啡(新天地时尚I店)", address: "兴业路123弄" }, "【% Arabica阿拉比卡咖啡(新天地时尚I店)】电话_地址_淮海路咖啡团购"), true);
+  assert.equal(matchesDianpingTitle({ name: "星巴克(复兴广场店)", address: "马当路388号SOHO复兴广场C座" }, "【星巴克(复兴广场店)】电话_地址_新天地/马当路咖啡团购"), true);
+  assert.equal(matchesDianpingTitle({ name: "赫咖啡", address: "马当路67号新天地时尚二期B1层" }, "【蘭赫咖啡(城东路店)】电话_地址_惠南镇商圈咖啡团购"), false);
+  assert.equal(matchesDianpingTitle({ name: "星巴克(复兴广场店)", address: "马当路388号" }, "【星巴克(南京西路店)】电话_地址_静安寺咖啡团购"), false);
+
+  const dpPlaces = [
+    { ...PLACES[0], poi: "B0TEST0000", dianpingUrl: "https://m.dianping.com/shop/22311104" },
+    { ...PLACES[1], poi: "B0TEST0001" },
+  ];
+  const pick = feishuCard({ kind: "pick", places: dpPlaces, today: "2026-12-07" });
+  const containers = pick.body.elements.filter((e) => e.tag === "interactive_container");
+  assert.equal(containers[0].behaviors[0].default_url, "https://m.dianping.com/shop/22311104");
+  assert.match(containers[0].elements[0].content, /大众点评 ›/u);
+  assert.equal(containers[1].behaviors[0].default_url, "https://uri.amap.com/poidetail?poiid=B0TEST0001&callnative=1");
+  const place = feishuCard({ kind: "place", places: [dpPlaces[0]], imageKey: "img", today: "2026-12-07" });
+  assert.match(JSON.stringify(place), /https:\/\/m\.dianping\.com\/shop\/22311104[^\]]*\],"elements":\[\{"tag":"markdown","content":"[^"]*大众点评详情 ›/u);
+});
+
+test("map_card Dianping resolution: parallel lookup, persistent disk cache and async patchCard", async () => {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), "vmap-dp-"));
+  const places = [
+    { id: "0123456789a0", poi: "B0FFH9H1J5", name: "星巴克(复兴广场店)", city: "上海市", address: "马当路388号SOHO复兴广场", lat: 31.2158, lng: 121.4745, phone: "021-63152605" },
+    { id: "0123456789a1", poi: "B0J6SS1MTC", name: "PAOPAO Bakery&Cafe(新天地时尚店)", city: "上海市", address: "马当路245号新天地时尚二期", lat: 31.2166, lng: 121.4753, phone: "18101952794" },
+  ];
+  const placesFile = path.join(dir, "places.json");
+  fs.writeFileSync(placesFile, JSON.stringify(places.map(({ id, ...p }) => [id, p])));
+  const keyFile = path.join(dir, "key");
+  fs.writeFileSync(keyFile, "test-key\n", { mode: 0o600 });
+  let geminiCalls = 0, dpDelayMs = 0;
+  const sent = [], patched = [];
+  const json = (body) => ({ ok: true, status: 200, headers: new Headers({ "content-type": "application/json" }), json: async () => body });
+  const fetchImpl = async (url, init = {}) => {
+    const u = String(url);
+    if (u.includes("generativelanguage.googleapis.com")) {
+      geminiCalls++;
+      if (dpDelayMs) await new Promise((r) => setTimeout(r, dpDelayMs));
+      const body = String(init.body ?? "");
+      const uri = body.includes("星巴克") ? "https://redirect.test/sbux" : "https://redirect.test/paopao";
+      return json({ candidates: [{ groundingMetadata: { groundingChunks: [{ web: { title: "dianping.com", uri } }] } }] });
+    }
+    if (u === "https://redirect.test/sbux") return { ok: false, status: 302, headers: new Headers({ location: "http://m.dianping.com/shop/22311104?msource=applemaps" }) };
+    if (u === "https://redirect.test/paopao") return { ok: false, status: 302, headers: new Headers({ location: "https://www.dianping.com/shop/l811Wh6mvC4cOYSo/photos" }) };
+    if (u === "https://m.dianping.com/shop/22311104") return { ok: true, status: 200, url: u, headers: new Headers(), text: async () => "<title>【星巴克(复兴广场店)】电话_地址_新天地</title>" };
+    if (u === "https://m.dianping.com/shopshare/l811Wh6mvC4cOYSo") return { ok: true, status: 200, url: u, headers: new Headers(), text: async () => "<title>【PAOPAO Bakery&Café(新天地店)】电话_地址_马当路</title>" };
+    if (u.startsWith("https://restapi.amap.com/v3/staticmap")) return { ok: true, status: 200, headers: new Headers({ "content-type": "image/png" }), arrayBuffer: async () => new Uint8Array([1, 2, 3]).buffer };
+    if (u.includes("tenant_access_token")) return json({ code: 0, tenant_access_token: "t", expire: 7200 });
+    if (u.includes("/im/v1/images")) return json({ code: 0, data: { image_key: "img_v3_map" } });
+    if (u.includes("/im/v1/messages/om_card")) { patched.push(JSON.parse(JSON.parse(init.body).content)); return json({ code: 0 }); }
+    if (u.includes("/im/v1/messages")) { sent.push(JSON.parse(JSON.parse(init.body).content)); return json({ code: 0, data: { message_id: "om_card" } }); }
+    return { ok: false, status: 404, headers: new Headers(), json: async () => ({ code: 404 }) };
+  };
+  const ctx = { messageChannel: "feishu", deliveryContext: { to: "chat:oc_group" }, config: { channels: { feishu: { appId: "cli_test", appSecret: "test-secret" } } } };
+
+  // 1) Slow Dianping (> imageWaitMs): card goes out with Amap fallback, then patches in Dianping links
+  dpDelayMs = 80;
+  const store1 = {};
+  const impl1 = await createImpl({ config: { placesFile, keyFile, googleApiKey: "g-test", imageWaitMs: 25 }, store: store1, fetchImpl });
+  const r1 = await impl1.tools.map_card(ctx, "c1", { kind: "pick", ids: places.map((p) => p.id) });
+  assert.equal(r1.details.dianping.pending, true);
+  assert.match(JSON.stringify(sent[0]), /uri\.amap\.com\/poidetail\?poiid=B0FFH9H1J5/u);
+  await Promise.all([...store1.pending]);
+  assert.equal(patched.length, 1);
+  assert.match(JSON.stringify(patched[0]), /https:\/\/m\.dianping\.com\/shop\/22311104/u);
+  assert.match(JSON.stringify(patched[0]), /https:\/\/m\.dianping\.com\/shopshare\/l811Wh6mvC4cOYSo/u);
+  assert.equal(geminiCalls, 2);
+
+  // 2) Fresh instance reads disk cache: 0ms, zero new Gemini calls, first frame already has Dianping links
+  const impl2 = await createImpl({ config: { placesFile, keyFile, googleApiKey: "g-test", imageWaitMs: 25 }, store: {}, fetchImpl });
+  const r2 = await impl2.tools.map_card(ctx, "c2", { kind: "pick", ids: places.map((p) => p.id) });
+  assert.equal(r2.details.dianping.cached, 2);
+  assert.equal(r2.details.dianping.matched, 2);
+  assert.equal(r2.details.dianping.pending, false);
+  assert.equal(geminiCalls, 2, "served from persistent disk cache");
+  assert.match(JSON.stringify(sent[1]), /https:\/\/m\.dianping\.com\/shop\/22311104/u);
+  assert.match(JSON.stringify(sent[1]), /https:\/\/m\.dianping\.com\/shopshare\/l811Wh6mvC4cOYSo/u);
 });
