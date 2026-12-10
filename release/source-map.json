@@ -2891,6 +2891,27 @@
     },
     {
       "layer": "core",
+      "path": "openclaw-tools-BODVdJQD.js",
+      "sha256": "9b4edd18c836e4dc40427214010b86e3c7409d26166c9299a528948fe85b8557",
+      "source": "versa:66fbf2a543b",
+      "note": "sessions-search-one-call (2026-12-09): an antigravity turn in Tianyi's Feishu DM spent 18.5-35.9 s per sessions_search (02:41-02:45 CST) - the tool listed every visible session (makaron 41,971) and then called sessions.search 200 keys at a time, 202 serial calls, each re-running the index dirty check (49 ms) and the whole-agent FTS match (~50 ms) on the Gateway thread; sessions.search accepts up to 50,000 sessionKeys (bound as one JSON array past 200), sessions_search sends each agent's visible keys in one call and falls back to 200 keys a call when a Gateway rejects that as invalid params; OPENCLAW_V_SESSIONS_SEARCH_ONE_CALL=0 keeps 200 keys a call (versa/port-sessions-search-one-call-20261209, on b6b6a3a8348); not on V until promoted"
+    },
+    {
+      "layer": "core",
+      "path": "session-transcript-search-pRB2YScP.js",
+      "sha256": "9312446cd5b0c27a2370bcf9397a20611026faed82e6ee6634b9d90fe2b2f3c4",
+      "source": "versa:66fbf2a543b",
+      "note": "sessions-search-one-call (2026-12-09): an antigravity turn in Tianyi's Feishu DM spent 18.5-35.9 s per sessions_search (02:41-02:45 CST) - the tool listed every visible session (makaron 41,971) and then called sessions.search 200 keys at a time, 202 serial calls, each re-running the index dirty check (49 ms) and the whole-agent FTS match (~50 ms) on the Gateway thread; sessions.search accepts up to 50,000 sessionKeys (bound as one JSON array past 200), sessions_search sends each agent's visible keys in one call and falls back to 200 keys a call when a Gateway rejects that as invalid params; OPENCLAW_V_SESSIONS_SEARCH_ONE_CALL=0 keeps 200 keys a call (versa/port-sessions-search-one-call-20261209, on b6b6a3a8348); not on V until promoted"
+    },
+    {
+      "layer": "core",
+      "path": "src-B9mb84px.js",
+      "sha256": "0b41c84fd1a9aaf397a84d72f532666176e976c2e5ca00429624819e28053898",
+      "source": "versa:66fbf2a543b",
+      "note": "sessions-search-one-call (2026-12-09): an antigravity turn in Tianyi's Feishu DM spent 18.5-35.9 s per sessions_search (02:41-02:45 CST) - the tool listed every visible session (makaron 41,971) and then called sessions.search 200 keys at a time, 202 serial calls, each re-running the index dirty check (49 ms) and the whole-agent FTS match (~50 ms) on the Gateway thread; sessions.search accepts up to 50,000 sessionKeys (bound as one JSON array past 200), sessions_search sends each agent's visible keys in one call and falls back to 200 keys a call when a Gateway rejects that as invalid params; OPENCLAW_V_SESSIONS_SEARCH_ONE_CALL=0 keeps 200 keys a call (versa/port-sessions-search-one-call-20261209, on b6b6a3a8348); not on V until promoted"
+    },
+    {
+      "layer": "core",
       "path": "prepare.runtime-D3AbdIWf.js",
       "sha256": "76aaac7c34f2efa46b246e2a9e6a9d3cb80b09f1fd5059905cf0e1a1e5a431ed",
       "source": "versa:8f7d76ff7c9",
