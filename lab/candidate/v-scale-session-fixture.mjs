@@ -25,6 +25,13 @@ export function buildVScaleSessionDatabase({
   orphanWindows = 4700,
   orphanEventsPerWindow = 25,
   orphanEventBytes = 5200,
+  // "DELETE" builds the bulk rows with a rollback journal and switches to WAL afterwards, so the
+  // build peaks at about one database size instead of two (a 5 GB WAL that the final checkpoint
+  // copies into a 5 GB main file). The result is the same WAL database.
+  buildJournalMode = "WAL",
+  // every Nth cloned row carries a label (1 = all). V has 745 labeled of 43,633 rows (2026-12-10), ~1 in 58;
+  // a non-null label after entry_json makes a label-column scan walk that row's whole overflow chain
+  labelEvery = 1,
 }) {
   assert(!fs.existsSync(dstPath), `private database already exists at ${dstPath}`);
   fs.mkdirSync(path.dirname(dstPath), { recursive: true });
@@ -52,7 +59,7 @@ export function buildVScaleSessionDatabase({
   for (const tr of master.filter((m) => m.type === "trigger" && !shadow(m.tbl_name))) dst.exec(tr.sql);
   for (const v of master.filter((m) => m.type === "view")) dst.exec(v.sql);
   dst.exec(`PRAGMA user_version = ${src.prepare("PRAGMA user_version").get().user_version}`);
-  dst.exec("PRAGMA journal_mode = WAL");
+  dst.exec(`PRAGMA journal_mode = ${buildJournalMode === "DELETE" ? "DELETE" : "WAL"}`);
   src.close();
 
   const nodeCols = dst.prepare("PRAGMA table_info(session_nodes)").all().map((c) => c.name);
@@ -86,7 +93,8 @@ export function buildVScaleSessionDatabase({
     const sessionKey = `agent:makaron:subagent:${randomUUID()}`;
     const updatedAt = now - Math.floor(Math.random() * 30 * day);
     const entry = { ...t.entry, sessionId, updatedAt, label: `${t.entry.label ?? "subagent"}-${i}` };
-    const r = { ...t.row, session_key: sessionKey, current_session_id: sessionId, entry_json: JSON.stringify(entry), updated_at: updatedAt, label: entry.label };
+    if (i % labelEvery !== 0) delete entry.label;
+    const r = { ...t.row, session_key: sessionKey, current_session_id: sessionId, entry_json: JSON.stringify(entry), updated_at: updatedAt, label: entry.label ?? null };
     insNode.run(...nodeCols.map((c) => r[c] ?? null));
     if (t.window) {
       const w = { ...t.window, session_id: sessionId, session_key: sessionKey, primary_conversation_id: null, created_at: updatedAt, updated_at: updatedAt };
@@ -112,10 +120,11 @@ export function buildVScaleSessionDatabase({
     }
   }
   dst.exec("COMMIT");
+  if (buildJournalMode === "DELETE") dst.exec("PRAGMA journal_mode = WAL");
   dst.exec("PRAGMA wal_checkpoint(TRUNCATE)");
-  const size = dst.prepare("SELECT count(*) n, sum(length(entry_json)) b, avg(length(entry_json)) a FROM session_nodes").get();
+  const size = dst.prepare("SELECT count(*) n, sum(length(entry_json)) b, avg(length(entry_json)) a, sum(label IS NOT NULL) l FROM session_nodes").get();
   const orphan = dst.prepare("SELECT count(*) n FROM session_windows WHERE session_id NOT IN (SELECT current_session_id FROM session_nodes)").get().n;
   const transcriptMb = Math.round(dst.prepare("SELECT sum(length(event_json)) b FROM transcript_events").get().b / 1048576);
   dst.close();
-  return { templates: templates.length, cloned: made, sessions: size.n, entryMb: Math.round(size.b / 1048576), avgEntryKb: Math.round(size.a / 1024), orphanWindows: orphan, orphanEvents, transcriptMb, dbMb: Math.round(fs.statSync(dstPath).size / 1048576) };
+  return { templates: templates.length, cloned: made, sessions: size.n, labeled: size.l, entryMb: Math.round(size.b / 1048576), avgEntryKb: Math.round(size.a / 1024), orphanWindows: orphan, orphanEvents, transcriptMb, dbMb: Math.round(fs.statSync(dstPath).size / 1048576) };
 }
