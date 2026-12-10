@@ -107,13 +107,13 @@
       "source": "apps/v-session-relay/plugin/core/copy.js",
       "target": "extensions/v-session-relay/core/copy.js",
       "before": null,
-      "after": "af1644a85c2e0610457b14a1cfc3734054d4412fa8d99f293f79e9888dfa6064"
+      "after": "969e595f63ce9e6e980b7312930dd5aa50a6faf293712419f612410a22114921"
     },
     {
       "source": "apps/v-session-relay/plugin/core/engine.js",
       "target": "extensions/v-session-relay/core/engine.js",
       "before": null,
-      "after": "670bdcc702feb57274315f7e229b3c1051a8ef009bf598e724ee463dff27fc9f"
+      "after": "decb10a1024fd66625dc19b6f34a7dc2d3ade120b66d03aacac2a532a9eba8ad"
     },
     {
       "source": "apps/v-session-relay/plugin/core/guard.js",
@@ -125,13 +125,13 @@
       "source": "apps/v-session-relay/plugin/core/host.js",
       "target": "extensions/v-session-relay/core/host.js",
       "before": null,
-      "after": "a2c4a8d71011d78ceb7e1a7cc51d08b525aea4e8659dbe41baacaeacfda587d8"
+      "after": "409cc1c7afa5afec91c8784ad7e32511dc4a349929b14fd03ccbd66d4667b3c7"
     },
     {
       "source": "apps/v-session-relay/plugin/core/labels.js",
       "target": "extensions/v-session-relay/core/labels.js",
       "before": null,
-      "after": "1a894af3c503a2026c292fa1e0345facb3ee8c4b3ca4ba9e4e0aac3e402d9866"
+      "after": "5c5b38c06b40b86e615c2397e102c9be97adef5fe61c9708f88d9bdc76c45bae"
     },
     {
       "source": "apps/v-session-relay/plugin/core/ledger.js",
@@ -161,7 +161,7 @@
       "source": "apps/v-session-relay/plugin/core/requests.js",
       "target": "extensions/v-session-relay/core/requests.js",
       "before": null,
-      "after": "46d8abe4570d9ac3140c038e07eb781a26ebfc5d47bad6f15400e3e685d2d237"
+      "after": "c81edc87e66d75b5a0fb1284be2b8f33c20d577cb79f256fcb9e336c8c12ad9a"
     },
     {
       "source": "apps/v-session-relay/plugin/core/routes.js",
