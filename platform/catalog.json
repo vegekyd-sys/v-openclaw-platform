@@ -578,7 +578,8 @@
         "lab/sessions-list-listable.test.mjs",
         "lab/sessions-search-one-call.test.mjs",
         "lab/recovery-alias-narrow.test.mjs",
-        "lab/cli-progress-card-prompt.test.mjs"
+        "lab/cli-progress-card-prompt.test.mjs",
+        "lab/relay-cron-requester.test.mjs"
       ]
     },
     {

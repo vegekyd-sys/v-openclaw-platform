@@ -40,6 +40,52 @@ export function parseSessionKey(sessionKey) {
   return { key, agentId, kind: "other" };
 }
 
+/**
+ * An isolated cron run, `agent:<agentId>:cron:<jobId>:run:<runId>`, or null. Such a run cannot take a
+ * result back (it has ended by then); the engine hands it to the job's owner chat (engine._cronOrigin).
+ */
+export function parseCronRunKey(sessionKey) {
+  const m = /^agent:([^:]+):cron:([^:]+):run:([^:]+)$/u.exec(String(sessionKey ?? ""));
+  return m ? { agentId: m[1], jobId: m[2], runId: m[3] } : null;
+}
+
+/**
+ * Session key of a cron job's chat: its owner session when that is a chat of the same agent, else a
+ * Feishu delivery target (`oc_…` group, `ou_…` direct). Null when the job names no chat.
+ */
+export function cronJobChatKey(job, agentId) {
+  const owner = job?.owner?.sessionKey;
+  if (typeof owner === "string" && owner) {
+    const p = parseSessionKey(owner);
+    return p.kind === "channel" && p.agentId === agentId ? owner : null;
+  }
+  const d = job?.delivery;
+  if (d?.channel !== "feishu" || typeof d.to !== "string") return null;
+  const to = d.to.replace(/^(chat|user|group):/u, "");
+  if (/^oc_[0-9a-f]+$/u.test(to)) return `agent:${agentId}:feishu:group:${to}`;
+  if (/^ou_[0-9a-f]+$/u.test(to)) return `agent:${agentId}:feishu:direct:${to}`;
+  return null;
+}
+
+// Stream jobs whose source script says where the run came from: the X @ mention watcher → 「来自 X」.
+const CRON_SOURCES = Object.freeze([{ re: /x-mention-bridge/u, tag: "来自 X" }]);
+
+/** 「来自 …」 line of a request a cron run sent on behalf of its job's chat. */
+export function cronOriginTag(job) {
+  const command = Array.isArray(job?.schedule?.command) ? job.schedule.command.join(" ") : "";
+  const known = CRON_SOURCES.find((s) => s.re.test(command));
+  if (known) return known.tag;
+  const name = String(job?.name ?? "").split(/[｜|]/u)[0].replace(/\s+/gu, " ").trim();
+  return name ? `来自定时任务「${clip(name, 16)}」` : "来自定时任务";
+}
+
+/** A voice call's run (GPT Live consult tasks use the run id prefix voice-product-task). */
+export function isVoiceRequester({ sessionKey, runId } = {}) {
+  if (typeof runId === "string" && runId.startsWith("voice-product-task:")) return true;
+  return /^agent:[^:]+:explicit:gpt-live-h5-/u.test(String(sessionKey ?? ""));
+}
+export const VOICE_ORIGIN_TAG = "来自语音";
+
 /** Requester sessions the plugin leaves to the core's v2 path (§6.2). */
 export function isUnsupportedRequester(sessionKey) {
   const p = parseSessionKey(sessionKey);

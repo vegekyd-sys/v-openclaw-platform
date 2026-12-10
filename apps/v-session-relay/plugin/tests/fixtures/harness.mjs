@@ -172,6 +172,7 @@ export async function createWorld(options = {}) {
       flushSeam: () => options.flushSeam,
       env: options.env ?? {},
       onSendChange: options.onSendChange,
+      getCronJob: options.getCronJob,
     });
     engine.start();
     return engine;

@@ -156,6 +156,8 @@ export class Host {
       runtime: { getSessionMessages: typeof runtime.subagent?.getSessionMessages === "function" ? (p) => runtime.subagent.getSessionMessages(p) : undefined },
       onSendChange: (rec) => tasks.changed(rec),
       cleanContext: this.cleanContext,
+      // A cron run's send is made on behalf of its job's owner chat (engine._cronOrigin).
+      getCronJob: (jobId) => callGateway("cron.get", { id: jobId }, { scopes: ["operator.read"], timeoutMs: 10_000 }),
     });
     engine.start();
     tasks.install();
