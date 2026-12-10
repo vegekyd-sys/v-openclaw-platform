@@ -60,6 +60,24 @@ function loadMcpServers() {
   return servers;
 }
 
+// FAKE_CLAUDE_PROMPT_DIR: keep every system prompt this process receives (flags at spawn, the Agent SDK's
+// initialize request) as files, so a test can check what OpenClaw put in it. Off unless set.
+const PROMPT_DIR = process.env.FAKE_CLAUDE_PROMPT_DIR;
+function keepPrompt(source, value) {
+  const text = Array.isArray(value) ? value.filter((v) => typeof v === 'string').join('\n') : (typeof value === 'string' ? value : '');
+  if (!PROMPT_DIR || !text) return;
+  try {
+    fs.mkdirSync(PROMPT_DIR, { recursive: true });
+    const file = path.join(PROMPT_DIR, `${new Date().toISOString().replaceAll(':', '-')}-${process.pid}-${source}.txt`);
+    fs.writeFileSync(file, text);
+    log({ kind: 'prompt', source, chars: text.length, file });
+  } catch {}
+}
+for (const flag of ['--system-prompt', '--append-system-prompt']) for (const v of argValues(flag)) keepPrompt(flag.slice(2), v);
+for (const flag of ['--system-prompt-file', '--append-system-prompt-file']) {
+  for (const f of argValues(flag)) { try { keepPrompt(flag.slice(2), fs.readFileSync(f, 'utf8')); } catch {} }
+}
+
 let sessionId = argValues('--session-id')[0] ?? argValues('--resume')[0] ?? randomUUID();
 const servers = loadMcpServers();
 log({ kind: 'spawn', argv: argv.filter((a) => !a.startsWith('{')).slice(0, 40), servers: Object.keys(servers) });
@@ -91,7 +109,7 @@ async function handleUser(message) {
       const listed = await mcp(server, 'tools/list', {});
       names = (listed.tools ?? []).map((t) => t.name);
       const schemas = Object.fromEntries((listed.tools ?? []).filter((t) => /^zr_|_zr_/u.test(t.name)).map((t) => [t.name, t.inputSchema?.required ?? []]));
-      log({ kind: 'tools', turn, count: names.length, zr: names.filter((n) => /zr_/u.test(n)), required: schemas });
+      log({ kind: 'tools', turn, count: names.length, names, zr: names.filter((n) => /zr_/u.test(n)), required: schemas });
       lines.push(`FAKECC tools=${names.filter((n) => /zr_/u.test(n)).sort().join(',') || '-'} pid=${process.pid}`);
     } catch (error) {
       log({ kind: 'tools-error', turn, error: String(error.message ?? error) });
@@ -128,6 +146,10 @@ rl.on('line', (line) => {
   if (message.type === 'control_request') {
     const subtype = message.request?.subtype;
     log({ kind: 'control', subtype });
+    if (subtype === 'initialize') {
+      keepPrompt('init-systemPrompt', message.request?.systemPrompt);
+      keepPrompt('init-appendSystemPrompt', message.request?.appendSystemPrompt);
+    }
     const response = subtype === 'initialize'
       ? { commands: [], agents: [], output_style: 'default', available_output_styles: ['default'], models: [], account: {}, pid: process.pid }
       : {};

@@ -1,0 +1,15 @@
+{
+  "support": [
+    "lab/candidate/cli-progress-card-prompt.mjs",
+    "lab/candidate/fake-claude.mjs"
+  ],
+  "command": [
+    "/opt/vlab/node-v22.23.1-linux-x64/bin/node",
+    "lab/candidate/cli-progress-card-prompt.mjs"
+  ],
+  "timeoutSeconds": 3600,
+  "user": "lab-db91-parity",
+  "env": {
+    "CPP_ARM": "baseline"
+  }
+}

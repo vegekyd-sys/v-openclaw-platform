@@ -1,0 +1,10 @@
+{
+  "files": [
+    {
+      "source": "lab/release-files/cli-progress-card-prompt/prepare.runtime-D3AbdIWf.js",
+      "target": "openclaw/dist/prepare.runtime-D3AbdIWf.js",
+      "before": "58b970b347f61ee87fca55f37152818b17630a6bfa1ed042c36256a290fd6f99",
+      "after": "76aaac7c34f2efa46b246e2a9e6a9d3cb80b09f1fd5059905cf0e1a1e5a431ed"
+    }
+  ]
+}
