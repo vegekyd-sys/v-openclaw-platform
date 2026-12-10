@@ -75,6 +75,29 @@
           }
         }
       },
+      "background": {
+        "type": "object",
+        "additionalProperties": false,
+        "description": "Ending a turn agy holds for a command that does not finish (defaults in runtime.js BACKGROUND): settleMs after the model answered and kept working while only background commands remain, waitMs when the model answered right after starting them, foregroundToolLimitMs for one foreground command, peekAfterMs before a running tool makes the runtime read agy's transcript.",
+        "properties": {
+          "settleMs": {
+            "type": "integer",
+            "minimum": 1
+          },
+          "waitMs": {
+            "type": "integer",
+            "minimum": 1
+          },
+          "peekAfterMs": {
+            "type": "integer",
+            "minimum": 1
+          },
+          "foregroundToolLimitMs": {
+            "type": "integer",
+            "minimum": 1
+          }
+        }
+      },
       "mcpTools": {
         "type": "array",
         "items": {

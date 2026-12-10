@@ -1,0 +1,66 @@
+{
+  "files": [
+    {
+      "source": "apps/v-session-relay/plugin/core/copy.js",
+      "target": "extensions/v-session-relay/core/copy.js",
+      "before": "af1644a85c2e0610457b14a1cfc3734054d4412fa8d99f293f79e9888dfa6064"
+    },
+    {
+      "source": "apps/v-session-relay/plugin/core/engine.js",
+      "target": "extensions/v-session-relay/core/engine.js",
+      "before": "670bdcc702feb57274315f7e229b3c1051a8ef009bf598e724ee463dff27fc9f"
+    },
+    {
+      "source": "apps/v-session-relay/plugin/core/host.js",
+      "target": "extensions/v-session-relay/core/host.js",
+      "before": "a2c4a8d71011d78ceb7e1a7cc51d08b525aea4e8659dbe41baacaeacfda587d8"
+    },
+    {
+      "source": "apps/v-session-relay/plugin/core/labels.js",
+      "target": "extensions/v-session-relay/core/labels.js",
+      "before": "1a894af3c503a2026c292fa1e0345facb3ee8c4b3ca4ba9e4e0aac3e402d9866"
+    },
+    {
+      "source": "apps/v-session-relay/plugin/core/requests.js",
+      "target": "extensions/v-session-relay/core/requests.js",
+      "before": "46d8abe4570d9ac3140c038e07eb781a26ebfc5d47bad6f15400e3e685d2d237"
+    },
+    {
+      "source": "lab/release-files/relay-cron-requester/sessions-spawn-tool-1FQMTkIo.js",
+      "target": "openclaw/dist/sessions-spawn-tool-1FQMTkIo.js",
+      "before": "ba127bab652e9f4401437816895d90e5471cc3d7bb8387cbf159f3b9e31f5f32"
+    },
+    {
+      "source": "lab/candidate/bound-task-plugin/index.js",
+      "target": "extensions/bound-task-candidate/index.js"
+    },
+    {
+      "source": "lab/candidate/bound-task-plugin/openclaw.plugin.json",
+      "target": "extensions/bound-task-candidate/openclaw.plugin.json"
+    },
+    {
+      "source": "lab/candidate/bound-task-plugin/package.json",
+      "target": "extensions/bound-task-candidate/package.json"
+    }
+  ],
+  "tests": [
+    "lab/candidate/relay-cron-origin.mjs"
+  ],
+  "support": [
+    "lab/candidate/bound-task-support.mjs",
+    "lab/candidate/feishu-fake-open-api.mjs",
+    "lab/candidate/feishu-no-live.cjs",
+    "lab/realtime-direct-tools/backend.mjs",
+    "lab/realtime-direct-tools/tools.mjs",
+    "lab/realtime-direct-tools/lark-readonly.mjs",
+    "lab/gpt-live-consult-progress.mjs",
+    "lab/gpt-live-h5/result-presentation.mjs",
+    "lab/gpt-live-h5/media-references.mjs"
+  ],
+  "user": "lab-db91-parity",
+  "env": {
+    "BOUND_TASK_HARNESS": "worker",
+    "BOUND_TASK_RELAY": "1"
+  },
+  "timeoutSeconds": 1800
+}

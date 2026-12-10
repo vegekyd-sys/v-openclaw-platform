@@ -4,7 +4,7 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { buildAntigravityCliBackend } from '../apps/v-antigravity/plugin/backend.js';
-import { accountModel, readHostArgs, toAgyMcpConfig, composePrompt, createClaudeStreamTranslator } from '../apps/v-antigravity/plugin/runtime.js';
+import { accountModel, readHostArgs, toAgyMcpConfig, composePrompt, createClaudeStreamTranslator, agentFile, backgroundTaskOf, transcriptSteps, describeToolStep, earlyEndNote, formatDuration, listDescendants } from '../apps/v-antigravity/plugin/runtime.js';
 
 // A stand-in for `agy --input-format stream-json --output-format stream-json`
 // that behaves like agy 1.5.18 did on VLab (2026-11-28): init once, then per
@@ -31,6 +31,55 @@ const run = async () => {
     out({ event: 'step_update', step_update: { conversation_id: conv, step_index: step, state: 'ACTIVE', step_type: 'tool', tool_info: tool } });
     await new Promise((r) => setTimeout(r, 1500));
     out({ event: 'step_update', step_update: { conversation_id: conv, step_index: step++, state: 'DONE', step_type: 'tool', tool_info: { ...tool, output: '' } } });
+  }
+  // agy's transcript, written as steps happen; its stream prints steps in order,
+  // so a running background step holds back everything after it.
+  const tr = (row) => {
+    const dir = require('node:path').join(process.env.HOME, '.gemini', 'antigravity-cli', 'brain', conv, '.system_generated', 'logs');
+    fs.mkdirSync(dir, { recursive: true });
+    fs.appendFileSync(dir + '/transcript.jsonl', JSON.stringify({ source: 'MODEL', status: 'DONE', ...row }) + '\\n');
+  };
+  const call = (name, cmd) => ({ name, args: { CommandLine: JSON.stringify(cmd), WaitMsBeforeAsync: '"2000"' } });
+  if (msg.includes('BG')) {
+    const first = step - 1;
+    tr({ step_index: first, source: 'USER_EXPLICIT', type: 'USER_INPUT', content: msg });
+    const cmd = msg.includes('BGHANG') || msg.includes('BGWAIT') ? 'node qc_render.mjs' : 'npm run build';
+    const planner = step++; const bgStep = step++;
+    tr({ step_index: planner, type: 'PLANNER_RESPONSE', tool_calls: [call('run_command', cmd)] });
+    out({ event: 'step_update', step_update: { conversation_id: conv, step_index: planner, state: 'DONE', step_type: 'agent_response' } });
+    out({ event: 'step_update', step_update: { conversation_id: conv, step_index: bgStep, state: 'ACTIVE', step_type: 'tool', tool_name: 'run_command', tool_info: { name: 'run_command', parameters: { CommandLine: cmd } } } });
+    await new Promise((r) => setTimeout(r, 150));
+    tr({ step_index: bgStep, type: 'GENERIC', status: 'RUNNING', content: 'Created At: x\\nTool is running as a background task with task id: ' + conv + '/task-' + bgStep + '\\nTask Description: ' + cmd });
+    if (msg.includes('BGHANG')) {
+      // The model goes on (one more command), then answers. Nothing reaches the stream.
+      const p2 = step++; const t2 = step++; const ans = step++;
+      tr({ step_index: p2, type: 'PLANNER_RESPONSE', content: 'deploying', tool_calls: [call('run_command', 'echo deployed')] });
+      tr({ step_index: t2, type: 'GENERIC', content: 'Command exited with code 0.\\nOutput: deployed' });
+      tr({ step_index: ans, type: 'PLANNER_RESPONSE', content: 'ANS<' + msg + '>' });
+      return;
+    }
+    if (msg.includes('BGWAIT')) {
+      // The model says it will wait and ends its response.
+      tr({ step_index: step++, type: 'PLANNER_RESPONSE', content: 'ANS<' + msg + '>' });
+      return;
+    }
+    const ans = step++;
+    tr({ step_index: ans, type: 'PLANNER_RESPONSE', content: 'ANS<' + msg + '>' });
+    await new Promise((r) => setTimeout(r, 400));
+    const sys = step++;
+    tr({ step_index: sys, source: 'SYSTEM', type: 'SYSTEM_MESSAGE', content: '[Message] content=Task id "' + conv + '/task-' + bgStep + '" finished with result:' });
+    // The command ended: the stream lets out everything it held.
+    out({ event: 'step_update', step_update: { conversation_id: conv, step_index: bgStep, state: 'DONE', step_type: 'tool', tool_name: 'run_command', tool_info: { name: 'run_command', parameters: { CommandLine: cmd }, output: 'built' } } });
+    out({ event: 'step_update', step_update: { conversation_id: conv, step_index: ans, state: 'DONE', step_type: 'agent_response', text_delta: 'ANS<' + msg + '>' } });
+    out({ event: 'step_update', step_update: { conversation_id: conv, step_index: sys, state: 'DONE', step_type: 'system_message' } });
+    out({ event: 'result', result: { conversation_id: conv, status: 'SUCCESS', response: 'ANS<' + msg + '>', usage: { input_tokens: 10, output_tokens: 2 } } });
+    busy = false; run();
+    return;
+  }
+  if (msg.includes('FGHANG')) {
+    const tool = { name: 'run_command', parameters: { CommandLine: 'sleep 900' } };
+    out({ event: 'step_update', step_update: { conversation_id: conv, step_index: step++, state: 'ACTIVE', step_type: 'tool', tool_info: tool } });
+    return;
   }
   await new Promise((r) => setTimeout(r, msg.includes('QUIET') ? 1500 : msg.includes('SLOW') ? 300 : 20));
   out({ event: 'step_update', step_update: { conversation_id: conv, step_index: step++, state: 'DONE', step_type: 'agent_response', text_delta: 'ANS<' + msg + '>' } });
@@ -368,4 +417,93 @@ test('mcpTools limits which OpenClaw tools are declared to the model', async (t)
   await run(ctx());
   assert.deepEqual(logs()[0].mcp.mcpServers.openclaw.tools, { memory_search: { eager: true } });
   const h = handles.get('k'); h.close('test'); await h.waitForExit();
+});
+
+const bgConfig = (background) => ({ config: { liveness: { sampleMs: 50 }, background: { peekAfterMs: 50, ...background } }, deps: { readRchar: () => null } });
+
+test('a background command that ends in time: the held-back steps come once, from the transcript, and the reply is unchanged', async (t) => {
+  const s = setup(t, bgConfig({ settleMs: 5_000 }));
+  const records = await s.run(s.ctx({ prompt: 'BG build' }));
+  const c = classify(records);
+  assert.deepEqual(c.tools.map(([name]) => name), ['run_command']);
+  assert.deepEqual(c.toolResults.map(([, err]) => err), [false], 'closed once, when the command ended');
+  assert.equal(view(records).text.join(''), 'ANS<BG build>', 'the stream\'s late copy of the answer is dropped');
+  assert.deepEqual(view(records).results, ['ANS<BG build>']);
+  const bg = records.filter((r) => r.type === 'system' && r.subtype === 'background_tasks_changed').map((r) => r.tasks.map((x) => x.description));
+  assert.deepEqual(bg, [['npm run build'], []]);
+  const h = s.handles.get('k'); h.close('test'); await h.waitForExit();
+});
+
+test('the model went on and answered while a background command hangs: the answer comes after settleMs with a note, agy restarts', async (t) => {
+  const s = setup(t, bgConfig({ settleMs: 300, waitMs: 60_000 }));
+  const started = Date.now();
+  const records = await s.run(s.ctx({ prompt: 'BGHANG deploy' }));
+  assert(Date.now() - started < 5_000, 'settleMs, not waitMs: the model was done with the command');
+  const c = classify(records);
+  assert.deepEqual(c.tools.map(([, input]) => input.CommandLine), ['node qc_render.mjs', 'echo deployed'], 'steps the stream held back reach OpenClaw as tool calls');
+  assert.deepEqual(c.toolResults.map(([id, err]) => [id.split('-').at(-1), err]), [['4', false], ['2', true]]);
+  assert.deepEqual(c.commentary, ['deploying']);
+  const [reply] = view(records).results;
+  assert.match(reply, /^ANS<BGHANG deploy>\n\n（这一轮结束时，后台命令 `node qc_render\.mjs`（已运行 \d+ 秒）还没有结束，已把它停止。/u);
+  assert.equal(records.at(-1).type, 'result');
+  assert.equal(records.at(-1).is_error, false);
+  await s.handles.get('k').waitForExit();
+  const next = await s.run(s.ctx({ prompt: 'after', useResume: true, sessionId: view(records).sessions[0] }));
+  assert.deepEqual(view(next).results, ['ANS<after>']);
+  assert.equal(new Set(s.logs().map((l) => l.pid)).size, 2, 'the next turn resumes on a new process');
+  const h = s.handles.get('k'); h.close('test'); await h.waitForExit();
+});
+
+test('the model said it would wait for its background command: the turn waits up to waitMs, then answers with a note', async (t) => {
+  const s = setup(t, bgConfig({ settleMs: 50, waitMs: 700 }));
+  const started = Date.now();
+  const records = await s.run(s.ctx({ prompt: 'BGWAIT render' }));
+  assert(Date.now() - started >= 600, 'waits for the command, not settleMs');
+  assert.match(view(records).results[0], /^ANS<BGWAIT render>\n\n（这一轮结束时，后台命令 `node qc_render\.mjs`/u);
+  await s.handles.get('k').waitForExit();
+});
+
+test('a foreground command past its limit ends the turn with its name and how long it ran', async (t) => {
+  const s = setup(t, bgConfig({ foregroundToolLimitMs: 400 }));
+  const records = await s.run(s.ctx({ prompt: 'FGHANG x' }));
+  assert.match(view(records).results[0], /^（命令 `sleep 900`（已运行 \d+ 秒）一直没有结束，我把它停止了/u);
+  assert.deepEqual(classify(records).toolResults.map(([, err]) => err), [true]);
+  await s.handles.get('k').waitForExit();
+});
+
+test('background helpers', () => {
+  const step = (state, output) => ({ step_type: 'tool', state, tool_info: { name: 'run_command', parameters: { CommandLine: '"cd /a && node qc.mjs"' }, output } });
+  assert.equal(backgroundTaskOf(step('RUNNING', 'Created At: x\nTool is running as a background task with task id: c1/task-82\nTask Description: y')), 'c1/task-82');
+  assert.equal(backgroundTaskOf(step('DONE', 'Tool is running as a background task with task id: c1/task-82')), undefined);
+  assert.equal(backgroundTaskOf(step('ACTIVE', '')), undefined);
+  assert.equal(describeToolStep(step('RUNNING', '')), 'cd /a && node qc.mjs');
+  assert.equal(describeToolStep({ tool_info: { name: 'read_file', parameters: { Path: '/x' } } }), 'read_file');
+  assert.equal(describeToolStep({ tool_info: { parameters: { CommandLine: `echo ${'x'.repeat(200)}` } } }).length, 120);
+  assert.equal(formatDuration(4_200), '4 秒');
+  assert.equal(formatDuration(372_000), '6 分 12 秒');
+  assert.equal(formatDuration(840_000), '14 分钟');
+  assert.equal(earlyEndNote('background', [{ command: 'a', startedAt: 0 }, { command: 'b', startedAt: 60_000 }], 120_000),
+    '（这一轮结束时，后台命令 `a`（已运行 2 分钟）、`b`（已运行 1 分钟）还没有结束，已把它停止。需要它的结果可以再让我跑一次并等它结束。）');
+  // pid 10 (agy) -> 11 (bash -c) -> 12 (sleep); 13 is someone else's.
+  assert.deepEqual(listDescendants(10, () => [[11, 10], [12, 11], [13, 1], [14, 10]]), [11, 12, 14]);
+  assert.deepEqual(listDescendants(10, () => []), []);
+  // The V incident's shape (steps 80-82): one planner row with two calls, the second backgrounded.
+  const st = { from: 80, seen: new Set([80, 81]), replayed: new Set(), background: new Map(), pendingCalls: [] };
+  const rows = [
+    { step_index: 79, type: 'SYSTEM_MESSAGE', content: 'older' },
+    { step_index: 80, type: 'PLANNER_RESPONSE', tool_calls: [{ name: 'read_file', args: { Path: '"/a.webp"' } }, { name: 'run_command', args: { CommandLine: '"npm run build && node qc.mjs"', WaitMsBeforeAsync: '"10000"' } }] },
+    { step_index: 81, type: 'GENERIC', status: 'DONE', content: 'Showing binary file' },
+    { step_index: 82, type: 'GENERIC', status: 'RUNNING', content: 'Tool is running as a background task with task id: c/task-82\nTask Description: npm run build' },
+    { step_index: 83, type: 'PLANNER_RESPONSE', content: 'Fixing the shader.', tool_calls: [{ name: 'edit_file', args: { Path: '"/s.ts"' } }] },
+    { step_index: 84, type: 'GENERIC', status: 'ERROR', content: 'no match' },
+  ];
+  const steps = transcriptSteps(rows, st);
+  assert.deepEqual(steps.map((x) => [x.step_index, x.step_type, x.state, x.tool_info?.name]), [
+    [82, 'tool', 'RUNNING', 'run_command'], [83, 'agent_response', 'DONE', undefined], [84, 'tool', 'ERROR', 'edit_file']]);
+  assert.equal(steps[0].tool_info.parameters.CommandLine, 'npm run build && node qc.mjs');
+  assert.equal(steps[1].text_delta, 'Fixing the shader.');
+  assert.equal(steps[1].calls_tools, true, 'a response with tool calls is not the answer');
+  st.background.set(82, { taskId: 'c/task-82', name: 'run_command', parameters: {} });
+  assert.deepEqual(transcriptSteps([{ step_index: 90, type: 'SYSTEM_MESSAGE', source: 'SYSTEM', content: 'content=Task id "c/task-82" finished with result:' }], st).map((x) => [x.step_index, x.state]), [[82, 'DONE']]);
+  assert.match(agentFile('PROMPT'), /PROMPT\n\n## Long commands on this harness\n.*command_status.*stopped about 30 seconds later/su);
 });

@@ -1,0 +1,10 @@
+{
+  "files": [
+    {
+      "source": "lab/release-files/relay-cron-requester/sessions-spawn-tool-1FQMTkIo.js",
+      "target": "openclaw/dist/sessions-spawn-tool-1FQMTkIo.js",
+      "before": "ba127bab652e9f4401437816895d90e5471cc3d7bb8387cbf159f3b9e31f5f32",
+      "after": "5fd9937721627ac36c35ca7764ae7e0b45e3fa6bec5ef81ff8710048ef5b2b6d"
+    }
+  ]
+}

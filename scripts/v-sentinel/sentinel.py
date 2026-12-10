@@ -473,6 +473,239 @@ def config_missing_message(where, path, missing, effect):
             % (where, len(missing), missing[0], effect))
 
 
+# Codex plugins that bring their own MCP server. Every Codex thread starts one
+# copy of each, and deepseek-flash (/vds) misfires into MCP namespaces when it
+# means a plain OpenClaw tool: on 2026-12-10 it turned Tianyi's TV on and off
+# from Night Shift cards, and 85 copies of xcodebuildmcp held 19 GB. The
+# plugins came in from the ChatGPT account's remote installs (11-19), were moved
+# out on 11-26, came back on the 11-29 22:05 sync and went unnoticed for 11 days.
+# config.toml `enabled = false` does not stop a downloaded remote plugin from
+# loading; moving the directory out does.
+CODEX_AGENTS_DIR = "/home/openclaw/.openclaw/agents"
+# "agent: marketplace/plugin" entries allowed to declare MCP. v-codex runs GPT
+# models (no namespace misfires) and enables these two in its config.toml; both
+# are remote url servers, so they start no local process.
+CODEX_PLUGIN_MCP_ALLOW = frozenset({
+    "v-codex: openai-curated/canva",
+    "v-codex: openai-curated/google-drive",
+})
+
+
+def codex_plugin_mcp(agents_dir=CODEX_AGENTS_DIR, allow=CODEX_PLUGIN_MCP_ALLOW):
+    """["agent: marketplace/plugin"] for cached Codex plugins that declare MCP servers.
+
+    Fixed-depth listing (agents/*/agent/codex-home/plugins/cache/<market>/<plugin>/<version>),
+    never a recursive walk. None if the agents directory cannot be read.
+    """
+    try:
+        agents = sorted(os.listdir(agents_dir))
+    except OSError:
+        return None
+    found = []
+    for agent in agents:
+        cache = os.path.join(agents_dir, agent, "agent", "codex-home", "plugins", "cache")
+        try:
+            markets = sorted(os.listdir(cache))
+        except OSError:
+            continue
+        for market in markets:
+            try:
+                plugins = sorted(os.listdir(os.path.join(cache, market)))
+            except OSError:
+                continue
+            for plugin in plugins:
+                key = "%s: %s/%s" % (agent, market, plugin)
+                if key in allow:
+                    continue
+                pdir = os.path.join(cache, market, plugin)
+                try:
+                    versions = os.listdir(pdir)
+                except OSError:
+                    continue
+                if any(os.path.isfile(os.path.join(pdir, v, ".mcp.json")) for v in versions):
+                    found.append(key)
+    return found
+
+
+CODEX_QUARANTINE_DIR = "/home/openclaw/.cache/codex-plugins-quarantine"
+# Notify about the same plugin at most this often. The ChatGPT account keeps
+# these plugins installed on purpose (Tianyi's Mac uses build-ios-apps), so the
+# sync can bring one back again and again; each return is moved out, but one
+# message a day per plugin is enough.
+CODEX_QUARANTINE_NOTIFY_EVERY_S = 24 * 3600
+
+
+def codex_plugin_dir(agents_dir, key):
+    """Cache directory for an "agent: marketplace/plugin" key."""
+    agent, rest = key.split(": ", 1)
+    market, plugin = rest.split("/", 1)
+    return os.path.join(agents_dir, agent, "agent", "codex-home", "plugins", "cache", market, plugin)
+
+
+def plugin_mcp_servers(pdir):
+    """The stdio servers a cached plugin declares: [(cwd or None, [non-flag args])]."""
+    out = []
+    try:
+        versions = sorted(os.listdir(pdir))
+    except OSError:
+        return out
+    for v in versions:
+        try:
+            with open(os.path.join(pdir, v, ".mcp.json")) as f:
+                d = json.load(f)
+        except Exception:
+            continue
+        servers = d.get("mcpServers", d) if isinstance(d, dict) else {}
+        for cfg in (servers.values() if isinstance(servers, dict) else []):
+            if not isinstance(cfg, dict) or not cfg.get("command"):
+                continue  # url servers start no local process
+            cwd = cfg.get("cwd")
+            if isinstance(cwd, str):
+                cwd = os.path.normpath(os.path.join(pdir, v, cwd))
+            else:
+                cwd = None
+            args = [a for a in (cfg.get("args") or []) if isinstance(a, str) and not a.startswith("-")]
+            out.append((cwd, args))
+    return out
+
+
+def proc_table():
+    """[{pid, ppid, uid, comm, argv, cwd}] from /proc; unreadable entries are skipped."""
+    procs = []
+    for name in os.listdir("/proc"):
+        if not name.isdigit():
+            continue
+        base = "/proc/" + name
+        try:
+            with open(base + "/stat") as f:
+                stat = f.read()
+            comm = stat[stat.index("(") + 1:stat.rindex(")")]
+            ppid = int(stat[stat.rindex(")") + 2:].split()[1])
+            uid = os.stat(base).st_uid
+            with open(base + "/cmdline", "rb") as f:
+                argv = [a.decode("utf-8", "replace") for a in f.read().split(b"\0") if a]
+            try:
+                cwd = os.readlink(base + "/cwd")
+            except OSError:
+                cwd = ""
+        except (OSError, ValueError, IndexError):
+            continue
+        procs.append({"pid": int(name), "ppid": ppid, "uid": uid, "comm": comm, "argv": argv, "cwd": cwd})
+    return procs
+
+
+def plugin_mcp_pids(servers, procs, uid):
+    """PIDs of the MCP processes Codex started for these servers, with their descendants.
+
+    Only processes of the Codex user that run under a `codex` process. A server
+    is matched by its cwd (inside the plugin) or, when it declares none (Codex
+    then starts it in the session's directory, as with xcodebuildmcp), by every
+    non-flag arg appearing as a whole token of the command line: npx rewrites
+    argv to `npm exec xcodebuildmcp@latest mcp`. A server with neither is never
+    matched by command line alone.
+    """
+    by_pid = {p["pid"]: p for p in procs}
+    children = {}
+    for p in procs:
+        children.setdefault(p["ppid"], []).append(p["pid"])
+
+    def under_codex(p):
+        seen = set()
+        q = by_pid.get(p["ppid"])
+        while q and q["pid"] not in seen:
+            if q["comm"] == "codex":
+                return True
+            seen.add(q["pid"])
+            q = by_pid.get(q["ppid"])
+        return False
+
+    roots = set()
+    for p in procs:
+        if p["uid"] != uid or not under_codex(p):
+            continue
+        tokens = {t for a in p["argv"] for t in a.split()}
+        for cwd, args in servers:
+            if cwd and (p["cwd"] == cwd or p["cwd"].startswith(cwd + "/")):
+                roots.add(p["pid"])
+            elif not cwd and args and all(a in tokens for a in args):
+                roots.add(p["pid"])
+    pids, stack = set(), list(roots)
+    while stack:
+        pid = stack.pop()
+        if pid in pids:
+            continue
+        pids.add(pid)
+        stack.extend(c for c in children.get(pid, []) if by_pid[c]["uid"] == uid)
+    return sorted(pids)
+
+
+def quarantine_codex_plugins(found, agents_dir=CODEX_AGENTS_DIR, dest_root=CODEX_QUARANTINE_DIR,
+                             procs=None, kill=os.kill, now=None):
+    """Move each plugin out of the Codex cache, then end the MCP processes it started.
+
+    Returns [(key, dest or None, killed pid count, error or "")]. The move is a
+    rename on the same filesystem, so it is instant and can be undone by
+    renaming back. Directories it creates belong to the Codex home's owner.
+    """
+    stamp = time.strftime("%Y%m%d-%H%M%S", time.localtime(now))
+    results = []
+    table = None
+    for key in found:
+        src = codex_plugin_dir(agents_dir, key)
+        try:
+            st = os.stat(src)
+            servers = plugin_mcp_servers(src)
+            agent, rest = key.split(": ", 1)
+            dest = os.path.join(dest_root, stamp, agent, rest)
+            d = dest_root
+            for part in [stamp, agent] + rest.split("/")[:-1]:
+                d = os.path.join(d, part)
+                if not os.path.isdir(d):
+                    os.makedirs(d, exist_ok=True)
+                    os.chown(d, st.st_uid, st.st_gid)
+            if not os.path.isdir(dest_root) or os.stat(dest_root).st_uid != st.st_uid:
+                os.chown(dest_root, st.st_uid, st.st_gid)
+            os.rename(src, dest)
+        except Exception as e:
+            results.append((key, None, 0, str(e)))
+            continue
+        if table is None:
+            table = procs if procs is not None else proc_table()
+        killed = 0
+        for pid in plugin_mcp_pids(servers, table, st.st_uid):
+            try:
+                kill(pid, 15)
+                killed += 1
+            except OSError:
+                pass
+        results.append((key, dest, killed, ""))
+    return results
+
+
+def quarantine_notice(results):
+    """Notice text for what quarantine_codex_plugins() moved."""
+    moved = [r for r in results if r[1]]
+    if not moved:
+        return ""
+    return ("Codex 插件缓存里又出现了自带 MCP 的插件，已自动移走：%s。"
+            "原因：每个 Codex 线程都会为它起一份进程，deepseek-flash 还会把平台工具误调成它的工具"
+            "（12-10 夜班就这样误控了电视）。多半是 ChatGPT 账号同步装回来的；账号里的插件保留"
+            "（Mac 上的 Codex 要用），V 上每次都会这样移走。要恢复就把目录移回原处。"
+            % "；".join("%s → %s（结束 %d 个进程）" % (k, d, n) for k, d, n, _ in moved[:5]))
+
+
+def codex_plugin_mcp_message(found):
+    """Alert text for plugins still in the cache after quarantine; [] must not raise."""
+    if found is None:
+        return "读不出 %s，Codex 插件检查没有运行。" % CODEX_AGENTS_DIR
+    if not found:
+        return ""
+    return ("Codex 插件缓存里有 %d 个自带 MCP 的插件自动移不走（%s）。每个 Codex 线程都会为它起一份进程，"
+            "deepseek-flash 还会把平台工具误调成它的工具（12-10 夜班就这样误控了电视）。"
+            "请手动把插件目录移到 %s/，再结束它起的进程；config.toml 里写 enabled=false 挡不住已下载的远程插件。"
+            % (len(found), "；".join(found[:5]), CODEX_QUARANTINE_DIR))
+
+
 def scan_worker_failures(journal):
     """(Worker requests that failed before the model, how many for invalid config)."""
     lines = [l for l in journal.splitlines() if "Worker Agent request failed" in l]
@@ -655,6 +888,7 @@ def sample(cursor=None):
                                  and not is_a2a_line(l))
     out["budget_exhausted"] = j.count("session history disk budget exhausted")
     out["cfg_missing"] = {name: missing_plugin_paths(path) for name, path in CONFIG_FILES}
+    out["codex_plugin_mcp"] = codex_plugin_mcp()
     out["crash_lines"], out["journal_cursor"] = scan_crashes(cursor)
     out["disks"] = {mount: disk_space(mount) for _, _, mount, _ in DISKS}
     out["disk_mb"] = (out["disks"].get("/") or [0])[0]
@@ -832,6 +1066,22 @@ def main():
               "%s 通不过 openclaw config validate：%s" % (where, why),
               "%s 重新通过校验。" % where)
     s["cfg_valid"] = st.get("cfg_valid")
+
+    if "codex_plugin_mcp" in s:
+        if s["codex_plugin_mcp"]:
+            results = quarantine_codex_plugins(s["codex_plugin_mcp"])
+            notified = st.setdefault("codex_plugin_notified", {})
+            fresh = [r for r in results if r[1] and now_s - notified.get(r[0], 0) >= CODEX_QUARANTINE_NOTIFY_EVERY_S]
+            for r in fresh:
+                notified[r[0]] = now_s
+            if fresh:
+                notices.append(quarantine_notice(fresh))
+            s["codex_plugin_quarantined"] = [list(r) for r in results]
+            s["codex_plugin_mcp"] = codex_plugin_mcp()
+        plugin_mcp = s["codex_plugin_mcp"]
+        latch("codex_plugin_mcp", plugin_mcp is None or bool(plugin_mcp),
+              codex_plugin_mcp_message(plugin_mcp),
+              "Codex 插件缓存里已没有自带 MCP 的插件。")
 
     latch("worker_invalid", s["worker_invalid"] > 0,
           "%d 分钟内有 %d 个 worker 请求因为配置无效直接失败（InvalidConfigError），"

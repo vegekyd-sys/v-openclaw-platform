@@ -2919,6 +2919,13 @@
     },
     {
       "layer": "core",
+      "path": "sessions-spawn-tool-1FQMTkIo.js",
+      "sha256": "5fd9937721627ac36c35ca7764ae7e0b45e3fa6bec5ef81ff8710048ef5b2b6d",
+      "source": "versa:5d8934d6489",
+      "note": "relay-cron-requester (2026-12-10): the sessions_send v3 hand-off no longer skips isolated cron requesters, so the X @ mention watcher's task rooms reach the v-session-relay plugin, which hands the result to the job's owner chat and answers fallback for jobs without one (the cron v2 path after a fallback is unchanged) (versa/port-relay-cron-requester-20261210, on 66fbf2a543b); not on V until promoted"
+    },
+    {
+      "layer": "core",
       "path": "session-utils-store-Dlphca2N.js",
       "sha256": "421bbe87126ae47c500af24676b013a1ace53571c13dbf67e35f2a3ffc0cdc1e",
       "source": "versa:d4db2d34494",
