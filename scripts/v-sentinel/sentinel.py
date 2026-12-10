@@ -473,6 +473,74 @@ def config_missing_message(where, path, missing, effect):
             % (where, len(missing), missing[0], effect))
 
 
+# Codex plugins that bring their own MCP server. Every Codex thread starts one
+# copy of each, and deepseek-flash (/vds) misfires into MCP namespaces when it
+# means a plain OpenClaw tool: on 2026-12-10 it turned Tianyi's TV on and off
+# from Night Shift cards, and 85 copies of xcodebuildmcp held 19 GB. The
+# plugins came in from the ChatGPT account's remote installs (11-19), were moved
+# out on 11-26, came back on the 11-29 22:05 sync and went unnoticed for 11 days.
+# config.toml `enabled = false` does not stop a downloaded remote plugin from
+# loading; moving the directory out does.
+CODEX_AGENTS_DIR = "/home/openclaw/.openclaw/agents"
+# "agent: marketplace/plugin" entries allowed to declare MCP. v-codex runs GPT
+# models (no namespace misfires) and enables these two in its config.toml; both
+# are remote url servers, so they start no local process.
+CODEX_PLUGIN_MCP_ALLOW = frozenset({
+    "v-codex: openai-curated/canva",
+    "v-codex: openai-curated/google-drive",
+})
+
+
+def codex_plugin_mcp(agents_dir=CODEX_AGENTS_DIR, allow=CODEX_PLUGIN_MCP_ALLOW):
+    """["agent: marketplace/plugin"] for cached Codex plugins that declare MCP servers.
+
+    Fixed-depth listing (agents/*/agent/codex-home/plugins/cache/<market>/<plugin>/<version>),
+    never a recursive walk. None if the agents directory cannot be read.
+    """
+    try:
+        agents = sorted(os.listdir(agents_dir))
+    except OSError:
+        return None
+    found = []
+    for agent in agents:
+        cache = os.path.join(agents_dir, agent, "agent", "codex-home", "plugins", "cache")
+        try:
+            markets = sorted(os.listdir(cache))
+        except OSError:
+            continue
+        for market in markets:
+            try:
+                plugins = sorted(os.listdir(os.path.join(cache, market)))
+            except OSError:
+                continue
+            for plugin in plugins:
+                key = "%s: %s/%s" % (agent, market, plugin)
+                if key in allow:
+                    continue
+                pdir = os.path.join(cache, market, plugin)
+                try:
+                    versions = os.listdir(pdir)
+                except OSError:
+                    continue
+                if any(os.path.isfile(os.path.join(pdir, v, ".mcp.json")) for v in versions):
+                    found.append(key)
+    return found
+
+
+def codex_plugin_mcp_message(found):
+    """Alert text for codex_plugin_mcp(); built every tick, so [] must not raise."""
+    if found is None:
+        return "读不出 %s，Codex 插件检查没有运行。" % CODEX_AGENTS_DIR
+    if not found:
+        return ""
+    return ("Codex 插件缓存里有 %d 个会自带 MCP 服务的插件（%s）。每个 Codex 线程都会为它起一份进程，"
+            "deepseek-flash 还会把平台工具误调成它的工具（12-10 夜班就这样误控了电视）。"
+            "处理：把该插件目录移到 /home/openclaw/.cache/codex-remote-plugins-disabled-<日期>/，"
+            "再按 PID 结束已起的进程；config.toml 里写 enabled=false 挡不住已下载的远程插件。"
+            "根治要在 ChatGPT 账号里卸载这个远程插件。"
+            % (len(found), "；".join(found[:5])))
+
+
 def scan_worker_failures(journal):
     """(Worker requests that failed before the model, how many for invalid config)."""
     lines = [l for l in journal.splitlines() if "Worker Agent request failed" in l]
@@ -655,6 +723,7 @@ def sample(cursor=None):
                                  and not is_a2a_line(l))
     out["budget_exhausted"] = j.count("session history disk budget exhausted")
     out["cfg_missing"] = {name: missing_plugin_paths(path) for name, path in CONFIG_FILES}
+    out["codex_plugin_mcp"] = codex_plugin_mcp()
     out["crash_lines"], out["journal_cursor"] = scan_crashes(cursor)
     out["disks"] = {mount: disk_space(mount) for _, _, mount, _ in DISKS}
     out["disk_mb"] = (out["disks"].get("/") or [0])[0]
@@ -832,6 +901,12 @@ def main():
               "%s 通不过 openclaw config validate：%s" % (where, why),
               "%s 重新通过校验。" % where)
     s["cfg_valid"] = st.get("cfg_valid")
+
+    if "codex_plugin_mcp" in s:
+        plugin_mcp = s["codex_plugin_mcp"]
+        latch("codex_plugin_mcp", plugin_mcp is None or bool(plugin_mcp),
+              codex_plugin_mcp_message(plugin_mcp),
+              "Codex 插件缓存里已没有自带 MCP 的插件。")
 
     latch("worker_invalid", s["worker_invalid"] > 0,
           "%d 分钟内有 %d 个 worker 请求因为配置无效直接失败（InvalidConfigError），"
