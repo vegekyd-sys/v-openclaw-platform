@@ -2888,6 +2888,13 @@
       "sha256": "ec8d7bdca5753442e194826a3f2f274282a8380158aba584d44b3c44466c4190",
       "source": "versa:9c4920ab867",
       "note": "workboard-cards-list-bounded (2026-12-06): workboard.cards.list no longer assembles the whole board on the main thread (Gateway froze 49 s on 12-06); PR #755; on V since node-mcp-recovery-20261207"
+    },
+    {
+      "layer": "core",
+      "path": "prepare.runtime-D3AbdIWf.js",
+      "sha256": "76aaac7c34f2efa46b246e2a9e6a9d3cb80b09f1fd5059905cf0e1a1e5a431ed",
+      "source": "versa:8f7d76ff7c9",
+      "note": "cli-progress-card-prompt (2026-12-10): CLI harnesses (claude-cli = /vcc, antigravity-cli = /neon) get the embedded attempt's progress-card adoption sentence when the run's prompt tool surface offers progress_card, behind the same gates (policy, not the main session, paired card renderer, not the utility model); the CLI binding hash is unchanged; OPENCLAW_V_CLI_PROGRESS_CARD_PROMPT=0 leaves CLI prompts as before (versa/port-cli-progress-card-prompt-20261210, on 52d03a420dd); not on V until promoted"
     }
   ]
 }
