@@ -19,7 +19,9 @@ import {
   inlineOkNote, isQueueLine, queuedLine, reasonText, routeErrorText, sendFailedText, targetCancelledNote, targetInterruptedNote,
   targetNotStartedNote, targetWedgedNote, truncatedLine, WECOM_LINE, collectAnchorText,
 } from "./copy.js";
-import { isUnsupportedRequester, isUnsupportedTarget } from "./labels.js";
+import {
+  VOICE_ORIGIN_TAG, cronJobChatKey, cronOriginTag, isUnsupportedRequester, isUnsupportedTarget, isVoiceRequester, parseCronRunKey, parseSessionKey,
+} from "./labels.js";
 import { isBatchTerminal, isSendTerminal } from "./ledger.js";
 import { classify, countSend, waitEdges } from "./policy.js";
 import { SessionQueue } from "./queue.js";
@@ -40,6 +42,10 @@ export const DEFAULT_TIMING = Object.freeze({
   transcriptGapMs: 500,
   bridgeReadyMs: TIMEOUTS.bridgeReadyMs,
   lostRunGraceMs: 60_000,
+  cronJobCacheMs: 60_000,
+  // A batch a cron run opened is sealed when that run ends (by runId, or by its run session key);
+  // one whose end was never seen is sealed this long after it opened.
+  originBatchMaxOpenMs: 2 * 3600_000,
 });
 
 const ACTIVE_PHASES = Object.freeze(["accepted", "posting", "posted", "queued", "starting", "running", "target_done", "awaiting_children", "awaiting_background"]);
@@ -84,7 +90,7 @@ export class Engine {
   constructor({
     ledger, config, routes, bridge, agent, sdk = {}, runtime = {}, logger, now = Date.now, timing = {}, env = process.env,
     taskBridge = () => globalThis[TASK_REGISTRY_BRIDGE], flushSeam = () => globalThis[DEFERRED_MEMORY_FLUSH], onSendChange,
-    cleanContext,
+    cleanContext, getCronJob,
   }) {
     this.ledger = ledger;
     this.continuations = new RequesterContinuations(this);
@@ -102,6 +108,9 @@ export class Engine {
     this.taskBridge = taskBridge;
     this.flushSeam = flushSeam;
     this.onSendChange = onSendChange;
+    // jobId → the job as Gateway `cron.get` reads it (owner, delivery, name, schedule), or null.
+    this.getCronJob = getCronJob;
+    this.cronJobs = new Map(); // jobId → { at, job }
     // Every bridge / transport call (start, post, edit) runs in a clean async context, never in its
     // caller's: vrelay.send can run inside a Telegram update's frame and lifecycle events inside a
     // person's run, and a synthetic turn started from there would be charged to that frame — its
@@ -255,8 +264,21 @@ export class Engine {
     if (this.ledger.findByIdempotencyKey(params.idempotencyKey)) {
       this.logger?.warn?.(`v-session-relay: idempotencyKey ${params.idempotencyKey} reused for a different message (toolCallId ${params.toolCallId}); accepted as a new send`);
     }
-    if (isUnsupportedRequester(req.sessionKey)) return { status: "fallback", reason: "unsupported_requester" };
-    if (tgt.sessionKey === req.sessionKey || isUnsupportedTarget(tgt.sessionKey)) return { status: "fallback", reason: "unsupported_target" };
+    let origin = null;
+    if (parseCronRunKey(req.sessionKey)) {
+      // An isolated cron run (the X @ mention watcher) cannot take a result back: it has ended by then.
+      // The job's owner chat requests it instead; a job without one stays on the core's v2 path.
+      const mapped = await this._cronOrigin(req);
+      if (!mapped) return { status: "fallback", reason: "unsupported_requester" };
+      origin = mapped.origin;
+      params = { ...params, requester: mapped.requester };
+    } else if (isVoiceRequester(req)) {
+      origin = { kind: "voice", tag: VOICE_ORIGIN_TAG };
+    }
+    const requester = params.requester;
+    if (isUnsupportedRequester(requester.sessionKey)) return { status: "fallback", reason: "unsupported_requester" };
+    if (tgt.sessionKey === requester.sessionKey || isUnsupportedTarget(tgt.sessionKey)) return { status: "fallback", reason: "unsupported_target" };
+    if (origin) params = { ...params, origin };
     const same = this.ledger.findInFlightByContent(contentKey, TIMEOUTS.contentDedupeMs);
     if (same) return this._acceptedResult(same, { deduped: true });
 
@@ -296,12 +318,66 @@ export class Engine {
     return this._acceptedResult(this.ledger.getSend(rec.sendId) ?? rec, {});
   }
 
+  /**
+   * A cron run's send, made on behalf of its job's chat: `{ requester, origin }` with the requester
+   * moved to that chat (route, label, replySessionKey and the wake are the chat's), or null when the
+   * job has no chat the plugin can reach (the core's v2 path then stays as it was). The run's own
+   * runId still keys the batch, so the sends of one cron turn come back together.
+   */
+  async _cronOrigin(req) {
+    const run = parseCronRunKey(req.sessionKey);
+    if (!run || run.agentId !== req.agentId) return null;
+    const job = await this._cronJob(run.jobId);
+    if (!job || (job.agentId && job.agentId !== run.agentId)) return null;
+    const chatKey = cronJobChatKey(job, run.agentId);
+    if (!chatKey) {
+      this.logger?.info?.(`v-session-relay: cron ${run.jobId} has no owner chat; ${req.sessionKey} stays on v2`);
+      return null;
+    }
+    const res = await this.routes.resolve({ sessionKey: chatKey, agentId: run.agentId });
+    if (!res.ok || !res.route) {
+      this.logger?.info?.(`v-session-relay: cron ${run.jobId} owner chat ${chatKey} not reachable (${res.code ?? "no route"}); stays on v2`);
+      return null;
+    }
+    const chat = parseSessionKey(chatKey);
+    return {
+      requester: {
+        ...req,
+        sessionKey: chatKey, replySessionKey: chatKey,
+        channel: res.route.channel ?? chat.channel ?? null, accountId: null, to: null, threadId: null,
+      },
+      origin: {
+        kind: "cron", sessionKey: req.sessionKey, jobId: run.jobId, runId: run.runId,
+        jobName: typeof job.name === "string" ? clip(job.name.replace(/\s+/gu, " ").trim(), 40) : "",
+        tag: cronOriginTag(job),
+      },
+    };
+  }
+
+  /** `cron.get` through the Gateway, cached briefly (a miss is cached too). Never throws. */
+  async _cronJob(jobId) {
+    const hit = this.cronJobs.get(jobId);
+    if (hit && this.now() - hit.at < this.timing.cronJobCacheMs) return hit.job;
+    let job = null;
+    if (typeof this.getCronJob === "function") {
+      try { job = (await this.getCronJob(jobId)) ?? null; } catch (err) {
+        this.logger?.warn?.(`v-session-relay: cron.get ${jobId} failed: ${err?.message ?? err}`);
+        job = null;
+      }
+    }
+    if (job && job.id && job.id !== jobId) job = null;
+    this.cronJobs.set(jobId, { at: this.now(), job });
+    if (this.cronJobs.size > 200) this.cronJobs.delete(this.cronJobs.keys().next().value);
+    return job;
+  }
+
   /** Requester run, chain and principal (§2.d). Never guesses by time. */
-  async _requesterContext(req) {
+  async _requesterContext(req, { origin = null } = {}) {
     let runId = req.runId ?? null;
     let run = runId ? await this.ledger.getRun(runId) : null;
     if (!run && runId) run = this._reconstructRun(runId);
-    if (!run && !runId) {
+    // A cron run sends on behalf of its job's chat: a turn of ours running in that chat is not its run.
+    if (!run && !runId && origin?.kind !== "cron") {
       const active = this.activeTurnBySession.get(req.sessionKey);
       if (active) {
         runId = active;
@@ -383,7 +459,8 @@ export class Engine {
 
     const req = params.requester;
     const tgt = params.target;
-    const ctx = await this._requesterContext(req);
+    const origin = params.origin ?? null;
+    const ctx = await this._requesterContext(req, { origin });
     const { tRoute, rRoute, hint } = routes ?? await this._resolveSendRoutes(params);
     const now = this.now();
     const targetLabel = this.routes.label({ sessionKey: tgt.sessionKey, agentId: tgt.agentId, route: tRoute.route, viewerAgentId: req.agentId });
@@ -425,7 +502,7 @@ export class Engine {
     const rootKey = Object.entries(chainForLabels.members).find(([, m]) => m.parent === null)?.[0];
     const rootLabel = ctx.chain?.root?.label ?? chainForLabels.members[rootKey]?.label ?? requesterLabel;
     const baseLines = [
-      ...anchorHeadLines({ edge: decision.edge, from: requesterLabel, code, depth: decision.depth, maxDepth: this.limits.maxDepth, via: requesterLabel, root: rootLabel }),
+      ...anchorHeadLines({ edge: decision.edge, from: requesterLabel, code, depth: decision.depth, maxDepth: this.limits.maxDepth, via: requesterLabel, root: rootLabel, originTag: origin?.tag }),
       vis.visibleText,
       vis.trimmed ? truncatedLine({ n: vis.chars }) : null,
       channel === "wecom" ? WECOM_LINE : null,
@@ -473,6 +550,7 @@ export class Engine {
         sessionKey: req.sessionKey, replySessionKey: req.replySessionKey, agentId: req.agentId,
         runId: ctx.runId, runRole: ctx.run?.role ?? (ctx.runId ? "root" : "unknown"), label: requesterLabel,
         channel: req.channel ?? null, transport: null, route: rRoute.ok ? rRoute.route : null, hint: hint ?? null,
+        ...(origin ? { origin } : {}),
       },
       target: {
         sessionKey: tgt.sessionKey, agentId: tgt.agentId, displayKey: tgt.displayKey, label: targetLabel,
@@ -513,7 +591,10 @@ export class Engine {
       if (!runId) this.logger?.warn?.(`v-session-relay: batch.unkeyed send ${rec.sendId} from ${rec.requester.sessionKey}`);
       await this.ledger.createBatch({
         v: 2, batchId, chainId: rec.chainId, depth: run?.depth ?? (rec.requester.runRole === "root" ? 0 : Math.max(0, rec.depth - 1)),
-        requester: { sessionKey: rec.requester.sessionKey, agentId: rec.requester.agentId, runId, label: rec.requester.label, transport: null, route: null, hint: rec.requester.hint ?? null },
+        requester: {
+          sessionKey: rec.requester.sessionKey, agentId: rec.requester.agentId, runId, label: rec.requester.label, transport: null, route: null, hint: rec.requester.hint ?? null,
+          ...(rec.requester.origin ? { origin: rec.requester.origin } : {}),
+        },
         servesSendId: run?.servesSendId ?? rec.parentSendId ?? null,
         members: [rec.sendId], sealed, sealedAt: sealed ? now : null,
         phase: sealed ? "sealed" : "open",
@@ -1387,6 +1468,11 @@ export class Engine {
     for (const b of this.ledger.batchesWhere((x) => x.requester.runId === runId && x.phase === "open")) await this._sealBatch(b.batchId);
   }
 
+  /** Seal the open batches a cron run opened on behalf of its job's chat that `match` selects. */
+  async _sealOriginBatches(match) {
+    for (const b of this.ledger.batchesWhere((x) => x.phase === "open" && x.requester?.origin && match(x))) await this._sealBatch(b.batchId);
+  }
+
   /** The requester's run died after claiming an inline result: hand it back asynchronously (§4.6). */
   async _revertInline(sendId, status) {
     const cur = this.ledger.getSend(sendId);
@@ -1436,6 +1522,12 @@ export class Engine {
       this._armLostRun(evt.runId, status, evt.data ?? {});
     } else {
       void this._onRunEnded(evt.runId, status).catch((err) => this.logger?.warn?.(`v-session-relay: run end ${evt.runId}: ${err?.message ?? err}`));
+      // A cron run's batches are keyed by the runId its tool call carried; seal them by the run's own
+      // session key too, so a lifecycle runId that differs from it never leaves a batch open.
+      if (evt.sessionKey && parseCronRunKey(evt.sessionKey)) {
+        void this._sealOriginBatches((b) => b.requester.origin?.sessionKey === evt.sessionKey)
+          .catch((err) => this.logger?.warn?.(`v-session-relay: cron run end ${evt.sessionKey}: ${err?.message ?? err}`));
+      }
     }
     if (evt.sessionKey) {
       // A turn there just ended: the BUSY backoff is over (§4.3), keep its level for next time.
@@ -1567,6 +1659,7 @@ export class Engine {
       }
       if (rec.mode === "inline" && !rec.inline.expiredAt && !rec.inline.claimedAt && now > rec.inline.until + 5_000) await this._expireInline(rec.sendId, "sweep");
     }
+    await this._sealOriginBatches((b) => now - (b.createdAt ?? now) > this.timing.originBatchMaxOpenMs);
     if (now - this.lastArchiveAt >= this.timing.archiveEveryMs) {
       this.lastArchiveAt = now;
       await this.ledger.sweep({ keep: (kind, r) => kind === "batches" && r.phase === "woken" && !r.wake?.endedAt && now - (r.updatedAt ?? 0) < 2 * 24 * 3600_000 });

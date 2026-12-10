@@ -2916,6 +2916,13 @@
       "sha256": "76aaac7c34f2efa46b246e2a9e6a9d3cb80b09f1fd5059905cf0e1a1e5a431ed",
       "source": "versa:8f7d76ff7c9",
       "note": "cli-progress-card-prompt (2026-12-10): CLI harnesses (claude-cli = /vcc, antigravity-cli = /neon) get the embedded attempt's progress-card adoption sentence when the run's prompt tool surface offers progress_card, behind the same gates (policy, not the main session, paired card renderer, not the utility model); the CLI binding hash is unchanged; OPENCLAW_V_CLI_PROGRESS_CARD_PROMPT=0 leaves CLI prompts as before (versa/port-cli-progress-card-prompt-20261210, on 52d03a420dd); not on V until promoted"
+    },
+    {
+      "layer": "core",
+      "path": "sessions-spawn-tool-1FQMTkIo.js",
+      "sha256": "5fd9937721627ac36c35ca7764ae7e0b45e3fa6bec5ef81ff8710048ef5b2b6d",
+      "source": "versa:5d8934d6489",
+      "note": "relay-cron-requester (2026-12-10): the sessions_send v3 hand-off no longer skips isolated cron requesters, so the X @ mention watcher's task rooms reach the v-session-relay plugin, which hands the result to the job's owner chat and answers fallback for jobs without one (the cron v2 path after a fallback is unchanged) (versa/port-relay-cron-requester-20261210, on 66fbf2a543b); not on V until promoted"
     }
   ]
 }
