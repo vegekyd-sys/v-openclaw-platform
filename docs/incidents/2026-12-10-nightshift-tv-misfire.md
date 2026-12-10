@@ -78,9 +78,16 @@
 - 白名单按 agent 区分：只放行 v-codex 在 `config.toml` 里明确启用的 canva、google-drive（GPT 模型，远程 url 型，不起本地进程）。
 - 12-10 在 V 上只读试跑：现在返回空；把这次移走的三个目录当作缓存时，会告警。
 
-## 遗留（需要 Tianyi 决定）
+### 改为自动移走（12-10 下午，Tianyi 决定）
 
-- **根治插件回流**：在 ChatGPT 账号里卸载 `build-ios-apps`、`defense-factory` 等远程插件，否则下次同步还会下载回来（哨兵会报）。
+- ChatGPT 账号里的远程插件是跨端同步的，Tianyi 的 Mac 上 Codex 要用 `build-ios-apps`，所以**不卸载**。
+- 哨兵因此改为自动处理：发现后把插件目录移到 `/home/openclaw/.cache/codex-plugins-quarantine/<时间>/<agent>/<市场>/<插件>`，结束这个插件起的 MCP 进程，并发一条飞书通知（同一插件一天最多一条）。只有移不走时才告警。
+- 进程怎么认：只认 Codex 用户、挂在 `codex` 进程下的进程；声明里有 `cwd` 的按工作目录在插件内来认，没有 `cwd` 的（xcodebuildmcp，Codex 在会话目录里启动它）按声明的每个非 `-` 参数都出现在命令行里来认（npx 会把进程标题改写成 `npm exec xcodebuildmcp@latest mcp`），再连同子进程一起结束。
+- VLab 主机上用真实 `/proc` 端到端验证过：结束了 `npm exec → sh → sleep` 这条链，同一个假 `codex` 下无关的 shell 没被动。
+
+## 遗留
+
+- 电视桥先不恢复，之后和 voice V 联动重做。
 - **电视要不要恢复，怎样收口**：
   - (a) 只给 Tianyi 本人发起的会话。9.1 的 Codex 扩展已有「受限工具面」（`buildRestrictedToolConfigPatch` 把继承的 MCP 设为 `enabled: false`），但 workboard 派发不传 `toolsAllow`，要改代码（openclaw-versa）才能让夜班线程不带电视。
   - (b) 电视写操作要用户明确要求：可以在桥接里拒绝写操作，或者只暴露 `tv_status`；但桥接不知道是哪个会话在调，只能一刀切。
