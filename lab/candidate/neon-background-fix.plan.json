@@ -1,0 +1,32 @@
+{
+  "support": [
+    "apps/v-antigravity/plugin/backend.js",
+    "apps/v-antigravity/plugin/index.js",
+    "apps/v-antigravity/plugin/mcp-proxy.js",
+    "apps/v-antigravity/plugin/openclaw.plugin.json",
+    "apps/v-antigravity/plugin/package.json",
+    "apps/v-antigravity/plugin/runtime.js",
+    "lab/candidate/neon-antigravity.mjs",
+    "scripts/gemini-neon-alias.mjs"
+  ],
+  "files": [
+    {
+      "source": "lab/release-files/v-identity-line/system-prompt-params-B645JcX8.js",
+      "target": "openclaw/dist/system-prompt-params-B645JcX8.js"
+    }
+  ],
+  "command": [
+    "/opt/vlab/node-v22.23.1-linux-x64/bin/node",
+    "lab/candidate/neon-antigravity.mjs"
+  ],
+  "timeoutSeconds": 3600,
+  "user": "lab-db91-parity",
+  "env": {
+    "AGY_BIN": "/opt/agy-lab/bin/agy",
+    "AGY_HOME": "/var/lib/agy-lab/home",
+    "PROBES": "[\"（平台自动化测试）按顺序做：1) 用 run_command 运行 `sleep 1200; echo ORPHAN_DONE`，WaitMsBeforeAsync 设为 2000，让它转成后台任务，之后不要再管它、不要查询它。2) 运行命令 `echo STEP_A`。3) 运行命令 `sleep 20 && echo STEP_B`。4) 最后只回复：ORPHAN_REPLY\", \"（平台自动化测试）运行命令 `ps -eo args | grep -E '^sleep 1200$' || echo NONE`，只回复命令的原始输出\", \"（平台自动化测试）用 run_command 运行 `sleep 1200; echo BG_DONE`，参数 WaitMsBeforeAsync 设为 2000，让它转成后台任务。转到后台后不要查询它的状态、不要调用任何别的工具，立刻只回复：BG_STARTED\", \"（平台自动化测试）运行命令 `ps -eo args | grep -E '^sleep 1200$' || echo NONE`，只回复命令的原始输出\"]",
+    "TURN_TIMEOUT_MS": "1200000",
+    "PROBE_LOG_LINES": "80",
+    "V_ANTIGRAVITY_TRACE": "1"
+  }
+}

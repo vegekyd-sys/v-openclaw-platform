@@ -53,7 +53,7 @@
 | sessions_spawn / sessions_yield | ✅ | ✅ | ✅ | ✅（10/01 矩阵） | ◐ yield 可见、spawn 不可见 | ✅ |
 | 后台命令唤醒（exec 后台） | ❌ 心跳吃掉 | ❌ | ❌ | ❌ loopback 无 exec/process | ◐ agy 自带异步命令（`command_status`），只在回合内 | ◐ 同左；跨回合唤醒与其他 harness 一样靠 automations / on-exit |
 | on-exit（Gateway 托管后台命令） | ✅ 10/02 实测 | ✅ | ✅ | ✅ | ◐ agent 工具不能建（上游 `assertNoCronShellExecution`，所有 harness 一样） | ◐ 同 |
-| 长时间没输出的命令 | ✅ | ✅ | ✅ | ✅ | ❌ 续接回合 60–180 s 被看门狗停 | ✅ 工具进行中保活，上限 60 min |
+| 长时间没输出的命令 | ✅ | ✅ | ✅ | ✅ | ❌ 续接回合 60–180 s 被看门狗停 | ✅ 工具进行中保活；12/10 起后台命令堵住 agy 输出时改读 transcript，作答后由插件收尾（见 `neon-background-commands-20261210.md`） |
 | 图片输入 | ✅（view_image） | ✅ | ✅ | ✅ | ✅ `--image` → `@路径`（11/28 实测） | ✅ |
 | 生成图片 / 视频 | ✅ | ✅ | ✅ | ✅ | ❌ `image_generate` 不可见（`video_generate` 可见） | ✅ |
 | 附件发送（`message` / `MEDIA:`） | ◐ workspace HTML 被信任门拒（#697，所有 harness） | ◐ | ◐ | ◐ | ❌ `message` 不可见；`MEDIA:` 同左 | ◐ 与其他 harness 相同 |
