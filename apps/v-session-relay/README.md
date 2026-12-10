@@ -4,6 +4,8 @@
 
 **入口仍只有原生 `sessions_send`**。核心补丁 v3（`lab/release-files/sessions-send-relay/`，WP2）在读目标历史之前调用 Gateway 方法 `vrelay.send`；本插件只在 Gateway 进程里跑账本和引擎。插件缺席、`DISABLED` 或发起方不受支持时，核心照常走 v2。
 
+**定时任务和语音交出的事（relay-cron-requester，2026-12-10）。** 核心补丁 `relay-cron-requester-v1` 不再替 isolated cron 运行跳过 `vrelay.send`。插件收到 `agent:<id>:cron:<jobId>:run:<runId>` 发起的请求时，用 `cron.get` 读这个任务：`owner.sessionKey` 是同一 agent 的聊天就用它，没有 owner 时用飞书投递目标（`oc_…` 群、`ou_…` 私聊，可带 `chat:` / `user:` 前缀）；这个聊天要能解析出路由。满足时，请求替这个聊天交出：对方看到的锚点多一行「来自 X」（X @ 监听这类已知来源）或「来自定时任务「名字」」，结果叫醒这个聊天（不是已经结束的 cron 运行），唤醒提示说明这是定时任务替本聊天交出的。批次在 cron 运行结束时封口（按 runId 或按 cron 运行的会话键；两小时没见到结束就由清扫封口）。任务没有聊天、`cron.get` 失败、owner 不是聊天、目标就是 owner 聊天，都回 fallback，核心照旧走 v2 cron 路径。子 agent、run 作用域会话、hook 不变（fallback）。语音通话交出的事（runId 前缀 `voice-product-task:`，或 `explicit:gpt-live-h5-` 会话）照旧交回语音会话自己，锚点多一行「来自语音」。
+
 ## 组成
 
 | 模块 | 做什么 |
@@ -14,7 +16,7 @@
 | `core/queue.js` | 每个会话一条队列：ask > wake = collect > request，同类先到先做 |
 | `core/engine.js` | `send / wait / get / list / cancel`、pump、全局上限 4、BUSY 退避、批次封口与唤醒、W(S) 续接、后台收尾（collect）、inline 领取与退回 |
 | `core/recovery.js` | §6.3 重启恢复，四层防重复唤醒；在跑的请求 / 收尾回合只跟随核心的恢复回合或报中断，绝不重跑；看起来楔死的会话先观察一段时间，看核心是否认领 |
-| `core/routes.js` `core/labels.js` | 会话在哪、走桥还是 agent、聊天里有谁、链根身份规则、§7.1 标签 |
+| `core/routes.js` `core/labels.js` | 会话在哪、走桥还是 agent、聊天里有谁、链根身份规则、§7.1 标签；cron 运行键、任务的聊天、来源标签（来自 X / 定时任务 / 语音） |
 | `core/copy.js` `core/visible.js` | §7、§8 全部文案；可见正文的隐私裁剪、隐去密钥、渠道长度上限、markdown 转义 |
 | `core/requests.js` | 组装 StartRequest（请求 / 提问 / 收尾 / 唤醒） |
 | `core/transports/bridge.js` `agent.js` | 渠道入站桥（完整卡片体验）；没有桥时用 Gateway `agent`（deliver:true）+ 渠道 `outbound.sendText` 发可见请求 |
