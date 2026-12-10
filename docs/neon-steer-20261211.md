@@ -52,7 +52,16 @@
 
 单元测试：`tests/v-antigravity.test.mjs` 新增 4 个（长插话轮、插话轮中再插话、agy 没吃进的插话、后台命令收尾时的插话）。这 4 个在修复前的代码上全部失败，修复后 25/25 通过。
 
-VLab candidate：`lab/candidate/neon-steer.plan.json`（`STEER_PROBE=1`）。真实 OpenClaw + agy：主任务 `sleep 20` 后答 MAIN-DONE；第 8 s 插话，让模型再跑 `sleep 150` 并等它结束，然后回 STEER_DONE。结果见 PR 描述。
+VLab candidate：`lab/candidate/neon-steer.plan.json`（`STEER_PROBE=1`）。真实 OpenClaw + agy 1.5.18：主任务 `sleep 20` 后答 MAIN-DONE；第 8 s 插话，让模型再跑 `sleep 150` 并等它结束，然后回 STEER_DONE。
+
+| | 修复前（dev e0647c2e，candidate 80c52939） | 修复后（candidate 43f874f3） |
+|---|---|---|
+| 最终回复 | 只有 `MAIN-DONE` | `MAIN-DONE\nSTEER_DONE STEER_WORK_DONE` |
+| OpenClaw 回合 | 167 s 结束：第一个 result 在 46.8 s，再过 120 s 被计时器结束 | 240 s 结束：插话轮跑到 `sleep 150` 完成、作答为止 |
+| agy 进程 | 被重启（下一轮 process start 共 2 次） | 同一个进程接着服务下一轮（共 1 次） |
+| 日志 | 只有 `steer queued` | `steer queued` → `steer taken up by agy` |
+
+复现了 12-10 V 上的情况：修复前，插话要做的事做到一半就被丢掉，用户只收到第一段答复。
 
 ## 没做的：真正的中途插话
 
