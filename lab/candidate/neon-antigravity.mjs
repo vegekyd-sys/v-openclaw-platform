@@ -379,6 +379,35 @@ try {
     fs.rmSync(path.join(AGY_HOME, `openclaw-runs-${process.pid}`), { recursive: true, force: true });
     process.exit(0);
   }
+  // STEER_PROBE: the 2026-12-10 case on V. The main request is answered quickly; a steer sent
+  // while it runs asks for work that takes longer than the plugin's steer follow-on timeout
+  // (120 s). Pass: one final reply with both MAIN-DONE and STEER_DONE, the steered command's
+  // output in it, and the same agy process serving the next turn.
+  if (process.env.STEER_PROBE) {
+    const at = Date.now();
+    const main = await send(nk, "（平台自动化测试）运行命令 `sleep 20 && echo MAIN_OUT`，结束后只回复：MAIN-DONE");
+    await sleep(Number(process.env.STEER_AFTER_MS ?? 8_000));
+    let steerAck;
+    const steerText = "（平台自动化测试，追加要求）主任务回复之后，再用 run_command 运行 `sleep 150 && echo STEER_WORK_DONE`。它会转到后台：转到后台后用 command_status 等它结束，拿到输出后，最后一行回复：STEER_DONE <命令输出>";
+    try { steerAck = (await send(nk, steerText, { queueMode: "steer" })).ack; } catch (error) { steerAck = { error: String(error?.message ?? error) }; }
+    n.steer = { ...(await finish(nk, main)), steerAck: steerAck && JSON.stringify(steerAck).slice(0, 300) };
+    const history = await client.request("chat.history", { sessionKey: nk, limit: 6 }).catch(() => null);
+    n.steer.history = (history?.messages ?? []).slice(-4).map((m) => ({ role: m.role, text: (Array.isArray(m.content) ? m.content.filter((b) => b.type === "text").map((b) => b.text).join("") : String(m.content ?? "")).slice(0, 600) }));
+    n.steerLogs = lines.filter((l) => l.at >= at && /steer|v-antigravity\] (turn|process|tool)|stuck|stalled|stale takeover|cli turn/iu.test(l.line)).map((l) => redact(l.line.replace(/\x1b\[[0-9;]*m/gu, "")).slice(0, 260)).slice(-40);
+    n.after = await turn(nk, "（平台自动化测试）只回复：AFTER_OK");
+    n.processStarts = lines.filter((l) => /\[v-antigravity\] process start/u.test(l.line)).length;
+    console.log(JSON.stringify({ steerProbe: n }, null, 1));
+    const whole = n.steer.history.filter((m) => m.role === "assistant").map((m) => m.text).join("\n");
+    assert.equal(n.steer.terminal, "final", `steer turn ended ${n.steer.terminal}`);
+    assert(/MAIN-DONE/u.test(whole), `main answer missing: ${whole}`);
+    assert(/STEER_DONE\s+STEER_WORK_DONE/u.test(whole), `steered work missing: ${whole}`);
+    assert(/AFTER_OK/u.test(n.after.text), `after reply: ${n.after.text}`);
+    assert.equal(n.processStarts, 1, "agy was not restarted by the steer");
+    console.log("PASS steer probe");
+    await stopGateway();
+    fs.rmSync(path.join(AGY_HOME, `openclaw-runs-${process.pid}`), { recursive: true, force: true });
+    process.exit(0);
+  }
   n.plain = [];
   for (let i = 0; i < PLAIN_REPEATS; i += 1) n.plain.push(await turn(nk, `（平台自动化测试）只回复这一串，不要别的：PLAIN_OK_${i}`));
   const memStart = Date.now();

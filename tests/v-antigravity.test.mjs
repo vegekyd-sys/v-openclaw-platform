@@ -81,12 +81,20 @@ const run = async () => {
     out({ event: 'step_update', step_update: { conversation_id: conv, step_index: step++, state: 'ACTIVE', step_type: 'tool', tool_info: tool } });
     return;
   }
+  if (msg.includes('LONG')) {
+    // A steered change that takes real work: a tool, then the answer, well past followOnTimeoutMs.
+    const tool = { name: 'run_command', parameters: { CommandLine: 'npm run build' } };
+    out({ event: 'step_update', step_update: { conversation_id: conv, step_index: step, state: 'ACTIVE', step_type: 'tool', tool_info: tool } });
+    await new Promise((r) => setTimeout(r, 2600));
+    out({ event: 'step_update', step_update: { conversation_id: conv, step_index: step++, state: 'DONE', step_type: 'tool', tool_info: { ...tool, output: 'built' } } });
+  }
   await new Promise((r) => setTimeout(r, msg.includes('QUIET') ? 1500 : msg.includes('SLOW') ? 300 : 20));
   out({ event: 'step_update', step_update: { conversation_id: conv, step_index: step++, state: 'DONE', step_type: 'agent_response', text_delta: 'ANS<' + msg + '>' } });
   out({ event: 'result', result: { conversation_id: conv, status: 'SUCCESS', response: 'ANS<' + msg + '>', usage: { input_tokens: 10, output_tokens: 2 } } });
   busy = false; run();
 };
-require('node:readline').createInterface({ input: process.stdin }).on('line', (l) => { queue.push(JSON.parse(l).message.content); run(); });
+// IGNORED stands for an input agy never takes up.
+require('node:readline').createInterface({ input: process.stdin }).on('line', (l) => { const m = JSON.parse(l).message.content; if (m.includes('IGNORED')) return; queue.push(m); run(); });
 `;
 
 function setup(t, { config: extra = {}, deps: extraDeps = {} } = {}) {
@@ -221,6 +229,55 @@ test('a steer during the turn is answered in the same turn', async (t) => {
   assert.equal(h.canQueueMessage(), false);
   await assert.rejects(h.queueMessage('late'), /no running turn/);
   h.close('test'); await h.waitForExit();
+});
+
+test('a steered change that takes longer than followOnTimeoutMs still runs to its answer', async (t) => {
+  // V 2026-12-10 19:12 and 21:47: agy took the steer after its first answer and
+  // started the work; a 120 s timer then ended the turn and restarted agy mid-work.
+  const { ctx, run, logs, handles } = setup(t);
+  const pending = run(ctx({ prompt: 'SLOW main' }));
+  await new Promise((r) => setTimeout(r, 150));
+  const h = handles.get('k');
+  await h.queueMessage('LONG redo the hero image');
+  const records = await pending;
+  const v = view(records);
+  assert.deepEqual(v.results, ['ANS<SLOW main>', 'ANS<LONG redo the hero image>']);
+  assert.deepEqual(classify(records).toolResults.map(([, err]) => err), [false], 'the steered work finished');
+  assert.equal(h.isIdle(), true);
+  const next = await run(ctx({ prompt: 'again' }));
+  assert.deepEqual(view(next).results, ['ANS<again>']);
+  assert.equal(new Set(logs().map((l) => l.pid)).size, 1, 'agy was not restarted');
+  h.close('test'); await h.waitForExit();
+});
+
+test('a second steer during the steered agy turn is taken in the same OpenClaw turn', async (t) => {
+  const { ctx, run, handles } = setup(t);
+  const pending = run(ctx({ prompt: 'SLOW main' }));
+  await new Promise((r) => setTimeout(r, 150));
+  const h = handles.get('k');
+  await h.queueMessage('LONG first change');
+  await new Promise((r) => setTimeout(r, 600));
+  assert.equal(h.canQueueMessage(), true, 'the steered agy turn is still running');
+  await h.queueMessage('STEER second change');
+  const records = await pending;
+  assert.deepEqual(view(records).results, ['ANS<SLOW main>', 'ANS<LONG first change>', 'ANS<STEER second change>']);
+  h.close('test'); await h.waitForExit();
+});
+
+test('a steer agy never takes up is named in the reply and agy restarts', async (t) => {
+  const { ctx, run, logs, handles } = setup(t);
+  const pending = run(ctx({ prompt: 'SLOW main' }));
+  await new Promise((r) => setTimeout(r, 150));
+  await handles.get('k').queueMessage('IGNORED make it blue');
+  const records = await pending;
+  const v = view(records);
+  assert.equal(v.results[0], 'ANS<SLOW main>');
+  assert.equal(v.results.at(-1), '（你在这一轮进行中发的 「IGNORED make it blue」还没来得及处理，请再发一次。）');
+  await handles.get('k')?.waitForExit();
+  const next = await run(ctx({ prompt: 'after', useResume: true, sessionId: v.sessions[0] }));
+  assert.deepEqual(view(next).results, ['ANS<after>']);
+  assert.equal(new Set(logs().map((l) => l.pid)).size, 2);
+  const h = handles.get('k'); h.close('test'); await h.waitForExit();
 });
 
 test('a new process resumes the stored conversation', async (t) => {
@@ -452,6 +509,19 @@ test('the model went on and answered while a background command hangs: the answe
   assert.deepEqual(view(next).results, ['ANS<after>']);
   assert.equal(new Set(s.logs().map((l) => l.pid)).size, 2, 'the next turn resumes on a new process');
   const h = s.handles.get('k'); h.close('test'); await h.waitForExit();
+});
+
+test('a steer behind a hung background command is named in the reply when the runtime ends the turn', async (t) => {
+  // agy takes a queued input only after the turn's background tasks end; the runtime
+  // stops a forgotten one by restarting agy, and the queued steer goes with it.
+  const s = setup(t, bgConfig({ settleMs: 300, waitMs: 60_000 }));
+  const pending = s.run(s.ctx({ prompt: 'BGHANG deploy' }));
+  await new Promise((r) => setTimeout(r, 100));
+  await s.handles.get('k').queueMessage('STEER also report progress');
+  const records = await pending;
+  const [reply] = view(records).results;
+  assert.match(reply, /^ANS<BGHANG deploy>\n\n（这一轮结束时，后台命令 `node qc_render\.mjs`[^\n]*\n（你在这一轮进行中发的 「STEER also report progress」还没来得及处理，请再发一次。）$/u);
+  await s.handles.get('k').waitForExit();
 });
 
 test('the model said it would wait for its background command: the turn waits up to waitMs, then answers with a note', async (t) => {

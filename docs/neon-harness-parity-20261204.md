@@ -59,7 +59,7 @@
 | 附件发送（`message` / `MEDIA:`） | ◐ workspace HTML 被信任门拒（#697，所有 harness） | ◐ | ◐ | ◐ | ❌ `message` 不可见；`MEDIA:` 同左 | ◐ 与其他 harness 相同 |
 | 问用户（`ask_user`） | ✅ | ✅ | ✅ | ✅ Claude 的 AskUserQuestion 也接了 | ❌ 不可见 | ✅ |
 | 飞书卡片过程 | ✅ 逐字 | ✅ 逐字 | ✅ | ✅ 每段写完才出现 | ◐ 12/04 前过程被收起 | ✅ 同 /vcc（#748） |
-| steer 插话 | ✅ | ✅ | ✅ | ✅ #561 | ✅ 11/28 实测 | ✅ |
+| steer 插话 | ✅ | ✅ | ✅ | ✅ #561 | ✅ 11/28 实测 | ◐ 不丢、不打断，但模型要等当前这轮答完才看到（agy stream-json 的限制，只有 `agy acp` 能中途插话）；12/11 修复：插话那一轮不再在 120 s 时被杀（见 `neon-steer-20261211.md`） |
 | 记忆工具 | ✅ | ✅ | ✅ | ✅ | ✅ memory_search/get 可见 | ✅ |
 | 重启恢复 | ✅ 线程续用 | ✅ | ✅ | ✅ `--resume` | ✅ `--conversation` 续接、同目录保缓存 | ✅ |
 | 命令的 HOME / `~` | ✅ | ✅ | ✅ | ✅ | ❌ 指向 agy home | ✅ |

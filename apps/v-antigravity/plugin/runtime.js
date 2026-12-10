@@ -13,6 +13,11 @@
 //   its own turn right after the current result (the "answer-time" case of
 //   Claude Code); the OpenClaw turn stays open until that queued input has been
 //   consumed (a `user_input` step) and answered, so both land in one reply.
+//   agy 1.5.x has no way to hand a stream-json process a message mid-turn: its
+//   `queuedMessages: "send-immediately"` setting is not applied to stream-json
+//   input, and only `agy acp` feeds a second prompt into the running turn
+//   (VLab 2026-12-11, docs/neon-steer-20261211.md). So the model sees a steer
+//   only after it has answered the message it is working on.
 import { spawn } from 'node:child_process';
 import { randomUUID } from 'node:crypto';
 import fs from 'node:fs';
@@ -29,7 +34,19 @@ export const EFFORTS = ['low', 'medium', 'high', 'xhigh'];
 // message usually comes 10-60 min later: with 10 min, 6 of 7 real turns on V
 // (2026-12-04..06) paid for a new process. An idle process is ~280 MB RSS.
 export const LIVE_IDLE_TIMEOUT_MS = 60 * 60 * 1000;
+// How long a turn that has its result waits for agy to take up a steer it has
+// not consumed yet. Once agy has taken the steer (its `user_input` step), the
+// turn runs until that steer's own result, however long the work takes: on V on
+// 2026-12-10, a timer that also covered that work stopped two steered website
+// changes 120 s into the work and restarted agy, and the user never heard of them.
 export const STEER_FOLLOW_ON_TIMEOUT_MS = 120 * 1000;
+
+/** What the reply says about steers agy never took up, so the user can send them again. */
+export function unhandledSteerNote(steers) {
+  if (!steers?.length) return '';
+  const list = steers.map((s) => `「${String(s).trim().replace(/\s+/gu, ' ').slice(0, 80)}${String(s).trim().length > 80 ? '…' : ''}」`).join('、');
+  return `（你在这一轮进行中发的 ${list}还没来得及处理，请再发一次。）`;
+}
 // agy prints nothing while the model streams one long step (a tool call that
 // writes a whole HTML deck took 176 s of silent stdout on VLab, 2026-11-28),
 // and OpenClaw stops a plugin turn after 180 s without a record. While agy is
@@ -639,7 +656,13 @@ function acceptEvent(session, event, { replayed = false } = {}) {
   markTurn(turn, event);
   if (event.event === 'step_update' && step?.step_type === 'user_input' && step.state === 'DONE') {
     // The first user_input of a turn is its own prompt; later ones are steers.
-    if (turn.inputsSeen > 0 && turn.pendingSteers > 0) turn.pendingSteers -= 1;
+    // A taken steer is an agy turn of its own: the OpenClaw turn now waits for its
+    // result (inputsSeen counts the agy turns started), not for a timer.
+    if (turn.inputsSeen > 0 && turn.steers.length > 0) {
+      turn.steers.shift();
+      process.stderr.write(`[v-antigravity] steer taken up by agy (still queued=${turn.steers.length})\n`);
+      if (turn.steers.length === 0) clearTimeout(turn.followOnTimer);
+    }
     turn.inputsSeen += 1;
   }
   if (process.env.V_ANTIGRAVITY_TRACE && event.event === 'step_update') {
@@ -680,16 +703,23 @@ function acceptEvent(session, event, { replayed = false } = {}) {
   if (event.event === 'result') {
     turn.results += 1;
     clearTimeout(turn.followOnTimer);
-    if (turn.pendingSteers > 0) {
+    if (turn.steers.length > 0) {
+      // agy takes a queued input right after a result; one it has not taken up
+      // in followOnTimeoutMs is not coming. Say so in the reply, then restart agy
+      // so the input does not surface as a stray turn later.
       turn.followOnTimer = setTimeout(() => {
         if (session.currentTurn !== turn) return;
+        const note = unhandledSteerNote(turn.steers);
+        process.stderr.write(`[v-antigravity] steer not taken up ${Math.round(session.followOnTimeoutMs / 1000)}s after the result (queued=${turn.steers.length}); ending the turn and restarting agy\n`);
+        for (const record of turn.translator.settle(note)) turn.events.push(record);
         completeTurn(session);
         session.handle.close('restart');
       }, session.followOnTimeoutMs);
       turn.followOnTimer.unref?.();
       return;
     }
-    completeTurn(session);
+    // A steer agy took up runs as its own agy turn; the OpenClaw turn ends with its result.
+    if (turn.results >= turn.inputsSeen) completeTurn(session);
   }
 }
 
@@ -743,7 +773,8 @@ function replayTranscript(session, turn) {
 
 function endTurnEarly(session, turn, kind, items) {
   if (session.currentTurn !== turn) return;
-  const note = earlyEndNote(kind, items);
+  // Steers agy has not taken up die with the process: name them, so they can be sent again.
+  const note = [earlyEndNote(kind, items), unhandledSteerNote(turn.steers)].filter(Boolean).join('\n');
   // Close what is still open, so the card and core see those calls end here.
   const open = [...turn.runningTools.entries(), ...turn.background.entries()];
   for (const [key, t] of open) {
@@ -833,16 +864,16 @@ function createSession(capability, options) {
     generation: randomUUID(),
     fingerprint: capability.fingerprint,
     isIdle: () => !session.closed && !session.currentTurn,
-    canQueueMessage: () => !session.closed && Boolean(session.child) && Boolean(session.currentTurn) && !session.currentTurn.aborted
-      && !(session.currentTurn.results > 0 && session.currentTurn.pendingSteers === 0),
+    // currentTurn is cleared as soon as the last agy turn it started has its result,
+    // so a message that arrives after that is a new OpenClaw turn, not a steer.
+    canQueueMessage: () => !session.closed && Boolean(session.child) && Boolean(session.currentTurn) && !session.currentTurn.aborted,
     queueMessage: async (text) => {
       const turn = session.currentTurn;
-      if (session.closed || !turn || !session.child) throw new Error('Antigravity live session has no running turn to steer.');
-      if (turn.results > 0 && turn.pendingSteers === 0) throw new Error('Antigravity live turn already finished.');
+      if (session.closed || !turn || !session.child || turn.aborted) throw new Error('Antigravity live session has no running turn to steer.');
       if (typeof text !== 'string' || !text.trim()) throw new Error('Antigravity live steer needs text.');
-      turn.pendingSteers += 1;
+      turn.steers.push(text);
       writeUser(session, text);
-      process.stderr.write(`[v-antigravity] steer queued into the live turn (pending=${turn.pendingSteers})\n`);
+      process.stderr.write(`[v-antigravity] steer queued into the live turn (pending=${turn.steers.length}${turn.results > 0 ? ', after a result' : ''})\n`);
     },
     close: () => {
       clearTimeout(session.idleTimer);
@@ -913,7 +944,7 @@ export function createAntigravityExecutor(config = {}, deps = {}) {
     session.agyHome = agyHome;
     if (session.currentTurn) throw new Error('Antigravity live session is already handling another turn.');
     clearTimeout(session.idleTimer);
-    const turn = { events: new PushQueue(), translator: createClaudeStreamTranslator(), pendingSteers: 0, inputsSeen: 0, results: 0, aborted: false, timing: { start: Date.now(), fresh },
+    const turn = { events: new PushQueue(), translator: createClaudeStreamTranslator(), steers: [], inputsSeen: 0, results: 0, aborted: false, timing: { start: Date.now(), fresh },
       runningTools: new Map(), background: new Map(), seen: new Set(), replayed: new Set() };
     session.currentTurn = turn;
     let stopLiveness = () => {};
