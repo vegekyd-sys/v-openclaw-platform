@@ -31,6 +31,8 @@ assert(runtime && configPath && stateDir && sharedState, "candidate runtime envi
 const AGY_BIN = process.env.AGY_BIN ?? "/opt/agy-lab/bin/agy";
 const AGY_HOME = process.env.AGY_HOME ?? "/var/lib/agy-lab/home";
 const PLAIN_REPEATS = Number(process.env.PLAIN_REPEATS ?? 3);
+// Probes that hold a turn longer (a backgrounded command) raise this; chat.send bounds the run by it.
+const TURN_TIMEOUT_MS = Number(process.env.TURN_TIMEOUT_MS ?? 300_000);
 const sleep = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
 const redact = (s) => String(s).replace(/(token|api.?key|authorization|secret|bearer)([=: ]+)[^\s"]+/giu, "$1$2[redacted]");
 const dist = path.join(runtime, "openclaw", "dist");
@@ -60,8 +62,13 @@ function configure(config) {
   // Shared VLab now carries V's installed copy (synced plugin sources); the first plugin with an
   // id wins, so drop every other v-antigravity path or the candidate runs V's code, not this one.
   if (Array.isArray(config.plugins?.load?.paths)) config.plugins.load.paths = config.plugins.load.paths.filter((p) => path.basename(String(p).replace(/\/+$/u, "")) !== "v-antigravity");
+  // Relative load paths (v-map-cards, 2026-12-08) point into the shared state dir, which a
+  // candidate's private state does not have; the Gateway refuses to start on a missing path.
+  if (Array.isArray(config.plugins?.load?.paths)) config.plugins.load.paths = config.plugins.load.paths.filter((p) => fs.existsSync(path.resolve(stateDir, String(p))));
   for (const s of plan(config, { pluginDir, agyBin: AGY_BIN, agyHome: AGY_HOME }).sets) mergeSet(config, s.path, s.value);
   config.plugins.entries["v-antigravity"].config.runRoot = path.join(AGY_HOME, `openclaw-runs-${process.pid}`);
+  // PLUGIN_CONFIG (JSON): extra plugin settings for this run, e.g. a short background.foregroundToolLimitMs.
+  if (process.env.PLUGIN_CONFIG) Object.assign(config.plugins.entries["v-antigravity"].config, JSON.parse(process.env.PLUGIN_CONFIG));
   // MCP_TOOLS: declare only these OpenClaw tools to the model (plugin config mcpTools).
   if (process.env.MCP_TOOLS) config.plugins.entries["v-antigravity"].config.mcpTools = process.env.MCP_TOOLS.split(",").filter(Boolean);
   if (config.plugins?.entries?.codex) config.plugins.entries.codex.enabled = false;
@@ -166,10 +173,10 @@ async function send(sessionKey, message, extra = {}) {
   const runId = randomUUID();
   const r = { sentAt: Date.now() };
   runs.set(runId, r);
-  const ack = await client.request("chat.send", { agentId: "makaron", sessionKey, deliver: false, timeoutMs: 300_000, idempotencyKey: runId, message, ...extra });
+  const ack = await client.request("chat.send", { agentId: "makaron", sessionKey, deliver: false, timeoutMs: TURN_TIMEOUT_MS, idempotencyKey: runId, message, ...extra });
   return { runId, r, ack };
 }
-async function finish(sessionKey, { r }, limitMs = 330_000) {
+async function finish(sessionKey, { r }, limitMs = TURN_TIMEOUT_MS + 30_000) {
   const until = Date.now() + limitMs;
   while (!r.terminal && Date.now() < until) await sleep(200);
   const history = await client.request("chat.history", { sessionKey, limit: 8 }).catch(() => null);
@@ -354,7 +361,7 @@ try {
       const at = Date.now();
       const t = await turn(nk, prompt, undefined);
       t.prompt = prompt.slice(0, 60);
-      t.log = lines.filter((l) => l.at >= at && /v-antigravity|mcp|secret|question|ask.?user|error|plugin/iu.test(l.line)).map((l) => redact(l.line.replace(/\x1b\[[0-9;]*m/gu, "")).slice(0, 300)).slice(-25);
+      t.log = lines.filter((l) => l.at >= at && /v-antigravity|mcp|secret|question|ask.?user|error|plugin|stalled session|stuck session|stale takeover|lane task/iu.test(l.line)).map((l) => redact(l.line.replace(/\x1b\[[0-9;]*m/gu, "")).slice(0, 300)).slice(-Number(process.env.PROBE_LOG_LINES ?? 25));
       try {
         const root = path.join(AGY_HOME, `openclaw-runs-${process.pid}`);
         const dir = fs.readdirSync(root).find((d) => d.startsWith("session-"));
