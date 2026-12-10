@@ -1,0 +1,23 @@
+{
+  "baseRelease": "REPLACE_AT_STAGE",
+  "files": [
+    {
+      "source": "lab/release-files/sessions-search-one-call/openclaw-tools-BODVdJQD.js",
+      "target": "openclaw/dist/openclaw-tools-BODVdJQD.js",
+      "before": "080bd75736d883b07fabb493a2b42c876c76b9648038077d20d3dda443b567c5",
+      "after": "9b4edd18c836e4dc40427214010b86e3c7409d26166c9299a528948fe85b8557"
+    },
+    {
+      "source": "lab/release-files/sessions-search-one-call/session-transcript-search-pRB2YScP.js",
+      "target": "openclaw/dist/session-transcript-search-pRB2YScP.js",
+      "before": "649662cda15babe4753f0fedce0dc640a5279a9313b7164dd109325915efe509",
+      "after": "9312446cd5b0c27a2370bcf9397a20611026faed82e6ee6634b9d90fe2b2f3c4"
+    },
+    {
+      "source": "lab/release-files/sessions-search-one-call/src-B9mb84px.js",
+      "target": "openclaw/dist/src-B9mb84px.js",
+      "before": "b082258bca1169829a2079a133b60e78c865876b3ede2455a07a29894a942727",
+      "after": "0b41c84fd1a9aaf397a84d72f532666176e976c2e5ca00429624819e28053898"
+    }
+  ]
+}
