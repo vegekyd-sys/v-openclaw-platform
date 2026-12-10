@@ -1,0 +1,139 @@
+{
+  "support": [
+    "lab/candidate/plugin-zero-restart.mjs",
+    "lab/candidate/inter-session-support.mjs",
+    "lab/candidate/inter-session-workspace.mjs",
+    "lab/candidate/lark-cli-shim/lark-cli",
+    "lab/candidate/feishu-fake-open-api.mjs",
+    "lab/candidate/feishu-no-live.cjs"
+  ],
+  "files": [
+    {
+      "source": "apps/v-node-tool-guard/plugin/index.js",
+      "target": "extensions/v-node-tool-guard/index.js"
+    },
+    {
+      "source": "apps/v-node-tool-guard/plugin/openclaw.plugin.json",
+      "target": "extensions/v-node-tool-guard/openclaw.plugin.json"
+    },
+    {
+      "source": "apps/v-node-tool-guard/plugin/package.json",
+      "target": "extensions/v-node-tool-guard/package.json"
+    },
+    {
+      "source": "apps/v-node-tool-guard/plugin/core/policy.js",
+      "target": "extensions/v-node-tool-guard/core/policy.js"
+    },
+    {
+      "source": "apps/v-tool-host/examples/card-demo/module.json",
+      "target": "pzr-src/v-tool-host/examples/card-demo/module.json"
+    },
+    {
+      "source": "apps/v-tool-host/examples/card-demo/module.mjs",
+      "target": "pzr-src/v-tool-host/examples/card-demo/module.mjs"
+    },
+    {
+      "source": "apps/v-tool-host/examples/hello/module.json",
+      "target": "pzr-src/v-tool-host/examples/hello/module.json"
+    },
+    {
+      "source": "apps/v-tool-host/examples/hello/module.mjs",
+      "target": "pzr-src/v-tool-host/examples/hello/module.mjs"
+    },
+    {
+      "source": "apps/v-tool-host/lib/host.mjs",
+      "target": "pzr-src/v-tool-host/lib/host.mjs"
+    },
+    {
+      "source": "apps/v-tool-host/lib/spool.mjs",
+      "target": "pzr-src/v-tool-host/lib/spool.mjs"
+    },
+    {
+      "source": "apps/v-tool-host/modules/map/module.mjs",
+      "target": "pzr-src/v-tool-host/modules/map/module.mjs"
+    },
+    {
+      "source": "apps/v-tool-host/modules/map/pack.mjs",
+      "target": "pzr-src/v-tool-host/modules/map/pack.mjs"
+    },
+    {
+      "source": "apps/v-tool-host/server.mjs",
+      "target": "pzr-src/v-tool-host/server.mjs"
+    },
+    {
+      "source": "apps/v-tool-host/vtool.mjs",
+      "target": "pzr-src/v-tool-host/vtool.mjs"
+    },
+    {
+      "source": "apps/v-render/build.mjs",
+      "target": "pzr-src/v-render/build.mjs"
+    },
+    {
+      "source": "apps/v-render/impl/feishu.mjs",
+      "target": "pzr-src/v-render/impl/feishu.mjs"
+    },
+    {
+      "source": "apps/v-render/impl/render-tool.mjs",
+      "target": "pzr-src/v-render/impl/render-tool.mjs"
+    },
+    {
+      "source": "apps/v-render/impl/spool.mjs",
+      "target": "pzr-src/v-render/impl/spool.mjs"
+    },
+    {
+      "source": "apps/v-render/plugin/hotswap-shell.mjs",
+      "target": "pzr-src/v-render/plugin/hotswap-shell.mjs"
+    },
+    {
+      "source": "apps/v-render/plugin/index.js",
+      "target": "pzr-src/v-render/plugin/index.js"
+    },
+    {
+      "source": "apps/v-render/plugin/openclaw.plugin.json",
+      "target": "pzr-src/v-render/plugin/openclaw.plugin.json"
+    },
+    {
+      "source": "apps/v-render/plugin/package.json",
+      "target": "pzr-src/v-render/plugin/package.json"
+    },
+    {
+      "source": "apps/v-render/plugin/surface.json",
+      "target": "pzr-src/v-render/plugin/surface.json"
+    },
+    {
+      "source": "apps/v-map/impl/impl.mjs",
+      "target": "pzr-src/v-map/impl/impl.mjs"
+    },
+    {
+      "source": "apps/v-map/impl/amap.mjs",
+      "target": "pzr-src/v-map/impl/amap.mjs"
+    },
+    {
+      "source": "apps/v-map/impl/relay.mjs",
+      "target": "pzr-src/v-map/impl/relay.mjs"
+    },
+    {
+      "source": "apps/v-map/impl/cards.mjs",
+      "target": "pzr-src/v-map/impl/cards.mjs"
+    },
+    {
+      "source": "apps/v-map/plugin/surface.json",
+      "target": "pzr-src/v-map/plugin/surface.json"
+    },
+    {
+      "source": "apps/v-map/plugin/package.json",
+      "target": "pzr-src/v-map/plugin/package.json"
+    }
+  ],
+  "command": [
+    "/opt/vlab/node-v22.23.1-linux-x64/bin/node",
+    "lab/candidate/plugin-zero-restart.mjs"
+  ],
+  "env": {
+    "PZR_HARNESS": "worker",
+    "PZR_MAP": "1",
+    "ISC_FEISHU_MODE": "mock"
+  },
+  "timeoutSeconds": 3000,
+  "user": "lab-db91-parity"
+}

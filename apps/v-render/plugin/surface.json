@@ -1,0 +1,19 @@
+{
+  "tools": [
+    {
+      "name": "v_card",
+      "label": "Send card",
+      "description": "把节点工具准备好的卡片发进当前对话。某个工具的结果里写着「调用 v_card，ref=…」时，用那个 ref 调用它；不要自己编 ref。飞书里发卡片；别的渠道返回文字，由你发给用户。",
+      "parameters": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": ["ref"],
+        "properties": {
+          "ref": { "type": "string", "description": "工具结果里给出的 ref（32 位十六进制）" }
+        }
+      }
+    }
+  ],
+  "hooks": [],
+  "methods": []
+}

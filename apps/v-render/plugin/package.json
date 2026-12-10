@@ -1,0 +1,30 @@
+{
+  "name": "@versa/openclaw-v-render",
+  "version": "0.1.0",
+  "private": true,
+  "type": "module",
+  "files": [
+    "index.js",
+    "hotswap-shell.mjs",
+    "surface.json",
+    "openclaw.plugin.json",
+    "current",
+    "releases/"
+  ],
+  "peerDependencies": {
+    "openclaw": ">=2026.9.1"
+  },
+  "openclaw": {
+    "extensions": [
+      "./index.js"
+    ],
+    "compat": {
+      "pluginApi": ">=2026.9.1",
+      "minGatewayVersion": "2026.9.1"
+    },
+    "build": {
+      "openclawVersion": "2026.9.1",
+      "pluginSdkVersion": "2026.9.1"
+    }
+  }
+}
