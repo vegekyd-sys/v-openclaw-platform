@@ -4,97 +4,100 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { buildAntigravityCliBackend } from '../apps/v-antigravity/plugin/backend.js';
-import { accountModel, readHostArgs, toAgyMcpConfig, composePrompt, createClaudeStreamTranslator, agentFile, backgroundTaskOf, transcriptSteps, describeToolStep, earlyEndNote, formatDuration, listDescendants } from '../apps/v-antigravity/plugin/runtime.js';
+import { accountModel, readHostArgs, toAgyMcpConfig, composePrompt, createClaudeStreamTranslator, agentFile, describeToolCall, earlyEndNote, formatDuration, listDescendants, guardSlashCommand, answerAgentRequest } from '../apps/v-antigravity/plugin/runtime.js';
 
-// A stand-in for `agy --input-format stream-json --output-format stream-json`
-// that behaves like agy 1.5.18 did on VLab (2026-11-28): init once, then per
-// user message a user_input step, an answer and a result; a message written
-// while a turn runs is queued and runs as the next turn.
+// A stand-in for `agy acp` that behaves like agy 1.5.18 did on VLab
+// (2026-12-11): initialize, session/new|resume, set_model; per prompt a
+// usage_update (used 0), then the model's work. Every model response ends with
+// a usage_update, and a tool call it makes follows at once. A prompt that
+// arrives while one runs makes agy return the running prompt with end_turn and
+// hand the new text to the model at its next step (the mailbox); the work goes
+// on under the newest prompt. A command still in progress when the model
+// responds again has been handed back to it as a background task, and agy
+// returns the prompt only when that task ends.
 const FAKE_AGY = `
 const fs = require('node:fs');
 const args = process.argv.slice(2);
-const at = (f) => { const i = args.indexOf(f); return i >= 0 ? args[i + 1] : undefined; };
 fs.writeFileSync(process.env.FAKE_LOG, JSON.stringify({ args, cwd: process.cwd(), home: process.env.HOME, bashEnv: process.env.BASH_ENV, shlvl: process.env.SHLVL,
   agent: fs.existsSync('.agents/agents/v.md') ? fs.readFileSync('.agents/agents/v.md', 'utf8') : null,
   mcp: fs.existsSync('.agents/mcp_config.json') ? JSON.parse(fs.readFileSync('.agents/mcp_config.json', 'utf8')) : null, pid: process.pid }) + '\\n', { flag: 'a' });
-const conv = at('--conversation') || 'conv-' + process.pid;
+const rpcLog = (o) => fs.appendFileSync(process.env.FAKE_LOG + '.rpc', JSON.stringify({ pid: process.pid, ...o }) + '\\n');
 const out = (o) => process.stdout.write(JSON.stringify(o) + '\\n');
-out({ event: 'init', conversation_id: conv, init: { model: at('--model'), agent: at('--agent') } });
-let step = 0; const queue = []; let busy = false;
-const run = async () => {
-  if (busy || !queue.length) return; busy = true;
-  const msg = queue.shift();
-  out({ event: 'step_update', step_update: { conversation_id: conv, step_index: step++, state: 'DONE', step_type: 'user_input' } });
+const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
+let sid; let current; let busy = false; let used = 100; let n = 0;
+const mailbox = [];
+const update = (u) => out({ jsonrpc: '2.0', method: 'session/update', params: { sessionId: sid, update: u } });
+const usage = () => update({ sessionUpdate: 'usage_update', used: used += 50, size: 1048576 });
+const say = (t) => update({ sessionUpdate: 'agent_message_chunk', content: { type: 'text', text: t } });
+const think = (t) => update({ sessionUpdate: 'agent_thought_chunk', content: { type: 'text', text: t } });
+const toolStart = (name, input) => { const id = 'call_' + (++n); usage(); update({ sessionUpdate: 'tool_call', toolCallId: id, name, rawInput: input, status: 'in_progress' }); return id; };
+const toolEnd = (id, name, input, output) => update({ sessionUpdate: 'tool_call_update', toolCallId: id, name, rawInput: input, status: 'completed', rawOutput: { output } });
+const run = async (name, cmd, ms, output) => { const input = { CommandLine: cmd }; const id = toolStart(name, input); await sleep(ms); toolEnd(id, name, input, output); };
+const forever = () => new Promise(() => {});
+// The model reads the mailbox at its next step.
+const takeSteers = async () => { while (mailbox.length) { const m = mailbox.shift(); think('a new message arrived'); await work(m); } };
+async function work(msg) {
   if (msg.includes('EXIT')) process.exit(3);
-  if (msg.includes('TOOLWAIT')) {
-    const tool = { name: 'run_command', parameters: { CommandLine: 'sleep 200' } };
-    out({ event: 'step_update', step_update: { conversation_id: conv, step_index: step, state: 'ACTIVE', step_type: 'tool', tool_info: tool } });
-    await new Promise((r) => setTimeout(r, 1500));
-    out({ event: 'step_update', step_update: { conversation_id: conv, step_index: step++, state: 'DONE', step_type: 'tool', tool_info: { ...tool, output: '' } } });
+  if (msg.includes('TOOLWAIT')) await run('run_command', 'sleep 200', 1500, '');
+  if (msg.includes('LONG')) await run('run_command', 'npm run build', 2600, 'built');
+  if (msg.includes('STEERABLE')) {
+    // A foreground command the model waits for; a steer hands it back as a background task.
+    const input = { CommandLine: 'sleep 25' }; const id = toolStart('run_command', input);
+    const started = Date.now();
+    while (!mailbox.length && Date.now() - started < 2000) await sleep(20);
+    const steered = mailbox.length > 0;
+    if (steered) { think('the user added something'); await run('run_command', 'echo STEERED', 20, 'STEERED'); mailbox.length = 0; }
+    await sleep(Math.max(0, 2000 - (Date.now() - started)));
+    toolEnd(id, 'run_command', input, 'PHASE1');
+    say('ANS<' + msg + '>' + (steered ? ' KIWI' : '')); usage();
+    return;
   }
-  // agy's transcript, written as steps happen; its stream prints steps in order,
-  // so a running background step holds back everything after it.
-  const tr = (row) => {
-    const dir = require('node:path').join(process.env.HOME, '.gemini', 'antigravity-cli', 'brain', conv, '.system_generated', 'logs');
-    fs.mkdirSync(dir, { recursive: true });
-    fs.appendFileSync(dir + '/transcript.jsonl', JSON.stringify({ source: 'MODEL', status: 'DONE', ...row }) + '\\n');
-  };
-  const call = (name, cmd) => ({ name, args: { CommandLine: JSON.stringify(cmd), WaitMsBeforeAsync: '"2000"' } });
   if (msg.includes('BG')) {
-    const first = step - 1;
-    tr({ step_index: first, source: 'USER_EXPLICIT', type: 'USER_INPUT', content: msg });
-    const cmd = msg.includes('BGHANG') || msg.includes('BGWAIT') ? 'node qc_render.mjs' : 'npm run build';
-    const planner = step++; const bgStep = step++;
-    tr({ step_index: planner, type: 'PLANNER_RESPONSE', tool_calls: [call('run_command', cmd)] });
-    out({ event: 'step_update', step_update: { conversation_id: conv, step_index: planner, state: 'DONE', step_type: 'agent_response' } });
-    out({ event: 'step_update', step_update: { conversation_id: conv, step_index: bgStep, state: 'ACTIVE', step_type: 'tool', tool_name: 'run_command', tool_info: { name: 'run_command', parameters: { CommandLine: cmd } } } });
-    await new Promise((r) => setTimeout(r, 150));
-    tr({ step_index: bgStep, type: 'GENERIC', status: 'RUNNING', content: 'Created At: x\\nTool is running as a background task with task id: ' + conv + '/task-' + bgStep + '\\nTask Description: ' + cmd });
-    if (msg.includes('BGHANG')) {
-      // The model goes on (one more command), then answers. Nothing reaches the stream.
-      const p2 = step++; const t2 = step++; const ans = step++;
-      tr({ step_index: p2, type: 'PLANNER_RESPONSE', content: 'deploying', tool_calls: [call('run_command', 'echo deployed')] });
-      tr({ step_index: t2, type: 'GENERIC', content: 'Command exited with code 0.\\nOutput: deployed' });
-      tr({ step_index: ans, type: 'PLANNER_RESPONSE', content: 'ANS<' + msg + '>' });
-      return;
+    const cmd = msg.includes('BGHANG') || msg.includes('BGWAIT') || msg.includes('BGDEAF') ? 'node qc_render.mjs' : 'npm run build';
+    const input = { CommandLine: cmd, WaitMsBeforeAsync: 2000 }; const bg = toolStart('run_command', input);
+    await sleep(150);
+    if (msg.includes('BGHANG') || msg.includes('BGDEAF')) {
+      say('deploying'); await run('run_command', 'echo deployed', 20, 'deployed');
+      say('ANS<' + msg + '>'); usage();
+      // Waits for the background command, which never ends; a steer still reaches the model.
+      for (;;) { await sleep(30); if (!msg.includes('BGDEAF')) await takeSteers(); }
     }
-    if (msg.includes('BGWAIT')) {
-      // The model says it will wait and ends its response.
-      tr({ step_index: step++, type: 'PLANNER_RESPONSE', content: 'ANS<' + msg + '>' });
-      return;
-    }
-    const ans = step++;
-    tr({ step_index: ans, type: 'PLANNER_RESPONSE', content: 'ANS<' + msg + '>' });
-    await new Promise((r) => setTimeout(r, 400));
-    const sys = step++;
-    tr({ step_index: sys, source: 'SYSTEM', type: 'SYSTEM_MESSAGE', content: '[Message] content=Task id "' + conv + '/task-' + bgStep + '" finished with result:' });
-    // The command ended: the stream lets out everything it held.
-    out({ event: 'step_update', step_update: { conversation_id: conv, step_index: bgStep, state: 'DONE', step_type: 'tool', tool_name: 'run_command', tool_info: { name: 'run_command', parameters: { CommandLine: cmd }, output: 'built' } } });
-    out({ event: 'step_update', step_update: { conversation_id: conv, step_index: ans, state: 'DONE', step_type: 'agent_response', text_delta: 'ANS<' + msg + '>' } });
-    out({ event: 'step_update', step_update: { conversation_id: conv, step_index: sys, state: 'DONE', step_type: 'system_message' } });
-    out({ event: 'result', result: { conversation_id: conv, status: 'SUCCESS', response: 'ANS<' + msg + '>', usage: { input_tokens: 10, output_tokens: 2 } } });
-    busy = false; run();
+    say('ANS<' + msg + '>'); usage();
+    if (msg.includes('BGWAIT')) await forever();
+    await sleep(400);
+    toolEnd(bg, 'run_command', input, 'built');
     return;
   }
-  if (msg.includes('FGHANG')) {
-    const tool = { name: 'run_command', parameters: { CommandLine: 'sleep 900' } };
-    out({ event: 'step_update', step_update: { conversation_id: conv, step_index: step++, state: 'ACTIVE', step_type: 'tool', tool_info: tool } });
+  if (msg.includes('FGHANG')) { toolStart('run_command', { CommandLine: 'sleep 900' }); await forever(); }
+  await sleep(msg.includes('QUIET') ? 1500 : msg.includes('SLOW') ? 300 : 20);
+  say('ANS<' + msg + '>'); usage();
+}
+const reply = (id, result) => out({ jsonrpc: '2.0', id, result });
+require('node:readline').createInterface({ input: process.stdin }).on('line', async (l) => {
+  const m = JSON.parse(l);
+  rpcLog({ method: m.method, params: m.params });
+  if (m.method === 'initialize') return reply(m.id, { protocolVersion: 1, agentCapabilities: { loadSession: true, sessionCapabilities: { resume: {} } } });
+  if (m.method === 'session/new') { sid = 'conv-' + process.pid; return reply(m.id, { sessionId: sid, models: { currentModelId: 'gemini-4-neon-low' } }); }
+  if (m.method === 'session/resume') {
+    if (m.params.sessionId.includes('missing')) return out({ jsonrpc: '2.0', id: m.id, error: { code: -32603, message: 'conversation not found' } });
+    sid = m.params.sessionId; return reply(m.id, { models: { currentModelId: 'gemini-4-neon-low' } });
+  }
+  if (m.method === 'session/set_model') return reply(m.id, {});
+  if (m.method !== 'session/prompt') return;
+  const text = m.params.prompt[0].text;
+  if (busy) {
+    // A prompt while one runs: the running prompt returns now, the text waits for the model's next step.
+    reply(current, { stopReason: 'end_turn', usage: { inputTokens: 1, outputTokens: 1 } });
+    current = m.id; mailbox.push(text);
     return;
   }
-  if (msg.includes('LONG')) {
-    // A steered change that takes real work: a tool, then the answer, well past followOnTimeoutMs.
-    const tool = { name: 'run_command', parameters: { CommandLine: 'npm run build' } };
-    out({ event: 'step_update', step_update: { conversation_id: conv, step_index: step, state: 'ACTIVE', step_type: 'tool', tool_info: tool } });
-    await new Promise((r) => setTimeout(r, 2600));
-    out({ event: 'step_update', step_update: { conversation_id: conv, step_index: step++, state: 'DONE', step_type: 'tool', tool_info: { ...tool, output: 'built' } } });
-  }
-  await new Promise((r) => setTimeout(r, msg.includes('QUIET') ? 1500 : msg.includes('SLOW') ? 300 : 20));
-  out({ event: 'step_update', step_update: { conversation_id: conv, step_index: step++, state: 'DONE', step_type: 'agent_response', text_delta: 'ANS<' + msg + '>' } });
-  out({ event: 'result', result: { conversation_id: conv, status: 'SUCCESS', response: 'ANS<' + msg + '>', usage: { input_tokens: 10, output_tokens: 2 } } });
-  busy = false; run();
-};
-// IGNORED stands for an input agy never takes up.
-require('node:readline').createInterface({ input: process.stdin }).on('line', (l) => { const m = JSON.parse(l).message.content; if (m.includes('IGNORED')) return; queue.push(m); run(); });
+  busy = true; current = m.id;
+  update({ sessionUpdate: 'usage_update', used: 0, size: 1048576 });
+  await work(text);
+  await takeSteers();
+  busy = false;
+  reply(current, { stopReason: 'end_turn', usage: { inputTokens: 10, outputTokens: 2, cachedReadTokens: 5, thoughtTokens: 1 } });
+});
 `;
 
 function setup(t, { config: extra = {}, deps: extraDeps = {} } = {}) {
@@ -121,7 +124,7 @@ function setup(t, { config: extra = {}, deps: extraDeps = {} } = {}) {
     const result = body.method === 'tools/list' ? { tools: [{ name: 'memory_search', description: `Search memory. ${'Long guidance. '.repeat(40)}`, inputSchema: { type: 'object', properties: { query: { type: 'string', description: 'what to look for' } }, required: ['query'] } }, { name: 'message' }] } : {};
     return new Response(JSON.stringify({ jsonrpc: '2.0', id: body.id, result }), { headers: { 'content-type': 'application/json' } });
   };
-  const backend = buildAntigravityCliBackend({ agyBin: fake, agyHome: dir, runRoot: path.join(dir, 'runs'), idleTimeoutMs: 60_000, followOnTimeoutMs: 2_000, ...extra }, { fetchImpl, ...extraDeps });
+  const backend = buildAntigravityCliBackend({ agyBin: fake, agyHome: dir, runRoot: path.join(dir, 'runs'), idleTimeoutMs: 60_000, ...extra }, { fetchImpl, ...extraDeps });
   const execute = backend.prepareExecution().execute;
   const ctx = (over = {}) => ({
     args: backend.resolveExecutionArgs({ baseArgs: ['--strict-mcp-config', '--mcp-config', mcpConfig, '--disallowedTools', 'mcp__openclaw__message'], thinkingLevel: 'high' }),
@@ -133,8 +136,10 @@ function setup(t, { config: extra = {}, deps: extraDeps = {} } = {}) {
     for await (const r of execute(c)) records.push(r);
     return records;
   };
-  const logs = () => fs.readFileSync(log, 'utf8').trim().split('\n').map((l) => JSON.parse(l));
-  return { dir, ctx, run, logs, capability, handles };
+  const read = (f) => (fs.existsSync(f) ? fs.readFileSync(f, 'utf8').trim().split('\n').filter(Boolean).map((l) => JSON.parse(l)) : []);
+  const logs = () => read(log);
+  const rpcs = () => read(`${log}.rpc`);
+  return { dir, ctx, run, logs, rpcs, capability, handles };
 }
 
 // What OpenClaw's Claude stream-json parser reads from the yielded records.
@@ -172,8 +177,8 @@ function classify(records) {
   return { commentary, tools, toolResults: toolResults.flat(), partials, reply: reply.trim(), toolLines };
 }
 
-test('a turn runs in a live agy with V\'s prompt as the agent and OpenClaw tools over MCP', async (t) => {
-  const { ctx, run, logs, handles } = setup(t);
+test('a turn runs in a live agy acp with V\'s prompt as the agent and OpenClaw tools over MCP', async (t) => {
+  const { ctx, run, logs, rpcs, handles } = setup(t);
   const records = await run(ctx());
   assert(records.every((r) => typeof r.type === 'string'), 'every record has a host type');
   assert.equal(records.at(-1).type, 'result');
@@ -181,32 +186,39 @@ test('a turn runs in a live agy with V\'s prompt as the agent and OpenClaw tools
   assert.deepEqual(v.text, ['ANS<hello>']);
   assert.equal(v.sessions[0].startsWith('conv-'), true);
   assert.deepEqual(v.results, ['ANS<hello>']);
+  assert.deepEqual(records.at(-1).usage, { input_tokens: 10, output_tokens: 3, cache_read_input_tokens: 5 });
   const [start] = logs();
-  assert.deepEqual(start.args.slice(0, 4), ['--input-format', 'stream-json', '--output-format', 'stream-json']);
-  assert.equal(start.args[start.args.indexOf('--agent') + 1], 'v');
-  assert.equal(start.args[start.args.indexOf('--model') + 1], 'gemini-4-neon-high');
-  assert.equal(start.args[start.args.indexOf('--add-dir') + 1], '/workspace/v');
-  assert(start.args.includes('--dangerously-skip-permissions'));
+  assert.deepEqual(start.args, ['acp', '--agent', 'v', '--dangerously-skip-permissions', '--add-dir', '/workspace/v']);
   assert.match(start.agent, /^---\nname: v\n[\s\S]*---\n\nYou are V, Tianyi's personal agent\./);
   assert.match(start.agent, /\ncommandExecutionPolicy: auto\ntools:\n  - run_command\n/);
   assert.doesNotMatch(start.agent, /call_mcp_tool|schedule|invoke_subagent/);
   const agyMcp = start.mcp.mcpServers.openclaw;
   assert.match(agyMcp.serverUrl, /^http:\/\/127\.0\.0\.1:\d+\/mcp$/u, 'agy talks to the local proxy');
-  assert.notEqual(agyMcp.serverUrl, 'http://127.0.0.1:1/mcp');
   assert.doesNotMatch(JSON.stringify(start.mcp), /t0k/u, 'OpenClaw\'s bearer is not written into agy\'s config');
   assert.deepEqual({ ...agyMcp, serverUrl: undefined, headers: undefined }, {
     serverUrl: undefined, headers: undefined, disabledTools: ['message'], tools: { memory_search: { eager: true } }, timeoutSeconds: 3600,
   });
   assert.equal(fs.realpathSync(start.home), fs.realpathSync(path.dirname(path.dirname(start.cwd))), 'agy runs with the configured HOME');
+  const calls = rpcs();
+  assert.deepEqual(calls.map((c) => c.method), ['initialize', 'session/new', 'session/set_model', 'session/prompt']);
+  const created = calls[1].params;
+  assert.equal(fs.realpathSync(created.cwd), fs.realpathSync(start.cwd), 'the session runs in the run directory');
+  // The same server, by name, in session/new: agy connects it before the first prompt and takes eager/disabledTools from the file.
+  assert.deepEqual(created.mcpServers.map((s) => [s.type, s.name, s.url]), [['http', 'openclaw', agyMcp.serverUrl]]);
+  assert.deepEqual(created.mcpServers[0].headers.map((h) => h.name), ['Authorization']);
+  assert.doesNotMatch(JSON.stringify(created), /t0k/u, 'the proxy token, not OpenClaw\'s bearer');
+  assert.deepEqual(calls[2].params, { sessionId: v.sessions[0], modelId: 'gemini-4-neon-high' });
+  assert.deepEqual(calls[3].params, { sessionId: v.sessions[0], prompt: [{ type: 'text', text: 'hello' }] });
   handles.get('k').close('test');
   await handles.get('k')?.waitForExit();
 });
 
 test('the next turn reuses the process and still reports the conversation id', async (t) => {
-  const { ctx, run, logs, handles } = setup(t);
+  const { ctx, run, logs, rpcs, handles } = setup(t);
   await run(ctx());
   const second = await run(ctx({ prompt: 'again' }));
   assert.equal(logs().length, 1, 'one agy process for both turns');
+  assert.deepEqual(rpcs().map((c) => c.method).slice(-2), ['session/prompt', 'session/prompt'], 'no second session setup');
   const v = view(second);
   assert.equal(v.sessions.length > 0, true, 'a reused process still reports the conversation id');
   assert.deepEqual(v.text, ['ANS<again>']);
@@ -214,7 +226,7 @@ test('the next turn reuses the process and still reports the conversation id', a
 });
 
 test('a steer during the turn is answered in the same turn', async (t) => {
-  const { ctx, run, handles } = setup(t);
+  const { ctx, run, rpcs, handles } = setup(t);
   const pending = run(ctx({ prompt: 'SLOW main' }));
   await new Promise((r) => setTimeout(r, 150));
   const h = handles.get('k');
@@ -223,17 +235,36 @@ test('a steer during the turn is answered in the same turn', async (t) => {
   const records = await pending;
   const v = view(records);
   assert.deepEqual(v.text, ['ANS<SLOW main>', 'ANS<STEER kiwi>']);
-  // Two results in one host turn: core joins them into one reply, as for /vcc.
+  // The answer before the steer is a result of its own, as under stream-json: core joins them into one reply.
   assert.deepEqual(v.results, ['ANS<SLOW main>', 'ANS<STEER kiwi>']);
+  assert.deepEqual(rpcs().filter((c) => c.method === 'session/prompt').map((c) => c.params.prompt[0].text), ['SLOW main', 'STEER kiwi'], 'the steer is a session/prompt');
   assert.equal(h.isIdle(), true);
   assert.equal(h.canQueueMessage(), false);
   await assert.rejects(h.queueMessage('late'), /no running turn/);
   h.close('test'); await h.waitForExit();
 });
 
-test('a steered change that takes longer than followOnTimeoutMs still runs to its answer', async (t) => {
-  // V 2026-12-10 19:12 and 21:47: agy took the steer after its first answer and
-  // started the work; a 120 s timer then ended the turn and restarted agy mid-work.
+test('a steer while a long command runs reaches the model before the command ends, and the turn waits for the last prompt', async (t) => {
+  // VLab 2026-12-11, agy acp: a steer sent 10 s into `sleep 25` was answered at 19 s, before the command ended.
+  const { ctx, run, handles } = setup(t);
+  const pending = run(ctx({ prompt: 'STEERABLE main' }));
+  await new Promise((r) => setTimeout(r, 300));
+  const h = handles.get('k');
+  await h.queueMessage('also run echo STEERED and say KIWI');
+  const records = await pending;
+  const c = classify(records);
+  assert.deepEqual(c.tools.map(([, input]) => input.CommandLine), ['sleep 25', 'echo STEERED'], 'the steered command ran while sleep 25 was still running');
+  const ends = records.filter((r) => r.type === 'user').map((r) => r.message.content[0].content);
+  assert.deepEqual(ends, ['STEERED', 'PHASE1'], 'echo STEERED ended before sleep 25 did');
+  const bg = records.filter((r) => r.type === 'system' && r.subtype === 'background_tasks_changed').map((r) => r.tasks.map((x) => x.description));
+  assert.deepEqual(bg, [['sleep 25'], []], 'agy handed the waited-for command back to the model as a background task');
+  assert.deepEqual(view(records).results, ['ANS<STEERABLE main> KIWI']);
+  assert.equal(h.isIdle(), true);
+  h.close('test'); await h.waitForExit();
+});
+
+test('a steered change that takes long still runs to its answer on the same process', async (t) => {
+  // V 2026-12-10 19:12 and 21:47: under stream-json a 120 s timer ended steered work midway and restarted agy.
   const { ctx, run, logs, handles } = setup(t);
   const pending = run(ctx({ prompt: 'SLOW main' }));
   await new Promise((r) => setTimeout(r, 150));
@@ -250,41 +281,45 @@ test('a steered change that takes longer than followOnTimeoutMs still runs to it
   h.close('test'); await h.waitForExit();
 });
 
-test('a second steer during the steered agy turn is taken in the same OpenClaw turn', async (t) => {
+test('a second steer during the steered work is taken in the same OpenClaw turn', async (t) => {
   const { ctx, run, handles } = setup(t);
   const pending = run(ctx({ prompt: 'SLOW main' }));
   await new Promise((r) => setTimeout(r, 150));
   const h = handles.get('k');
   await h.queueMessage('LONG first change');
   await new Promise((r) => setTimeout(r, 600));
-  assert.equal(h.canQueueMessage(), true, 'the steered agy turn is still running');
+  assert.equal(h.canQueueMessage(), true, 'the steered work is still running');
   await h.queueMessage('STEER second change');
   const records = await pending;
   assert.deepEqual(view(records).results, ['ANS<SLOW main>', 'ANS<LONG first change>', 'ANS<STEER second change>']);
   h.close('test'); await h.waitForExit();
 });
 
-test('a steer agy never takes up is named in the reply and agy restarts', async (t) => {
-  const { ctx, run, logs, handles } = setup(t);
-  const pending = run(ctx({ prompt: 'SLOW main' }));
-  await new Promise((r) => setTimeout(r, 150));
-  await handles.get('k').queueMessage('IGNORED make it blue');
-  const records = await pending;
-  const v = view(records);
-  assert.equal(v.results[0], 'ANS<SLOW main>');
-  assert.equal(v.results.at(-1), '（你在这一轮进行中发的 「IGNORED make it blue」还没来得及处理，请再发一次。）');
-  await handles.get('k')?.waitForExit();
-  const next = await run(ctx({ prompt: 'after', useResume: true, sessionId: v.sessions[0] }));
-  assert.deepEqual(view(next).results, ['ANS<after>']);
-  assert.equal(new Set(logs().map((l) => l.pid)).size, 2);
+test('a new process resumes the stored conversation', async (t) => {
+  const { ctx, run, rpcs, handles } = setup(t);
+  const records = await run(ctx({ useResume: true, sessionId: 'conv-old' }));
+  const resume = rpcs().find((c) => c.method === 'session/resume');
+  assert.equal(resume.params.sessionId, 'conv-old');
+  assert.equal(resume.params.mcpServers[0].name, 'openclaw', 'the MCP server is named on resume too');
+  assert(!rpcs().some((c) => c.method === 'session/new'));
+  assert(view(records).sessions.includes('conv-old'));
+  assert.deepEqual(view(records).results, ['ANS<hello>']);
   const h = handles.get('k'); h.close('test'); await h.waitForExit();
 });
 
-test('a new process resumes the stored conversation', async (t) => {
-  const { ctx, run, logs, handles } = setup(t);
-  const records = await run(ctx({ useResume: true, sessionId: 'conv-old' }));
-  assert.equal(logs()[0].args[logs()[0].args.indexOf('--conversation') + 1], 'conv-old');
-  assert(view(records).sessions.includes('conv-old'));
+test('a conversation agy cannot resume becomes a new one instead of failing every turn', async (t) => {
+  const { ctx, run, rpcs, handles } = setup(t);
+  const records = await run(ctx({ useResume: true, sessionId: 'conv-missing-1' }));
+  assert.deepEqual(rpcs().map((c) => c.method).slice(0, 3), ['initialize', 'session/resume', 'session/new']);
+  assert(view(records).sessions[0].startsWith('conv-') && !view(records).sessions.includes('conv-missing-1'), 'the host learns the new id');
+  assert.deepEqual(view(records).results, ['ANS<hello>']);
+  const h = handles.get('k'); h.close('test'); await h.waitForExit();
+});
+
+test('a prompt that starts with a slash is not run as an agy slash command', async (t) => {
+  const { ctx, run, rpcs, handles } = setup(t);
+  await run(ctx({ prompt: '/goal ship it' }));
+  assert.equal(rpcs().find((c) => c.method === 'session/prompt').params.prompt[0].text, '​/goal ship it');
   const h = handles.get('k'); h.close('test'); await h.waitForExit();
 });
 
@@ -297,13 +332,13 @@ test('agy exiting mid-turn fails the turn and removes its run directory', async 
 });
 
 test('a new process for a known conversation reuses its directory, so the prompt cache still matches', async (t) => {
-  const { ctx, run, logs, handles, dir } = setup(t);
+  const { ctx, run, logs, rpcs, handles, dir } = setup(t);
   const first = await run(ctx());
   const conv = view(first).sessions[0];
   let h = handles.get('k'); h.close('idle'); await h.waitForExit();
   assert(!fs.existsSync(path.join(logs()[0].cwd, '.agents', 'mcp_config.json')), 'bearer removed when the process ends');
   await run(ctx({ useResume: true, sessionId: conv, prompt: 'after idle' }));
-  assert.equal(logs()[1].args[logs()[1].args.indexOf('--conversation') + 1], conv);
+  assert.equal(rpcs().filter((c) => c.method === 'session/resume').at(-1).params.sessionId, conv);
   assert.equal(logs()[1].cwd, logs()[0].cwd, 'same working directory as the first process');
   h = handles.get('k'); h.close('idle'); await h.waitForExit();
   await run(ctx({ useResume: true, sessionId: 'conv-other-123', prompt: 'another conversation' }));
@@ -329,86 +364,88 @@ test('helpers', () => {
   assert.deepEqual(readHostArgs(['--image', '/w/a.png', '--effort', 'low', '--image', '/w/b.jpg']), { images: ['/w/a.png', '/w/b.jpg'], disallowed: [], effort: 'low' });
   assert.equal(composePrompt({ prompt: 'q', promptContext: { prependContext: 'ctx' }, images: ['/w/a.png'] }), 'ctx\n\nq\n\n@/w/a.png');
   assert.deepEqual(toAgyMcpConfig({ mcpServers: { s: { command: 'x', args: ['y'] }, junk: {} } }), { mcpServers: { s: { command: 'x', args: ['y'], timeoutSeconds: 3600 } } });
+  assert.equal(guardSlashCommand('hello /x'), 'hello /x');
+  assert.equal(guardSlashCommand('  /compact'), '​  /compact');
+  assert.deepEqual(answerAgentRequest({ method: 'session/request_permission', params: { options: [{ optionId: 'r', kind: 'reject_once' }, { optionId: 'a', kind: 'allow_once' }] } }), { result: { outcome: { outcome: 'selected', optionId: 'a' } } });
+  assert.equal(answerAgentRequest({ method: 'fs/read_text_file' }).error.code, -32601);
 });
 
-// agy 1.5.18 on VLab, 2026-11-28 17:02 CST: "say what you will do, run hostname, run date, answer".
+// The ACP shape of agy 1.5.18 on VLab, 2026-12-11: "say what you will do, run hostname, run date, answer".
+const u = {
+  think: (text) => ({ sessionUpdate: 'agent_thought_chunk', content: { type: 'text', text } }),
+  say: (text) => ({ sessionUpdate: 'agent_message_chunk', content: { type: 'text', text } }),
+  usage: (used) => ({ sessionUpdate: 'usage_update', used, size: 1048576 }),
+  start: (id, name, rawInput) => ({ sessionUpdate: 'tool_call', toolCallId: id, name, rawInput, status: 'in_progress', kind: 'execute' }),
+  end: (id, name, rawInput, output) => ({ sessionUpdate: 'tool_call_update', toolCallId: id, name, rawInput, status: 'completed', rawOutput: { output, exit_code: 0 } }),
+};
 const TOOL_TURN = [
-  { event: 'init', conversation_id: 'c' },
-  ['user_input', 'DONE'],
-  ['agent_response', 'ACTIVE', 'I will run `hostname` first, '], ['agent_response', 'ACTIVE', 'then `date`.'], ['agent_response', 'DONE', '\n'],
-  ['tool', 'ACTIVE', { name: 'run_command', parameters: { CommandLine: 'hostname' } }],
-  ['tool', 'DONE', { name: 'run_command', parameters: { CommandLine: 'hostname' }, output: 'VM-0-4-ubuntu' }],
-  ['agent_response', 'ACTIVE', 'I will now run `date`.'], ['agent_response', 'DONE', '\n'],
-  ['tool', 'ACTIVE', { name: 'run_command', parameters: { CommandLine: 'date' } }],
-  ['tool', 'DONE', { name: 'run_command', parameters: { CommandLine: 'date' }, output: 'Sat Nov 28' }],
-  ['agent_response', 'ACTIVE', 'Hostname: `VM-0-4-ubuntu`, '], ['agent_response', 'ACTIVE', 'Date: `Sat Nov 28`.'], ['agent_response', 'DONE', '\n'],
-  { event: 'result', result: { conversation_id: 'c', status: 'SUCCESS', response: 'I will run `hostname` first, then `date`.\nI will now run `date`.\nHostname: `VM-0-4-ubuntu`, Date: `Sat Nov 28`.\n', usage: { input_tokens: 7, output_tokens: 3, thinking_tokens: 2 } } },
+  u.usage(0), u.think('Plan.'), u.say('I will run `hostname` first, '), u.say('then `date`.'), u.usage(3000),
+  u.start('call_1', 'run_command', { CommandLine: 'hostname' }), u.end('call_1', 'run_command', { CommandLine: 'hostname' }, 'VM-0-4-ubuntu'),
+  u.think('Next.'), u.say('I will now run `date`.'), u.usage(3100),
+  u.start('call_2', 'run_command', { CommandLine: 'date' }), u.end('call_2', 'run_command', { CommandLine: 'date' }, 'Sat Nov 28'),
+  u.say('Hostname: `VM-0-4-ubuntu`, '), u.say('Date: `Sat Nov 28`.'), u.usage(3200),
 ];
-function agyEvents(list) {
-  let index = 0; let last = null;
-  return list.map((e) => {
-    if (!Array.isArray(e)) return e;
-    const [type, state, x] = e;
-    if (type !== last || type === 'user_input' || (type === 'tool' && state === 'ACTIVE')) index += 1;
-    last = type;
-    const step = { conversation_id: 'c', step_index: index, state, step_type: type };
-    if (type === 'agent_response') step.text_delta = x;
-    if (type === 'tool') { step.tool_name = x.name; step.tool_info = x; }
-    return { event: 'step_update', step_update: step };
-  });
-}
 
 test('agy text before a tool call becomes commentary and the reply is the text after the last tool', () => {
   const tr = createClaudeStreamTranslator();
-  const records = agyEvents(TOOL_TURN).flatMap((e) => tr.translate(e));
+  const records = [...tr.init('c'), ...TOOL_TURN.flatMap((e) => tr.translate(e)), ...tr.finish({ stopReason: 'end_turn', usage: { inputTokens: 7, outputTokens: 3, thoughtTokens: 2 } })];
   assert(records.every((r) => typeof r.type === 'string'));
   const c = classify(records);
   assert.deepEqual(c.commentary, ['I will run `hostname` first, then `date`.', 'I will now run `date`.'], 'the card shows the process');
   assert.deepEqual(c.tools, [['run_command', { CommandLine: 'hostname' }], ['run_command', { CommandLine: 'date' }]]);
   assert.equal(c.toolLines, 2, 'every tool line reaches the card');
-  assert.deepEqual(c.toolResults, [['agy-c-3', false], ['agy-c-5', false]]);
+  assert.deepEqual(c.toolResults, [['call_1', false], ['call_2', false]]);
   assert.equal(c.reply, 'Hostname: `VM-0-4-ubuntu`, Date: `Sat Nov 28`.');
-  const result = records.at(-1);
-  assert.equal(result.result, 'Hostname: `VM-0-4-ubuntu`, Date: `Sat Nov 28`.', 'not agy\'s response, which repeats the commentary');
-  assert.deepEqual(result.usage, { input_tokens: 7, output_tokens: 5, cache_read_input_tokens: 0 });
+  assert.deepEqual(records.filter((r) => r.type === 'result').map((r) => r.result), ['Hostname: `VM-0-4-ubuntu`, Date: `Sat Nov 28`.']);
+  assert.deepEqual(records.at(-1).usage, { input_tokens: 7, output_tokens: 5, cache_read_input_tokens: 0 });
   assert.equal(records.filter((r) => r.type === 'stream_event' && r.event.type === 'message_start').length, 3, 'one message per model call, as Claude Code reports');
+});
+
+test('an answer followed later by more work is a result of its own; text then a tool in one response is not', () => {
+  let clock = 0;
+  const tr = createClaudeStreamTranslator({ now: () => clock });
+  const out = [];
+  const feed = (e, at) => { clock = at; out.push(...tr.translate(e)); };
+  feed(u.say('ANSWERED'), 0); feed(u.usage(100), 10);
+  // A background command ends, the model wakes and goes on with a tool 30 s later.
+  feed(u.start('call_9', 'run_command', { CommandLine: 'cat log' }), 30_000); feed(u.end('call_9', 'run_command', { CommandLine: 'cat log' }, 'ok'), 30_010);
+  feed(u.say('It finished.'), 31_000); feed(u.usage(200), 31_010);
+  out.push(...tr.finish({ stopReason: 'end_turn' }));
+  assert.deepEqual(out.filter((r) => r.type === 'result').map((r) => r.result), ['ANSWERED', 'It finished.']);
+  assert.deepEqual(classify(out).commentary, [], 'the first answer is not commentary');
 });
 
 // V 2026-12-04 02:45 CST, Tianyi's DM: one opening sentence, then 15 tools with no
 // text between them, then the answer. With every piece released as reply text the
 // card showed that sentence and nothing else for 5 minutes.
 test('an opening sentence does not hide the tools that follow it', () => {
-  const tools = Array.from({ length: 15 }, (_, i) => [
-    ['tool', 'ACTIVE', { name: i % 2 ? 'run_command' : 'mcp_openclaw_memory_search', parameters: { i } }],
-    ['tool', 'DONE', { name: i % 2 ? 'run_command' : 'mcp_openclaw_memory_search', parameters: { i }, output: 'ok' }],
-  ]).flat();
-  const turn = [
-    { event: 'init', conversation_id: 'c' },
-    ['user_input', 'DONE'],
-    ['agent_response', 'ACTIVE', '我先看一下星擎 release '], ['agent_response', 'ACTIVE', '和 CLI 的变化。'], ['agent_response', 'DONE', '\n'],
-    ...tools,
-    ['agent_response', 'ACTIVE', '报告在这里。'], ['agent_response', 'DONE', '\n'],
-    { event: 'result', result: { conversation_id: 'c', status: 'SUCCESS', usage: {} } },
-  ];
+  const tools = Array.from({ length: 15 }, (_, i) => {
+    const name = i % 2 ? 'run_command' : 'mcp_openclaw_memory_search';
+    return [u.usage(1000 + i), u.start(`t${i}`, name, { i }), u.end(`t${i}`, name, { i }, 'ok')];
+  }).flat();
   const tr = createClaudeStreamTranslator();
-  const c = classify(agyEvents(turn).flatMap((e) => tr.translate(e)));
+  const records = [...tr.init('c'), ...[u.say('我先看一下星擎 release '), u.say('和 CLI 的变化。'), ...tools, u.say('报告在这里。'), u.usage(5000)].flatMap((e) => tr.translate(e)), ...tr.finish({ stopReason: 'end_turn' })];
+  const c = classify(records);
   assert.deepEqual(c.commentary, ['我先看一下星擎 release 和 CLI 的变化。']);
   assert.equal(c.toolLines, 15, 'the card keeps drawing tool lines until the answer');
-  assert.deepEqual(c.partials, ['报告在这里。\n'], 'only the answer is reply text');
+  assert.deepEqual(c.partials, ['报告在这里。'], 'only the answer is reply text');
 });
 
-test('a tool step that fails, and a failed result', () => {
+test('a tool call that fails, an MCP tool without output, and failed prompts', () => {
   const tr = createClaudeStreamTranslator();
   const records = [
-    { event: 'init', conversation_id: 'c' },
-    { event: 'step_update', step_update: { conversation_id: 'c', step_index: 4, state: 'ERROR', step_type: 'tool', tool_info: { name: 'mcp_openclaw_memory_search', error: { type: 'TOOL_ERROR', message: 'index metadata is missing' } } } },
-    { event: 'result', result: { conversation_id: 'c', status: 'ERROR', error: 'quota' } },
+    u.start('m1', 'mcp_openclaw_memory_search', { query: 'x' }),
+    { sessionUpdate: 'tool_call_update', toolCallId: 'm1', name: 'mcp_openclaw_memory_search', status: 'failed', content: [{ type: 'content', content: { type: 'text', text: 'index metadata is missing' } }] },
+    { sessionUpdate: 'tool_call', toolCallId: 'm2', name: 'mcp_openclaw_kiwi', status: 'in_progress' },
+    { sessionUpdate: 'tool_call_update', toolCallId: 'm2', name: 'mcp_openclaw_kiwi', status: 'completed' },
   ].flatMap((e) => tr.translate(e));
-  const toolResult = records.find((r) => r.type === 'user').message.content[0];
-  assert.deepEqual([toolResult.is_error, toolResult.content], [true, 'index metadata is missing'], 'a tool step that ends in ERROR still closes the tool');
-  const failed = records.at(-1);
+  const results = records.filter((r) => r.type === 'user').map((r) => r.message.content[0]);
+  assert.deepEqual(results.map((r) => [r.is_error, r.content]), [[true, 'index metadata is missing'], [false, '']]);
+  const failed = tr.finish({ error: 'quota' }).at(-1);
   assert.equal(failed.is_error, true);
   assert.match(failed.errors[0], /error: quota/);
+  assert.match(createClaudeStreamTranslator().finish({ stopReason: 'refusal' }).at(-1).errors[0], /stopped: refusal/);
+  assert.equal(createClaudeStreamTranslator().finish({ stopReason: 'max_tokens' }).at(-1).is_error, false);
 });
 
 test('the backend is parsed as Claude stream-json', () => {
@@ -416,6 +453,7 @@ test('the backend is parsed as Claude stream-json', () => {
   assert.equal(backend.config.jsonlDialect, 'claude-stream-json');
   assert.equal(backend.parseJsonlEvent, undefined, 'no custom parser: core\'s Claude parser classifies commentary');
   assert.deepEqual(backend.config.sessionIdFields, ['session_id']);
+  assert.equal(backend.config.liveSession, 'agy-acp');
 });
 
 test('a long silent step stays alive only while agy is still receiving its model stream', async (t) => {
@@ -476,18 +514,18 @@ test('mcpTools limits which OpenClaw tools are declared to the model', async (t)
   const h = handles.get('k'); h.close('test'); await h.waitForExit();
 });
 
-const bgConfig = (background) => ({ config: { liveness: { sampleMs: 50 }, background: { peekAfterMs: 50, ...background } }, deps: { readRchar: () => null } });
+const bgConfig = (background) => ({ config: { liveness: { sampleMs: 50 }, background }, deps: { readRchar: () => null } });
+const bgTasks = (records) => records.filter((r) => r.type === 'system' && r.subtype === 'background_tasks_changed').map((r) => r.tasks.map((x) => x.description));
 
-test('a background command that ends in time: the held-back steps come once, from the transcript, and the reply is unchanged', async (t) => {
+test('a background command that ends in time: open until it ends, the reply unchanged', async (t) => {
   const s = setup(t, bgConfig({ settleMs: 5_000 }));
   const records = await s.run(s.ctx({ prompt: 'BG build' }));
   const c = classify(records);
   assert.deepEqual(c.tools.map(([name]) => name), ['run_command']);
   assert.deepEqual(c.toolResults.map(([, err]) => err), [false], 'closed once, when the command ended');
-  assert.equal(view(records).text.join(''), 'ANS<BG build>', 'the stream\'s late copy of the answer is dropped');
+  assert.equal(view(records).text.join(''), 'ANS<BG build>');
   assert.deepEqual(view(records).results, ['ANS<BG build>']);
-  const bg = records.filter((r) => r.type === 'system' && r.subtype === 'background_tasks_changed').map((r) => r.tasks.map((x) => x.description));
-  assert.deepEqual(bg, [['npm run build'], []]);
+  assert.deepEqual(bgTasks(records), [['npm run build'], []]);
   const h = s.handles.get('k'); h.close('test'); await h.waitForExit();
 });
 
@@ -497,8 +535,8 @@ test('the model went on and answered while a background command hangs: the answe
   const records = await s.run(s.ctx({ prompt: 'BGHANG deploy' }));
   assert(Date.now() - started < 5_000, 'settleMs, not waitMs: the model was done with the command');
   const c = classify(records);
-  assert.deepEqual(c.tools.map(([, input]) => input.CommandLine), ['node qc_render.mjs', 'echo deployed'], 'steps the stream held back reach OpenClaw as tool calls');
-  assert.deepEqual(c.toolResults.map(([id, err]) => [id.split('-').at(-1), err]), [['4', false], ['2', true]]);
+  assert.deepEqual(c.tools.map(([, input]) => input.CommandLine), ['node qc_render.mjs', 'echo deployed'], 'every step reaches OpenClaw as it happens');
+  assert.deepEqual(c.toolResults.map(([id, err]) => [id, err]), [['call_2', false], ['call_1', true]]);
   assert.deepEqual(c.commentary, ['deploying']);
   const [reply] = view(records).results;
   assert.match(reply, /^ANS<BGHANG deploy>\n\n（这一轮结束时，后台命令 `node qc_render\.mjs`（已运行 \d+ 秒）还没有结束，已把它停止。/u);
@@ -511,16 +549,28 @@ test('the model went on and answered while a background command hangs: the answe
   const h = s.handles.get('k'); h.close('test'); await h.waitForExit();
 });
 
-test('a steer behind a hung background command is named in the reply when the runtime ends the turn', async (t) => {
-  // agy takes a queued input only after the turn's background tasks end; the runtime
-  // stops a forgotten one by restarting agy, and the queued steer goes with it.
+test('a steer behind a hung background command still reaches the model, and its answer ends the turn', async (t) => {
+  // Under stream-json agy took a queued input only after the background task ended, so the
+  // runtime's restart dropped it; over ACP the model reads it at once.
   const s = setup(t, bgConfig({ settleMs: 300, waitMs: 60_000 }));
   const pending = s.run(s.ctx({ prompt: 'BGHANG deploy' }));
-  await new Promise((r) => setTimeout(r, 100));
+  await new Promise((r) => setTimeout(r, 250));
   await s.handles.get('k').queueMessage('STEER also report progress');
   const records = await pending;
+  const results = view(records).results;
+  assert.equal(results[0], 'ANS<BGHANG deploy>');
+  assert.match(results.at(-1), /^ANS<STEER also report progress>\n\n（这一轮结束时，后台命令 `node qc_render\.mjs`[^\n]*）$/u, 'no "send it again" note: the model saw the steer');
+  await s.handles.get('k').waitForExit();
+});
+
+test('a steer the model never got to before the runtime ended the turn is named in the reply', async (t) => {
+  const s = setup(t, bgConfig({ settleMs: 300, waitMs: 60_000 }));
+  const pending = s.run(s.ctx({ prompt: 'BGDEAF deploy' }));
+  await new Promise((r) => setTimeout(r, 400));
+  await s.handles.get('k').queueMessage('STEER make it blue');
+  const records = await pending;
   const [reply] = view(records).results;
-  assert.match(reply, /^ANS<BGHANG deploy>\n\n（这一轮结束时，后台命令 `node qc_render\.mjs`[^\n]*\n（你在这一轮进行中发的 「STEER also report progress」还没来得及处理，请再发一次。）$/u);
+  assert.match(reply, /^ANS<BGDEAF deploy>\n\n（这一轮结束时，后台命令 `node qc_render\.mjs`[^\n]*\n（你在这一轮进行中发的 「STEER make it blue」还没来得及处理，请再发一次。）$/u);
   await s.handles.get('k').waitForExit();
 });
 
@@ -538,17 +588,14 @@ test('a foreground command past its limit ends the turn with its name and how lo
   const records = await s.run(s.ctx({ prompt: 'FGHANG x' }));
   assert.match(view(records).results[0], /^（命令 `sleep 900`（已运行 \d+ 秒）一直没有结束，我把它停止了/u);
   assert.deepEqual(classify(records).toolResults.map(([, err]) => err), [true]);
+  assert.deepEqual(bgTasks(records), [], 'a foreground command is not a background task');
   await s.handles.get('k').waitForExit();
 });
 
 test('background helpers', () => {
-  const step = (state, output) => ({ step_type: 'tool', state, tool_info: { name: 'run_command', parameters: { CommandLine: '"cd /a && node qc.mjs"' }, output } });
-  assert.equal(backgroundTaskOf(step('RUNNING', 'Created At: x\nTool is running as a background task with task id: c1/task-82\nTask Description: y')), 'c1/task-82');
-  assert.equal(backgroundTaskOf(step('DONE', 'Tool is running as a background task with task id: c1/task-82')), undefined);
-  assert.equal(backgroundTaskOf(step('ACTIVE', '')), undefined);
-  assert.equal(describeToolStep(step('RUNNING', '')), 'cd /a && node qc.mjs');
-  assert.equal(describeToolStep({ tool_info: { name: 'read_file', parameters: { Path: '/x' } } }), 'read_file');
-  assert.equal(describeToolStep({ tool_info: { parameters: { CommandLine: `echo ${'x'.repeat(200)}` } } }).length, 120);
+  assert.equal(describeToolCall({ name: 'run_command', rawInput: { CommandLine: '"cd /a && node qc.mjs"' } }), 'cd /a && node qc.mjs');
+  assert.equal(describeToolCall({ name: 'read_file', rawInput: { Path: '/x' } }), 'read_file');
+  assert.equal(describeToolCall({ rawInput: { CommandLine: `echo ${'x'.repeat(200)}` } }).length, 120);
   assert.equal(formatDuration(4_200), '4 秒');
   assert.equal(formatDuration(372_000), '6 分 12 秒');
   assert.equal(formatDuration(840_000), '14 分钟');
@@ -557,23 +604,5 @@ test('background helpers', () => {
   // pid 10 (agy) -> 11 (bash -c) -> 12 (sleep); 13 is someone else's.
   assert.deepEqual(listDescendants(10, () => [[11, 10], [12, 11], [13, 1], [14, 10]]), [11, 12, 14]);
   assert.deepEqual(listDescendants(10, () => []), []);
-  // The V incident's shape (steps 80-82): one planner row with two calls, the second backgrounded.
-  const st = { from: 80, seen: new Set([80, 81]), replayed: new Set(), background: new Map(), pendingCalls: [] };
-  const rows = [
-    { step_index: 79, type: 'SYSTEM_MESSAGE', content: 'older' },
-    { step_index: 80, type: 'PLANNER_RESPONSE', tool_calls: [{ name: 'read_file', args: { Path: '"/a.webp"' } }, { name: 'run_command', args: { CommandLine: '"npm run build && node qc.mjs"', WaitMsBeforeAsync: '"10000"' } }] },
-    { step_index: 81, type: 'GENERIC', status: 'DONE', content: 'Showing binary file' },
-    { step_index: 82, type: 'GENERIC', status: 'RUNNING', content: 'Tool is running as a background task with task id: c/task-82\nTask Description: npm run build' },
-    { step_index: 83, type: 'PLANNER_RESPONSE', content: 'Fixing the shader.', tool_calls: [{ name: 'edit_file', args: { Path: '"/s.ts"' } }] },
-    { step_index: 84, type: 'GENERIC', status: 'ERROR', content: 'no match' },
-  ];
-  const steps = transcriptSteps(rows, st);
-  assert.deepEqual(steps.map((x) => [x.step_index, x.step_type, x.state, x.tool_info?.name]), [
-    [82, 'tool', 'RUNNING', 'run_command'], [83, 'agent_response', 'DONE', undefined], [84, 'tool', 'ERROR', 'edit_file']]);
-  assert.equal(steps[0].tool_info.parameters.CommandLine, 'npm run build && node qc.mjs');
-  assert.equal(steps[1].text_delta, 'Fixing the shader.');
-  assert.equal(steps[1].calls_tools, true, 'a response with tool calls is not the answer');
-  st.background.set(82, { taskId: 'c/task-82', name: 'run_command', parameters: {} });
-  assert.deepEqual(transcriptSteps([{ step_index: 90, type: 'SYSTEM_MESSAGE', source: 'SYSTEM', content: 'content=Task id "c/task-82" finished with result:' }], st).map((x) => [x.step_index, x.state]), [[82, 'DONE']]);
-  assert.match(agentFile('PROMPT'), /PROMPT\n\n## Long commands on this harness\n.*command_status.*stopped about 30 seconds later/su);
+  assert.match(agentFile('PROMPT'), /PROMPT\n\n## Long commands on this harness\n.*manage_task.*stopped about 30 seconds later/su);
 });

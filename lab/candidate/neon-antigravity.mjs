@@ -408,6 +408,43 @@ try {
     fs.rmSync(path.join(AGY_HOME, `openclaw-runs-${process.pid}`), { recursive: true, force: true });
     process.exit(0);
   }
+  // MIDSTEER_PROBE: the steer must reach the model while the main task is still running, the
+  // way /vcc and /vcodex take it at the next step. The main request waits for a 30 s command;
+  // a steer 10 s in asks for `echo STEERED` right away. Pass: `echo STEERED` starts before the
+  // 30 s command ends, one final reply has MAIN-DONE and KIWI, the same agy process goes on.
+  if (process.env.MIDSTEER_PROBE) {
+    const at = Date.now();
+    const main = await send(nk, "（平台自动化测试）用 run_command 运行 `sleep 30 && echo PHASE1`（WaitMsBeforeAsync 设为 60000，等它结束），然后运行 `echo PHASE2`，最后只回复：MAIN-DONE");
+    await sleep(Number(process.env.STEER_AFTER_MS ?? 10_000));
+    const steerAt = Date.now();
+    let steerAck;
+    try { steerAck = (await send(nk, "（平台自动化测试，追加要求）现在就用 run_command 运行 `echo STEERED`，不用等前一条命令结束；最终回复末尾加上单词 KIWI", { queueMode: "steer" })).ack; } catch (error) { steerAck = { error: String(error?.message ?? error) }; }
+    n.midsteer = { ...(await finish(nk, main)), steerAck: steerAck && JSON.stringify(steerAck).slice(0, 300) };
+    const history = await client.request("chat.history", { sessionKey: nk, limit: 6 }).catch(() => null);
+    const whole = (history?.messages ?? []).slice(-3).filter((m) => m.role === "assistant").map((m) => (Array.isArray(m.content) ? m.content.filter((b) => b.type === "text").map((b) => b.text).join("") : String(m.content ?? ""))).join("\n");
+    const traced = lines.filter((l) => l.at >= at && /\[v-antigravity\] (trace|steer|turn|process|tool )/u.test(l.line)).map((l) => ({ s: Math.round((l.at - at) / 100) / 10, line: redact(l.line.replace(/\x1b\[[0-9;]*m/gu, "")).replace(/^.*\[v-antigravity\] /u, "").slice(0, 200) }));
+    const firstAt = (re) => traced.find((t) => re.test(t.line))?.s;
+    n.midsteer.timeline = {
+      steerSent: Math.round((steerAt - at) / 100) / 10,
+      steeredStarted: firstAt(/trace tool_call .*echo STEERED/u),
+      mainCommandEnded: firstAt(/trace tool_call_update .*completed .*sleep 30/u),
+      firstResponseAfterSteer: traced.find((t) => t.s * 1000 >= steerAt - at && /trace (usage_update|tool_call )/u.test(t.line))?.s,
+    };
+    n.midsteer.log = traced.slice(-40);
+    n.after = await turn(nk, "（平台自动化测试）只回复：AFTER_OK");
+    n.processStarts = lines.filter((l) => /\[v-antigravity\] process start/u.test(l.line)).length;
+    console.log(JSON.stringify({ midsteerProbe: n }, null, 1));
+    const tl = n.midsteer.timeline;
+    assert.equal(n.midsteer.terminal, "final", `steer turn ended ${n.midsteer.terminal}`);
+    assert(/MAIN-DONE/u.test(whole) && /KIWI/u.test(whole), `reply: ${whole}`);
+    assert(tl.steeredStarted !== undefined && tl.mainCommandEnded !== undefined && tl.steeredStarted < tl.mainCommandEnded, `the steer was not acted on while the main command ran: ${JSON.stringify(tl)}`);
+    assert(/AFTER_OK/u.test(n.after.text), `after reply: ${n.after.text}`);
+    assert.equal(n.processStarts, 1, "agy was not restarted by the steer");
+    console.log("PASS mid-task steer probe");
+    await stopGateway();
+    fs.rmSync(path.join(AGY_HOME, `openclaw-runs-${process.pid}`), { recursive: true, force: true });
+    process.exit(0);
+  }
   n.plain = [];
   for (let i = 0; i < PLAIN_REPEATS; i += 1) n.plain.push(await turn(nk, `（平台自动化测试）只回复这一串，不要别的：PLAIN_OK_${i}`));
   const memStart = Date.now();

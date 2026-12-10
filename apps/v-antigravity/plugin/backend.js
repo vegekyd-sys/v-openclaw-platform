@@ -2,12 +2,14 @@
 // (extensions/anthropic/cli-backend.ts in 2026.9.1):
 //
 //   Claude Code                                     Antigravity (runtime.js)
-//   plugin-owned execution, live stdio session      same: one live `agy --input-format stream-json` per session
+//   plugin-owned execution, live stdio session      same: one live `agy acp` (ACP JSON-RPC) per session
 //   system prompt (always)                          custom agent `v` whose body is the prompt (rewritten per process)
-//   bundle MCP, claude-config-file                  same host files; converted to .agents/mcp_config.json, eager tools
-//   steer -> queueMessage into the live process     same; held open until agy has consumed and answered it
-//   resume: --resume {sessionId}, session_id        --conversation {sessionId} (agy's conversation_id)
-//   stream-json records, parsed by core's Claude     agy events translated to the same records
+//   bundle MCP, claude-config-file                  same host files; converted to .agents/mcp_config.json, eager tools,
+//                                                   and named in session/new so they connect before the first prompt
+//   steer -> queueMessage into the live process     another session/prompt; the model reads it at its next step,
+//                                                   the turn stays open until the last prompt returns
+//   resume: --resume {sessionId}, session_id        session/resume {sessionId} (agy's conversation id)
+//   stream-json records, parsed by core's Claude     ACP session/update events translated to the same records
 //   parser (commentary, tools, reply)                (runtime.js createClaudeStreamTranslator)
 //   images: workspace paths                         --image paths -> @path mentions (agy reads them)
 //   thinking level -> env                           thinking level -> account tier (gemini-4-neon-high)
@@ -31,12 +33,12 @@ export function buildAntigravityCliBackend(config = {}, deps = {}) {
       command: config.agyBin ?? 'agy',
       args: [],
       // Non-empty so the host resumes; the runtime reads the id from its context
-      // and passes agy --conversation. `--resume` is the flag whose value the host
+      // and resumes it with session/resume. `--resume` is the flag whose value the host
       // leaves out of the live-session fingerprint, so turn 2 keeps turn 1's process.
       resumeArgs: ['--resume', '{sessionId}'],
       output: 'jsonl',
       input: 'stdin',
-      liveSession: 'agy-stream-json',
+      liveSession: 'agy-acp',
       modelArg: '--model',
       imageArg: '--image',
       imagePathScope: 'workspace',
