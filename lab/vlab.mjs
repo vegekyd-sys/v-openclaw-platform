@@ -25,6 +25,20 @@ for(let i=0;i<args.length;i+=2){assert(args[i].startsWith('--')&&args[i+1],'Use 
 function repo() {return path.resolve(git(opts.repo??process.cwd(),['rev-parse','--path-format=absolute','--git-common-dir']));}
 function registry(){return read(repo()+'/vlab-workflow.json');}
 function clean(dir) {assert(!git(dir,['status','--porcelain']),'Commit or preserve dirty changes before integration');}
+// A plan source is a file of the tested dev commit. Captured dist/ bytes are the exception: since
+// 2026-11-10 they live on the captured-store branch (docs/release-captured-store.md), so
+// sync-vlab-from-v's sources are not in the commit. They are taken from captured-store and must
+// hash to what the capture's manifest in this commit records.
+function sourceBytes(d,commit,source) {
+  const show=(ref,file)=>execFileSync('git',['-C',d,'show',ref+':'+file],{maxBuffer:64*1024**2,stdio:['ignore','pipe','ignore']});
+  try {return show(commit,source);} catch(e) {
+    const m=/^release\/captured\/([^/]+)\/dist\/(.+)$/.exec(source);if(!m)throw Error(`${source} is not in dev ${commit.slice(0,12)}`);
+    const manifest=JSON.parse(show(commit,`release/captured/${m[1]}/manifest.json`).toString());
+    const want=manifest.files?.find(x=>x.path==='./'+m[2])?.sha256;assert(want,`${source}: not in the manifest of ${m[1]} at ${commit.slice(0,12)}`);
+    let bytes;try{bytes=show('origin/captured-store',source);}catch{run('git',['-C',d,'fetch','--no-tags','origin','+refs/heads/captured-store:refs/remotes/origin/captured-store']);bytes=show('origin/captured-store',source);}
+    assert.equal(sha(bytes),want,`${source}: captured-store bytes do not match the manifest`);return bytes;
+  }
+}
 function dev() {const r=registry();assert.equal(git(r.dev,['branch','--show-current']),'dev');return r.dev;}
 function lock(fn) {
   const dir=repo()+'/vlab-merge.lock';fs.mkdirSync(dir);
@@ -61,7 +75,7 @@ try {
   } else if(command==='package') {
     const d=dev();clean(d);const id=name(opts.id),commit=git(d,['rev-parse','HEAD']);assert.equal(opts.commit,commit,'Use exact tested dev commit');
     const plan=read(opts.plan);assert(Array.isArray(plan.files));
-    const files=plan.files.map(f=>{relative(f.source);relative(f.target);const content=execFileSync('git',['-C',d,'show',commit+':'+f.source],{maxBuffer:64*1024**2});return {...f,before:f.before,content:content.toString('base64'),after:sha(content)};});
+    const files=plan.files.map(f=>{relative(f.source);relative(f.target);const content=sourceBytes(d,commit,f.source);return {...f,before:f.before,content:content.toString('base64'),after:sha(content)};});
     // Components V updates itself (v-map-cards, v-map): `current` must name a rev the release
     // ships or VLab already has, and V's own state files never ship (scripts/self-rev-release.mjs).
     assertSelfRevPlan(files,plan);
