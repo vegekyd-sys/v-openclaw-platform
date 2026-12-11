@@ -9,6 +9,39 @@
 
 流程见 `docs/vlab-v-sync-flow.md`。
 
+## neon-acp-20261211
+
+上线：2026-12-11 23:09 CST（v-antigravity 由 `apps/v-antigravity/install.sh` 在 v-self-restart 停机窗口里装入，`--while-stopped`，旧目录备份在 `/opt/v-release-backups/v-antigravity-before-neon-acp-20261211`。重启前核对语音：22:45–22:54 有一通语音在调工具，等它连续 10 分钟没有调用后才开始。先停 nightshift-workboard 和 memory-snapshot 定时器；v-self-restart 20261211-230513-8002：等空闲 2 s，23:05:51 停机，23:09:40 ready（226 s），settled 17 s，stream 4/4、worker 2/2、postChecks 全 0；两个单元 23:15:52 恢复，夜班 23:17 接上）  ·  tag `neon-acp-20261211`
+
+**摘要**：Tianyi 12-11 21:5x 批准「791和716上线」。
+
+- #791（v-antigravity，不在捕获组件表里，所以下面没有它的文件）：/neon 改走 `agy acp`。用户在任务进行中插话，模型在下一步就能读到，同一轮里处理，不再等整轮答完；插话轮也不再在 120 s 时被杀。插件 6 个文件换成 dev e177b8bc 的字节（runtime.js 86fe387d…，backend.js 844e3c26…，openclaw.plugin.json 51ec9fa0…）。
+- #716：只合了文档。它建议的 worker 池配置（minWorkers 2、warmSpareWorkers 0、maxWorkers 24 不动，心跳用 /vds）此前已经在 V 上生效。这次核对：主配置和 worker 配置两份都是这几个值，重启后 2 个 worker ready。夜班派卡按 maxWorkers 算名额，24 没变。
+- 这一版第一次捕获 `v-map-cards` 和 `v-map`。V 12-08 手工装了它们，#769 把它们纳入组件表后，parity 因为 VLab 没有 v-map-cards 的外壳文件而报 DIVERGED。这份捕获用于 `sync-vlab-from-v`。两份捕获里各 rev 的源码按 skill v-map-maintainer 由 V 自己提 PR。
+
+**共享 VLab 验收**（2026-12-11 22:01–22:08，lease release-neon-acp-20261211）：
+- 装法：插件按 V 的安装路径手装，VLab 两份配置的 minWorkers 5→2（maxWorkers 15 不动），22:01:56 就绪。
+- 通过的项：/vds 普通回复；/neon 命令；/neon 普通回复 11 s，`agy acp` 常驻；shell；看图；memory_search（工具调到了，但 VLab 的 embedding key 无效，/vds 也同样报错）；/deepseek 的 worker 回合；`vlab.workers.roll` 后 2 个新 worker 10 s 内 ready。
+- 没测的项：插话和后台命令。VLab 的 agy 账号报 Individual quota reached，要 36 h 后重置。这两项的依据是同字节的 candidate（docs/neon-acp-20261211.md）和下面的线上实测。
+
+**上线后在 V 测试群 oc_260a… 验收**（Tianyi 本人身份发的消息）：
+- /neon 普通回复：12 s，`transport=acp`，`session/resume` 接上了旧会话。
+- 中途插话：sleep 45 在 23:18:45 开始，23:18:52 插话，23:19:00 执行了插话要求的命令，sleep 到 23:19:29 才结束。回复「MAIN-DONE-B STEER_DONE_B」，prompts=2，全程一个 agy 进程。
+- /deepseek 普通回复 2 s，走 worker。worker 2/2，23:10 之后 liveness warning 为 0。
+- 已知问题（跟进）：模型显式用后台方式起的命令（`sleep 1200`），agy 没等它结束就返回了 prompt。回合 21.6 s 正常结束，但插件没有收尾，命令跑满 20 分钟，回复里也没有说明。前台命令超时后转后台的那条路径（candidate 测的）会收尾。这次命令结束后下一轮 /neon 9 s 正常，没有出现卡住或多余的消息。
+
+相对上一版 `cron-neon-create-20261210`：0 个文件变化。
+
+**首次纳入存档的组件**（上一版没有它的存档，不逐个列出）：v-map-cards（36 个文件，整目录存档）、v-map（17 个文件，整目录存档）
+
+**这期间合入 dev 的 PR**（5 个，不一定都部署到了 V；V 上实际变化以上面的文件为准）：
+- #716 docs: V 的 worker 池只剩内部流量，建议 minWorkers 5→2
+- #791 feat(v-antigravity): run /neon on agy acp so a steer lands mid-task
+- #769 release: V 自己能换 rev 的组件（selfRev）：v-map-cards 和地图节点发布根纳入发布工具链
+- #779 distro: 双 Agent（V_DUAL_AGENT=1）：同一飞书应用，员工版非 root，管理版单向可见（车脉 超级小顾/小顾）
+- #789 release: capture + CHANGELOG for V cron-neon-create-20261210 (#785 #787 #788)
+
+---
 ## cron-neon-create-20261210
 
 上线：2026-12-10 23:21 CST（promote-to-v 22:50 装入并 align aligned；v-antigravity 22:36 用 `apps/v-antigravity/install.sh` 装入，旧目录备份在 `/opt/v-release-backups/v-antigravity-before-cron-neon-create-20261210`。先停 nightshift-workboard 和 memory-snapshot 定时器，v-self-restart 20261210-231711-fc01：等空闲 19 s，23:18:01 停机，23:21:10 ready（191 s），settled 13 s，stream 4/4、worker 2/2、postChecks 全 0；23:21:33 恢复两个单元，夜班 23:24 恢复派卡）  ·  tag `cron-neon-create-20261210`
