@@ -159,6 +159,56 @@ export function geminiRelay(env) {
   return v;
 }
 
+/**
+ * Two agents behind one Feishu app (install.env V_DUAL_AGENT=1), as Mirror V runs for Meorient
+ * (v-for-meorient / v-for-meorient-management, 2026-12-09): the agent that was there stays and becomes
+ * the staff agent (same id, workspace, sessions, cron jobs); a management agent is added for the owner
+ * and the people listed in V_MANAGEMENT_ALLOW_FROM. Its own DMs and the groups in V_MANAGEMENT_GROUPS
+ * route to it (`bindings`, as on V); everything else stays with the staff agent.
+ * The staff agent is never root: its exec runs on a local node host as STAFF.user (vctl staff-*),
+ * its file tools stay in its workspace. It has /vds and the Worker pool (with exec on a node, Codex's
+ * own shell is hidden and Codex gets node_exec), not /vcodex or /vcc: those run on the owner's accounts.
+ */
+export const MANAGEMENT_ID = 'management';
+export const STAFF = Object.freeze({ user: 'v-staff', home: '/home/v-staff', nodeName: 'V staff exec' });
+// Tools the staff agent never gets: host and Gateway control, other sessions and agents, the owner's
+// devices and desktop, secrets, conversations outside its own, and anything writing global skills.
+export const STAFF_DENY = Object.freeze([
+  'gateway', 'cron', 'nodes', 'elevated', 'openclaw', 'secrets',
+  // sessions_spawn: agentToAgent.allow has to list both agents (requester and target must match), so a
+  // staff session could otherwise start a management one.
+  'sessions', 'sessions_list', 'sessions_history', 'sessions_search', 'sessions_send', 'sessions_spawn', 'subagents', 'agents_list',
+  'conversations_list', 'conversations_send', 'conversations_turn',
+  'desktop_handoff_request', 'desktop_handoff_status', 'desktop_handoff_end', 'computer', 'mobile_ui',
+  'codex_plugins', 'skill_workshop', 'dashboard', 'terminal', 'portal',
+  'file_fetch', 'dir_fetch', 'dir_list', 'file_write',
+]);
+const idList = (raw, re, name) => {
+  const list = String(raw ?? '').split(',').map((x) => x.trim()).filter(Boolean);
+  for (const x of list) if (!re.test(x)) throw new Error(`${name}: "${x}" does not look like ${re === OPEN_ID ? 'ou_...' : 'oc_...'}`);
+  return [...new Set(list)];
+};
+const OPEN_ID = /^ou_[0-9a-zA-Z]+$/;
+const CHAT_ID = /^oc_[0-9a-zA-Z]+$/;
+
+/** null unless V_DUAL_AGENT=1; then who and which groups the management agent serves. */
+export function dualAgent(env, ownerOpenId = '') {
+  if (String(env?.V_DUAL_AGENT ?? '').trim() !== '1') return null;
+  const people = idList(env.V_MANAGEMENT_ALLOW_FROM, OPEN_ID, 'V_MANAGEMENT_ALLOW_FROM');
+  if (ownerOpenId && !people.includes(ownerOpenId)) people.unshift(ownerOpenId);
+  return {
+    people,
+    groups: idList(env.V_MANAGEMENT_GROUPS, CHAT_ID, 'V_MANAGEMENT_GROUPS'),
+    name: String(env.V_MANAGEMENT_AGENT_NAME || '').trim() || `${env.V_AGENT_NAME || 'V'} 管理版`,
+  };
+}
+
+/** The management agent's routes: its people's DMs and its groups on the default Feishu account. */
+export function managementBindings(dual) {
+  const route = (kind, id, comment) => ({ type: 'route', agentId: MANAGEMENT_ID, comment, match: { channel: 'feishu', accountId: 'default', peer: { kind, id } } });
+  return [...dual.people.map((id) => route('direct', id, 'management: DM')), ...dual.groups.map((id) => route('group', id, 'management: group'))];
+}
+
 /** install.env V_UNREACHABLE: comma-separated service names preflight could not reach. */
 export const unreachableServices = (env) => new Set(String(env?.V_UNREACHABLE ?? '').split(',').map((x) => x.trim().toLowerCase()).filter(Boolean));
 
@@ -189,6 +239,8 @@ export function createConfig(o) {
   const vcc = !!o.claudeCommand;
   const codex = vds || vcodex;
   const m = modelSetup(preset, env, vds);
+  // DeepSeek (/vds and the Worker pool) only: /vcodex and /vcc run on the owner's own accounts.
+  const ownModels = Object.keys(m.models);
   if (vcodex) {
     const vc = vcodexSetup();
     m.providers.openai = vc.provider;
@@ -442,6 +494,32 @@ export function createConfig(o) {
       },
     };
     cfg.plugins.entries['v-browser-fill'] = { enabled: true };
+  }
+
+  const dual = dualAgent(env, ownerOpenId);
+  if (dual) {
+    if (!standalone || !feishu) throw new Error('V_DUAL_AGENT=1 needs the standalone profile and the Feishu app (FEISHU_APP_ID, FEISHU_APP_SECRET)');
+    if (!ownerOpenId) throw new Error('V_DUAL_AGENT=1 needs V_OWNER_FEISHU_OPEN_ID');
+    const staffId = Object.keys(cfg.agents.entries)[0];
+    const staff = cfg.agents.entries[staffId];
+    staff.default = true;
+    // /vds as on V (Tianyi 2026-12-09): with exec on a node, OpenClaw hides Codex's own shell and Codex gets
+    // node_exec only (plugins/codex-harness.md), so its commands land on the staff node too.
+    staff.model = m.model;
+    staff.modelPolicy = { allow: ownModels };
+    // browser: the host's Chrome runs as the Gateway user with the owner's sign-ins (desktop takeover);
+    // there is no per-agent profile limit in 2026.9.1, so staff gets it only when asked for.
+    const deny = [...STAFF_DENY, ...(env.V_STAFF_BROWSER === '1' ? [] : ['browser'])];
+    staff.tools = { exec: { host: 'node', node: STAFF.nodeName, security: 'full', ask: 'off' }, fs: { workspaceOnly: true }, deny };
+    cfg.agents.entries[MANAGEMENT_ID] = {
+      workspace: o.managementWorkspace ?? path.join(o.stateDir, 'workspace-management'),
+      identity: { name: dual.name },
+      // One way: the management agent searches the staff agent's memory too; the staff agent has no path to this one.
+      memory: { search: { extraPaths: [path.join(o.workspace, 'memory')] } },
+    };
+    cfg.bindings = managementBindings(dual);
+    // Both ids: OpenClaw checks requester and target against the list. The staff side has no session tools.
+    cfg.tools.agentToAgent = { enabled: true, allow: [MANAGEMENT_ID, staffId] };
   }
   return cfg;
 }

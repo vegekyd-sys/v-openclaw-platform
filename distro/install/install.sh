@@ -197,6 +197,7 @@ if [ "$DESKTOP" -eq 1 ]; then
   "${VCTL[@]}" desktop-services
 fi
 if [ "$TUNNEL" -eq 1 ]; then systemctl enable -q v-cloudflared.service; systemctl restart v-cloudflared.service; fi
+"${VCTL[@]}" staff-services
 if [ "$VBROWSER" -eq 1 ]; then
   say "V Browser: Gateway, CDP facade, Broker"
   "${VCTL[@]}" vbrowser-services

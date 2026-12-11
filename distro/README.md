@@ -3,6 +3,8 @@
 把生产 V 的某个 release 打成一个可以装到别的机器上的包：客户单独部署（Ubuntu 24.04 + systemd + 原生飞书）
 和沙盒版 Mirror V（mirror-v-portal 消费同一个包）共用。包的接口见 [CONTRACT.md](CONTRACT.md)。
 
+改安装包、出新版本、给部署方写升级说明，按 [RELEASING.md](RELEASING.md)。
+
 这条线**不改** V 自己的发布流程：`promote-to-v.mjs`、VLab、捕获和哨兵照旧。它只读 `release/captured/` 和
 `captured-store` 分支里已经捕获的 V 字节。
 
@@ -279,6 +281,12 @@ node --test distro/build/build.test.mjs distro/install/lib/*.test.mjs distro/ins
 种下的工作区 16 项，渲染了 12 个文件，剩下的 `@@X@@` 为 0，首个提交 `seed: v-distro …proof.3`。
 用包里的生成器出 sandbox 配置：`gateway.reload = {mode:"off"}`，`tools.deny` 含 `message`。
 Gateway 仍是 `/opt/v/node/v22.23.1`、进程环境无 nvm；4 个 `@openclaw/ai` 文件与 V 的哈希一致；两个服务 active，保留给飞书验收。
+
+### 正式版 `distro-2026.12.08-agent-root.2`（2026-12-08 02:31–02:35 CST，dev 36ac8482，#770）
+
+车脉 12-08 01:08：小顾从 browser-attach.2 升级到 agent-root.1，健康和探针都过了，最后的数据比对报 11 个工作区文件变了（会议自动跟进的 `state/`、`work/key-auth/state.json`），整次升级回滚。原因：比对在网关启动之后，Agent 的后台任务一起来就写工作区。这一版把完整比对挪到启动前，启动后只查数据库；`v-self-restart` 用 `python3 -B`，不在 `runtime/ops/` 留 `__pycache__`（测试机上重装同一版本时 `install-release` 复核报 `files not in the package manifest`）。
+
+复现与验证（首尔测试机，后台进程只在网关运行时每秒写 `workspace/state/fp-test-writer.log`）：用 agent-root.1 升级，`fingerprint-compare ok:false`、`lost: workspace file changed: state/fp-test-writer.log`，自动回到 .2，与小顾一致；候选 rc2 升级通过，回滚（rc1）通过。正式版：tarSha256 `1f71222353d4b06467da8699cace5bc711ac450ea56a7fcd5792ea324ac8254d`、tgzSha256 `8d52378c53af4325aec80a0f88cbbbc4b36ccf480ee34b6303ca1ba007f28e75`（Mac 上 `release-build.sh --tag` 两次构建一致；其他机器 tgz 可能不同，以各自构建为准）。从 .2 `update.sh --probe` 升级，通过：启动前比对 `ok:true`，启动后 `running:true`、`changedWhileRunning:1`、`ok:true`；`sudo -n true` 退出码 0，`NoNewPrivileges=no`，`v-self-restart --check` 通过；`v-self-restart --force` finished、就绪，`runtime/ops` 无 `__pycache__`。测试机停在这个正式版。
 
 ### 正式版 `distro-2026.12.07-agent-root.1`（2026-12-07 14:15–14:21 CST，dev 43ba44a6，#758）
 

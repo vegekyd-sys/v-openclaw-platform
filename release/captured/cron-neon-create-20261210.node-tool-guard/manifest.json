@@ -1,0 +1,58 @@
+{
+  "release": "cron-neon-create-20261210.node-tool-guard",
+  "capturedAt": "2026-12-10T14:42:31.963Z",
+  "capturedFrom": {
+    "host": "v",
+    "runtimeDir": "/home/openclaw/.openclaw/extensions/v-node-tool-guard",
+    "baseDir": "none"
+  },
+  "upstream": null,
+  "platformCommit": null,
+  "note": "Point-in-time capture of how the live runtime diverges from its upstream base. These bytes are the existing production state, not a reviewed source build. Entries with alsoInRepo=null had no copy anywhere except the server.",
+  "counts": {
+    "runtimeFiles": 4,
+    "baseFiles": 0,
+    "modified": 0,
+    "added": 4,
+    "removedFromBase": 0,
+    "alreadyInRepo": 0,
+    "capturedOnly": 4,
+    "residue": 0
+  },
+  "removedFromBase": [],
+  "files": [
+    {
+      "path": "./core/policy.js",
+      "sha256": "cd55db0a07d25910791891ce43b31cfe0c0084053413f22e9956a50c45f296b3",
+      "kind": "added",
+      "bytes": 6908,
+      "hostMtime": "2026-12-07T14:06:10.000Z",
+      "alsoInRepo": null
+    },
+    {
+      "path": "./index.js",
+      "sha256": "401e07f173e597c76632d98904c9649337b9d290528c088f3f3cea635f85ede8",
+      "kind": "added",
+      "bytes": 7000,
+      "hostMtime": "2026-12-07T14:06:10.000Z",
+      "alsoInRepo": null
+    },
+    {
+      "path": "./openclaw.plugin.json",
+      "sha256": "faed1dd6bda1e90e16c6d24efecce69e6912adfa9bc6b548edade34abe09c128",
+      "kind": "added",
+      "bytes": 937,
+      "hostMtime": "2026-12-07T14:06:10.000Z",
+      "alsoInRepo": null
+    },
+    {
+      "path": "./package.json",
+      "sha256": "8cf9ee5ba85f287e1247520c9414e886d34d4f13a373580e1a14f92dc8311527",
+      "kind": "added",
+      "bytes": 403,
+      "hostMtime": "2026-12-07T14:06:10.000Z",
+      "alsoInRepo": null
+    }
+  ],
+  "residue": []
+}

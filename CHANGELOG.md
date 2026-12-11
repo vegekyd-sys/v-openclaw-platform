@@ -9,6 +9,87 @@
 
 流程见 `docs/vlab-v-sync-flow.md`。
 
+## cron-neon-create-20261210
+
+上线：2026-12-10 23:21 CST（promote-to-v 22:50 装入并 align aligned；v-antigravity 22:36 用 `apps/v-antigravity/install.sh` 装入，旧目录备份在 `/opt/v-release-backups/v-antigravity-before-cron-neon-create-20261210`。先停 nightshift-workboard 和 memory-snapshot 定时器，v-self-restart 20261210-231711-fc01：等空闲 19 s，23:18:01 停机，23:21:10 ready（191 s），settled 13 s，stream 4/4、worker 2/2、postChecks 全 0；23:21:33 恢复两个单元，夜班 23:24 恢复派卡）  ·  tag `cron-neon-create-20261210`
+
+**摘要**：Tianyi 12-10 批准 #785、#787、#788 合并一次上线。
+
+- #785：sessions.create 在提交前做授权检查时，不再全表读 makaron（此前 V 冻结过 68 s 和 59.7 s）。
+- #787（v-antigravity，不在捕获的 9 个根目录里，所以下面的文件列表没有它）：/neon 的后台命令不再让整轮被判成卡死。runtime.js 和 openclaw.plugin.json 换成 dev f2e9cd59 的字节。
+- #788：定时任务（X @ 监听）和语音开的任务房间，和从飞书群开的一样。房间里显示「来自 X」「来自语音」，结果交回发起的聊天。
+
+**上线后在 V 上验收**：
+- #785：
+  - V 上字节是 421bbe87…，含 `warm-exact-in-transaction-v1`，环境变量里没有关闭开关。
+  - 测试群 oc_260a… 让 /neon 用 sessions_spawn 开一个可见子会话，sessions.create 用了 231 ms。
+  - 文件日志里 23:24–23:26 没有 ≥1 s 的 slow hold，也没有 appendTranscriptEvent 调用方；最后一条是 23:23:21 启动时加载任务登记。
+  - 库里子会话的 spawnedBy 指向测试群。
+- #787：同一轮 /neon（gemini-4-neon）正常回复了子会话的 key。
+- #788：
+  - 测试群 /deepseek 用 sessions_send 交给子会话 #X8PC，结果 RELAY_OK_788_DS 交回本群。
+  - Tianyi 23:30 在 X 上真实 @ 了一次。新房间「V｜调研 Midjourney v9 接入｜1210」第一条是「来自「V｜X @回复｜1109」的请求 #8CCA，来自 X」。23:35 结果交回 X 群，V 在那里核对并做了报告。
+- 已知问题，不是这次引入的：在 /neon 会话里收子会话回报或中继结果时，core 以 disableTools 唤醒，而 antigravity 声明 nativeToolMode always-on，于是抛出「cannot run with tools disabled」，群里显示「任务未完成」。prepare.runtime 和 backend.js 这次都没改动，单独跟进。
+
+相对上一版 `search-progress-20261210`：7 个文件变化。
+
+**经 VLab 发版 `release-20261210-cron-neon-create`**（taskroom-relay-cron-voice，dev `f2e9cd59`）
+> 验收：shared VLab 2026-12-10 22:18-22:33 CST, dev f2e9cd59 (#785 #787 #788): 2 core dist + 5 v-session-relay files via stage; v-antigravity runtime.js/openclaw.plugin.json hand-installed at the V install path (backup /var/tmp/v-antigravity-backup-20261210-cron-neon-create). Gateway 3284731->3561981, 38 plugins, v-session-relay 2.0 started with new code (markers relay-cron-requester-v1, warm-exact-in-tra…
+- `core` session-utils-store-Dlphca2N.js  d3380fa5 → 421bbe87
+- `core` sessions-spawn-tool-1FQMTkIo.js  ba127bab → 5fd99377
+- `session-relay` core/copy.js  af1644a8 → 969e595f
+- `session-relay` core/engine.js  670bdcc7 → decb10a1
+- `session-relay` core/host.js  a2c4a8d7 → 409cc1c7
+- `session-relay` core/labels.js  1a894af3 → 5c5b38c0
+- `session-relay` core/requests.js  46d8abe4 → c81edc87
+
+**这期间合入 dev 的 PR**（6 个，不一定都部署到了 V；V 上实际变化以上面的文件为准）：
+- #785 sessions.create 提交前授权检查不再全表读 makaron（V 冻结 68 s / 59.7 s）
+- #787 fix(v-antigravity): /neon 后台命令不再把整轮判成卡死
+- #788 feat(session-relay): cron and voice requests open task rooms like a Feishu chat (来自 X / 来自语音)
+- #786 哨兵：Codex 插件自带 MCP 时自动移走并结束进程，再通知
+- #784 夜班误控电视：事故记录 + 哨兵检查 Codex 插件自带 MCP
+- #783 release: capture + CHANGELOG for V search-progress-20261210 (#780 #782)
+
+## search-progress-20261210
+
+上线：2026-12-10 13:04 CST（promote-to-v 12:58 装入并 align ALIGNED；先停 nightshift-workboard 和 memory-snapshot 定时器，v-self-restart 20261210-125930-037d：等夜班 cron 回合跑完空闲 112 s，13:01:53 停，13:04:49 就绪，用时 176 s，worker 2/2，stream 4/4）  ·  tag `search-progress-20261210`
+
+**摘要**：Tianyi 12-10 批准 #780 和 #782 一起上。
+
+- #780：sessions_search 原先对 makaron 的 4.2 万会话每 200 个 key 调一次 sessions.search，约 200 次主线程调用，每次搜索要 18–36 s。现在每个 agent 只调一次。
+- #782：/vcc（claude-cli）和 /neon（antigravity-cli）的系统提示补上 embedded runtime 那句「多步骤工作时维护进度卡」，飞书卡片的工作清单从此对这两个 harness 也生效。上线前 30 天，这两个 harness 的复杂会话里只有 4/183 和 1/23 有清单。
+
+**上线后在 V 测试群 oc_260a… 验收**（Tianyi 本人身份发的消息）：
+- /neon 三步任务：清单 3 步实时更新；sessions_search 端到端 8.3 s，其中只有一次 sessions.search，耗时 1.28 s。这一轮的提示里明确要求了用进度卡。
+- /vcc 第 1 轮三件小事：没有用清单；sessions.search 一次，1.1 s；整轮 20 s。
+- /vcc 第 2 轮六步任务，提示里没提清单：模型自己建了 6 步清单并更新 2 次。
+- 夜班因停机前被主动停掉，12:59–13:11 停摆，13:13:53 起恢复派卡。
+
+相对上一版 `node-mcp-recovery-20261207`：4 个文件变化。
+
+**经 VLab 发版 `release-20261210-search-progress`**（monitor-v-release-20261210，dev `c03eeae2`）
+> 验收：shared VLab 2026-12-10 12:46 CST: real makaron turn (deepseek/deepseek-flash, run vlab-dev-1796878006482, status ok, 10.2 s total) called sessions_search query 飞书 limit 5 -> 5 results, no error; Gateway log shows exactly one sessions.search (169 ms) for the whole tool call (was ~210 calls before #780); markers sessions-search-one-call-v1 and cli-progress-card-prompt-v1 present in deployed dist; pr…
+- `core` openclaw-tools-BODVdJQD.js  080bd757 → 9b4edd18
+- `core` prepare.runtime-D3AbdIWf.js  58b970b3 → 76aaac7c
+- `core` session-transcript-search-pRB2YScP.js  649662cd → 9312446c
+- `core` src-B9mb84px.js  b082258b → 0b41c84f
+
+**这期间合入 dev 的 PR**（13 个，不一定都部署到了 V；V 上实际变化以上面的文件为准）：
+- #782 /vcc、/neon 提示模型维护工作清单（cli-progress-card-prompt-v1）
+- #780 sessions_search：每个 agent 一次 sessions.search（V 上 18–36 s → 预计 3–4 s）
+- #778 docs(distro): 安装包更新流程 RELEASING.md
+- #777 docs: record the no-restart card update on V (cards f5ccf275); candidate taps 「打车过去」
+- #776 v-map cards: call / ride there / navigate on every place; copyable address; no 「选这家」
+- #775 docs: v-map no-restart updates on V (relay c7d0946d, v_map 0714592e, cards ef9f37ea)
+- #774 v-map: V 默认发目的地卡片（v_map 结果末尾一行提示，零重启）
+- #772 docs(distro): 正式版 2026.12.08-agent-root.2 发布与验收记录
+- #770 fix(distro): 升级数据比对挪到网关启动前，Agent 后台写工作区不再触发回滚（车脉 12-08）
+- #771 docs: 记录已在 V 上线的变更：地图卡片 v-map-cards（2026-12-08）
+- #766 v-map: V 自己更新地图工具 + 结构化数据 + 地图卡片/目的地卡片
+- #767 fix(promote-to-v): new files get the owner of their nearest existing ancestor, not the packing Mac's uid
+- #768 release: capture + CHANGELOG for V node-mcp-recovery-20261207 (#755 #756 #760 #762 #765)
+
 ## node-mcp-recovery-20261207
 
 上线：2026-12-07 22:21 CST（promote-to-v 22:05–22:18 装入并 align ALIGNED；v-self-restart 20261207-221831-0512：22:18:35 停，停机时写守卫配置，22:21:08 就绪，用时 151 s，worker 2/2）。守卫插件因属主是 uid 501 被拒绝加载，改成 root 后再重启一次（20261207-223608-2824：22:36:28 停，22:38:29 就绪，用时 121 s）才生效。属主问题的修复见 #767  ·  tag `node-mcp-recovery-20261207`

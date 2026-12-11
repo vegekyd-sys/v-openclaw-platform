@@ -46,6 +46,10 @@ VCTL=("$NODE" "$PREFIX/current/install/lib/vctl.mjs")
 # not in snapshots; after a restore the older Gateway does not repoint them, and Codex is then unavailable.
 "$NODE" "$SELF_VCTL" peer-links
 ln -sfn "$PREFIX/current/install/v-ctl" /usr/local/bin/v-ctl
+# Before the Gateway starts: once it runs, the Agent's background work writes the workspace (update.sh).
+# A loss is reported at the end; the Gateway still comes back on the release rolled back to.
+FP_OK=1
+[ -n "$RESTORE" ] || "$NODE" "$SELF_VCTL" fingerprint --compare "$FP" || FP_OK=0
 systemctl start openclaw-gateway.service
 "${VCTL[@]}" health --deadline-ms 600000
 "$NODE" "$SELF_VCTL" overlay-plugins --restart
@@ -53,15 +57,21 @@ systemctl start openclaw-gateway.service
 "${VCTL[@]}" probe --check-history --history-only
 # One real turn on the release rolled back to (the history check alone passed with Codex unavailable).
 PROBE_OK=1; "${VCTL[@]}" probe || PROBE_OK=0
-[ -n "$RESTORE" ] || "$NODE" "$SELF_VCTL" fingerprint --compare "$FP"
+[ -n "$RESTORE" ] || "$NODE" "$SELF_VCTL" fingerprint --compare "$FP" --running || FP_OK=0
 # The workspace's system files go back with the code (the newer vctl knows how; the older may not).
 "$NODE" "$SELF_VCTL" workspace-update --target "$PREFIX/current" || echo "warning: workspace not rolled back; run: v-ctl workspace-update" >&2
 "${VCTL[@]}" desktop-services 2>/dev/null || "$NODE" "$SELF_VCTL" desktop-services || true
+# The staff exec node (V_DUAL_AGENT=1) follows the code: a release without it runs one agent, so the node goes.
+if [ -d "$PREFIX/current/install/systemd/staff" ]; then "${VCTL[@]}" staff-services || echo "warning: staff exec node not brought in line; run: v-ctl staff-services" >&2
+elif [ -f /etc/systemd/system/v-staff-node.service ]; then
+  for u in v-staff-node.service v-staff-acl.service; do systemctl disable -q --now "$u" || true; rm -f "/etc/systemd/system/$u"; done; systemctl daemon-reload
+fi
 # V Browser follows the code: the older release's own (installed into it if needed), or removed when it has none.
 "${VCTL[@]}" vbrowser-services 2>/dev/null || "$NODE" "$SELF_VCTL" vbrowser-services || echo "warning: V Browser not brought in line; run: v-ctl vbrowser-services" >&2
 systemctl start v-memory-indexer.service || true
 # The usage page follows the code: the older release's own, or its units removed (data kept) when it has none.
 "${VCTL[@]}" usage-services 2>/dev/null || "$NODE" "$SELF_VCTL" usage-services || echo "warning: usage page not brought in line; run: v-ctl usage-services" >&2
 "${VCTL[@]}" status
+[ "$FP_OK" -eq 1 ] || die "rolled back to $PREV, but workspace files or databases changed: see fingerprint-compare above (before: $FP)"
 [ "$PROBE_OK" -eq 1 ] || die "rolled back to $PREV, but the probe turn failed: journalctl -u openclaw-gateway --since -10min"
 echo "rolled back to $PREV"

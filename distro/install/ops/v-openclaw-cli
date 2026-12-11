@@ -13,4 +13,4 @@ for a in "$@"; do
   fi
   prev="$a"
 done
-exec /usr/bin/python3 "$HERE/v-memory-indexer-run.py" --cli "$@"
+exec /usr/bin/python3 -B "$HERE/v-memory-indexer-run.py" --cli "$@"

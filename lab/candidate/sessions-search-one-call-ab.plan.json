@@ -1,0 +1,23 @@
+{
+  "support": [
+    "lab/candidate/sessions-search-one-call-ab.mjs",
+    "lab/candidate/v-scale-session-fixture.mjs",
+    "lab/sessions-search-one-call.plan.json",
+    "lab/release-files/sessions-search-one-call/openclaw-tools-BODVdJQD.js",
+    "lab/release-files/sessions-search-one-call/session-transcript-search-pRB2YScP.js",
+    "lab/release-files/sessions-search-one-call/src-B9mb84px.js",
+    "lab/release-files/sessions-list-listable/openclaw-tools-BODVdJQD.js",
+    "lab/release-files/sessions-search-stall/session-transcript-search-pRB2YScP.js",
+    "lab/release-files/unified-session-presentation/core/src-B9mb84px.js"
+  ],
+  "command": [
+    "/opt/vlab/node-v22.23.1-linux-x64/bin/node",
+    "lab/candidate/sessions-search-one-call-ab.mjs"
+  ],
+  "timeoutSeconds": 0,
+  "user": "lab-db91-parity",
+  "env": {
+    "TARGET_ROWS": "42000",
+    "HISTORY_WINDOWS": "9000"
+  }
+}

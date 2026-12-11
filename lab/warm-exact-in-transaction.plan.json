@@ -1,0 +1,11 @@
+{
+  "baseRelease": "REPLACE_AT_STAGE",
+  "files": [
+    {
+      "source": "lab/release-files/warm-exact-in-transaction/session-utils-store-Dlphca2N.js",
+      "target": "openclaw/dist/session-utils-store-Dlphca2N.js",
+      "before": "d3380fa54ce03530d4e8ead60e4bfcd82497474950feeca16ae02ed793ac730b",
+      "after": "421bbe87126ae47c500af24676b013a1ace53571c13dbf67e35f2a3ffc0cdc1e"
+    }
+  ]
+}

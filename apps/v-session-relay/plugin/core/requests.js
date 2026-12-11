@@ -83,7 +83,7 @@ export function sendStartRequest({ rec, kind, attempt, route, anchorMessageId, i
     channelPromptContext = askContext({ code: rec.code, from });
   } else {
     promptText = rec.message.text;
-    channelPromptContext = requestContext({ code: rec.code, from, fromKey: rec.requester.sessionKey, rootName, depth: rec.depth, maxDepth, via: from });
+    channelPromptContext = requestContext({ code: rec.code, from, fromKey: rec.requester.sessionKey, rootName, depth: rec.depth, maxDepth, via: from, origin: rec.requester.origin ?? null });
   }
   return assemble({
     kind, id: rec.sendId, attempt, route,
@@ -124,8 +124,8 @@ export function wakeStartRequest({ batch, members, attempt, route, anchorMessage
     kind: "wake", id: batch.batchId, attempt, route,
     sessionKey: batch.requester.sessionKey, agentId: batch.requester.agentId,
     anchorMessageId,
-    promptText: wakePrompt({ at: batch.createdAt, items }),
-    channelPromptContext: wakeContext({ rootName: rootNameOf(principal, ownerName), continuation }),
+    promptText: wakePrompt({ at: batch.createdAt, items, origin: batch.requester.origin ?? null }),
+    channelPromptContext: wakeContext({ rootName: rootNameOf(principal, ownerName), continuation, origin: batch.requester.origin ?? null }),
     source: { sessionKey: first?.target?.sessionKey ?? batch.requester.sessionKey, channel: first?.target?.route?.channel ?? first?.target?.channel, chainId: batch.chainId, depth: batch.depth },
     identity,
   });
