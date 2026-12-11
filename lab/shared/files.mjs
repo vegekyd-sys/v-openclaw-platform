@@ -16,16 +16,22 @@ export function relative(s) {
   assert(typeof s==='string' && s.length>0 && !s.includes('\\') && !s.includes('\0') && !path.isAbsolute(s));
   assert(s.split('/').every(x=>x && x!=='.' && x!=='..'), 'Invalid relative path'); return s;
 }
+// Roots of components V updates itself (selfRev in scripts/lib/runtime-components.mjs,
+// docs/self-rev-components.md): their one extensionless file is the `current` pointer.
+// This file is deployed to VLab on its own, so the list is repeated here; a test keeps
+// it equal to the component table.
+export const SELF_REV_ROOTS=['extensions/v-map-cards','v-map'];
 export function target(root, rel) {
   relative(rel);
-  assert(/^(openclaw|production-worker|worker|npm|extensions|codex-code-mode-host|codex-progress-[\w.-]+)\//.test(rel),'Not a runtime code target');
+  assert(/^(openclaw|production-worker|worker|npm|extensions|codex-code-mode-host|codex-progress-[\w.-]+|v-map)\//.test(rel),'Not a runtime code target');
   assert(!/(^|\/)(\.env[^/]*|\.npmrc|auth[^/]*\.json|credentials[^/]*)(\/|$)/i.test(rel),'State or credential target');
   // openclaw/dist is compiled code only: its config/sessions/*.js and browser/*.js
   // are modules (#360's reconcile worker), not session or browser state.
   assert(/^openclaw\/dist\//.test(rel)||!/(^|\/)(state|sessions|browser)(\/|$)/i.test(rel),'State or credential target');
   // The Control UI also ships static assets next to its modules: stylesheets and the
   // precompressed .br/.gz copies the Gateway serves (PR #756). Only under control-ui/.
-  assert(/\.(js|mjs|cjs|json|wasm|map|node|ts|md)$/.test(rel)||/^openclaw\/dist\/control-ui\/.+\.(css|html|svg|br|gz)$/.test(rel),'Unsupported code extension');
+  assert(/\.(js|mjs|cjs|json|wasm|map|node|ts|md)$/.test(rel)||/^openclaw\/dist\/control-ui\/.+\.(css|html|svg|br|gz)$/.test(rel)||
+    SELF_REV_ROOTS.some(r=>rel===r+'/current'),'Unsupported code extension');
   const dest=path.join(root,rel); let ancestor=dest;
   while(!fs.existsSync(ancestor)) ancestor=path.dirname(ancestor);
   assert(fs.realpathSync(ancestor)===ancestor,'Symlink target or parent; use canonical runtime path');

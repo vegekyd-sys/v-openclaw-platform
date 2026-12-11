@@ -180,6 +180,10 @@ Tianyi 同意把上海机器当 VLab 用之后，开发阶段就换上了新版�
 4. 核对：`node.list` 里有 `v_map`；一次带 `at` 的 `tools.invoke`；各 harness 一次回合；Gateway pid 不变。
 5. 在 V 上重量一次端到端 p90。语音切到 `v_map`。
 
+> 2026-12-08 起，`v-map-cards` 和 `V_MAP_ROOT` 是发布工具链里的组件（selfRev，`docs/self-rev-components.md`）：
+> 文件由 `scripts/self-rev-release.mjs` 生成，走 `vlab.mjs package` → `promote-to-v`，之后有 capture、parity 和漂移哨兵。
+> 下面的手工步骤是 2026-12-08 第一次上线时的做法；已经手工装好的目录怎么接管，见那份文档的「迁移」一节。
+
 **V 自己更新和卡片**（在节点形态上线之后）：
 1. 节点配置的 `servers.v.env` 加 `V_MAP_ROOT`（openclaw 可写，比如 `~/.openclaw/v-map`），`args` 指向一个固定位置的 `server.mjs`；第一次用 `release.mjs stage` + `switch` 放进首个 rev。重启节点，Gateway 不动。
 2. 上海转发换成带 `/staticmap` 的版本（`build.mjs --relay`，做法同下面「插件形态」第 6 步；旧的查询接口逐字节不变）。不换也能用，只是图从 V 直取，经常要「先发卡片、后补图」。一张图约 75 KB；上海机器上行约 3 Mbit、还承载语音设备，一张图约占 0.2 s。

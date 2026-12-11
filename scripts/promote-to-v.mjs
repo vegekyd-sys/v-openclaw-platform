@@ -7,6 +7,8 @@
 //   node scripts/promote-to-v.mjs --release <vlab-release-id> --name <v-release-name>           # plan
 //   node scripts/promote-to-v.mjs --release <id> --name <name> --owner <o> --apply              # install
 //   node scripts/promote-to-v.mjs --undo <V backup dir>                                         # put back
+//   ... --v-current keep|take    a component V updates itself (v-map-cards, v-map) whose `current`
+//                                V switched on its own: leave V's rev, or switch to the release's
 //
 // --apply, in order:
 //   1. The release must be VLab's current release and accepted there.
@@ -14,12 +16,16 @@
 //      checked against the recorded after-hash, and are mapped to V's paths by
 //      scripts/lib/runtime-components.mjs (core dist, worker plugin, Feishu,
 //      DingTalk and WeCom plugins, the npm-managed Codex plugin, the
-//      v-session-relay plugin; anything else is refused).
+//      v-session-relay plugin, the self-updating v-map-cards / v-map; anything
+//      else is refused).
 //   3. Every target on V must still hold the release's `before` bytes, i.e. V
 //      is exactly what VLab was before this release. Otherwise refuse.
 //   4. Old files go to /opt/v-release-backups/<name>/ with undo.json; new bytes
 //      are installed as fresh inodes with the old owner and mode (new files:
-//      root, 0644, in new directories root 0755 that undo removes again).
+//      the owner of the nearest existing ancestor, 0644, in new directories 0755
+//      that undo removes again). Components V updates itself (selfRev in the
+//      table) are the exception: their owner (openclaw), writable by it only;
+//      a rev V already staged is left alone; see REMOTE.
 //   5. Recapture V into release/captured/<name>{,.worker,.feishu,.codex,.dingtalk,.wecom,.session-relay}
 //      (every captured component of the table that V has), publish their dist/
 //      to the captured-store branch (scripts/captured-store.mjs), install the drift
@@ -44,7 +50,7 @@ import { tmpdir } from 'node:os';
 import { dirname, join, resolve } from 'node:path';
 import assert from 'node:assert/strict';
 import { fileURLToPath } from 'node:url';
-import { COMPONENTS, captureRuns, presentCaptureRuns, resolveVDirs, vPathForTarget } from './lib/runtime-components.mjs';
+import { COMPONENTS, captureRuns, presentCaptureRuns, resolveVDirs, selfRevInstallInfo, vPathForTarget } from './lib/runtime-components.mjs';
 import { feishuVoiceLayoutRemote } from './lib/feishu-voice-layout.mjs';
 import { defaultVlabTool } from './lib/vlab-tool.mjs';
 import { publish as publishCaptures } from './captured-store.mjs';
@@ -90,39 +96,74 @@ export function assertPromotionLease(status, owner) {
 // A new file in a directory V does not have yet (a new plugin) creates the
 // missing directories (root, 0755) and records them in undo.json; undo removes
 // them again once they are empty, so V's extensions directory is left as it was.
+//
+// Components V updates itself (f.selfRev: {role, owner, root}; docs/self-rev-components.md):
+//   - their files and the directories from the component root down belong to
+//     selfRev.owner (resolved with `id` on V), writable by that owner only, so
+//     V can stage and switch revs itself; undo.json records what they were.
+//   - a file of releases/<rev>/ V already holds with the release's bytes (V
+//     staged the same rev itself) is left alone.
+//   - `current` that V switched itself (neither before nor after bytes) is
+//     refused unless plan.vCurrent says 'keep' (leave V's choice, install the
+//     rest) or 'take' (switch to the release's rev; V's pointer is backed up).
 export const REMOTE = String.raw`
-const fs=require('fs'),path=require('path'),crypto=require('crypto');
+const fs=require('fs'),path=require('path'),crypto=require('crypto'),cp=require('child_process');
 const [mode,dir]=process.argv.slice(2);
 const hash=p=>{try{return crypto.createHash('sha256').update(fs.readFileSync(p)).digest('hex')}catch(e){if(e.code==='ENOENT')return null;throw e}};
+const ids={};const owner=n=>ids[n]??=(()=>{const id=a=>Number(cp.execFileSync('id',[a,n],{encoding:'utf8'}).trim());return {uid:id('-u'),gid:id('-g')}})();
+const text=p=>{try{return fs.readFileSync(p,'utf8').trim().slice(0,90)}catch{return null}};
 if(mode==='check'||mode==='install'){
   const plan=JSON.parse(fs.readFileSync(path.join(dir,'plan.json')));
   if(plan.files.every(f=>hash(f.vPath)===f.after)){console.error('already on V: every file already has the release bytes');process.exit(3)}
-  const bad=plan.files.filter(f=>hash(f.vPath)!==f.before).map(f=>f.vPath+' is '+hash(f.vPath)+', release expects '+f.before);
+  const bad=[],skipped=[];
+  for(const f of plan.files){
+    const h=hash(f.vPath);
+    if(h===f.before)continue;
+    if(f.selfRev?.role==='rev'&&h===f.after){f.skip='V already has this rev';skipped.push(f.vPath);continue}
+    if(f.selfRev?.role==='pointer'&&h!==null){
+      if(plan.vCurrent==='keep'){f.skip='V switched itself to '+text(f.vPath)+'; kept (--v-current keep)';skipped.push(f.vPath);continue}
+      if(plan.vCurrent==='take'){f.before=h;continue}
+      bad.push(f.vPath+' names '+text(f.vPath)+' (V switched itself), release expects '+f.before+' and switches to '+Buffer.from(fs.readFileSync(path.join(dir,'files',String(plan.files.indexOf(f))))).toString('utf8').trim()+'; rerun with --v-current keep (leave V on its rev) or --v-current take (switch to the release rev)');continue;
+    }
+    bad.push(f.vPath+' is '+h+', release expects '+f.before);
+  }
   if(bad.length){console.error('V is not where this release starts:\n'+bad.join('\n'));process.exit(1)}
-  if(mode==='check'){console.log('V holds the before-bytes of all '+plan.files.length+' files');process.exit(0)}
+  for(const s of skipped)console.log('left alone: '+s);
+  const todo=plan.files.filter(f=>!f.skip);
+  if(mode==='check'){console.log('V holds the before-bytes of all '+todo.length+' files to install'+(skipped.length?' ('+skipped.length+' left alone)':''));process.exit(0)}
   const undo=[];
+  const save=()=>fs.writeFileSync(path.join(dir,'undo.json'),JSON.stringify(undo,null,1));
   for(const [i,f] of plan.files.entries()){
+    if(f.skip)continue;
     const st=f.before===null?null:fs.statSync(f.vPath),backup=path.join(dir,'backup',String(i));
     if(st){fs.mkdirSync(path.dirname(backup),{recursive:true});fs.copyFileSync(f.vPath,backup);fs.chownSync(backup,st.uid,st.gid);fs.chmodSync(backup,st.mode&0o7777)}
     const created=[];let anc=path.dirname(f.vPath);for(;!fs.existsSync(anc);anc=path.dirname(anc))created.unshift(anc);
     // A new file and the directories made for it take the owner of the nearest existing ancestor, like the
     // VLab installer. Never the owner of the uploaded copy: copyFile carries that over, and a release once put
     // a plugin on V as the uid of the Mac that packed it, which OpenClaw refuses to load ("suspicious ownership").
-    const own=fs.statSync(anc);
-    undo.push({vPath:f.vPath,backup:st?backup:null,...(st?{uid:st.uid,gid:st.gid,mode:st.mode&0o7777}:{}),...(created.length?{createdDirs:created}:{})});
-    fs.writeFileSync(path.join(dir,'undo.json'),JSON.stringify(undo,null,1));
+    // A self-updating component's files and directories belong to its owner instead.
+    const own=f.selfRev?owner(f.selfRev.owner):fs.statSync(anc);
+    const mine=d=>f.selfRev&&(d===f.selfRev.root||d.startsWith(f.selfRev.root+'/'));
+    // Existing directories from the component root down: the owner's, writable by it only (recorded for undo).
+    const dirs=[];
+    if(f.selfRev)for(let d=anc;mine(d);d=path.dirname(d)){const ds=fs.statSync(d);if(ds.uid!==own.uid||ds.gid!==own.gid||(ds.mode&0o022))dirs.push({dir:d,uid:ds.uid,gid:ds.gid,mode:ds.mode&0o7777})}
+    undo.push({vPath:f.vPath,backup:st?backup:null,...(st?{uid:st.uid,gid:st.gid,mode:st.mode&0o7777}:{}),...(created.length?{createdDirs:created}:{}),...(dirs.length?{dirMeta:dirs}:{})});
+    save();
+    for(const d of dirs){fs.chownSync(d.dir,own.uid,own.gid);fs.chmodSync(d.dir,d.mode&~0o022)}
     const tmp=f.vPath+'.promote-tmp-'+process.pid;
-    for(const d of created){fs.mkdirSync(d,{mode:0o755});fs.chmodSync(d,0o755);fs.chownSync(d,own.uid,own.gid)}
+    for(const d of created){fs.mkdirSync(d,{mode:0o755});fs.chmodSync(d,0o755);const o=mine(d)||!f.selfRev?own:fs.statSync(path.dirname(d));fs.chownSync(d,o.uid,o.gid)}
     fs.copyFileSync(path.join(dir,'files',String(i)),tmp);
-    if(st){fs.chownSync(tmp,st.uid,st.gid);fs.chmodSync(tmp,st.mode&0o7777)}else{fs.chownSync(tmp,own.uid,own.gid);fs.chmodSync(tmp,0o644)}
+    if(f.selfRev){fs.chownSync(tmp,own.uid,own.gid);fs.chmodSync(tmp,st?(st.mode&0o7777&~0o022):0o644)}
+    else if(st){fs.chownSync(tmp,st.uid,st.gid);fs.chmodSync(tmp,st.mode&0o7777)}else{fs.chownSync(tmp,own.uid,own.gid);fs.chmodSync(tmp,0o644)}
     fs.renameSync(tmp,f.vPath);
     if(hash(f.vPath)!==f.after)throw Error('installed bytes wrong: '+f.vPath);
   }
-  console.log('installed '+plan.files.length+' files; backup and undo.json in '+dir);process.exit(0);
+  console.log('installed '+todo.length+' files'+(skipped.length?' ('+skipped.length+' left alone)':'')+'; backup and undo.json in '+dir);process.exit(0);
 }
 if(mode==='undo'){
   const undo=JSON.parse(fs.readFileSync(path.join(dir,'undo.json')));
   for(const u of undo.reverse()){
+    for(const d of u.dirMeta??[]){if(fs.existsSync(d.dir)){fs.chownSync(d.dir,d.uid,d.gid);fs.chmodSync(d.dir,d.mode)}}
     if(u.backup){
       const explicit=['uid','gid','mode'].every(k=>Number.isSafeInteger(u[k])&&u[k]>=0)&&(u.mode<=0o7777);
       if(!explicit&&['uid','gid','mode'].some(k=>Object.hasOwn(u,k)))throw Error('Invalid undo file metadata');
@@ -186,21 +227,25 @@ const files = artifact.files.map((f) => {
   if (f.after && f.after !== after) fail(`${f.target}: artifact content does not match its after-hash`);
   const vPath = mapTarget(f.target);
   if (!vPath) fail(`${f.target}: no known place on V for this target; promote it by hand and extend this map`);
-  return { target: f.target, vPath, before: f.before ?? null, after, bytes };
+  // A component V updates itself: owner, role (shell / rev / pointer) and its root on V.
+  const selfRev = selfRevInstallInfo(f.target, vDirs);
+  return { target: f.target, vPath, before: f.before ?? null, after, bytes, ...(selfRev ? { selfRev } : {}) };
 });
+if (args.vCurrent !== undefined && !['keep', 'take'].includes(args.vCurrent)) usage('--v-current is keep or take');
 const voiceRuntime = files.find(f => f.target === 'openclaw/dist/v-feishu-voice-runtime.mjs');
 const voiceLayout = {core: vCore, feishu: vDirs.feishu, ...(voiceRuntime ? {source: voiceRuntime.bytes.toString('utf8')} : {})};
 // Validate cross-component import resolution before installing any bytes.
 console.log(ssh(V, `sudo ${V_NODE} --input-type=module`, feishuVoiceLayoutRemote(voiceLayout)).trim());
 
 console.log(`release ${args.release} (dev ${artifact.sourceCommit.slice(0, 12)}) -> V as ${args.name}`);
-for (const f of files) console.log(`  ${f.before ? 'replace' : 'add    '} ${f.vPath}`);
+for (const f of files) console.log(`  ${f.before ? 'replace' : 'add    '} ${f.vPath}${f.selfRev ? `  (${f.selfRev.component} ${f.selfRev.role}, owner ${f.selfRev.owner})` : ''}`);
 console.log('\nThese are loaded at Gateway start: they take effect on the next V restart, which this script does not do.');
 
 // ---- 3. is V where the release starts? ------------------------------------------
 const stamp = new Date().toISOString().replace(/[-:]/g, '').replace(/\..*/, '');
 const dir = `${BACKUPS}/${args.name}-${stamp}`;
-const plan = { release: args.release, name: args.name, sourceCommit: artifact.sourceCommit, files: files.map(({ bytes, ...f }) => f) };
+const plan = { release: args.release, name: args.name, sourceCommit: artifact.sourceCommit, files: files.map(({ bytes, ...f }) => f),
+  ...(args.vCurrent ? { vCurrent: args.vCurrent } : {}) };
 const tar = packFiles(plan, files);
 ssh(V, `sudo mkdir -p -m 700 ${sq(dir)} && sudo tar --no-same-owner -xf - -C ${sq(dir)}`, tar);
 try {
@@ -343,7 +388,7 @@ function fail(msg) {
 }
 
 function usage(msg) {
-  console.error(`${msg}\nusage: promote-to-v.mjs --release <vlab-id> --name <v-release> [--owner <o> --apply] | --undo <dir>`);
+  console.error(`${msg}\nusage: promote-to-v.mjs --release <vlab-id> --name <v-release> [--owner <o> --apply] [--v-current keep|take] | --undo <dir>`);
   process.exit(2);
 }
 

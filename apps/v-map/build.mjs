@@ -5,6 +5,11 @@
 //   node apps/v-map/build.mjs <outDir> --relay    the Shanghai relay (relay/server.mjs + impl/)
 //   node apps/v-map/build.mjs <outDir> --mcp      the node MCP server (mcp/server.mjs, release.mjs + impl/)
 //   node apps/v-map/build.mjs <outDir> --cards    the map_card plugin (cards-plugin shell + releases/<rev>/)
+//   node apps/v-map/build.mjs <outDir> --map-root the map node's release root (V_MAP_ROOT): releases/<rev>/
+//                                                 exactly as mcp/release.mjs stage makes it, + current
+//
+// --cards and --map-root are what scripts/self-rev-release.mjs runs to turn a dev commit into
+// release files for vlab.mjs package / promote-to-v (selfRev in scripts/lib/runtime-components.mjs).
 //
 // rev = <package version>-<first 8 hex of the implementation's sha256>, so the same code is the
 // same rev wherever it is built. Prints {rev, files} as JSON.
@@ -43,6 +48,22 @@ export function implRev() {
   hash.update("surface.json\0").update(fs.readFileSync(path.join(here, "plugin", "surface.json")));
   const { version } = JSON.parse(fs.readFileSync(path.join(here, "plugin", "package.json"), "utf8"));
   return `${version}-${hash.digest("hex").slice(0, 8)}`;
+}
+
+/** The map node's release root: releases/<rev>/ (mcp/release.mjs stage, byte for byte) + current. */
+export async function buildMapRoot(outDir) {
+  const { stage } = await import("./mcp/release.mjs");
+  const { rev, dir } = stage(here, outDir);
+  // stage notes itself in history.log: V's own state, not part of a release.
+  fs.rmSync(path.join(outDir, "history.log"), { force: true });
+  const tmp = path.join(outDir, ".current.tmp");
+  fs.writeFileSync(tmp, `${rev}\n`);
+  fs.renameSync(tmp, path.join(outDir, "current"));
+  const files = [];
+  const walk = (d) => { for (const e of fs.readdirSync(d, { withFileTypes: true })) { const p = path.join(d, e.name); if (e.isDirectory()) walk(p); else files.push(path.relative(outDir, p)); } };
+  walk(dir);
+  files.push("current");
+  return { rev, files: files.sort() };
 }
 
 export function build(outDir, { relay = false, mcp = false, cards = false } = {}) {
@@ -92,6 +113,7 @@ export function build(outDir, { relay = false, mcp = false, cards = false } = {}
 
 if (process.argv[1] && path.resolve(process.argv[1]) === fileURLToPath(import.meta.url)) {
   const out = process.argv[2];
-  if (!out) { console.error("usage: build.mjs <outDir> [--relay | --mcp | --cards]"); process.exit(2); }
-  console.log(JSON.stringify(build(path.resolve(out), { relay: process.argv.includes("--relay"), mcp: process.argv.includes("--mcp"), cards: process.argv.includes("--cards") })));
+  if (!out) { console.error("usage: build.mjs <outDir> [--relay | --mcp | --cards | --map-root]"); process.exit(2); }
+  if (process.argv.includes("--map-root")) console.log(JSON.stringify(await buildMapRoot(path.resolve(out))));
+  else console.log(JSON.stringify(build(path.resolve(out), { relay: process.argv.includes("--relay"), mcp: process.argv.includes("--mcp"), cards: process.argv.includes("--cards") })));
 }

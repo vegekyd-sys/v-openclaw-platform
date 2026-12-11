@@ -199,3 +199,103 @@ test('undo keeps a created directory that something else has put a file into sin
   const run = remote('undo', dir); assert.equal(run.status, 0, run.stderr);
   assert.deepEqual(fs.readdirSync(plugin), ['notes.txt']);
 }));
+
+// ---- components V updates itself (selfRev: v-map-cards, v-map) ------------------------------------
+// The owner is resolved by name with `id` on V; here it is the test user (chown to oneself needs no root).
+const ME = os.userInfo().username;
+function selfRevPlan(dir, files, extra = {}) {
+  fs.mkdirSync(path.join(dir, 'files'), { recursive: true });
+  files.forEach((f, i) => fs.writeFileSync(path.join(dir, 'files', String(i)), f.bytes));
+  fs.writeFileSync(path.join(dir, 'plan.json'), JSON.stringify({ files: files.map(({ bytes, ...f }) => f), ...extra }));
+}
+const sr = (root, role, rev) => ({ component: 'v-map-cards', role, ...(rev ? { rev } : {}), owner: ME, root });
+
+test('self-rev: a first install creates the root as the owner, files 0644 and directories 0755; undo removes it again', () => withFiles(dir => {
+  const home = path.join(dir, 'home'), root = path.join(home, 'v-map-cards');
+  fs.mkdirSync(home, { mode: 0o700 });
+  const files = [
+    { vPath: path.join(root, 'index.js'), before: null, after: hash('shell\n'), bytes: 'shell\n', selfRev: sr(root, 'shell') },
+    { vPath: path.join(root, 'releases/0.1.0-a/impl.mjs'), before: null, after: hash('A\n'), bytes: 'A\n', selfRev: sr(root, 'rev', '0.1.0-a') },
+    { vPath: path.join(root, 'current'), before: null, after: hash('0.1.0-a\n'), bytes: '0.1.0-a\n', selfRev: sr(root, 'pointer') },
+  ];
+  selfRevPlan(dir, files);
+  const run = remote('install', dir); assert.equal(run.status, 0, run.stderr);
+  const me = os.userInfo();
+  for (const p of [root, path.join(root, 'releases'), path.join(root, 'releases/0.1.0-a')]) {
+    const st = fs.statSync(p); assert.deepEqual([st.uid, st.mode & 0o777], [me.uid, 0o755], p);
+  }
+  for (const f of files) { const st = fs.statSync(f.vPath); assert.deepEqual([st.uid, st.mode & 0o777], [me.uid, 0o644], f.vPath); }
+  assert.equal(remote('undo', dir).status, 0);
+  assert.equal(fs.existsSync(root), false);
+  assert.deepEqual(fs.readdirSync(home), []);
+}));
+
+test('self-rev: an existing group-writable directory and file become owner-writable only; undo restores their modes', () => withFiles(dir => {
+  const root = path.join(dir, 'v-map'), rel = path.join(root, 'releases');
+  fs.mkdirSync(rel, { recursive: true }); fs.chmodSync(root, 0o775); fs.chmodSync(rel, 0o777);
+  const shell = path.join(root, 'index.js'); fs.writeFileSync(shell, 'old\n'); fs.chmodSync(shell, 0o664);
+  const files = [
+    { vPath: shell, before: hash('old\n'), after: hash('new\n'), bytes: 'new\n', selfRev: sr(root, 'shell') },
+    { vPath: path.join(rel, '0.1.0-b/impl.mjs'), before: null, after: hash('B\n'), bytes: 'B\n', selfRev: sr(root, 'rev', '0.1.0-b') },
+  ];
+  selfRevPlan(dir, files);
+  const run = remote('install', dir); assert.equal(run.status, 0, run.stderr);
+  assert.equal(fs.statSync(shell).mode & 0o777, 0o644);
+  assert.equal(fs.statSync(root).mode & 0o777, 0o755);
+  assert.equal(fs.statSync(rel).mode & 0o777, 0o755);
+  assert.equal(remote('undo', dir).status, 0);
+  assert.equal(fs.readFileSync(shell, 'utf8'), 'old\n');
+  assert.equal(fs.statSync(shell).mode & 0o777, 0o664);
+  assert.equal(fs.statSync(root).mode & 0o777, 0o775);
+  assert.equal(fs.statSync(rel).mode & 0o777, 0o777);
+}));
+
+test('self-rev: a rev V already staged itself (same bytes) is left alone; other components still refuse unexpected bytes', () => withFiles(dir => {
+  const root = path.join(dir, 'v-map-cards'), revFile = path.join(root, 'releases/0.1.0-b/impl.mjs');
+  fs.mkdirSync(path.dirname(revFile), { recursive: true }); fs.writeFileSync(revFile, 'B\n');
+  fs.writeFileSync(path.join(root, 'current'), '0.1.0-a\n');
+  const files = [
+    { vPath: revFile, before: null, after: hash('B\n'), bytes: 'B\n', selfRev: sr(root, 'rev', '0.1.0-b') },
+    { vPath: path.join(root, 'current'), before: hash('0.1.0-a\n'), after: hash('0.1.0-b\n'), bytes: '0.1.0-b\n', selfRev: sr(root, 'pointer') },
+  ];
+  selfRevPlan(dir, files);
+  const run = remote('install', dir); assert.equal(run.status, 0, run.stderr);
+  assert.match(run.stdout, /left alone: .*impl\.mjs/);
+  assert.equal(fs.readFileSync(path.join(root, 'current'), 'utf8'), '0.1.0-b\n');
+  assert.deepEqual(JSON.parse(fs.readFileSync(path.join(dir, 'undo.json'))).map((u) => path.basename(u.vPath)), ['current']);
+  // The same situation without selfRev is still "V is not where this release starts".
+  const plain = path.join(dir, 'plain'); fs.mkdirSync(plain);
+  selfRevPlan(plain, [{ vPath: revFile, before: null, after: hash('B\n'), bytes: 'B\n' }, { vPath: path.join(root, 'current'), before: hash('0.1.0-a\n'), after: hash('0.1.0-c\n'), bytes: '0.1.0-c\n' }]);
+  assert.notEqual(remote('check', plain).status, 0);
+}));
+
+test('self-rev: `current` V switched itself is refused by default; --v-current keep leaves it, take switches and undo puts V\'s back', () => withFiles(dir => {
+  const root = path.join(dir, 'v-map-cards'), cur = path.join(root, 'current');
+  const setup = (sub, vCurrent) => {
+    const d = path.join(dir, sub); fs.mkdirSync(d);
+    fs.mkdirSync(path.join(root, 'releases'), { recursive: true });
+    fs.writeFileSync(cur, '0.1.0-mine\n'); // V switched to its own rev; the release expects 0.1.0-a
+    fs.rmSync(path.join(root, 'releases/0.1.0-c'), { recursive: true, force: true });
+    selfRevPlan(d, [
+      { vPath: path.join(root, 'releases/0.1.0-c/impl.mjs'), before: null, after: hash('C\n'), bytes: 'C\n', selfRev: sr(root, 'rev', '0.1.0-c') },
+      { vPath: cur, before: hash('0.1.0-a\n'), after: hash('0.1.0-c\n'), bytes: '0.1.0-c\n', selfRev: sr(root, 'pointer') },
+    ], vCurrent ? { vCurrent } : {});
+    return d;
+  };
+  let d = setup('refuse');
+  let run = remote('install', d);
+  assert.equal(run.status, 1);
+  assert.match(run.stderr, /names 0\.1\.0-mine \(V switched itself\).*switches to 0\.1\.0-c.*--v-current keep.*--v-current take/s);
+  assert.equal(fs.existsSync(path.join(root, 'releases/0.1.0-c')), false, 'nothing installed');
+
+  d = setup('keep', 'keep');
+  run = remote('install', d); assert.equal(run.status, 0, run.stderr);
+  assert.equal(fs.readFileSync(cur, 'utf8'), '0.1.0-mine\n', "V's choice stays");
+  assert.equal(fs.readFileSync(path.join(root, 'releases/0.1.0-c/impl.mjs'), 'utf8'), 'C\n', 'the release rev is staged beside it');
+
+  d = setup('take', 'take');
+  run = remote('install', d); assert.equal(run.status, 0, run.stderr);
+  assert.equal(fs.readFileSync(cur, 'utf8'), '0.1.0-c\n');
+  assert.equal(remote('undo', d).status, 0);
+  assert.equal(fs.readFileSync(cur, 'utf8'), '0.1.0-mine\n', "undo restores V's own pointer");
+}));

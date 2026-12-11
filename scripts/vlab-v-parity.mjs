@@ -21,6 +21,11 @@
 // Residue (.bak / .before-* / .predeploy-* ...) is reported but does not decide
 // the state. It still has to go: it enters the deploy channel's fingerprint.
 //
+// Components V updates itself (selfRev: v-map-cards, the map node's v-map root)
+// are compared without their state files; a rev or `current` V staged or
+// switched on its own is reported as advisory with the way to bring VLab along
+// (scripts/lib/parity.mjs), not as drift.
+//
 // What is compared is scripts/lib/runtime-components.mjs: core, Worker, Feishu,
 // Codex, DingTalk, WeCom (runtime code) and the sidecars: desktop handoff, secret
 // entry, and V Browser (plugin, Broker, Browser Gateway). A
@@ -96,13 +101,13 @@ const trees = pairs.map((pair) => ({
   v: hashTree(vHost, pair.v, true, pair.optional, pair.exclude),
   vlab: hashTree(vlabHost, pair.vlab, false, pair.optional, pair.exclude),
 }));
-const { state, compared, findings: fileFindings, residue } = evaluateParity({ pairs, trees, pending, pendingSidecars });
+const { state, compared, findings: fileFindings, residue, selfRev } = evaluateParity({ pairs, trees, pending, pendingSidecars });
 // Advisory, added after the state is decided: config never changes it.
 const switches = { v: vConfig.switches, vlab: vlabConfig.switches };
 const config = compareConfigSwitches(switches);
 const findings = [...fileFindings, ...config.findings];
 const notes = pairs.filter((p) => p.note).map((p) => p.note);
-const report = { state, vCore, vlabRuntime, pairs, compared, pendingPlans: [].concat(args.pending ?? []), findings, residue, notes,
+const report = { state, vCore, vlabRuntime, pairs, compared, pendingPlans: [].concat(args.pending ?? []), findings, residue, notes, selfRev,
   config: { compared: config.compared, switches } };
 
 if (args.json) {
@@ -112,6 +117,12 @@ if (args.json) {
   console.log(`components: ${[...new Set(pairs.map((p) => p.component + (p.blocking === false ? ' (advisory)' : '')))].join(', ')}`);
   console.log(`config (advisory): ${config.compared} switches compared (MCP servers, plugin entries, memory-core dreaming, Feishu renderMode, reload mode, model config; Gateway and Worker config)`);
   for (const note of notes) console.log(`note: ${note}`);
+  // Components V updates itself: which rev each side runs, and what to do when V moved on its own.
+  for (const r of selfRev) {
+    console.log(`self-rev ${r.component}: V=${r.v ?? '-'} VLab=${r.vlab ?? '-'}${r.vOnly.length ? `  only on V: ${r.vOnly.join(', ')}` : ''}${r.vlabOnly.length ? `  only on VLab: ${r.vlabOnly.join(', ')}` : ''}`);
+    for (const p of r.problems) console.log(`  problem: ${p}`);
+    if (r.remedy) console.log(`  ${r.remedy}`);
+  }
   const byKind = Map.groupBy(findings, (f) => (f.advisory ? `advisory, does not decide the state: ${f.kind}` : f.kind));
   for (const [kind, list] of byKind) {
     console.log(`\n${kind} (${list.length})`);

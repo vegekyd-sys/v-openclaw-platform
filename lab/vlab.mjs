@@ -9,6 +9,7 @@ import {name,relative,sha,read,save} from './shared/files.mjs';
 import {candidate} from './candidate/client.mjs';
 import {sourceBundle} from './shared/source.mjs';
 import {vlabSsh} from './shared/ssh.mjs';
+import {assertSelfRevPlan} from '../scripts/lib/runtime-components.mjs';
 const SSH=vlabSsh;
 const REMOTE='sudo /opt/vlab/node-v22.23.1-linux-x64/bin/node /srv/vlab-production-mirror/labs/shared-workflow/tool/server.mjs';
 const run=(bin,args,opts={})=>execFileSync(bin,args,{encoding:'utf8',maxBuffer:96*1024**2,timeout:600000,...opts}).trim();
@@ -61,6 +62,9 @@ try {
     const d=dev();clean(d);const id=name(opts.id),commit=git(d,['rev-parse','HEAD']);assert.equal(opts.commit,commit,'Use exact tested dev commit');
     const plan=read(opts.plan);assert(Array.isArray(plan.files));
     const files=plan.files.map(f=>{relative(f.source);relative(f.target);const content=execFileSync('git',['-C',d,'show',commit+':'+f.source],{maxBuffer:64*1024**2});return {...f,before:f.before,content:content.toString('base64'),after:sha(content)};});
+    // Components V updates itself (v-map-cards, v-map): `current` must name a rev the release
+    // ships or VLab already has, and V's own state files never ship (scripts/self-rev-release.mjs).
+    assertSelfRevPlan(files,plan);
     result={command:'stage',id,sourceCommit:commit,branch:'dev',baseRelease:plan.baseRelease,owner:opts.owner,files,...(opts.syncFromV?{syncFromV:{vRelease:opts.syncFromV}}:{})};
     assert(opts.owner);const dest=path.resolve(opts.output??path.join(d,'tmp','vlab',id+'.json'));save(dest,result);
     result={artifact:dest,sourceCommit:commit,files:files.length};

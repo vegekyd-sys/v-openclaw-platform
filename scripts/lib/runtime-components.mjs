@@ -34,6 +34,30 @@
 // has the directory: parity counts a missing directory as empty (it stays
 // blocking: present on one host only is drift), and promote-to-v captures it
 // only once V has it.
+//
+// A runtime component with `selfRev` is one V updates itself, without a release
+// and without a restart (docs/self-rev-components.md): a fixed shell plus
+//
+//   current                one line "<rev>\n", replaced atomically (V's switch)
+//   releases/<rev>/...     one directory per rev; never edited once staged
+//   state files            V's own bookkeeping (history.log, last-good, temp
+//                          files): never released, captured, compared or checked
+//
+// The release tools treat it like any other runtime component (stage on VLab,
+// promote-to-v, capture, parity, the drift sentinel), with three differences:
+//   - files are owned by `selfRev.owner` (the Gateway user), writable by that
+//     owner only, so V can stage and switch revs itself. Every other component
+//     keeps promote-to-v's rule (new files take the owner of the nearest
+//     existing ancestor; existing files keep theirs).
+//   - a rev V staged or switched to on its own is a legitimate state: parity
+//     reports it as advisory with the way to bring it to VLab, and the drift
+//     sentinel lists it without alerting. What stays drift: a changed shell
+//     file, a changed file inside a rev both sides (or the capture) have, and a
+//     `current` naming a rev that is not there.
+//   - its release files are built, not hand-copied: `selfRev.build` (a
+//     repo-relative script and its arguments; it prints {rev}) produces the
+//     whole directory, and scripts/self-rev-release.mjs turns that into
+//     lab/release-files/<id>/ and a plan for `vlab.mjs package`.
 
 import assert from 'node:assert/strict';
 import { posix } from 'node:path';
@@ -148,6 +172,45 @@ export const COMPONENTS = [
     v: { fixed: `${V_HOME}/extensions/v-node-tool-guard` },
     vlab: { fixed: 'extensions/v-node-tool-guard' },
     capture: { base: 'none', sudo: true },
+  },
+  {
+    // v-map-cards (apps/v-map/cards-plugin + impl/; apps/v-map/README.md): the map_card
+    // tool behind the hot-swap shell. On V it sits outside the auto-discovered extensions
+    // directory, in the Gateway user's home, so V can stage and switch revs itself
+    // (apps/v-map/mcp/release.mjs cards ...); plugins.load.paths of both configs name it.
+    // On VLab: runtime/extensions/v-map-cards, loaded only through its load path.
+    // Shell: index.js, hotswap-shell.mjs, surface.json, openclaw.plugin.json, package.json.
+    // A rev holds card-tool.mjs renamed to impl.mjs, its imports and surface.json
+    // (apps/v-map/build.mjs CARDS). history.log is written by `cards switch`.
+    id: 'v-map-cards', kind: 'runtime', label: 'v-map-cards', suffix: '.v-map-cards', blocking: true, absentOk: true,
+    target: /^(extensions\/v-map-cards)\/(.+)$/,
+    v: { fixed: `${V_HOME}/v-map-cards` },
+    vlab: { fixed: 'extensions/v-map-cards' },
+    capture: { base: 'none', sudo: true },
+    selfRev: {
+      owner: 'openclaw', pointer: 'current', releases: 'releases',
+      state: ['history.log', '.current.*', 'current.*.tmp', 'releases/*.staging-*'],
+      build: { script: 'apps/v-map/build.mjs', args: ['--cards'] },
+    },
+  },
+  {
+    // The map node's release root (V_MAP_ROOT, ~/.openclaw/v-map): the v_map MCP server
+    // (a fixed server.mjs outside this directory, today /opt/v-map/mcp-<rev>) runs the
+    // implementation `current` names on every call and falls back to last-good on its own.
+    // A rev: impl/*.mjs, surface.json, manifest.json (apps/v-map/mcp/release.mjs stage).
+    // last-good and history.log are the server's own state. VLab's shared Gateway has no map
+    // node: runtime/v-map is the byte record releases are staged and compared against; the
+    // map is exercised in candidates.
+    id: 'v-map', kind: 'runtime', label: 'v-map', suffix: '.v-map', blocking: true, absentOk: true,
+    target: /^(v-map)\/(.+)$/,
+    v: { fixed: `${V_HOME}/v-map` },
+    vlab: { fixed: 'v-map' },
+    capture: { base: 'none', sudo: true },
+    selfRev: {
+      owner: 'openclaw', pointer: 'current', releases: 'releases',
+      state: ['history.log', 'last-good', 'current.*.tmp', 'last-good.*.tmp', '.current.*', 'releases/*.staging-*'],
+      build: { script: 'apps/v-map/build.mjs', args: ['--map-root'] },
+    },
   },
   {
     // Blocking since 2026-11-04. It was advisory from 2026-10-05, when V had been
@@ -298,6 +361,12 @@ export function captureRuns(name, vDirs) {
     if (c.capture.sourceCheckout) args.push('--sourceCheckout', `${dir.replace(/\/core$/, '')}/source`);
     // V's channel plugins live under /home/openclaw/.openclaw, unreadable for the ssh user.
     if (c.capture.sudo) args.push('--sudo');
+    // V's own bookkeeping is not part of the release; the manifest records the
+    // layout (and which rev `current` named) for the drift sentinel.
+    if (c.selfRev) {
+      for (const g of c.selfRev.state) args.push('--exclude', g);
+      args.push('--self-rev', c.id);
+    }
     return { id: c.id, suffix: c.suffix, release: name + c.suffix, runtime: c.capture.sub ? `${dir}/${c.capture.sub}` : dir,
       args, out: `release/captured/${name}${c.suffix}`, manifest: `release/captured/${name}${c.suffix}/manifest.json`,
       ...(c.absentOk ? { optional: true } : {}) };
@@ -384,7 +453,9 @@ export function parityPairs({ vDirs, vlabRuntime = VLAB_RUNTIME, vlabGlob, vlabL
     assert(v, `${c.id}: V directory not resolved`);
     if (c.vlab.fixed) {
       pairs.push({ component: c.id, kind: c.kind, blocking: c.blocking, prefix: c.vlab.fixed, v, vlab: `${vlabRuntime}/${c.vlab.fixed}`,
-        ...(c.absentOk ? { optional: true } : {}) });
+        ...(c.absentOk ? { optional: true } : {}),
+        // State files are not hashed at all (find -prune); parity.mjs judges revs and `current`.
+        ...(c.selfRev ? { selfRev: c.id, exclude: c.selfRev.state } : {}) });
     } else if (c.vlab.sameProjectAsV) {
       // Same npm project directory name as V's (the generation suffix included).
       const rel = v.slice(v.indexOf('npm/projects/'));
@@ -437,4 +508,87 @@ export function diffReleaseComponents(from, to, labels) {
     }
   }
   return { changes, firstSeen };
+}
+
+// ---- self-updating components (selfRev) -----------------------------------------
+
+export const selfRevComponents = () => COMPONENTS.filter((c) => c.selfRev);
+// apps/v-map REV and the hot-swap shell's REV_PATTERN accept at most this.
+export const SELF_REV = /^[A-Za-z0-9][A-Za-z0-9._-]{0,80}$/;
+
+// A state pattern is a path relative to the component root; `*` matches within
+// one path segment. The same patterns go to `find -path './<p>' -prune` (where
+// `*` also crosses '/', which these patterns never need).
+const globRegex = (glob) => new RegExp(`^${glob.split('*').map((x) => x.replace(/[.+?^${}()|[\]\\]/g, '\\$&')).join('[^/]*')}$`);
+
+/**
+ * What one file of a selfRev component is. `rel` is relative to the component
+ * root ("./" allowed). Returns { role: 'state' | 'pointer' | 'rev' | 'shell', rev? }.
+ */
+export function selfRevPath(c, rel) {
+  const s = c.selfRev;
+  assert(s, `${c.id} is not a selfRev component`);
+  const p = rel.replace(/^\.\//, '');
+  // A pattern names a file or a directory: everything under a matching directory is state too.
+  const parts = p.split('/');
+  const prefixes = parts.map((_, i) => parts.slice(0, i + 1).join('/'));
+  if (s.state.some((g) => prefixes.some((x) => globRegex(g).test(x)))) return { role: 'state' };
+  if (p === s.pointer) return { role: 'pointer' };
+  const m = new RegExp(`^${s.releases}/([^/]+)/.+$`).exec(p);
+  if (m) return { role: 'rev', rev: m[1] };
+  return { role: 'shell' };
+}
+
+/** The bytes of a pointer file that names `rev`: what the builders and release.mjs write. */
+export const selfRevPointerBytes = (rev) => `${rev}\n`;
+
+/**
+ * The rev a pointer file names, from its sha256 alone (parity has only hashes):
+ * the rev among `revs` whose pointer bytes hash to `sha`. null if none does.
+ */
+export function selfRevFromPointerSha(sha, revs, hash) {
+  if (!sha) return null;
+  for (const rev of revs) if (hash(selfRevPointerBytes(rev)) === sha || hash(rev) === sha) return rev;
+  return null;
+}
+
+/**
+ * vlab.mjs package: a release of a selfRev component that moves `current` must
+ * name a rev it ships or one the plan says is already on the target
+ * (plan.selfRev.present, set by scripts/self-rev-release.mjs when VLab already
+ * holds that rev byte for byte). `files` are {target, content (base64)}.
+ */
+export function assertSelfRevPlan(files, plan = {}) {
+  for (const c of selfRevComponents()) {
+    const mine = files.filter((f) => c.target.test(f.target));
+    if (!mine.length) continue;
+    const root = c.vlab.fixed;
+    const roles = mine.map((f) => ({ f, ...selfRevPath(c, f.target.slice(root.length + 1)) }));
+    const state = roles.filter((r) => r.role === 'state');
+    assert(!state.length, `${c.id}: ${state.map((r) => r.f.target).join(', ')} is V's own state, never part of a release`);
+    const pointer = roles.find((r) => r.role === 'pointer');
+    if (!pointer) continue;
+    const text = Buffer.from(pointer.f.content, 'base64').toString('utf8');
+    const rev = text.trim();
+    assert(SELF_REV.test(rev) && text === selfRevPointerBytes(rev), `${pointer.f.target} must be one line "<rev>\\n", is ${JSON.stringify(text.slice(0, 90))}`);
+    const shipped = roles.some((r) => r.role === 'rev' && r.rev === rev);
+    const present = [].concat(plan.selfRev?.present ?? []).includes(rev);
+    assert(shipped || present, `${pointer.f.target} switches to ${rev}, but the release ships no ${root}/${c.selfRev.releases}/${rev}/ and the plan does not list it as present`);
+  }
+}
+
+/**
+ * promote-to-v: what the V installer must know about a target of a selfRev
+ * component (null for any other target): its role, the owner its files and
+ * directories get, and the component root on V (directories from the root
+ * down are given to that owner too).
+ */
+export function selfRevInstallInfo(target, vDirs) {
+  const c = componentOfTarget(target);
+  if (!c?.selfRev) return null;
+  const rest = c.target.exec(target).at(-1);
+  const { role, rev } = selfRevPath(c, rest);
+  assert(role !== 'state', `${target} is V's own state, never part of a release`);
+  assert(vDirs[c.id], `${c.id}: V directory not resolved`);
+  return { component: c.id, role, ...(rev ? { rev } : {}), owner: c.selfRev.owner, root: vDirs[c.id] };
 }

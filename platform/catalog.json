@@ -232,7 +232,7 @@
         "scripts/install-v-self-update.test.mjs",
         "tests/feishu-voice-layout.test.mjs",
         "scripts/vlab-channel-plugins-prep.test.mjs",
-        "scripts/lib/runtime-components.test.mjs",
+        "scripts/lib/runtime-components.test.mjs", "scripts/lib/self-rev.test.mjs",
         "tests/vlab-v-browser-release.test.mjs",
         "tests/install-secret-entry-host.test.mjs",
         "scripts/lib/parity-config.test.mjs",

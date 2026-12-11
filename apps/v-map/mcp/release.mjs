@@ -80,7 +80,10 @@ export function stage(srcDir, root) {
   const tmp = `${dir}.staging-${process.pid}`;
   fs.rmSync(tmp, { recursive: true, force: true });
   fs.mkdirSync(path.join(tmp, "impl"), { recursive: true, mode: 0o755 });
-  const manifest = { rev, stagedAt: new Date().toISOString(), source: path.resolve(srcDir), files: {} };
+  // Only what the rev is made of: the same rev staged here, by V, or by build.mjs --map-root for a
+  // release (scripts/self-rev-release.mjs) has the same bytes, so parity and the drift sentinel can
+  // hold releases/<rev>/ immutable. When and from where it was staged goes to history.log.
+  const manifest = { rev, files: {} };
   for (const f of files) {
     const bytes = fs.readFileSync(path.join(implDir, f));
     fs.writeFileSync(path.join(tmp, "impl", f), bytes, { mode: 0o644 });
@@ -91,7 +94,7 @@ export function stage(srcDir, root) {
   fs.writeFileSync(path.join(tmp, "manifest.json"), `${JSON.stringify(manifest, null, 2)}\n`, { mode: 0o644 });
   fs.mkdirSync(path.dirname(dir), { recursive: true });
   fs.renameSync(tmp, dir);
-  layout.note("staged", rev);
+  layout.note("staged", rev, `from ${path.resolve(srcDir)}`);
   return { rev, dir, staged: "new" };
 }
 

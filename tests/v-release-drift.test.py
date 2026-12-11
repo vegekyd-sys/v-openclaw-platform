@@ -167,5 +167,74 @@ class PublishedPackageBase(unittest.TestCase):
             self.assertIsNone(mod.base_hashes("npm:openclaw@2026.9.1"))
 
 
+CARDS_ROOT = "/home/openclaw/.openclaw/v-map-cards"
+SELF_REV = {
+    "release": "rel.v-map-cards",
+    "capturedFrom": {"runtimeDir": CARDS_ROOT, "baseDir": "none"},
+    "selfRev": {"component": "v-map-cards", "owner": "openclaw", "pointer": "current", "releases": "releases",
+                "state": ["history.log", ".current.*", "current.*.tmp", "releases/*.staging-*"], "current": "0.1.0-a"},
+    "files": [
+        {"path": "./index.js", "sha256": "1" * 64},
+        {"path": "./current", "sha256": "2" * 64},
+        {"path": "./releases/0.1.0-a/impl.mjs", "sha256": "3" * 64},
+        {"path": "./releases/0.1.0-a/surface.json", "sha256": "4" * 64},
+    ],
+}
+SELF_REV_LIVE = {"./index.js": "1" * 64, "./current": "2" * 64,
+                 "./releases/0.1.0-a/impl.mjs": "3" * 64, "./releases/0.1.0-a/surface.json": "4" * 64}
+
+
+def self_rev(live, pointer="0.1.0-a\n"):
+    found = mod.find_drift(SELF_REV, live, check_process=False, pointer_text=pointer)
+    drift = [f for f in found if f[0] not in mod.NOTE_KINDS]
+    notes = [f for f in found if f[0] in mod.NOTE_KINDS]
+    return drift, notes
+
+
+class SelfRevComponents(unittest.TestCase):
+    """A component V updates itself: its own stage/switch is a note, not drift."""
+
+    def test_clean(self):
+        self.assertEqual(self_rev(SELF_REV_LIVE), ([], []))
+
+    def test_v_stages_and_switches_itself_is_not_drift(self):
+        live = dict(SELF_REV_LIVE, **{"./releases/0.1.0-b/impl.mjs": "5" * 64, "./releases/0.1.0-b/surface.json": "4" * 64,
+                                      "./current": "6" * 64, "./history.log": "7" * 64,
+                                      "./releases/0.1.0-c.staging-12/impl.mjs": "8" * 64})
+        drift, notes = self_rev(live, "0.1.0-b\n")
+        self.assertEqual(drift, [])
+        self.assertEqual(notes, [("self-rev-staged", "releases/0.1.0-b"), ("self-rev-switched", "current 0.1.0-a -> 0.1.0-b")])
+
+    def test_an_old_rev_removed_whole_is_a_note(self):
+        live = dict({k: v for k, v in SELF_REV_LIVE.items() if "0.1.0-a" not in k},
+                    **{"./releases/0.1.0-b/impl.mjs": "5" * 64})
+        drift, notes = self_rev(live, "0.1.0-b\n")
+        self.assertEqual(drift, [])
+        self.assertIn(("self-rev-pruned", "releases/0.1.0-a"), notes)
+
+    def test_editing_a_captured_rev_is_drift(self):
+        drift, _ = self_rev(dict(SELF_REV_LIVE, **{"./releases/0.1.0-a/impl.mjs": "f" * 64}))
+        self.assertEqual(drift, [("drifted", "./releases/0.1.0-a/impl.mjs")])
+        drift, _ = self_rev(dict(SELF_REV_LIVE, **{"./releases/0.1.0-a/extra.mjs": "f" * 64}))
+        self.assertEqual(drift, [("added", "./releases/0.1.0-a/extra.mjs")])
+        drift, _ = self_rev({k: v for k, v in SELF_REV_LIVE.items() if k != "./releases/0.1.0-a/surface.json"})
+        self.assertEqual(drift, [("gone", "./releases/0.1.0-a/surface.json")])
+
+    def test_shell_changes_are_drift(self):
+        drift, _ = self_rev(dict(SELF_REV_LIVE, **{"./index.js": "f" * 64, "./new.js": "e" * 64}))
+        self.assertEqual(drift, [("drifted", "./index.js"), ("added", "./new.js")])
+
+    def test_current_naming_a_missing_rev_is_drift(self):
+        drift, _ = self_rev(dict(SELF_REV_LIVE, **{"./current": "9" * 64}), "0.1.0-zzz\n")
+        self.assertEqual([k for k, _ in drift], ["self-rev-current-missing"])
+        drift, _ = self_rev({k: v for k, v in SELF_REV_LIVE.items() if k != "./current"}, None)
+        self.assertEqual(drift, [("gone", "./current")])
+
+    def test_state_patterns_follow_the_component_table(self):
+        self.assertEqual(mod.self_rev_role(SELF_REV["selfRev"], "./releases/0.1.0-x.staging-4/impl.mjs"), ("state", None))
+        self.assertEqual(mod.self_rev_role(SELF_REV["selfRev"], "./releases/0.1.0-x/impl.mjs"), ("rev", "0.1.0-x"))
+        self.assertEqual(mod.self_rev_role(SELF_REV["selfRev"], "./current"), ("pointer", None))
+
+
 if __name__ == "__main__":
     unittest.main(verbosity=2)
