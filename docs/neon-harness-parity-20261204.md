@@ -53,20 +53,20 @@
 | sessions_spawn / sessions_yield | ✅ | ✅ | ✅ | ✅（10/01 矩阵） | ◐ yield 可见、spawn 不可见 | ✅ |
 | 后台命令唤醒（exec 后台） | ❌ 心跳吃掉 | ❌ | ❌ | ❌ loopback 无 exec/process | ◐ agy 自带异步命令（`command_status`），只在回合内 | ◐ 同左；跨回合唤醒与其他 harness 一样靠 automations / on-exit |
 | on-exit（Gateway 托管后台命令） | ✅ 10/02 实测 | ✅ | ✅ | ✅ | ◐ agent 工具不能建（上游 `assertNoCronShellExecution`，所有 harness 一样） | ◐ 同 |
-| 长时间没输出的命令 | ✅ | ✅ | ✅ | ✅ | ❌ 续接回合 60–180 s 被看门狗停 | ✅ 工具进行中保活；12/10 起后台命令堵住 agy 输出时改读 transcript，作答后由插件收尾（见 `neon-background-commands-20261210.md`） |
+| 长时间没输出的命令 | ✅ | ✅ | ✅ | ✅ | ❌ 续接回合 60–180 s 被看门狗停 | ✅ 工具进行中保活；后台命令作答后由插件收尾（`neon-background-commands-20261210.md`）；12/11 起走 `agy acp`，ACP 事件不被后台命令堵住，不再读 transcript（`neon-acp-20261211.md`） |
 | 图片输入 | ✅（view_image） | ✅ | ✅ | ✅ | ✅ `--image` → `@路径`（11/28 实测） | ✅ |
 | 生成图片 / 视频 | ✅ | ✅ | ✅ | ✅ | ❌ `image_generate` 不可见（`video_generate` 可见） | ✅ |
 | 附件发送（`message` / `MEDIA:`） | ◐ workspace HTML 被信任门拒（#697，所有 harness） | ◐ | ◐ | ◐ | ❌ `message` 不可见；`MEDIA:` 同左 | ◐ 与其他 harness 相同 |
 | 问用户（`ask_user`） | ✅ | ✅ | ✅ | ✅ Claude 的 AskUserQuestion 也接了 | ❌ 不可见 | ✅ |
 | 飞书卡片过程 | ✅ 逐字 | ✅ 逐字 | ✅ | ✅ 每段写完才出现 | ◐ 12/04 前过程被收起 | ✅ 同 /vcc（#748） |
-| steer 插话 | ✅ | ✅ | ✅ | ✅ #561 | ✅ 11/28 实测 | ✅ |
+| steer 插话 | ✅ | ✅ | ✅ | ✅ #561 | ✅ 11/28 实测 | ✅ 12/11 改走 `agy acp`：插话作为第二个 session/prompt 发进正在跑的回合，模型在当前一步之后就看到（VLab 实测：主命令还在跑时已执行插话里的命令，见 `neon-acp-20261211.md`）；回合等最后一个 prompt 结束才收 |
 | 记忆工具 | ✅ | ✅ | ✅ | ✅ | ✅ memory_search/get 可见 | ✅ |
 | 重启恢复 | ✅ 线程续用 | ✅ | ✅ | ✅ `--resume` | ✅ `--conversation` 续接、同目录保缓存 | ✅ |
 | 命令的 HOME / `~` | ✅ | ✅ | ✅ | ✅ | ❌ 指向 agy home | ✅ |
 
 ## 未解决、原因和上游限制
 
-- **原生命令不过 OpenClaw 审批和钩子**：/vcc 靠 Claude Agent SDK 的 `canUseTool` / PreToolUse 把每个原生工具调用交给 `requestToolPermission`；agy 没有对外的钩子，我们用 `--dangerously-skip-permissions` 跑它（agy 自己的 PolicyGuardian 监控仍在，不能关）。agy 的 stream-json 模式可能支持权限请求往返（`toolPermission=request-review`），要实测协议后才能接到 `requestToolPermission`。在那之前，审批卡、Jev 风险门、递归扫描防护这类 before_tool_call 钩子对 /neon 的 shell 不生效。V 上 `tools.exec` 是默认值，Tianyi 的私聊里平时不触发审批，所以实际影响小，但这是安全面上与 /vcc 不同的地方。
+- **原生命令不过 OpenClaw 审批和钩子**：/vcc 靠 Claude Agent SDK 的 `canUseTool` / PreToolUse 把每个原生工具调用交给 `requestToolPermission`；agy 没有对外的钩子，我们用 `--dangerously-skip-permissions` 跑它（agy 自己的 PolicyGuardian 监控仍在，不能关）。12/11 起 /neon 走 `agy acp`，ACP 协议本身有 `session/request_permission`（agent 问客户端），插件目前一律回「允许」；去掉 `--dangerously-skip-permissions` 后把它接到 `requestToolPermission` 是可行的下一步，未实测。在那之前，审批卡、Jev 风险门、递归扫描防护这类 before_tool_call 钩子对 /neon 的 shell 不生效。V 上 `tools.exec` 是默认值，Tianyi 的私聊里平时不触发审批，所以实际影响小，但这是安全面上与 /vcc 不同的地方。
 - **agy 预算的确切单位未知**：按字符数估，VLab 的阈值在 58.3K–60.2K 之间；代码目标 50K（可在插件配置 `toolBudget.totalChars` 调）。agy 升级可能改预算，所以上线后要在日志里看 `tool declarations fitted to … chars` 这一行，再用「列出你能调用的 mcp_ 工具」核一次。
 - **缩短的工具靠模型先读 manual**：大工具（automations、message、browser…）的完整用法在 manual 文件里，模型如果不读就调用，OpenClaw 会按完整 schema 拒绝错误参数，模型再读 manual 重试。
 - **agy 原生工具里 5 个是空的**：agy 1.5.18 日志 `Tool "list_dir"/"grep_search"/"find_by_name"/"multi_replace_file_content"/"read_url_content" is deprecated and has no effect`，白名单里写了也无效，无害。

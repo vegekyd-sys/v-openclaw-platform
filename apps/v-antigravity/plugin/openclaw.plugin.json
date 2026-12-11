@@ -39,7 +39,8 @@
       },
       "followOnTimeoutMs": {
         "type": "integer",
-        "minimum": 1000
+        "minimum": 1000,
+        "description": "Unused since the ACP runtime (a steer is a session/prompt the model reads at its next step); accepted so existing configs stay valid."
       },
       "workspaceDir": {
         "type": "string"
@@ -78,7 +79,7 @@
       "background": {
         "type": "object",
         "additionalProperties": false,
-        "description": "Ending a turn agy holds for a command that does not finish (defaults in runtime.js BACKGROUND): settleMs after the model answered and kept working while only background commands remain, waitMs when the model answered right after starting them, foregroundToolLimitMs for one foreground command, peekAfterMs before a running tool makes the runtime read agy's transcript.",
+        "description": "Ending a turn agy holds for a command that does not finish (defaults in runtime.js BACKGROUND): settleMs after the model answered and kept working while only background commands remain, waitMs when the model answered right after starting them, foregroundToolLimitMs for one foreground command. peekAfterMs is unused since the ACP runtime (agy no longer holds steps back) and accepted so existing configs stay valid.",
         "properties": {
           "settleMs": {
             "type": "integer",

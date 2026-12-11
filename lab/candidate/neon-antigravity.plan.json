@@ -3,6 +3,7 @@
     "apps/v-antigravity/plugin/index.js",
     "apps/v-antigravity/plugin/backend.js",
     "apps/v-antigravity/plugin/runtime.js",
+    "apps/v-antigravity/plugin/mcp-proxy.js",
     "apps/v-antigravity/plugin/openclaw.plugin.json",
     "apps/v-antigravity/plugin/package.json",
     "scripts/gemini-neon-alias.mjs",
@@ -22,6 +23,7 @@
   "user": "lab-db91-parity",
   "env": {
     "AGY_BIN": "/opt/agy-lab/bin/agy",
-    "AGY_HOME": "/var/lib/agy-lab/home"
+    "AGY_HOME": "/var/lib/agy-lab/home",
+    "V_ANTIGRAVITY_TRACE": "1"
   }
 }

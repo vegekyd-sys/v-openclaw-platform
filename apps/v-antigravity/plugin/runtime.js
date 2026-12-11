@@ -2,17 +2,25 @@
 // Agent SDK session in 2026.9.1 (extensions/anthropic/agent-sdk.runtime.js plus
 // V's vcc-steer-live-injection-v1):
 //
-// - one long-lived `agy --input-format stream-json` process per OpenClaw
-//   session (the host's live-session capability owns its lifecycle; a new
-//   process resumes the conversation with --conversation);
+// - one long-lived `agy acp` process per OpenClaw session, spoken to over the
+//   Agent Client Protocol (JSON-RPC on stdio): initialize, then session/new or,
+//   for a known conversation, session/resume (agy's conversation id is the ACP
+//   session id, so conversations started under `--input-format stream-json`
+//   resume too), session/set_model, and one session/prompt per message. The
+//   host's live-session capability owns the process lifecycle;
 // - V's system prompt is the body of a workspace custom agent (`--agent v`),
 //   OpenClaw's tools come from the loopback MCP config core prepared for
 //   Claude Code, converted to agy's .agents/mcp_config.json with every tool
-//   loaded eagerly;
-// - a steer is written into the running process. agy queues it and runs it as
-//   its own turn right after the current result (the "answer-time" case of
-//   Claude Code); the OpenClaw turn stays open until that queued input has been
-//   consumed (a `user_input` step) and answered, so both land in one reply.
+//   loaded eagerly, and named again in session/new so they are connected
+//   before the first prompt;
+// - a steer is another session/prompt into the running session. agy hands it
+//   to the model at the next step, like Claude Code at a tool boundary: the
+//   earlier prompt returns end_turn at once and the rest of the work, the
+//   steer included, belongs to the latest prompt. The OpenClaw turn stays open
+//   until the last prompt it sent has returned (VLab 2026-12-11: the model
+//   answered a steer sent 10 s in while the 25 s command it was waiting for
+//   was still running; under stream-json it saw the steer only after its
+//   answer, docs/neon-steer-20261211.md).
 import { spawn } from 'node:child_process';
 import { randomUUID } from 'node:crypto';
 import fs from 'node:fs';
@@ -29,7 +37,13 @@ export const EFFORTS = ['low', 'medium', 'high', 'xhigh'];
 // message usually comes 10-60 min later: with 10 min, 6 of 7 real turns on V
 // (2026-12-04..06) paid for a new process. An idle process is ~280 MB RSS.
 export const LIVE_IDLE_TIMEOUT_MS = 60 * 60 * 1000;
-export const STEER_FOLLOW_ON_TIMEOUT_MS = 120 * 1000;
+
+/** What the reply says about steers agy never took up, so the user can send them again. */
+export function unhandledSteerNote(steers) {
+  if (!steers?.length) return '';
+  const list = steers.map((s) => `「${String(s).trim().replace(/\s+/gu, ' ').slice(0, 80)}${String(s).trim().length > 80 ? '…' : ''}」`).join('、');
+  return `（你在这一轮进行中发的 ${list}还没来得及处理，请再发一次。）`;
+}
 // agy prints nothing while the model streams one long step (a tool call that
 // writes a whole HTML deck took 176 s of silent stdout on VLab, 2026-11-28),
 // and OpenClaw stops a plugin turn after 180 s without a record. While agy is
@@ -43,47 +57,42 @@ export const STEER_FOLLOW_ON_TIMEOUT_MS = 120 * 1000;
 // 60-180 s of silence. That keepalive stops after toolMaxQuietMs.
 export const LIVENESS = Object.freeze({ sampleMs: 5000, quietMs: 30_000, everyMs: 30_000, minBytes: 1024, recentMs: 15_000, maxQuietMs: 15 * 60 * 1000, toolMaxQuietMs: 60 * 60 * 1000 });
 
+// How long agy may take to answer initialize, session/new|resume and set_model
+// (a new process takes 1-2 s on VLab, most of it the MCP connection).
+export const ACP_SETUP_TIMEOUT_MS = 60 * 1000;
+
 // agy turns a run_command into a background task once its WaitMsBeforeAsync
 // passes (agy caps the wait: asked for 90 s it still backgrounds after ~10 s),
 // and its own prompt lets the model then either go on with other work or tell
-// the user it will wait and end its response. agy holds the turn (no result)
-// until every background task has ended, and its stream-json output is in step
-// order: nothing after a running background step is printed until that step
-// ends (VLab 2026-12-10: `sleep 25` in the background held back a later
-// `echo Y` and the final answer for 21 s, then all came at once).
+// the user it will wait and end its response. agy does not return the prompt
+// until every background task has ended. ACP gives no event when a command
+// moves to the background: the command's tool call just stays in_progress
+// while the model answers again (thought, text, or the usage_update that ends
+// each model response), which it can only do once agy has handed the command
+// back. So a tool still running when the model responds is a background command.
 // On V (2026-12-10 18:26, oc_def70f3a, session bef8369d) a QC script started that
 // way never exited. The model went on for 5 minutes (builds, a Vercel deploy) and
-// answered at 18:31:54, but OpenClaw saw nothing after 18:27:07: one run_command
-// open, no progress, and its stuck-session recovery aborted the turn at 15 min.
-// The user got "stopped making progress" and lost a finished answer.
-// So while a tool step looks stuck in the stream, the runtime reads agy's own
-// transcript (written as steps happen) and replays the steps the stream holds
-// back; the stream's late copies are dropped. A background command stays an open
-// tool call until it ends (core gives an open tool 15 min without progress, a
-// run without one 6 min). Once the model has answered while only background
-// commands remain, the runtime ends the turn with that answer and a note naming
-// them, and restarts agy, which stops them: settleMs after the answer if the
-// model went on with other work after starting them (it is done with them), else
-// when waitMs has passed since the last tool event (it said it would wait).
-// A foreground run_command past foregroundToolLimitMs ends the turn the same way,
-// before core's 15 min abort, so the user learns which command it was.
-export const BACKGROUND = Object.freeze({ settleMs: 30_000, waitMs: 12 * 60 * 1000, foregroundToolLimitMs: 14 * 60 * 1000, peekAfterMs: 5_000 });
+// answered at 18:31:54, but under stream-json OpenClaw saw nothing after 18:27:07:
+// that output was ordered by step, so the running background step held back
+// everything after it. ACP prints each step as it happens (VLab 2026-12-11: the
+// next command and the answer came while a 40 s background sleep still ran), so
+// the runtime no longer reads agy's transcript. What stays: a background command
+// is an open tool call until it ends (core gives an open tool 15 min without
+// progress, a run without one 6 min). Once the model has answered while only
+// background commands remain, the runtime ends the turn with that answer and a
+// note naming them, and restarts agy, which stops them: settleMs after the
+// answer if the model went on with other work after starting them (it is done
+// with them), else when waitMs has passed since the last tool event (it said it
+// would wait). A foreground run_command past foregroundToolLimitMs ends the turn
+// the same way, before core's 15 min abort, so the user learns which command it was.
+export const BACKGROUND = Object.freeze({ settleMs: 30_000, waitMs: 12 * 60 * 1000, foregroundToolLimitMs: 14 * 60 * 1000 });
 
-const BACKGROUND_TASK_RE = /running as a background task with task id:\s*(\S+)/u;
-
-/** The agy task id when a tool step reports it moved its command into the background. */
-export function backgroundTaskOf(step) {
-  if (step?.step_type !== 'tool' || step.state === 'DONE' || step.state === 'ERROR') return undefined;
-  const m = BACKGROUND_TASK_RE.exec(String(step.tool_info?.output ?? ''));
-  return m ? m[1] : undefined;
-}
-
-/** A short, readable form of the command (or tool) a step runs. */
-export function describeToolStep(step) {
-  const info = step?.tool_info ?? {};
-  let cmd = info.parameters?.CommandLine ?? info.parameters?.command;
+/** A short, readable form of the command (or tool) an ACP tool call runs. */
+export function describeToolCall(update) {
+  const input = update?.rawInput ?? update?.args ?? {};
+  let cmd = input.CommandLine ?? input.command;
   if (typeof cmd === 'string' && cmd.startsWith('"')) { try { cmd = JSON.parse(cmd); } catch {} }
-  const text = typeof cmd === 'string' && cmd.trim() ? cmd : (info.name ?? step?.tool_name ?? 'tool');
+  const text = typeof cmd === 'string' && cmd.trim() ? cmd : (update?.name ?? update?.title ?? 'tool');
   const flat = text.replace(/\s+/gu, ' ').replace(/`/gu, "'").trim();
   return flat.length > 120 ? `${flat.slice(0, 117)}...` : flat;
 }
@@ -114,78 +123,6 @@ export function listDescendants(pid, readProc = defaultReadProc) {
   const walk = (p) => { for (const c of children.get(p) ?? []) { out.push(c); walk(c); } };
   walk(pid);
   return out;
-}
-
-/** agy's transcript of a conversation (one JSON row per step, appended as steps happen). */
-export function transcriptPath(agyHome, conversationId) {
-  return path.join(agyHome, '.gemini', 'antigravity-cli', 'brain', conversationId, '.system_generated', 'logs', 'transcript.jsonl');
-}
-
-function decodeArgs(args) {
-  const out = {};
-  for (const [k, v] of Object.entries(args ?? {})) {
-    if (typeof v === 'string') { try { out[k] = JSON.parse(v); continue; } catch {} }
-    out[k] = v;
-  }
-  return out;
-}
-
-const TASK_FINISHED_RE = /Task id "([^"]+)" finished/gu;
-
-/**
- * Transcript rows -> the step_update payloads agy's stream would print for them.
- * st: { from, seen (steps the stream printed), replayed (steps already made here),
- * pendingCalls, background (step -> { taskId, name, parameters }) }. A planner
- * row's tool calls belong, in order, to the tool rows after it. A background
- * command's end shows up as a system message naming its task.
- */
-export function transcriptSteps(rows, st) {
-  const out = [];
-  for (const row of rows) {
-    const idx = row?.step_index;
-    if (typeof idx !== 'number' || idx < st.from) continue;
-    if (row.type === 'PLANNER_RESPONSE') {
-      st.pendingCalls = (row.tool_calls ?? []).map((c) => ({ name: c.name, parameters: decodeArgs(c.args) }));
-      if (st.seen.has(idx) || st.replayed.has(idx)) continue;
-      // A response that calls tools is not an answer yet; its tool rows come when they end.
-      out.push({ step_index: idx, step_type: 'agent_response', state: 'DONE', text_delta: typeof row.content === 'string' ? row.content : '', calls_tools: st.pendingCalls.length > 0 });
-    } else if (row.type === 'GENERIC' && row.source !== 'SYSTEM') {
-      const call = st.pendingCalls.shift() ?? { name: 'tool', parameters: {} };
-      const output = typeof row.content === 'string' ? row.content : '';
-      const state = row.status === 'RUNNING' ? (BACKGROUND_TASK_RE.test(output) ? 'RUNNING' : 'ACTIVE') : row.status === 'ERROR' ? 'ERROR' : 'DONE';
-      if (st.replayed.has(idx) || (st.seen.has(idx) && state !== 'RUNNING')) continue;
-      out.push({ step_index: idx, step_type: 'tool', state, tool_name: call.name, tool_info: { name: call.name, parameters: call.parameters, output } });
-    } else if (row.type === 'SYSTEM_MESSAGE') {
-      for (const m of String(row.content ?? '').matchAll(TASK_FINISHED_RE)) {
-        for (const [key, t] of st.background) {
-          if (t.taskId === m[1]) out.push({ step_index: key, step_type: 'tool', state: 'DONE', tool_name: t.name, tool_info: { name: t.name, parameters: t.parameters, output: `Task ${m[1]} finished.` } });
-        }
-      }
-    } else if (row.type === 'USER_INPUT' && !st.seen.has(idx) && !st.replayed.has(idx)) {
-      out.push({ step_index: idx, step_type: 'user_input', state: 'DONE' });
-    }
-  }
-  return out;
-}
-
-/** New complete lines appended to a file since the last read (state: { offset, rest }). */
-function readAppended(file, state) {
-  let fd;
-  try { fd = fs.openSync(file, 'r'); } catch { return []; }
-  try {
-    const size = fs.fstatSync(fd).size;
-    if (size < state.offset) { state.offset = 0; state.rest = ''; }
-    if (size === state.offset) return [];
-    const buf = Buffer.alloc(size - state.offset);
-    fs.readSync(fd, buf, 0, buf.length, state.offset);
-    state.offset = size;
-    const text = state.rest + buf.toString('utf8');
-    const lines = text.split('\n');
-    state.rest = lines.pop() ?? '';
-    const rows = [];
-    for (const line of lines) { try { rows.push(JSON.parse(line)); } catch {} }
-    return rows;
-  } finally { fs.closeSync(fd); }
 }
 
 function defaultReadProc() {
@@ -326,7 +263,7 @@ export function agentFile(systemPrompt) {
 // for the background commands it needs instead of answering past them.
 export const COMMAND_NOTE = [
   '## Long commands on this harness',
-  'A run_command that is still running after WaitMsBeforeAsync continues as a background task. Before your final answer, wait for the background commands whose results you need (command_status). Background commands still running when you have answered are stopped about 30 seconds later, and one foreground command is stopped after 14 minutes. For longer work, start it detached (`nohup ... > log 2>&1 &`) and check its log in later steps.',
+  'A run_command that is still running after WaitMsBeforeAsync continues as a background task. Before your final answer, wait for the background commands whose results you need (manage_task with Action status). Background commands still running when you have answered are stopped about 30 seconds later, and one foreground command is stopped after 14 minutes. For longer work, start it detached (`nohup ... > log 2>&1 &`) and check its log in later steps.',
 ].join('\n');
 
 export function composePrompt({ prompt, promptContext, images = [] }) {
@@ -412,7 +349,7 @@ function pruneRunDirs(runRoot, keep, now = Date.now()) {
   } catch {}
 }
 
-export async function prepareRunDir({ runRoot, systemPrompt, hostArgs, fetchImpl, conversation, mcpTools, userHome, toolBudget = TOOL_BUDGET, proxies = [] }) {
+export async function prepareRunDir({ runRoot, systemPrompt, hostArgs, fetchImpl, conversation, mcpTools, userHome, toolBudget = TOOL_BUDGET, proxies = [], acpServers = [] }) {
   fs.mkdirSync(runRoot, { recursive: true, mode: 0o700 });
   let runDir = knownRunDir(runRoot, conversation);
   if (runDir) { const now = new Date(); fs.utimesSync(runDir, now, now); } else runDir = fs.mkdtempSync(path.join(runRoot, 'session-'));
@@ -451,6 +388,11 @@ export async function prepareRunDir({ runRoot, systemPrompt, hostArgs, fetchImpl
       const proxy = await startMcpProxy({ upstreamUrl: url, upstreamHeaders: server.headers ?? {}, declared: () => fitted.servers[name] ?? new Map() });
       proxies.push(proxy);
       agyServers[name] = { ...server, url: proxy.url, serverUrl: undefined, headers: proxy.headers };
+      // Also handed to session/new: agy acp connects a workspace mcp_config.json server only once the
+      // first prompt has started, too late for that prompt's tool list (VLab 2026-12-11: the first
+      // prompt of every new process saw no OpenClaw tool). Named the same, the session's server takes
+      // its per-tool settings (eager, disabledTools) from the workspace file and connects at session/new.
+      acpServers.push({ type: 'http', name, url: proxy.url, headers: Object.entries(proxy.headers ?? {}).map(([k, v]) => ({ name: k, value: String(v) })) });
     }
     fs.writeFileSync(path.join(runDir, '.agents', 'mcp_config.json'), JSON.stringify(toAgyMcpConfig({ ...claude, mcpServers: agyServers }, { disallowed: hostArgs.disallowed, toolNames }), null, 2), { mode: 0o600 });
   }
@@ -458,21 +400,34 @@ export async function prepareRunDir({ runRoot, systemPrompt, hostArgs, fetchImpl
   return runDir;
 }
 
-export function buildAgyArgv({ model, effort, conversation, workspaceDir, runDir }) {
-  const argv = ['--input-format', 'stream-json', '--output-format', 'stream-json', '--agent', AGENT_NAME,
-    '--disable-slash-commands', '--dangerously-skip-permissions'];
-  if (model) argv.push('--model', accountModel(model, effort));
-  if (conversation) argv.push('--conversation', conversation);
+export function buildAgyArgv({ workspaceDir, runDir }) {
+  const argv = ['acp', '--agent', AGENT_NAME, '--dangerously-skip-permissions'];
   if (workspaceDir && path.resolve(workspaceDir) !== path.resolve(runDir)) argv.push('--add-dir', workspaceDir);
   return argv;
 }
 
+// A model response ends with a usage_update; when it calls a tool, the tool_call
+// follows in the same millisecond (VLab 2026-12-11). A tool call this long after
+// the usage_update belongs to a new response.
+const SAME_RESPONSE_MS = 1000;
+
+/** Tool output as Claude Code would show it: a command's output, else the content agy sent. */
+function toolOutputText(update) {
+  const raw = update?.rawOutput;
+  if (typeof raw?.output === 'string') return raw.output;
+  if (typeof raw?.error === 'string') return raw.error;
+  if (Array.isArray(update?.content)) {
+    const text = update.content.map((c) => c?.content?.text ?? c?.text ?? '').filter(Boolean).join('\n');
+    if (text) return text;
+  }
+  return raw === undefined ? '' : JSON.stringify(raw).slice(0, 4000);
+}
+
 /**
- * agy events -> Claude Code stream-json records, so OpenClaw's own Claude parser
- * (backend jsonlDialect "claude-stream-json") handles the turn as it handles
- * /vcc: tool calls become tool events and the reply is the text after the last
- * tool. agy itself reports every text segment of the turn in result.response,
- * so that field is not used.
+ * agy ACP session updates -> Claude Code stream-json records, so OpenClaw's own
+ * Claude parser (backend jsonlDialect "claude-stream-json") handles the turn as
+ * it handles /vcc: tool calls become tool events and the reply is the text
+ * after the last tool.
  *
  * Text is held per segment, as core does for /vcc: a segment followed by a tool
  * call is commentary (the Feishu card's process), the segment at the end of the
@@ -480,18 +435,22 @@ export function buildAgyArgv({ model, effort, conversation, workspaceDir, runDir
  * whether a tool follows: the Feishu card stops updating its process and tool
  * lines at the first reply text of a non-codex runtime (2026-12-04 V, a DM turn
  * with one opening sentence and 15 tools showed that sentence for 5 minutes).
+ * A text-only response is an answer. When the model works on after one (a steer
+ * it took, a background command that ended), that answer is a result of its
+ * own, as it was under stream-json, and core joins the results into one reply.
  *
- *   agy                                        Claude Code record
- *   init                                       system/init (session_id)
- *   agent_response text_delta                  stream_event text delta in one text block per segment (message_start on a new message)
- *   tool step (first update)                   stream_event tool_use block (start + stop, input = parameters)
- *   tool step DONE / ERROR                     user tool_result
- *   agent_response after a tool                message_stop, then a new message
- *   user_input (a consumed steer)              message_stop
- *   result                                     message_stop, result (text after the last tool)
+ *   ACP session/update                         Claude Code record
+ *   (session ready)                            system/init (session_id)
+ *   agent_message_chunk                        stream_event text delta in one text block per segment (message_start on a new message)
+ *   agent_thought_chunk                        stream_event thinking delta
+ *   tool_call (first sight of its id)          stream_event tool_use block (start + stop, input = rawInput)
+ *   tool_call(_update) completed / failed      user tool_result
+ *   text or tool after a tool                  message_stop, then a new message
+ *   new response after a text-only answer      message_stop, result (that answer)
+ *   last session/prompt returns                message_stop, result (text after the last tool or answer)
  */
-export function createClaudeStreamTranslator() {
-  const s = { conv: undefined, open: false, seq: 0, index: 0, textIndex: null, afterTool: false, tools: new Set(), done: new Set(), segment: '' };
+export function createClaudeStreamTranslator({ now = Date.now } = {}) {
+  const s = { conv: undefined, open: false, seq: 0, index: 0, textIndex: null, afterTool: false, tools: new Set(), done: new Set(), names: new Map(), segment: '', textInResponse: false, answerEndedAt: undefined };
   const evt = (event) => ({ type: 'stream_event', event });
   const openText = () => {
     s.textIndex = s.index++;
@@ -512,80 +471,90 @@ export function createClaudeStreamTranslator() {
     s.open = false; s.afterTool = false;
     return out;
   };
-  const toolId = (step) => `agy-${step.conversation_id ?? s.conv ?? 'turn'}-${step.step_index}`;
+  const emptyUsage = () => ({ input_tokens: 0, output_tokens: 0, cache_read_input_tokens: 0 });
+  const resultRecord = (text, usage = emptyUsage()) => ({ type: 'result', subtype: 'success', is_error: false, session_id: s.conv, result: text, usage });
+  // The model starts a new response after a text-only one: that one was an answer.
+  const flushAnswer = () => {
+    s.answerEndedAt = undefined;
+    const text = s.segment.trim();
+    s.segment = '';
+    return [...stop(), ...(text ? [resultRecord(text)] : [])];
+  };
+  const toolEvents = (u) => {
+    const out = [];
+    const id = String(u.toolCallId ?? `agy-tool-${s.seq}-${s.index}`);
+    const name = u.name ?? s.names.get(id) ?? u.title ?? 'tool';
+    s.names.set(id, name);
+    if (!s.tools.has(id)) {
+      s.tools.add(id);
+      if (s.answerEndedAt !== undefined && now() - s.answerEndedAt > SAME_RESPONSE_MS) out.push(...flushAnswer());
+      s.answerEndedAt = undefined; s.textInResponse = false;
+      if (!s.open) out.push(...start());
+      out.push(...stopText());
+      const index = s.index++;
+      out.push(evt({ type: 'content_block_start', index, content_block: { type: 'tool_use', id, name, input: u.rawInput ?? u.args ?? {} } }));
+      out.push(evt({ type: 'content_block_stop', index }));
+      s.afterTool = true;
+      s.segment = '';
+    }
+    if ((u.status === 'completed' || u.status === 'failed') && !s.done.has(id)) {
+      s.done.add(id);
+      out.push({ type: 'user', message: { role: 'user', content: [{ type: 'tool_result', tool_use_id: id, content: toolOutputText(u), is_error: u.status === 'failed' }] } });
+    }
+    return out;
+  };
   return {
-    translate(event) {
-      if (event.event === 'init') {
-        if (event.conversation_id) s.conv = event.conversation_id;
-        return s.conv ? [{ type: 'system', subtype: 'init', session_id: s.conv }] : [];
-      }
-      if (event.event === 'result') {
-        const result = event.result ?? {};
-        const u = result.usage ?? {};
-        const ok = result.status === 'SUCCESS';
-        const out = stop();
-        const record = {
-          type: 'result', subtype: ok ? 'success' : 'error_during_execution', is_error: !ok,
-          session_id: result.conversation_id || s.conv,
-          usage: { input_tokens: u.input_tokens ?? 0, output_tokens: (u.output_tokens ?? 0) + (u.thinking_tokens ?? 0), cache_read_input_tokens: u.cache_read_tokens ?? 0 },
-        };
-        if (ok) record.result = s.segment.trim();
-        else {
-          const message = `Antigravity CLI ${String(result.status ?? 'ERROR').toLowerCase()}: ${result.error ?? 'no response'}`;
-          record.result = message; record.errors = [message];
-        }
-        s.segment = '';
-        out.push(record);
-        return out;
-      }
-      if (event.event !== 'step_update') return [];
-      const step = event.step_update ?? {};
-      if (step.step_type === 'user_input') return step.state === 'DONE' ? stop() : [];
-      if (step.step_type === 'agent_response') {
+    init(sessionId) {
+      if (sessionId) s.conv = sessionId;
+      return s.conv ? [{ type: 'system', subtype: 'init', session_id: s.conv }] : [];
+    },
+    translate(u) {
+      const kind = u?.sessionUpdate;
+      if (kind === 'agent_message_chunk' || kind === 'agent_thought_chunk') {
+        const text = u.content?.type === 'text' && typeof u.content.text === 'string' ? u.content.text : '';
+        if (!text) return [];
         const out = [];
+        if (s.answerEndedAt !== undefined) out.push(...flushAnswer());
         if (s.afterTool) out.push(...stop());
         if (!s.open) out.push(...start());
-        if (typeof step.thinking_delta === 'string' && step.thinking_delta) {
-          out.push(evt({ type: 'content_block_delta', index: s.textIndex ?? s.index, delta: { type: 'thinking_delta', thinking: step.thinking_delta } }));
+        if (kind === 'agent_thought_chunk') {
+          out.push(evt({ type: 'content_block_delta', index: s.textIndex ?? s.index, delta: { type: 'thinking_delta', thinking: text } }));
+          return out;
         }
-        if (typeof step.text_delta === 'string' && step.text_delta) {
-          if (s.textIndex === null) out.push(...openText());
-          out.push(evt({ type: 'content_block_delta', index: s.textIndex, delta: { type: 'text_delta', text: step.text_delta } }));
-          s.segment += step.text_delta;
-        }
+        if (s.textIndex === null) out.push(...openText());
+        out.push(evt({ type: 'content_block_delta', index: s.textIndex, delta: { type: 'text_delta', text } }));
+        s.segment += text;
+        if (text.trim()) s.textInResponse = true;
         return out;
       }
-      if (step.step_type === 'tool') {
-        const out = [];
-        const id = toolId(step);
-        const info = step.tool_info ?? {};
-        const name = info.name ?? step.tool_name ?? 'tool';
-        if (!s.tools.has(id)) {
-          s.tools.add(id);
-          if (!s.open) out.push(...start());
-          out.push(...stopText());
-          const index = s.index++;
-          out.push(evt({ type: 'content_block_start', index, content_block: { type: 'tool_use', id, name, input: info.parameters ?? {} } }));
-          out.push(evt({ type: 'content_block_stop', index }));
-          s.afterTool = true;
-          s.segment = '';
-        }
-        if ((step.state === 'DONE' || step.state === 'ERROR') && !s.done.has(id)) {
-          s.done.add(id);
-          const isError = Boolean(info.error) || step.state === 'ERROR';
-          const content = info.error ? (info.error.message ?? String(info.error.type ?? 'error')) : String(info.output ?? '');
-          out.push({ type: 'user', message: { role: 'user', content: [{ type: 'tool_result', tool_use_id: id, content, is_error: isError }] } });
-        }
-        return out;
+      if (kind === 'usage_update') {
+        // The end of a model response; if it wrote text and a tool call does not follow at once, that text is an answer.
+        if (Number(u.used) > 0 && s.textInResponse && s.segment.trim()) s.answerEndedAt = now();
+        s.textInResponse = false;
+        return [];
       }
+      if (kind === 'tool_call' || kind === 'tool_call_update') return toolEvents(u);
       return [];
+    },
+    /** The last session/prompt of the turn returned. */
+    finish({ stopReason, usage = {}, error } = {}) {
+      const out = stop();
+      const u = { input_tokens: usage.inputTokens ?? 0, output_tokens: (usage.outputTokens ?? 0) + (usage.thoughtTokens ?? 0), cache_read_input_tokens: usage.cachedReadTokens ?? 0 };
+      const ok = !error && (stopReason === 'end_turn' || stopReason === 'max_tokens' || stopReason === 'max_turn_requests');
+      if (ok) out.push(resultRecord(s.segment.trim(), u));
+      else {
+        const message = `Antigravity CLI ${error ? `error: ${error}` : `stopped: ${stopReason ?? 'no response'}`}`;
+        out.push({ type: 'result', subtype: 'error_during_execution', is_error: true, session_id: s.conv, result: message, errors: [message], usage: u });
+      }
+      s.segment = ''; s.answerEndedAt = undefined;
+      return out;
     },
     /** Ends the turn here (agy still holds it): the text after the last tool, then the note. */
     settle(note) {
       const out = stop();
       const text = [s.segment.trim(), note].filter(Boolean).join('\n\n');
-      s.segment = '';
-      out.push({ type: 'result', subtype: 'success', is_error: false, session_id: s.conv, result: text, usage: { input_tokens: 0, output_tokens: 0, cache_read_input_tokens: 0 } });
+      s.segment = ''; s.answerEndedAt = undefined;
+      out.push(resultRecord(text));
       return out;
     },
   };
@@ -598,124 +567,6 @@ class PushQueue {
   [Symbol.asyncIterator]() { return { next: () => (this.items.length ? Promise.resolve({ value: this.items.shift(), done: false }) : this.ended ? Promise.resolve({ value: undefined, done: true }) : new Promise((r) => this.waiters.push(r))) }; }
 }
 
-function writeUser(session, text) {
-  session.child.stdin.write(`${JSON.stringify({ event: 'user', message: { content: text } })}\n`);
-}
-
-function completeTurn(session) {
-  const turn = session.currentTurn;
-  if (!turn) return;
-  clearTimeout(turn.followOnTimer);
-  session.currentTurn = undefined;
-  turn.events.end();
-  session.idleTimer = setTimeout(() => session.handle.close('idle'), session.idleTimeoutMs);
-  session.idleTimer.unref?.();
-}
-
-function acceptEvent(session, event, { replayed = false } = {}) {
-  if (!replayed) session.lastEventAt = Date.now();
-  if (event.event === 'init' && event.conversation_id) {
-    session.conversationId = event.conversation_id;
-    if (session.runRoot && session.runDir) { try { rememberRunDir(session.runRoot, event.conversation_id, session.runDir); } catch {} }
-  }
-  const turn = session.currentTurn;
-  if (!turn) return;
-  const step = event.step_update;
-  if (event.event === 'step_update' && typeof step?.step_index === 'number') {
-    turn.firstStep ??= step.step_index;
-    if (replayed) turn.replayed.add(step.step_index);
-    else {
-      turn.seen.add(step.step_index);
-      if (turn.replayed.has(step.step_index)) {
-        // The stream's late copy of a step the transcript already gave: only a
-        // background command's end still matters.
-        if (step.step_type === 'tool' && (step.state === 'DONE' || step.state === 'ERROR') && turn.background.has(step.step_index)) {
-          acceptEvent(session, event, { replayed: true });
-        }
-        return;
-      }
-    }
-  }
-  markTurn(turn, event);
-  if (event.event === 'step_update' && step?.step_type === 'user_input' && step.state === 'DONE') {
-    // The first user_input of a turn is its own prompt; later ones are steers.
-    if (turn.inputsSeen > 0 && turn.pendingSteers > 0) turn.pendingSteers -= 1;
-    turn.inputsSeen += 1;
-  }
-  if (process.env.V_ANTIGRAVITY_TRACE && event.event === 'step_update') {
-    process.stderr.write(`[v-antigravity] trace${replayed ? ' (transcript)' : ''} step=${step?.step_index} ${step?.step_type} ${step?.state} ${step?.tool_info?.name ?? step?.tool_name ?? ''} out=${String(step?.tool_info?.output ?? '').slice(0, 80).replace(/\s+/g, ' ')} err=${JSON.stringify(step?.tool_info?.error ?? null).slice(0, 300)}\n`);
-  }
-  let backgroundChanged = false;
-  if (event.event === 'step_update' && step?.step_type === 'tool') {
-    const key = step.step_index;
-    const taskId = backgroundTaskOf(step);
-    const name = step.tool_info?.name ?? step.tool_name;
-    turn.lastToolAt = Date.now();
-    // Another tool while a command runs in the background: the model went on
-    // with other work (agy's option A), so its next answer is its last word.
-    if (!taskId && !turn.background.has(key) && turn.background.size > 0) turn.workedAfterBackground = true;
-    if (step.state === 'DONE' || step.state === 'ERROR') {
-      turn.runningTools.delete(key);
-      if (turn.background.delete(key)) backgroundChanged = true;
-    } else if (taskId) {
-      const started = turn.runningTools.get(key)?.startedAt ?? Date.now();
-      turn.runningTools.delete(key);
-      if (!turn.background.has(key)) { turn.background.set(key, { taskId, name, parameters: step.tool_info?.parameters, command: describeToolStep(step), startedAt: started }); backgroundChanged = true; }
-    } else if (!turn.background.has(key) && !turn.runningTools.has(key)) {
-      turn.runningTools.set(key, { name, command: describeToolStep(step), startedAt: Date.now() });
-    }
-  }
-  // The model's last word so far: an answer with nothing after it may be the
-  // end of the turn that agy holds for background commands.
-  if (event.event === 'step_update') turn.answeredAt = step?.step_type === 'agent_response' && step.state === 'DONE' && !step.calls_tools ? Date.now() : undefined;
-  if (event.event === 'step_update' && step?.step_type === 'tool' && (step.state === 'DONE' || step.state === 'ERROR')) {
-    const info = step.tool_info ?? {};
-    process.stderr.write(`[v-antigravity] tool ${info.name ?? step.tool_name ?? '?'}${info.error || step.state === 'ERROR' ? ' error' : ''}${step.duration_seconds ? ` ${step.duration_seconds}s` : ''}\n`);
-  }
-  for (const record of turn.translator.translate(event)) turn.events.push(record);
-  if (backgroundChanged) {
-    // Claude Code's own record for running background work; core counts it.
-    turn.events.push({ type: 'system', subtype: 'background_tasks_changed', tasks: [...turn.background.values()].map((t) => ({ id: t.taskId, description: t.command })) });
-  }
-  if (event.event === 'result') {
-    turn.results += 1;
-    clearTimeout(turn.followOnTimer);
-    if (turn.pendingSteers > 0) {
-      turn.followOnTimer = setTimeout(() => {
-        if (session.currentTurn !== turn) return;
-        completeTurn(session);
-        session.handle.close('restart');
-      }, session.followOnTimeoutMs);
-      turn.followOnTimer.unref?.();
-      return;
-    }
-    completeTurn(session);
-  }
-}
-
-// One line per turn, so first-token time can be split without a trace:
-// prep (agent file + MCP tools/list) and spawn->init only on a fresh process;
-// then prompt written -> agy took it (user_input) -> first text -> first step
-// done -> result; and the model usage of the turn (cache read vs input).
-function markTurn(turn, event) {
-  const t = turn.timing; if (!t) return;
-  const now = Date.now();
-  const step = event.step_update;
-  if (event.event === 'init') t.init ??= now;
-  if (step?.step_type === 'user_input' && step.state === 'DONE') t.input ??= now;
-  if (step?.step_type === 'agent_response' && step.text_delta?.trim()) t.firstText ??= now;
-  if (step?.step_type === 'tool') t.firstTool ??= now;
-  if (step?.step_type === 'agent_response' && step.state === 'DONE') t.firstStepDone ??= now;
-  if (step?.step_type === 'agent_response' && step.state === 'DONE' && step.usage && t.firstStepUsage === undefined) t.firstStepUsage = step.usage;
-  if (event.event === 'result' && t.result === undefined) {
-    t.result = now;
-    const u = event.result?.usage ?? {};
-    const ms = (a, b) => (a !== undefined && b !== undefined ? `${a - b}` : '-');
-    const fu = t.firstStepUsage ?? {};
-    process.stderr.write(`[v-antigravity] turn timing: fresh=${t.fresh ? 'yes' : 'no'} prep=${ms(t.prepped, t.start)} spawn->init=${ms(t.init, t.spawned)} write->input=${ms(t.input, t.written)} write->firstText=${ms(t.firstText, t.written)} write->firstTool=${ms(t.firstTool, t.written)} write->firstStepDone=${ms(t.firstStepDone, t.written)} write->result=${ms(t.result, t.written)} start->write=${ms(t.written, t.start)} first-call in=${fu.input_tokens ?? '-'} cache=${fu.cache_read_tokens ?? '-'} think=${fu.thinking_tokens ?? '-'} out=${fu.output_tokens ?? '-'} turn in=${u.input_tokens ?? '-'} cache=${u.cache_read_tokens ?? '-'} out=${u.output_tokens ?? '-'} think=${u.thinking_tokens ?? '-'}\n`);
-  }
-}
-
 /** Bytes agy has read so far (sockets included), or null where /proc is unavailable. */
 export function readProcessRchar(pid) {
   try {
@@ -724,36 +575,208 @@ export function readProcessRchar(pid) {
   } catch { return null; }
 }
 
-const COMMAND_TOOLS = new Set(['run_command', 'send_command_input']);
+// ---- ACP JSON-RPC over agy's stdio ----
 
-/** Replays the steps agy's stream holds back, from its transcript. */
-function replayTranscript(session, turn) {
-  if (!session.agyHome || !session.conversationId || turn.firstStep === undefined) return;
-  turn.transcript ??= { offset: 0, rest: '', pendingCalls: [] };
-  const rows = readAppended(transcriptPath(session.agyHome, session.conversationId), turn.transcript);
-  if (!rows.length) return;
-  const st = { from: turn.firstStep, seen: turn.seen, replayed: turn.replayed, background: turn.background, pendingCalls: turn.transcript.pendingCalls };
-  const steps = transcriptSteps(rows, st);
-  turn.transcript.pendingCalls = st.pendingCalls;
-  for (const step of steps) {
-    if (session.currentTurn !== turn) return;
-    acceptEvent(session, { event: 'step_update', step_update: { conversation_id: session.conversationId, ...step } }, { replayed: true });
+function rpc(session, method, params, { timeoutMs } = {}) {
+  if (!session.child || session.closed) return Promise.reject(new Error(`Antigravity ACP ${method}: the process is not running`));
+  const id = ++session.rpcSeq;
+  return new Promise((resolve, reject) => {
+    let timer;
+    if (timeoutMs) {
+      timer = setTimeout(() => { session.pending.delete(id); reject(new Error(`Antigravity ACP ${method} got no answer in ${Math.round(timeoutMs / 1000)} s`)); }, timeoutMs);
+      timer.unref?.();
+    }
+    session.pending.set(id, { method, resolve: (v) => { clearTimeout(timer); resolve(v); }, reject: (e) => { clearTimeout(timer); reject(e); } });
+    session.child.stdin.write(`${JSON.stringify({ jsonrpc: '2.0', id, method, params })}\n`);
+  });
+}
+
+/** What the runtime answers to a request agy makes (it runs with --dangerously-skip-permissions, so these are rare). */
+export function answerAgentRequest(message) {
+  if (message.method === 'session/request_permission') {
+    const options = Array.isArray(message.params?.options) ? message.params.options : [];
+    const allow = options.find((o) => o?.kind === 'allow_once') ?? options.find((o) => String(o?.kind ?? '').startsWith('allow')) ?? options[0];
+    return allow ? { result: { outcome: { outcome: 'selected', optionId: allow.optionId } } } : { result: { outcome: { outcome: 'cancelled' } } };
+  }
+  return { error: { code: -32601, message: `${message.method} is not provided by the OpenClaw client` } };
+}
+
+function onAcpMessage(session, message) {
+  if (message.id !== undefined && message.method === undefined) {
+    const pending = session.pending.get(message.id);
+    if (!pending) return;
+    session.pending.delete(message.id);
+    if (message.error) pending.reject(Object.assign(new Error(`Antigravity ACP ${pending.method}: ${message.error.message ?? JSON.stringify(message.error)}`), { rpcError: message.error }));
+    else pending.resolve(message.result ?? {});
+    return;
+  }
+  if (message.method && message.id !== undefined) {
+    try { session.child.stdin.write(`${JSON.stringify({ jsonrpc: '2.0', id: message.id, ...answerAgentRequest(message) })}\n`); } catch {}
+    return;
+  }
+  if (message.method === 'session/update') acceptUpdate(session, message.params?.update ?? {});
+}
+
+/** initialize, then resume the conversation (or start one), then the model. Returns how the conversation was opened. */
+async function openAcpSession(session, { conversation, model, runDir, mcpServers, timeoutMs = ACP_SETUP_TIMEOUT_MS }) {
+  await rpc(session, 'initialize', { protocolVersion: 1, clientCapabilities: { fs: { readTextFile: false, writeTextFile: false }, terminal: false }, clientInfo: { name: 'openclaw-v-antigravity', version: '2' } }, { timeoutMs });
+  let opened; let how = 'new';
+  if (conversation) {
+    try {
+      opened = await rpc(session, 'session/resume', { sessionId: conversation, cwd: runDir, mcpServers }, { timeoutMs });
+      opened.sessionId ??= conversation;
+      how = 'resume';
+    } catch (error) {
+      if (session.closed) throw error;
+      // Same as the host losing a CLI session: a new conversation, said in the log.
+      process.stderr.write(`[v-antigravity] session/resume ${conversation} failed (${String(error?.message ?? error).slice(0, 200)}); starting a new conversation\n`);
+      how = 'resume-failed-new';
+    }
+  }
+  opened ??= await rpc(session, 'session/new', { cwd: runDir, mcpServers }, { timeoutMs });
+  if (!opened?.sessionId) throw new Error('Antigravity ACP session/new returned no sessionId');
+  session.conversationId = opened.sessionId;
+  if (session.runRoot && session.runDir) { try { rememberRunDir(session.runRoot, opened.sessionId, session.runDir); } catch {} }
+  if (model && opened.models?.currentModelId !== model) await rpc(session, 'session/set_model', { sessionId: opened.sessionId, modelId: model }, { timeoutMs });
+  return how;
+}
+
+// agy acp treats a prompt that starts with "/" as one of its slash commands
+// (/goal, /schedule, /swarm ...); stream-json ran with --disable-slash-commands.
+export function guardSlashCommand(text) {
+  return /^\s*\//u.test(text) ? `​${text}` : text;
+}
+
+function sendPrompt(session, turn, text) {
+  const entry = { at: Date.now() };
+  turn.prompts.add(entry);
+  rpc(session, 'session/prompt', { sessionId: session.conversationId, prompt: [{ type: 'text', text: guardSlashCommand(text) }] })
+    .then((result) => promptDone(session, turn, entry, result), (error) => promptDone(session, turn, entry, undefined, error));
+}
+
+function addUsage(total, usage) {
+  for (const k of ['inputTokens', 'outputTokens', 'cachedReadTokens', 'thoughtTokens']) if (typeof usage?.[k] === 'number') total[k] = (total[k] ?? 0) + usage[k];
+}
+
+function promptDone(session, turn, entry, result, error) {
+  turn.prompts.delete(entry);
+  if (session.currentTurn !== turn) return;
+  if (result?.usage) addUsage(turn.usage, result.usage);
+  if (turn.prompts.size > 0) {
+    // agy ended this prompt because a later one (a steer) arrived; the work goes on under that one.
+    if (error) process.stderr.write(`[v-antigravity] an earlier prompt of this turn failed: ${String(error.message ?? error).slice(0, 200)}\n`);
+    return;
+  }
+  markTurn(turn, { result: true });
+  for (const record of turn.translator.finish({ stopReason: result?.stopReason, usage: turn.usage, error: error ? String(error.message ?? error) : undefined })) turn.events.push(record);
+  completeTurn(session);
+}
+
+function completeTurn(session) {
+  const turn = session.currentTurn;
+  if (!turn) return;
+  session.currentTurn = undefined;
+  turn.events.end();
+  session.idleTimer = setTimeout(() => session.handle.close('idle'), session.idleTimeoutMs);
+  session.idleTimer.unref?.();
+}
+
+const MODEL_OUTPUT = new Set(['agent_message_chunk', 'agent_thought_chunk']);
+
+function acceptUpdate(session, update) {
+  session.lastEventAt = Date.now();
+  const turn = session.currentTurn;
+  // Between turns agy only sends session state (commands, config), nothing OpenClaw needs.
+  if (!turn || !turn.promptSent) return;
+  const now = Date.now();
+  const kind = update.sessionUpdate;
+  markTurn(turn, update);
+  if (process.env.V_ANTIGRAVITY_TRACE && kind !== 'agent_message_chunk' && kind !== 'agent_thought_chunk') {
+    process.stderr.write(`[v-antigravity] trace ${kind} ${update.toolCallId ?? ''} ${update.name ?? ''} ${update.status ?? ''}${kind === 'usage_update' ? ` used=${update.used}` : ''} ${kind.startsWith('tool_call') ? describeToolCall(update).slice(0, 80) : ''}\n`);
+  }
+  let backgroundChanged = false;
+  const used = Number(update.used);
+  const responded = MODEL_OUTPUT.has(kind) || (kind === 'usage_update' && used > 0 && used !== turn.lastUsed);
+  if (responded && turn.runningTools.size > 0) {
+    // The model is responding while a tool call is still in progress: agy handed it back as a background task.
+    for (const [id, t] of turn.runningTools) turn.background.set(id, { ...t, taskId: id });
+    turn.runningTools.clear();
+    backgroundChanged = true;
+  }
+  if (MODEL_OUTPUT.has(kind)) {
+    for (const steer of turn.steers) steer.seen = true;
+    if (kind === 'agent_thought_chunk') turn.answeredAt = undefined;
+    if (kind === 'agent_message_chunk' && String(update.content?.text ?? '').trim()) turn.textSinceResponse = true;
+  }
+  if (kind === 'usage_update' && used > 0) {
+    // The end of a model response: with text in it and no tool call right after, it is the model's answer so far.
+    if (used !== turn.lastUsed && turn.textSinceResponse) turn.answeredAt = now;
+    turn.lastUsed = used;
+    turn.textSinceResponse = false;
+  }
+  if ((kind === 'tool_call' || kind === 'tool_call_update') && update.toolCallId) {
+    const id = String(update.toolCallId);
+    const done = update.status === 'completed' || update.status === 'failed';
+    if (!turn.toolsSeen.has(id)) {
+      turn.toolsSeen.add(id);
+      turn.answeredAt = undefined;
+      turn.textSinceResponse = false;
+      for (const steer of turn.steers) steer.seen = true;
+      // Another tool while a command runs in the background: the model went on
+      // with other work (agy's option A), so its next answer is its last word.
+      if (turn.background.size > 0) turn.workedAfterBackground = true;
+      if (!done) turn.runningTools.set(id, { name: update.name ?? update.title ?? 'tool', command: describeToolCall(update), startedAt: now });
+    }
+    turn.lastToolAt = now;
+    if (done) {
+      turn.runningTools.delete(id);
+      if (turn.background.delete(id)) backgroundChanged = true;
+      process.stderr.write(`[v-antigravity] tool ${update.name ?? update.title ?? '?'}${update.status === 'failed' ? ' error' : ''}\n`);
+    }
+  }
+  for (const record of turn.translator.translate(update)) turn.events.push(record);
+  if (backgroundChanged) {
+    // Claude Code's own record for running background work; core counts it.
+    turn.events.push({ type: 'system', subtype: 'background_tasks_changed', tasks: [...turn.background.values()].map((t) => ({ id: t.taskId, description: t.command })) });
   }
 }
 
+// One line per turn, so first-token time can be split without a trace:
+// prep (agent file + MCP tools/list) and spawn->init (initialize, session
+// new/resume with the MCP connection, set_model) only on a fresh process; then
+// prompt sent -> agy's first update -> first thought -> first text -> first
+// tool -> first model response done -> result; and the model usage of the turn.
+function markTurn(turn, update) {
+  const t = turn.timing; if (!t) return;
+  const now = Date.now();
+  const kind = update.sessionUpdate;
+  if (kind) t.input ??= now;
+  if (kind === 'agent_thought_chunk') t.firstThought ??= now;
+  if (kind === 'agent_message_chunk' && String(update.content?.text ?? '').trim()) t.firstText ??= now;
+  if (kind === 'tool_call') t.firstTool ??= now;
+  if (kind === 'usage_update' && Number(update.used) > 0) t.firstStepDone ??= now;
+  if (update.result && t.result === undefined) {
+    t.result = now;
+    const u = turn.usage ?? {};
+    const ms = (a, b) => (a !== undefined && b !== undefined ? `${a - b}` : '-');
+    process.stderr.write(`[v-antigravity] turn timing: fresh=${t.fresh ? 'yes' : 'no'}${t.opened ? ` open=${t.opened}` : ''} prep=${ms(t.prepped, t.start)} spawn->init=${ms(t.init, t.spawned)} write->input=${ms(t.input, t.written)} write->firstThought=${ms(t.firstThought, t.written)} write->firstText=${ms(t.firstText, t.written)} write->firstTool=${ms(t.firstTool, t.written)} write->firstStepDone=${ms(t.firstStepDone, t.written)} write->result=${ms(t.result, t.written)} start->write=${ms(t.written, t.start)} prompts=${turn.promptCount} turn in=${u.inputTokens ?? '-'} cache=${u.cachedReadTokens ?? '-'} out=${u.outputTokens ?? '-'} think=${u.thoughtTokens ?? '-'}\n`);
+  }
+}
+
+const COMMAND_TOOLS = new Set(['run_command', 'send_command_input']);
+
 function endTurnEarly(session, turn, kind, items) {
   if (session.currentTurn !== turn) return;
-  const note = earlyEndNote(kind, items);
+  // Steers the model has not acted on yet die with the process: name them, so they can be sent again.
+  const note = [earlyEndNote(kind, items), unhandledSteerNote(turn.steers.filter((s) => !s.seen).map((s) => s.text))].filter(Boolean).join('\n');
   // Close what is still open, so the card and core see those calls end here.
-  const open = [...turn.runningTools.entries(), ...turn.background.entries()];
-  for (const [key, t] of open) {
-    const message = `Stopped by the runtime after ${formatDuration(Date.now() - t.startedAt)}: still running when the turn ended.`;
-    for (const record of turn.translator.translate({ event: 'step_update', step_update: { step_index: key, conversation_id: session.conversationId, step_type: 'tool', state: 'ERROR', tool_name: t.name, tool_info: { name: t.name, error: { message } } } })) turn.events.push(record);
+  for (const [id, t] of [...turn.runningTools.entries(), ...turn.background.entries()]) {
+    const output = `Stopped by the runtime after ${formatDuration(Date.now() - t.startedAt)}: still running when the turn ended.`;
+    for (const record of turn.translator.translate({ sessionUpdate: 'tool_call_update', toolCallId: id, name: t.name, status: 'failed', rawOutput: { error: output } })) turn.events.push(record);
   }
   turn.runningTools.clear(); turn.background.clear();
   process.stderr.write(`[v-antigravity] turn ended by the runtime: ${kind} command still running (${items.map((t) => `${t.command} ${Math.round((Date.now() - t.startedAt) / 1000)}s`).join('; ')}); restarting agy to stop it\n`);
   for (const record of turn.translator.settle(note)) turn.events.push(record);
-  turn.results += 1;
   completeTurn(session);
   session.handle.close('restart');
 }
@@ -775,10 +798,7 @@ function startLiveness(session, turn, { readRchar = readProcessRchar, ...opts } 
     }
     const quiet = now - (session.lastEventAt ?? now);
     const b = { ...BACKGROUND, ...(session.background ?? {}) };
-    const running = [...turn.runningTools.values()].sort((x, y) => x.startedAt - y.startedAt);
-    if (turn.transcript || (running[0] && now - running[0].startedAt >= b.peekAfterMs)) replayTranscript(session, turn);
-    if (session.currentTurn !== turn) return;
-    const command = turn.runningTools.size ? [...turn.runningTools.values()].sort((x, y) => x.startedAt - y.startedAt).find((t) => COMMAND_TOOLS.has(t.name)) : undefined;
+    const command = [...turn.runningTools.values()].sort((x, y) => x.startedAt - y.startedAt).find((t) => COMMAND_TOOLS.has(t.name));
     if (command && now - command.startedAt >= b.foregroundToolLimitMs) { endTurnEarly(session, turn, 'foreground', [command]); return; }
     // agy's received bytes are no guide here: a background command's output is read by agy too.
     if (turn.runningTools.size === 0 && turn.background.size > 0 && turn.answeredAt !== undefined
@@ -809,9 +829,7 @@ function createSession(capability, options) {
   const session = {
     capability, closed: false, exited, resolveExit, conversationId: options.conversation,
     idleTimeoutMs: options.idleTimeoutMs ?? LIVE_IDLE_TIMEOUT_MS,
-    followOnTimeoutMs: options.followOnTimeoutMs ?? STEER_FOLLOW_ON_TIMEOUT_MS,
-    stderr: '',
-    proxies: [],
+    stderr: '', proxies: [], rpcSeq: 0, pending: new Map(),
   };
   const finish = (reason) => {
     if (!session.closed) {
@@ -824,6 +842,8 @@ function createSession(capability, options) {
       }
       capability.remove?.(session.handle);
     }
+    for (const pending of session.pending.values()) pending.reject(new Error(`Antigravity CLI exited (${reason})`));
+    session.pending.clear();
     if (session.runDir) clearRunDir(session.runDir);
     for (const proxy of session.proxies.splice(0)) proxy.close().catch(() => {});
     resolveExit();
@@ -833,16 +853,23 @@ function createSession(capability, options) {
     generation: randomUUID(),
     fingerprint: capability.fingerprint,
     isIdle: () => !session.closed && !session.currentTurn,
-    canQueueMessage: () => !session.closed && Boolean(session.child) && Boolean(session.currentTurn) && !session.currentTurn.aborted
-      && !(session.currentTurn.results > 0 && session.currentTurn.pendingSteers === 0),
+    // currentTurn is cleared as soon as the last prompt it sent has returned, so
+    // a message that arrives after that is a new OpenClaw turn, not a steer.
+    // A steer that arrives while a new process is still starting waits for the turn's own prompt.
+    canQueueMessage: () => !session.closed && Boolean(session.currentTurn) && !session.currentTurn.aborted,
     queueMessage: async (text) => {
       const turn = session.currentTurn;
-      if (session.closed || !turn || !session.child) throw new Error('Antigravity live session has no running turn to steer.');
-      if (turn.results > 0 && turn.pendingSteers === 0) throw new Error('Antigravity live turn already finished.');
+      if (session.closed || !turn || turn.aborted) throw new Error('Antigravity live session has no running turn to steer.');
       if (typeof text !== 'string' || !text.trim()) throw new Error('Antigravity live steer needs text.');
-      turn.pendingSteers += 1;
-      writeUser(session, text);
-      process.stderr.write(`[v-antigravity] steer queued into the live turn (pending=${turn.pendingSteers})\n`);
+      turn.steers.push({ text, at: Date.now(), seen: false });
+      turn.promptCount += 1;
+      if (!turn.promptSent) {
+        turn.heldSteers.push(text);
+        process.stderr.write(`[v-antigravity] steer held until the turn's prompt is sent (steers=${turn.steers.length})\n`);
+        return;
+      }
+      sendPrompt(session, turn, text);
+      process.stderr.write(`[v-antigravity] steer sent into the running turn as session/prompt (steers=${turn.steers.length}, prompts open=${turn.prompts.size})\n`);
     },
     close: () => {
       clearTimeout(session.idleTimer);
@@ -873,9 +900,9 @@ function spawnSession(session, { command, argv, env, runDir }) {
   child.stderr.setEncoding('utf8');
   child.stderr.on('data', (chunk) => { session.stderr = (session.stderr + chunk).slice(-4000); });
   readline.createInterface({ input: child.stdout }).on('line', (line) => {
-    let event;
-    try { event = JSON.parse(line); } catch { return; }
-    if (event && typeof event.event === 'string') acceptEvent(session, event);
+    let message;
+    try { message = JSON.parse(line); } catch { return; }
+    if (message && typeof message === 'object') onAcpMessage(session, message);
   });
   child.on('exit', (code, signal) => session.finish(signal ? `signal ${signal}` : `code ${code}`));
   child.on('error', (error) => session.finish(error.message));
@@ -908,13 +935,12 @@ export function createAntigravityExecutor(config = {}, deps = {}) {
       session = handle ? sessions.get(handle) : undefined;
     }
     const fresh = !session;
-    if (fresh) session = createSession(capability, { conversation, idleTimeoutMs: config.idleTimeoutMs, followOnTimeoutMs: config.followOnTimeoutMs });
+    if (fresh) session = createSession(capability, { conversation, idleTimeoutMs: config.idleTimeoutMs });
     session.background = config.background;
-    session.agyHome = agyHome;
     if (session.currentTurn) throw new Error('Antigravity live session is already handling another turn.');
     clearTimeout(session.idleTimer);
-    const turn = { events: new PushQueue(), translator: createClaudeStreamTranslator(), pendingSteers: 0, inputsSeen: 0, results: 0, aborted: false, timing: { start: Date.now(), fresh },
-      runningTools: new Map(), background: new Map(), seen: new Set(), replayed: new Set() };
+    const turn = { events: new PushQueue(), translator: createClaudeStreamTranslator(), steers: [], heldSteers: [], prompts: new Set(), promptCount: 1, usage: {}, aborted: false, promptSent: false, timing: { start: Date.now(), fresh },
+      runningTools: new Map(), background: new Map(), toolsSeen: new Set() };
     session.currentTurn = turn;
     let stopLiveness = () => {};
     const abort = () => session.handle.close('abort');
@@ -923,21 +949,26 @@ export function createAntigravityExecutor(config = {}, deps = {}) {
       if (ctx.abortSignal?.aborted) throw ctx.abortSignal.reason ?? new Error('Antigravity turn was aborted.');
       capability.activate?.(session.handle);
       if (fresh) {
-        const runDir = await prepareRunDir({ runRoot, systemPrompt: ctx.systemPrompt, hostArgs, fetchImpl, conversation, mcpTools: config.mcpTools, userHome: userHome !== agyHome ? userHome : undefined, ...(config.toolBudget ? { toolBudget: { ...TOOL_BUDGET, ...config.toolBudget } } : {}), proxies: session.proxies });
+        const acpServers = [];
+        const runDir = await prepareRunDir({ runRoot, systemPrompt: ctx.systemPrompt, hostArgs, fetchImpl, conversation, mcpTools: config.mcpTools, userHome: userHome !== agyHome ? userHome : undefined, ...(config.toolBudget ? { toolBudget: { ...TOOL_BUDGET, ...config.toolBudget } } : {}), proxies: session.proxies, acpServers });
         if (userHome && userHome !== agyHome) Object.assign(env, shellEnvVars(runDir, { home: userHome, env }));
         session.runRoot = runRoot;
         if (conversation) rememberRunDir(runRoot, conversation, runDir);
         turn.timing.prepped = Date.now();
-        const argv = buildAgyArgv({ model, effort, conversation, workspaceDir: ctx.cwd ?? config.workspaceDir, runDir });
         if (session.closed) { clearRunDir(runDir); throw new Error('Antigravity live session closed before its process started.'); }
-        spawnSession(session, { command, argv, env, runDir });
+        spawnSession(session, { command, argv: buildAgyArgv({ workspaceDir: ctx.cwd ?? config.workspaceDir, runDir }), env, runDir });
         turn.timing.spawned = Date.now();
-        process.stderr.write(`[v-antigravity] process start: reason=${why || 'new'} resume=${conversation ? 'yes' : 'no'} model=${accountModel(model, effort)}\n`);
+        turn.timing.opened = await openAcpSession(session, { conversation, model: model ? accountModel(model, effort) : undefined, runDir, mcpServers: acpServers });
+        turn.timing.init = Date.now();
+        process.stderr.write(`[v-antigravity] process start: reason=${why || 'new'} resume=${conversation ? 'yes' : 'no'} opened=${turn.timing.opened} model=${accountModel(model, effort)} transport=acp\n`);
       }
-      // A resumed conversation has no init event: tell the host its id first.
-      if (session.conversationId) yield* turn.translator.translate({ event: 'init', conversation_id: session.conversationId });
+      if (session.closed) throw new Error('Antigravity live session closed before the prompt was sent.');
+      // Tell the host the conversation id first (a resumed one included).
+      yield* turn.translator.init(session.conversationId);
       session.lastEventAt = Date.now();
-      writeUser(session, prompt);
+      turn.promptSent = true;
+      sendPrompt(session, turn, prompt);
+      for (const text of turn.heldSteers.splice(0)) sendPrompt(session, turn, text);
       turn.timing.written = Date.now();
       stopLiveness = startLiveness(session, turn, { ...(deps.readRchar ? { readRchar: deps.readRchar } : {}), ...(config.liveness ?? {}) });
       let sawResult = false;
@@ -948,6 +979,7 @@ export function createAntigravityExecutor(config = {}, deps = {}) {
       if (turn.error) throw turn.error;
       if (!sawResult) throw new Error('Antigravity CLI turn ended without a result.');
     } catch (error) {
+      if (session.currentTurn === turn) session.currentTurn = undefined;
       if (!session.closed) session.handle.close('abort');
       throw error;
     } finally {
