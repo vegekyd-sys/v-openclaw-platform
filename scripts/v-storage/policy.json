@@ -19,6 +19,10 @@
     "movers": {
       "v-archive": {
         "unit": "v-archive.service"
+      },
+      "v-data-backup": {
+        "unit": "v-data-backup.service",
+        "stale_effect": "数据盘没有新的备份"
       }
     },
     "drain": {},
@@ -110,5 +114,33 @@
         "path": "/home/openclaw/makaron-openclaw/.openclaw-local/workspace/tmp"
       }
     ]
+  },
+  "backup": {
+    "prefix": "backup/v-data",
+    "source": "/srv/openclaw-data/disk1",
+    "cache_dir": "/srv/openclaw-data/disk1/.v-backup-cache",
+    "exclude": [
+      "/srv/openclaw-data/disk1/openclaw/t0/workspace-tmp",
+      "/srv/openclaw-data/disk1/openclaw/t0/huggingface",
+      "/srv/openclaw-data/disk1/openclaw/cache",
+      "/srv/openclaw-data/disk1/lost+found",
+      "/srv/openclaw-data/disk1/restore-*"
+    ],
+    "limit_upload_mb_s": 40,
+    "limit_download_mb_s": 40,
+    "keep_daily": 7,
+    "keep_weekly": 4,
+    "prune_weekday": 6,
+    "check_subset": "2%",
+    "probe_files": 3,
+    "probe_max_mb": 256,
+    "probe_roots": [
+      "/srv/openclaw-data/disk1/openclaw/t0/work",
+      "/srv/openclaw-data/disk1/work-archive",
+      "/srv/openclaw-data/disk1/openclaw/nightshift-instances",
+      "/srv/openclaw-data/disk1/openclaw/delivered-output-20261118",
+      "/srv/openclaw-data/disk1/openclaw/t0/output-alt"
+    ],
+    "max_seconds": 25200
   }
 }
