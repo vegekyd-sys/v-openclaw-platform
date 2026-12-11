@@ -9,7 +9,7 @@ After=openclaw-gateway.service
 Type=simple
 User=root
 Environment=GATEWAY_UNIT=openclaw-gateway.service
-ExecStart=/usr/bin/python3 @PREFIX@/current/runtime/ops/v-memory-indexer-run.py makaron
+ExecStart=/usr/bin/python3 @PREFIX@/current/runtime/ops/v-memory-indexer-run.py @INDEX_AGENTS@
 Restart=on-failure
 RestartSec=60
 Nice=5

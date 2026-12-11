@@ -61,6 +61,11 @@ PROBE_OK=1; "${VCTL[@]}" probe || PROBE_OK=0
 # The workspace's system files go back with the code (the newer vctl knows how; the older may not).
 "$NODE" "$SELF_VCTL" workspace-update --target "$PREFIX/current" || echo "warning: workspace not rolled back; run: v-ctl workspace-update" >&2
 "${VCTL[@]}" desktop-services 2>/dev/null || "$NODE" "$SELF_VCTL" desktop-services || true
+# The staff exec node (V_DUAL_AGENT=1) follows the code: a release without it runs one agent, so the node goes.
+if [ -d "$PREFIX/current/install/systemd/staff" ]; then "${VCTL[@]}" staff-services || echo "warning: staff exec node not brought in line; run: v-ctl staff-services" >&2
+elif [ -f /etc/systemd/system/v-staff-node.service ]; then
+  for u in v-staff-node.service v-staff-acl.service; do systemctl disable -q --now "$u" || true; rm -f "/etc/systemd/system/$u"; done; systemctl daemon-reload
+fi
 # V Browser follows the code: the older release's own (installed into it if needed), or removed when it has none.
 "${VCTL[@]}" vbrowser-services 2>/dev/null || "$NODE" "$SELF_VCTL" vbrowser-services || echo "warning: V Browser not brought in line; run: v-ctl vbrowser-services" >&2
 systemctl start v-memory-indexer.service || true

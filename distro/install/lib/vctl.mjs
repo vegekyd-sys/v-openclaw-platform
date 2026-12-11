@@ -32,6 +32,8 @@
 //   vctl.mjs install-vbrowser [--release <version>] [--force]  V Browser's Gateway, Broker and plugin into that release (V_BROWSER=1)
 //   vctl.mjs vbrowser-services                              (re)start V Browser on the current release, or remove its units when off
 //   vctl.mjs cloudflare-tunnel [--replace-dns]              tunnel + route + DNS for V_PUBLIC_ORIGIN from /etc/v/cloudflare-setup.env (scoped API token)
+//   vctl.mjs staff-services [--deadline-ms N]               V_DUAL_AGENT=1: start the staff exec node, pair it once, wait until connected
+//   vctl.mjs agent-route --group oc_x|--dm ou_x --to management|staff --by ou_x   move one group or DM between the two agents (config hot reload)
 
 import fs from 'node:fs';
 import path from 'node:path';
@@ -44,6 +46,7 @@ import { fileURLToPath, pathToFileURL } from 'node:url';
 import { verifyPackage, installRelease, installTools, installLibs, readJson, copyTree, overlayStatePlugins } from './release.mjs';
 import * as vbrowser from './vbrowser.mjs';
 import { installAgentAdmin } from './agent-admin.mjs';
+import * as staff from './staff.mjs';
 
 export const PATHS = {
   prefix: process.env.V_PREFIX || '/opt/v',
@@ -897,26 +900,36 @@ export function keptFromLiveConfig(live) {
   return auth && Object.keys(auth).length ? { auth } : {};
 }
 
-async function cmdConfigure(opts) {
+/** openclaw.json from install.env + secrets.env and the current release (the live auth profiles kept). */
+async function writeConfig(opts = {}) {
   const releaseDir = P.current;
   const env = allEnv();
   requireKeys(env);
   const profile = opts.profile || env.V_PROFILE || 'standalone';
   const tools = fs.existsSync(path.join(releaseDir, '.tools.json')) ? readJson(path.join(releaseDir, '.tools.json')) : {};
   // The stable /opt/v/tools path, not the versioned release path, so an update that keeps the tool keeps the config.
-  const { createConfig, codexHomeToml } = await import(path.join(fs.realpathSync(releaseDir), 'config/openclaw-config.mjs'));
+  const { createConfig } = await import(path.join(fs.realpathSync(releaseDir), 'config/openclaw-config.mjs'));
   const cfg = createConfig({ profile, releaseDir, stateDir: P.state, workspace: P.workspace, env, codexCommand: tools.codex ?? null, claudeCommand: tools['claude-code'] ?? null, agentId: readJson(path.join(releaseDir, 'manifest.json')).agentId });
   fs.mkdirSync(P.state, { recursive: true });
   const file = path.join(P.state, 'openclaw.json');
   if (fs.existsSync(file)) fs.copyFileSync(file, `${file}.before-vctl`);
   Object.assign(cfg, keptFromLiveConfig(fs.existsSync(file) ? readJson(file) : null));
   fs.writeFileSync(file, `${JSON.stringify(cfg, null, 2)}\n`, { mode: 0o600 });
+  run('chown', [`${P.user}:${P.user}`, ...[file, `${file}.before-vctl`].filter((f) => fs.existsSync(f))]);
+  return { cfg, env, profile, tools, file, releaseDir };
+}
+
+async function cmdConfigure(opts) {
+  const { cfg, env, profile, tools, file, releaseDir } = await writeConfig(opts);
+  const { codexHomeToml } = await import(path.join(fs.realpathSync(releaseDir), 'config/openclaw-config.mjs'));
   const agentId = Object.keys(cfg.agents.entries)[0];
   if (cfg.plugins.allow.includes('codex')) {
-    const home = path.join(P.state, 'agents', agentId, 'agent', 'codex-home');
-    fs.mkdirSync(home, { recursive: true });
-    const toml = path.join(home, 'config.toml');
-    if (!fs.existsSync(toml)) fs.writeFileSync(toml, codexHomeToml(P.workspace), { mode: 0o600 });
+    for (const [id, entry] of Object.entries(cfg.agents.entries)) {
+      const home = path.join(P.state, 'agents', id, 'agent', 'codex-home');
+      fs.mkdirSync(home, { recursive: true });
+      const toml = path.join(home, 'config.toml');
+      if (!fs.existsSync(toml)) fs.writeFileSync(toml, codexHomeToml(entry.workspace || P.workspace), { mode: 0o600 });
+    }
   }
   const { CLAUDE_CODE_SETTINGS_ENV } = await import(path.join(fs.realpathSync(releaseDir), 'config/openclaw-config.mjs'));
   const vccOn = Object.values(cfg.agents.defaults.models).some((m) => m.agentRuntime?.id === 'claude-cli');
@@ -928,6 +941,7 @@ async function cmdConfigure(opts) {
   run('chown', [`${P.user}:${P.user}`, path.join(P.home, '.npmrc')]);
   run('chown', ['-R', `${P.user}:${P.user}`, path.join(P.home, '.npm-global')]);
   const lark = configureLarkCli(env, tools['lark-cli']);
+  const dual = configureStaff(env, cfg, tools['lark-cli']);
   const desktop = configureDesktop(env);
   const { vbrowserLinks } = await import(path.join(fs.realpathSync(releaseDir), 'config/openclaw-config.mjs'));
   const vbrowserState = await configureVBrowser(env, vbrowserLinks);
@@ -940,7 +954,7 @@ async function cmdConfigure(opts) {
   fs.writeFileSync(capsFile, `${JSON.stringify({ at: new Date().toISOString(), ...caps }, null, 2)}\n`);
   run('chown', [`${P.user}:${P.user}`, capsFile]);
   const off = Object.entries(caps).filter(([k, v]) => k !== 'unreachable' && !v.on).map(([k]) => k);
-  out({ step: 'configure', capabilitiesOff: off, profile, file, agentId, plugins: cfg.plugins.allow, feishu: !!cfg.channels?.feishu, larkCli: lark, desktop, vbrowser: vbrowserState, tunnel, aliases, runtimeEnv: runtime, audio: !!cfg.tools.media, nightshift: !!cfg.plugins.entries['nightshift-feishu'], primary: cfg.agents.defaults.model.primary });
+  out({ step: 'configure', capabilitiesOff: off, profile, file, agentId, plugins: cfg.plugins.allow, feishu: !!cfg.channels?.feishu, larkCli: lark, desktop, vbrowser: vbrowserState, tunnel, aliases, runtimeEnv: runtime, audio: !!cfg.tools.media, nightshift: !!cfg.plugins.entries['nightshift-feishu'], primary: cfg.agents.defaults.model.primary, dualAgent: dual });
 }
 
 /**
@@ -1042,6 +1056,54 @@ function configureLarkCli(env, bin) {
     'LARKSUITE_CLI_NO_UPDATE_NOTIFIER=1', 'LARKSUITE_CLI_NO_SKILLS_NOTIFIER=1', bin, ...larkCliInitArgs(env.FEISHU_APP_ID, env.FEISHU_DOMAIN)], { input: env.FEISHU_APP_SECRET, stdio: ['pipe', 'pipe', 'pipe'] });
   if (!fs.existsSync(cfgFile)) throw new Error(`lark-cli config init did not write ${cfgFile}`);
   return { configured: 'written', reason: need.reason };
+}
+
+const staffIds = () => idsOf(staff.STAFF.user);
+const asStaff = (args, opts = {}) => run('runuser', ['-u', staff.STAFF.user, '--', 'env', '-i', `HOME=${staff.STAFF.home}`, `PATH=${P.bin}:${path.dirname(process.execPath)}:/usr/bin:/bin`, ...args], opts);
+
+/**
+ * V_DUAL_AGENT=1, host side (staff.mjs): the staff user and its node's directories, the management
+ * workspace (first time: a full copy), file permissions, each workspace's role section, the keys the
+ * staff node may have, and a lark-cli config of the staff user's own (bot identity only: the owner's
+ * Feishu login stays in the Gateway user's ~/.lark-cli, which the staff user cannot open).
+ */
+function configureStaff(env, cfg, larkBin) {
+  const staffEnv = path.join(P.etc, 'staff.env');
+  if (!staff.dualEnabled(env)) { fs.rmSync(staffEnv, { force: true }); return { on: false }; }
+  if (spawnSync('sh', ['-c', 'command -v setfacl'], { stdio: 'ignore' }).status !== 0) {
+    run('apt-get', ['install', '-y', '-q', 'acl'], { env: { ...process.env, DEBIAN_FRONTEND: 'noninteractive' } });
+  }
+  const u = staff.STAFF.user;
+  if (spawnSync('id', ['-u', u], { stdio: 'ignore' }).status !== 0) run('useradd', ['-m', '-d', staff.STAFF.home, '-s', '/bin/bash', '-U', u]);
+  fs.chmodSync(staff.STAFF.home, 0o750);
+  for (const d of [staff.nodeStateDir(), path.join(staff.STAFF.home, 'tmp')]) {
+    fs.mkdirSync(d, { recursive: true, mode: 0o700 });
+    run('chown', [`${u}:${u}`, d]);
+    fs.chmodSync(d, 0o700);
+  }
+  const mgmtWs = cfg.agents.entries[staff.MANAGEMENT_ID].workspace;
+  const init = staff.initManagementWorkspace({ workspace: P.workspace, managementWorkspace: mgmtWs, copy: (a, b) => run('cp', ['-a', a, b]) });
+  for (const cmd of staff.staffPermissionCommands({ home: P.home, stateDir: P.state, workspace: P.workspace, managementWorkspace: mgmtWs, gatewayUser: P.user, entries: fs.readdirSync(P.state) })) run(cmd[0], cmd.slice(1));
+  const names = { staffName: Object.values(cfg.agents.entries)[0].identity.name, managementName: cfg.agents.entries[staff.MANAGEMENT_ID].identity.name };
+  for (const [ws, role] of [[P.workspace, 'staff'], [mgmtWs, 'management']]) {
+    const file = path.join(ws, 'TOOLS.md');
+    const before = fs.existsSync(file) ? fs.readFileSync(file, 'utf8') : '';
+    const after = staff.withRoleSection(before, staff.roleSection(role, names));
+    if (after !== before) { fs.writeFileSync(file, after); run('chown', [`${P.user}:${P.user}`, file]); }
+  }
+  const keys = staff.staffEnvFile(env, readEnv(secretsEnvFile()));
+  fs.writeFileSync(staffEnv, keys.text, { mode: 0o600 });
+  fs.chmodSync(staffEnv, 0o600);
+  let lark = 'no-feishu';
+  if (env.FEISHU_APP_ID && env.FEISHU_APP_SECRET && larkBin && fs.existsSync(larkBin)) {
+    const dir = path.join(staff.STAFF.home, '.lark-cli');
+    fs.mkdirSync(dir, { recursive: true, mode: 0o700 });
+    run('chown', [`${u}:${u}`, dir]);
+    const need = larkInitNeeded(fs.existsSync(path.join(dir, 'config.json')) ? fs.readFileSync(path.join(dir, 'config.json'), 'utf8') : null, env.FEISHU_APP_ID);
+    if (need.init) asStaff([`LARKSUITE_CLI_CONFIG_DIR=${dir}`, 'LARKSUITE_CLI_NO_UPDATE_NOTIFIER=1', 'LARKSUITE_CLI_NO_SKILLS_NOTIFIER=1', larkBin, ...larkCliInitArgs(env.FEISHU_APP_ID, env.FEISHU_DOMAIN)], { input: env.FEISHU_APP_SECRET, stdio: ['pipe', 'pipe', 'pipe'] });
+    lark = need.init ? 'written' : 'kept';
+  }
+  return { on: true, managementWorkspace: mgmtWs, init, staffEnvKeys: keys.keys, staffEnvMissing: keys.missing, staffLarkCli: lark };
 }
 
 /** Set (or add) one KEY=VALUE line in an env file's text; other lines, comments and order are kept. */
@@ -1226,6 +1288,8 @@ function cmdUnits() {
     // argv[1] with their own resolved path, and do nothing (exit 0) when started through current/.
     // units is rerun on every switch, update and rollback, so this follows the active release.
     '@RELEASE@': fs.realpathSync(P.current),
+    // The real-time memory indexer follows every agent (V_DUAL_AGENT=1 adds the management agent).
+    '@INDEX_AGENTS@': [readJson(path.join(P.current, 'manifest.json')).agentId || 'makaron', ...(staff.dualEnabled(allEnv()) ? [staff.MANAGEMENT_ID] : [])].join(' '),
   };
   const written = [];
   for (const name of fs.readdirSync(tpl).filter((f) => f.endsWith('.service'))) {
@@ -1283,10 +1347,24 @@ function cmdUnits() {
     fs.writeFileSync(vbDropIn, dropText, { mode: 0o644 });
     written.push(`openclaw-gateway.service.d/${vbrowser.VB.gatewayDropIn}`);
   } else removeVBrowserUnits();
+  // The staff agent's exec node exists only while V_DUAL_AGENT=1 (staff.mjs).
+  const dualOn = staff.dualEnabled(allEnv()) && fs.existsSync(path.join(tpl, 'staff', staff.NODE_UNIT));
+  for (const unit of staff.UNITS) {
+    if (dualOn) {
+      const text = staff.fillUnit(fs.readFileSync(path.join(tpl, 'staff', unit), 'utf8'), {
+        ...vars, '@STAFF_USER@': staff.STAFF.user, '@STAFF_HOME@': staff.STAFF.home, '@WORKSPACE@': P.workspace, '@NODE_NAME@': staff.STAFF.nodeName,
+      });
+      fs.writeFileSync(path.join(P.units, unit), text, { mode: 0o644 });
+      written.push(unit);
+    } else if (fs.existsSync(path.join(P.units, unit))) {
+      if (!process.env.V_NO_SYSTEMCTL) spawnSync('systemctl', ['disable', '--now', unit], { stdio: 'ignore' });
+      fs.rmSync(path.join(P.units, unit), { force: true });
+    }
+  }
   // The agent's sudo and `sudo v-self-restart`, the other half of the unit's NoNewPrivileges=false (agent-admin.mjs).
   const admin = installAgentAdmin({ user: P.user, prefix: P.prefix, home: P.home, agentId: readJson(path.join(P.current, 'manifest.json')).agentId || 'makaron', root: process.env.V_ADMIN_ROOT || '' });
   if (!process.env.V_NO_SYSTEMCTL) run('systemctl', ['daemon-reload']);
-  out({ step: 'units', written, desktop, vbrowser: vbOn, tunnel, heapMb: vars['@HEAP_MB@'], agentAdmin: admin });
+  out({ step: 'units', written, desktop, vbrowser: vbOn, tunnel, dualAgent: dualOn, heapMb: vars['@HEAP_MB@'], agentAdmin: admin });
 }
 
 /** Stop and remove V Browser's units and the Gateway's drop-in (V_BROWSER off, or a release without it). State stays. */
@@ -1448,6 +1526,86 @@ async function cmdProbe(opts) {
 // Disposable or rebuilt-from-package parts of the state directory.
 const SNAPSHOT_EXCLUDE = ['npm', 'cache', 'logs', 'browser/*/user-data/*/Cache', 'browser/*/user-data/*/Code Cache'];
 
+const nodeList = (x) => (Array.isArray(x) ? x : (x?.nodes ?? x?.paired ?? []));
+function staffDeviceId() {
+  const r = spawnSync(process.execPath, [path.join(P.current, 'core', 'dist', 'index.js'), 'node', 'identity', '--json'], {
+    ...staffIds(), encoding: 'utf8', timeout: 60000, cwd: staff.STAFF.home,
+    env: { HOME: staff.STAFF.home, PATH: '/usr/bin:/bin', OPENCLAW_STATE_DIR: staff.nodeStateDir() },
+  });
+  try { return JSON.parse(r.stdout.slice(r.stdout.indexOf('{'))).deviceId || null; } catch { return null; }
+}
+
+/**
+ * V_DUAL_AGENT=1, after the Gateway is up: the staff exec node runs and is connected.
+ * First time (or after its device was removed): one short run with the Gateway token in that process's
+ * environment only (never in a file, an argument or the unit) pairs the device as role node; that
+ * process is stopped before the node's commands are approved, so no staff command can ever run next
+ * to the token. The unit then connects with the paired device credential alone.
+ */
+async function cmdStaffServices(opts) {
+  if (!staff.dualEnabled(allEnv())) { out({ step: 'staff-services', skipped: 'V_DUAL_AGENT is not 1' }); return; }
+  const name = staff.STAFF.nodeName;
+  const deadline = Date.now() + Number(opts['deadline-ms'] || 180000);
+  const paired = () => (openclawCli(['devices', 'list', '--json']).paired ?? []);
+  let deviceId = staffDeviceId();
+  const steps = [];
+  run('systemctl', ['enable', staff.ACL_UNIT]);
+  run('systemctl', ['restart', staff.ACL_UNIT]);
+  // Old entries under the same name (a reinstall made a new key) would make exec.node ambiguous.
+  for (const d of paired().filter((x) => x.displayName === name && x.deviceId !== deviceId)) { openclawCli(['devices', 'remove', d.deviceId, '--json']); steps.push(`removed old device ${d.deviceId.slice(0, 12)}`); }
+  if (!deviceId || !paired().some((x) => x.deviceId === deviceId)) {
+    run('systemctl', ['stop', staff.NODE_UNIT]);
+    const { spawn } = await import('node:child_process');
+    const child = spawn(process.execPath, [path.join(P.current, 'core', 'dist', 'index.js'), 'node', 'run', '--host', '127.0.0.1', '--port', String(gatewayPort()), '--display-name', name], {
+      ...staffIds(), cwd: staff.STAFF.home, stdio: 'ignore',
+      env: { HOME: staff.STAFF.home, PATH: '/usr/bin:/bin', OPENCLAW_STATE_DIR: staff.nodeStateDir(), OPENCLAW_CONFIG_PATH: path.join(staff.nodeStateDir(), 'openclaw.json'), OPENCLAW_GATEWAY_TOKEN: readEnv(secretsEnvFile()).OPENCLAW_GATEWAY_TOKEN || '' },
+    });
+    try {
+      for (;;) {
+        await new Promise((r) => setTimeout(r, 3000));
+        deviceId = deviceId || staffDeviceId();
+        const pendingDevices = (openclawCli(['devices', 'list', '--json']).pending ?? []).filter((x) => (x.displayName ?? x.clientDisplayName) === name);
+        for (const p of pendingDevices) { openclawCli(['devices', 'approve', requestIdOf(p), '--json']); steps.push('device approved'); }
+        if (deviceId && paired().some((x) => x.deviceId === deviceId && (x.roles ?? [x.role]).includes('node'))) { steps.push('device paired'); break; }
+        if (Date.now() > deadline) throw new Error('staff-services: the staff node did not pair; see `journalctl -u openclaw-gateway`');
+      }
+    } finally { child.kill('SIGTERM'); await new Promise((r) => setTimeout(r, 2000)); }
+  }
+  run('systemctl', ['enable', staff.NODE_UNIT]);
+  run('systemctl', ['restart', staff.NODE_UNIT]);
+  for (;;) {
+    for (const p of nodeList(openclawCli(['nodes', 'pending', '--json'])).filter((x) => x.displayName === name && (!deviceId || (x.nodeId ?? x.deviceId) === deviceId))) {
+      openclawCli(['nodes', 'approve', requestIdOf(p), '--json']); steps.push('node commands approved');
+    }
+    const mine = nodeList(openclawCli(['nodes', 'status', '--json'])).find((n) => n.displayName === name && (!deviceId || n.nodeId === deviceId));
+    if (mine && (mine.connected ?? mine.online)) { out({ step: 'staff-services', ok: true, node: mine.nodeId.slice(0, 12), steps }); return; }
+    if (Date.now() > deadline) throw new Error(`staff-services: "${name}" is not connected (${steps.join(', ') || 'nothing approved'}); see journalctl -u ${staff.NODE_UNIT}`);
+    await new Promise((r) => setTimeout(r, 3000));
+  }
+}
+
+/**
+ * Move one group or DM between the agents (run by the management agent with sudo, or by the deployer).
+ * --by must be the owner or someone in V_MANAGEMENT_ALLOW_FROM. Writes install.env, logs the move,
+ * and rewrites openclaw.json; bindings reload without a restart.
+ */
+async function cmdAgentRoute(opts) {
+  const env = allEnv();
+  if (!staff.dualEnabled(env)) throw new Error('agent-route: V_DUAL_AGENT is not 1');
+  const allowed = new Set([env.V_OWNER_FEISHU_OPEN_ID, ...String(env.V_MANAGEMENT_ALLOW_FROM || '').split(',').map((x) => x.trim())].filter(Boolean));
+  if (!opts.by || !allowed.has(opts.by)) throw new Error('agent-route: --by must be the owner or someone in V_MANAGEMENT_ALLOW_FROM');
+  const r = staff.routeEnv(fs.readFileSync(installEnvFile(), 'utf8'), { group: opts.group, dm: opts.dm, to: opts.to });
+  const entry = { at: new Date().toISOString(), by: opts.by, ...(opts.group ? { group: opts.group } : { dm: opts.dm }), to: opts.to, changed: r.changed };
+  fs.mkdirSync(P.varLib, { recursive: true });
+  fs.appendFileSync(path.join(P.varLib, staff.ROUTE_LOG), `${JSON.stringify(entry)}\n`);
+  if (r.changed) {
+    fs.copyFileSync(installEnvFile(), `${installEnvFile()}.before-agent-route`);
+    fs.writeFileSync(installEnvFile(), r.text);
+    await writeConfig();
+  }
+  out({ step: 'agent-route', ok: true, ...entry, key: r.key });
+}
+
 function cmdSnapshot(dest) {
   if (fs.existsSync(dest)) throw new Error(`${dest} exists`);
   fs.mkdirSync(path.dirname(dest), { recursive: true, mode: 0o700 });
@@ -1496,7 +1654,7 @@ async function cmdEvidenceTrim(snapshotDir) {
 }
 
 /** Workspace files (memory/ included) and agent databases, so update/rollback can prove nothing was lost. */
-export function fingerprint(workspace, stateDir) {
+export function fingerprint(workspace, stateDir, { managementWorkspace = null } = {}) {
   const files = {};
   const walk = (dir, prefix) => {
     if (!fs.existsSync(dir)) return;
@@ -1508,6 +1666,8 @@ export function fingerprint(workspace, stateDir) {
     }
   };
   walk(workspace, '');
+  // V_DUAL_AGENT=1: the management agent's workspace, under its own prefix.
+  if (managementWorkspace && fs.existsSync(managementWorkspace)) walk(managementWorkspace, '@management');
   const head = fs.existsSync(path.join(workspace, '.git')) ? spawnSync('git', ['-c', `safe.directory=${workspace}`, '-C', workspace, 'rev-parse', 'HEAD'], { encoding: 'utf8' }).stdout.trim() : null;
   const dbs = [];
   const agents = path.join(stateDir, 'agents');
@@ -1537,7 +1697,7 @@ export function fingerprintLoss(before, after, { running = false } = {}) {
 }
 
 function cmdFingerprint(file, opts) {
-  const now = fingerprint(P.workspace, P.state);
+  const now = fingerprint(P.workspace, P.state, { managementWorkspace: staff.managementWorkspaceOf(P.state) });
   if (opts.compare) {
     const before = readJson(opts.compare);
     const running = Boolean(opts.running);
@@ -1630,6 +1790,8 @@ async function main() {
     case 'status': cmdStatus(); break;
     case 'overlay-plugins': await cmdOverlayPlugins(opts); break;
     case 'fingerprint': cmdFingerprint(opts._[0], opts); break;
+    case 'staff-services': await cmdStaffServices(opts); break;
+    case 'agent-route': await cmdAgentRoute(opts); break;
     case 'rollback-check': cmdRollbackCheck(); break;
     case 'desktop-pair': await cmdDesktopPair(opts); break;
     case 'vsync-env': cmdVsyncEnv(opts._[0]); break;

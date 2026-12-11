@@ -110,6 +110,8 @@ rollback() {
   "$NODE" "$PREFIX/current/install/lib/vctl.mjs" probe --check-history --history-only
   # Releases before the desktop part have no desktop-services; the units they wrote are enough then.
   "$NODE" "$PREFIX/current/install/lib/vctl.mjs" desktop-services 2>/dev/null || true
+  # Releases before the dual agent have no staff-services; their units leave the staff node out.
+  "$NODE" "$PREFIX/current/install/lib/vctl.mjs" staff-services 2>/dev/null || true
   # A release before V Browser has no vbrowser-services; the new vctl then removes V Browser's units.
   "$NODE" "$PREFIX/current/install/lib/vctl.mjs" vbrowser-services 2>/dev/null || "${NEW_VCTL[@]}" vbrowser-services || true
   # The snapshot brought the workspace back; record that it is the old release's again.
@@ -141,6 +143,7 @@ systemctl start openclaw-gateway.service || fail "start failed"
 # Test hook for the rollback path (distro/build/smoke): pretend the new release is unhealthy.
 [ "${V_DISTRO_TEST_FAIL:-}" != health ] || fail "injected failure (V_DISTRO_TEST_FAIL=health)"
 "${VCTL[@]}" desktop-services || fail "desktop services did not come back"
+"${VCTL[@]}" staff-services || fail "the staff agent's exec node did not come back"
 "${VCTL[@]}" vbrowser-services || fail "V Browser did not come back"
 "${VCTL[@]}" probe --check-history --history-only || fail "earlier sessions are not readable"
 # With the Gateway up: databases still there; workspace files the Agent changed since are only listed.

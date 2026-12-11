@@ -361,3 +361,63 @@ test('V_GEMINI_BASE_URL: memory search goes through the relay, even where Google
   assert.equal(make({}).memory.search.remote.baseUrl, undefined);
   assert.throws(() => make({ V_GEMINI_BASE_URL: 'http://plain.example.com/v1beta' }), /https/);
 });
+
+// 车脉 2026-12-09: one Feishu app, two agents (as Mirror V for Meorient). Off unless V_DUAL_AGENT=1.
+const DUAL = { FEISHU_APP_ID: 'cli_test', V_OWNER_FEISHU_OPEN_ID: 'ou_owner1', V_AGENT_NAME: '小顾', V_DUAL_AGENT: '1', V_MANAGEMENT_AGENT_NAME: '超级小顾', V_MANAGEMENT_ALLOW_FROM: 'ou_boss2, ou_boss3', V_MANAGEMENT_GROUPS: 'oc_board1' };
+
+test('without V_DUAL_AGENT the config has one agent and no bindings, as before', () => {
+  const cfg = make({ FEISHU_APP_ID: 'cli_test', V_OWNER_FEISHU_OPEN_ID: 'ou_owner1', V_MANAGEMENT_ALLOW_FROM: 'ou_boss2' });
+  assert.deepEqual(Object.keys(cfg.agents.entries), ['makaron']);
+  assert.equal(cfg.bindings, undefined);
+  assert.equal(cfg.tools.agentToAgent, undefined);
+  assert.equal(cfg.agents.entries.makaron.tools, undefined);
+});
+
+test('dual agent: the existing agent stays (same id and workspace) and is the default; management is added', () => {
+  const cfg = make(DUAL);
+  assert.deepEqual(Object.keys(cfg.agents.entries), ['makaron', 'management']);
+  const staff = cfg.agents.entries.makaron;
+  assert.equal(staff.default, true);
+  assert.equal(staff.workspace, '/home/openclaw/.openclaw/workspace');
+  assert.equal(staff.identity.name, '小顾');
+  const mgmt = cfg.agents.entries.management;
+  assert.equal(mgmt.identity.name, '超级小顾');
+  assert.equal(mgmt.workspace, '/home/openclaw/.openclaw/workspace-management');
+  assert.equal(mgmt.tools, undefined, 'management keeps the defaults: host exec, sudo, every model');
+});
+
+test('dual agent: staff exec runs on the local non-root node, files stay in its workspace, DeepSeek only (/vds, Worker)', () => {
+  const staff = make(DUAL).agents.entries.makaron;
+  assert.deepEqual(staff.tools.exec, { host: 'node', node: 'V staff exec', security: 'full', ask: 'off' });
+  assert.deepEqual(staff.tools.fs, { workspaceOnly: true });
+  assert.deepEqual(staff.model, { primary: 'deepseek/vds-deepseek-flash', fallbacks: ['deepseek/deepseek-flash'] });
+  assert.deepEqual(staff.modelPolicy.allow.sort(), ['deepseek/deepseek-flash', 'deepseek/vds-deepseek-flash']);
+  assert.ok(!staff.modelPolicy.allow.some((x) => /openai|anthropic/.test(x)), 'no /vcodex, no /vcc');
+  for (const t of ['gateway', 'cron', 'openclaw', 'secrets', 'sessions_list', 'sessions_history', 'sessions_send', 'conversations_send', 'skill_workshop', 'desktop_handoff_request', 'computer', 'file_fetch', 'browser']) assert.ok(staff.tools.deny.includes(t), t);
+  assert.ok(!make({ ...DUAL, V_STAFF_BROWSER: '1' }).agents.entries.makaron.tools.deny.includes('browser'));
+});
+
+test('dual agent: management sees staff memory and sessions, never the other way', () => {
+  const cfg = make(DUAL);
+  assert.deepEqual(cfg.agents.entries.management.memory.search.extraPaths, ['/home/openclaw/.openclaw/workspace/memory']);
+  assert.equal(cfg.agents.entries.makaron.memory, undefined);
+  assert.deepEqual(cfg.tools.agentToAgent, { enabled: true, allow: ['management', 'makaron'] });
+  for (const t of ['sessions_list', 'sessions_history', 'sessions_search', 'sessions_send', 'sessions_spawn', 'subagents']) assert.ok(cfg.agents.entries.makaron.tools.deny.includes(t), t);
+  assert.equal(cfg.tools.sessions.visibility, 'all');
+});
+
+test('dual agent: owner and listed people DM management, listed groups go to management, the rest to staff', () => {
+  const b = make(DUAL).bindings;
+  const by = (kind) => b.filter((x) => x.match.peer.kind === kind).map((x) => x.match.peer.id);
+  assert.deepEqual(by('direct'), ['ou_owner1', 'ou_boss2', 'ou_boss3']);
+  assert.deepEqual(by('group'), ['oc_board1']);
+  for (const x of b) { assert.equal(x.agentId, 'management'); assert.equal(x.match.channel, 'feishu'); assert.equal(x.match.accountId, 'default'); }
+});
+
+test('dual agent: bad ids and missing Feishu or owner are refused', () => {
+  assert.throws(() => make({ ...DUAL, V_MANAGEMENT_ALLOW_FROM: 'Sun Zong' }), /V_MANAGEMENT_ALLOW_FROM/);
+  assert.throws(() => make({ ...DUAL, V_MANAGEMENT_GROUPS: 'ou_notagroup' }), /V_MANAGEMENT_GROUPS/);
+  assert.throws(() => make({ ...DUAL, FEISHU_APP_ID: '' }), /V_DUAL_AGENT/);
+  assert.throws(() => make({ ...DUAL, V_OWNER_FEISHU_OPEN_ID: '' }), /V_OWNER_FEISHU_OPEN_ID/);
+  assert.throws(() => make(DUAL, { profile: 'sandbox' }), /V_DUAL_AGENT/);
+});

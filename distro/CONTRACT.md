@@ -122,6 +122,13 @@ v-distro-<version>.tgz              解开后是一个目录 v-distro-<version>/
 /etc/sudoers.d/v-agent-root             服务用户免密 sudo + log_output（同 V），vctl units 写、visudo -cf 校验，0440
 /usr/local/sbin/v-self-restart          V 的 v-self-restart（runtime/ops/）加这台机器的路径；记录在 /var/lib/v-self-restart/（0700 root）
 v-gateway.service                       User=openclaw，ExecStart 指 /opt/v/current
+V_DUAL_AGENT=1 时多出：
+  /home/openclaw/.openclaw/workspace-management/   管理 Agent 的工作区（0700）
+  /home/v-staff/                          员工节点用户（无 sudo）；.openclaw-node/ 是节点自己的状态和配对凭证，.lark-cli/ 只有机器人身份
+  /etc/v/staff.env                        V_STAFF_ENV_KEYS 列出的键（0600 root，systemd 读给员工节点）
+  v-staff-node.service                    员工节点（openclaw node run，User=v-staff，NoNewPrivileges）
+  v-staff-acl.service                     root：员工工作区新文件的 ACL（OpenClaw 文件工具建的是 0600，ACL mask 会关掉）
+  /var/lib/v-distro/agent-route.log       每次 agent-route 一行（时间、谁、哪个群或私聊、切到哪）
 ```
 
 服务用户叫 `openclaw`、HOME `/home/openclaw`，与 V 一致，这样 V 的插件、Worker 派生配置里的默认路径不用改。
@@ -163,6 +170,13 @@ node_modules，换完逐文件核对），然后重启一次。版本不是捕�
 | `V_USAGE_DOMAIN` | 否 | 看板域名；不设时取 `usage.<V_PUBLIC_ORIGIN 的域名>`（`v.example.com` → `usage.example.com`） |
 | `V_USAGE_ACCESS` / `V_USAGE_ACCESS_EMAILS` | 否，默认 `public` | `public`：与 V 相同，公开且 noindex。`access`：经 Cloudflare Access，只放行列出的邮箱或 `@域名`，Worker 另行校验 Access 令牌 |
 | `V_USAGE_INTERVAL` / `V_USAGE_WORKER` / `V_USAGE_BUCKET` / `V_USAGE_BRAND_NAME` / `V_USAGE_BRAND_IMAGE` | 否 | 依次为：间隔分钟数，默认 15；Worker 名，默认 `agent-usage`；R2 桶名，默认 `agent-usage-private`；页面名字，默认依次取 `V_AGENT_NAME`、工作区 IDENTITY.md 的名字、`Agent`；头像，默认取工作区 `avatars/` 或 `assets/avatar.*` 中的真实 PNG、JPEG 或 WebP，不跟随符号链接 |
+
+| `V_DUAL_AGENT` | 否 | `1`：同一个飞书应用后面两个 Agent（RUNBOOK 8.8）。原来的 Agent（id `makaron`，工作区、会话、定时任务都不变）成为**员工 Agent**，是默认 Agent；新增**管理 Agent**（id `management`，工作区 `~/.openclaw/workspace-management`，第一次 reconfigure 时从员工工作区完整拷贝）。员工 Agent：exec 固定走本机节点 `V staff exec`（`v-staff` 用户运行，无 sudo、无 key），`tools.fs.workspaceOnly`，只用 DeepSeek（/vds、Worker；Codex 自己的 shell 被 OpenClaw 隐藏，只剩 node_exec），工具 deny 见 `STAFF_DENY`（会话、跨会话、主机控制、secrets、桌面、全局 skill 等）。管理 Agent：其余不变（sudo、/vcc、/vcodex），`memory.search.extraPaths` 指向员工记忆，能看两边会话（`tools.agentToAgent.allow` 两个都列，OpenClaw 对请求方和目标都核对）。需要飞书应用和 `V_OWNER_FEISHU_OPEN_ID`，只在 standalone |
+| `V_MANAGEMENT_AGENT_NAME` | 否 | 管理 Agent 的显示名（卡片页脚），默认 `<V_AGENT_NAME> 管理版` |
+| `V_MANAGEMENT_ALLOW_FROM` | 否 | 逗号分隔的 open_id：这些人的私聊路由到管理 Agent（主人总在内），也是 `v-ctl agent-route --by` 认的名单 |
+| `V_MANAGEMENT_GROUPS` | 否 | 逗号分隔的 chat_id：这些群路由到管理 Agent；其余群归员工 Agent。`v-ctl agent-route` 改它并热加载 bindings，不重启网关 |
+| `V_STAFF_ENV_KEYS` | 否 | 逗号分隔的 secrets.env 键名：只有这些写进 `/etc/v/staff.env` 给员工节点（默认一个都不给；`OPENCLAW_*`、`FEISHU_APP_SECRET`、`CLOUDFLARE_API_TOKEN` 拒绝） |
+| `V_STAFF_BROWSER` | 否 | `1`：员工 Agent 也能用 `browser`。默认不给：本机 Chrome 以网关用户运行，带着主人的登录，2026.9.1 没有按 Agent 限制浏览器 profile 的设置 |
 
 看板的 Cloudflare 令牌（`CLOUDFLARE_API_TOKEN`、`CLOUDFLARE_ACCOUNT_ID`）只放在 `/etc/v/usage-cloudflare.env`（root，0600），由 systemd 读给发布用户，**不进 secrets.env**，因此网关和 Agent 的环境里都没有。env 文件里出现 `CLOUDFLARE_API_TOKEN` 时 split-env 报错。
 
@@ -211,4 +225,5 @@ Gateway 只绑回环，其余（模型、Worker、记忆、harness）与 standal
 - 2026-12-03 加 `/vcodex`、`/vcc`，与 V 相同：`openai` 插件和 `models.providers.openai`（只有模型行，ChatGPT 登录是 OpenClaw 的 auth profile）、Codex `serviceTier: priority`；`anthropic` 插件和 `anthropic/claude-opus-5-5`（claude-cli，不写 provider 行）；`runtime/tools.json` 加 Claude Code 2.1.280（锁 `runtime/locks/claude-code`）；configure 保留 `openclaw.json` 的 `auth`（否则每次 reconfigure 都会把 ChatGPT 登录冲掉），并像 V 一样合并写服务用户的 `~/.claude/settings.json`（`CLAUDE_CODE_AUTO_COMPACT_WINDOW=900000`）。去掉 `/ds-pro` 和 vercel 预设的 `/v` 别名。
 - 2026-12-03 V Browser 与生产 V 当晚的现场同字节：Broker 0.5.4、插件 0.7.0（rev `0.7.0-e1eec371`，V 的热换外壳布局：外壳 + `releases/<rev>/` + `current`，没有 npm 依赖，去掉 `runtime/locks/v-browser-device`）、扩展 0.3.2，均等于 v-browser main 8f29193；Browser Gateway 的 `relay-server-CUTMohH9.js` 换成带 12-02/03 中继补丁的 V 现场字节；技能 `v-browser-device` 跟上 main（`v_browser_acquire` 的 `task`、卡片说法）。`V_AGENT_NAME` 不是 V 时，configure 在插件的模板覆盖目录 `plugins/v-browser-device/templates/` 写一份把「V」换成 Agent 名的配对卡片（V 自己的覆盖机制）。
 - 2026-12-07 Agent 在自己机器上有 root，同 V（车脉：Agent 自己换不了 key）。网关单元 `NoNewPrivileges=false`、`SupplementaryGroups=adm systemd-journal`（V 的 drop-in `25-v-self-maintenance.conf`）；`vctl units` 写 `/etc/sudoers.d/v-agent-root` 和 `/usr/local/sbin/v-self-restart`。`runtime/ops/` 多四个文件：V 的 `v-self-restart.py`、`v-self-restart-gateway.mjs`，以及 v-distro 的 `sentinel.py`（结果直发飞书，应用取自 `/etc/v`）、`v-openclaw-cli`（以网关环境、服务用户跑 CLI）。`reconfigure`、`update`、`rollback` 在网关 cgroup 里拒绝运行（退出码 3），`uninstall` 只允许 `--dry-run`。全局 skill 安装跨文件系统（`EXDEV`）时不再先删旧目录。工作区 `TOOLS.md` 加「管理这台服务器」一节（会追加到已有工作区的末尾）。
+- 2026-12-09 双 Agent（`V_DUAL_AGENT=1`，车脉：超级小顾 / 小顾）：同一个飞书应用，原 Agent 原地成为员工 Agent，新增管理 Agent；员工 Agent 不是 root（本机节点 `v-staff`、`fs.workspaceOnly`、deny 列表、只用 DeepSeek），管理 Agent 单向看员工的记忆和会话；`bindings` 由 `V_MANAGEMENT_ALLOW_FROM`、`V_MANAGEMENT_GROUPS` 生成。新命令 `vctl staff-services`（启动员工节点，首次配对：只在那一个短进程的环境里放网关 token，节点命令批准前先停掉它；之后节点只用自己的设备凭证）、`vctl agent-route`。`fingerprint` 加管理工作区（前缀 `@management/`）；记忆实时索引器跟随两个 Agent。不开时生成的 openclaw.json 与之前逐字节相同。
 - 2026-12-08 升级、回滚的数据比对（`fingerprint --compare`）挪到网关启动之前：之前在启动后比，Agent 自己的后台任务（车脉：会议自动跟进）一起来就写工作区，被当成数据丢失，整次升级回滚。启动后再比一次 `--running`：数据库缺了仍算失败，工作区的变化只列在 `changedWhileRunning`。`rollback.sh` 比对不通过时网关照样起来，最后报错。
