@@ -1,0 +1,20 @@
+{
+  "support": [
+    "lab/candidate/billing-suspension-stall-ab.mjs",
+    "lab/candidate/v-scale-session-fixture.mjs",
+    "lab/session-id-lookup-exact.plan.json",
+    "lab/release-files/session-id-lookup-exact/session-CEfQoC2g.js"
+  ],
+  "command": [
+    "/opt/vlab/node-v22.23.1-linux-x64/bin/node",
+    "lab/candidate/billing-suspension-stall-ab.mjs"
+  ],
+  "timeoutSeconds": 0,
+  "user": "lab-db91-parity",
+  "env": {
+    "TARGET_ROWS": "46000",
+    "ENTRY_BYTES": "24000",
+    "BSS_REPEAT": "1",
+    "BSS_E2E": "1"
+  }
+}

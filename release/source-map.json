@@ -2938,6 +2938,13 @@
       "sha256": "421bbe87126ae47c500af24676b013a1ace53571c13dbf67e35f2a3ffc0cdc1e",
       "source": "versa:d4db2d34494",
       "note": "warm-exact-in-transaction-v1 (2026-12-10, Gateway): the sessions.create commit guard (sessionMutationAuthorization.assertCurrent, run inside the transcript-header write transaction) keeps the exact session read instead of listing the whole makaron store (43,587 rows / 4.87 GB on V: a 68 s Gateway freeze on 2026-12-09 19:20 and 59.7 s on 2026-12-10 15:15, 13-17 s per sessions_spawn(visible) since 11-25); versa/port-sessions-create-guard-exact-20261210 on ffd654e6b17; OPENCLAW_V_WARM_EXACT_IN_TRANSACTION=0 turns it off; not yet on V"
+    },
+    {
+      "layer": "core",
+      "path": "session-CEfQoC2g.js",
+      "sha256": "3db19e3985e6e853095923ec93cad517c6f4ef7e2df528624dd0cf874149675b",
+      "source": "versa:ea9f019ae1e",
+      "note": "session-id-lookup-exact (2026-12-12): a 402 billing error from the model provider froze V's Gateway main thread for 107 s at 01:22:36-01:24:22 CST - the billing FailoverError suspends the run's session, and resolveStoredSessionKeyForSessionId read every makaron session row (45,987, full entry JSON) to turn one sessionId into a key; it now reads only the rows whose indexed current_session_id matches (listSessionEntriesMatchingReadOnly); OPENCLAW_V_STORED_SESSION_ID_LOOKUP_EXACT=0 restores the whole-store read (versa/port-billing-suspension-exact-20261212, on 5d8934d6489); not on V until promoted"
     }
   ]
 }
