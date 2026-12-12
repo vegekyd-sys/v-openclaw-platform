@@ -4,6 +4,7 @@
     "apps/v-antigravity/plugin/backend.js",
     "apps/v-antigravity/plugin/runtime.js",
     "apps/v-antigravity/plugin/mcp-proxy.js",
+    "apps/v-antigravity/plugin/history.js",
     "apps/v-antigravity/plugin/openclaw.plugin.json",
     "apps/v-antigravity/plugin/package.json",
     "scripts/gemini-neon-alias.mjs",
