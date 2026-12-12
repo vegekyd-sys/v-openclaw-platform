@@ -47,10 +47,16 @@ TREE = {
 }
 
 
-def fake_proc(root, tree):
+FG = "/openclaw-gateway.service/foreground"
+AGENT_SHELL = "/openclaw-gateway.service/agent-shell"
+
+
+def fake_proc(root, tree, cgroup=FG):
     for pid, (ppid, argv) in tree.items():
         d = os.path.join(root, str(pid))
         os.makedirs(d)
+        with open(os.path.join(d, "cgroup"), "w") as f:
+            f.write(f"0::{cgroup}\n")
         comm = os.path.basename(argv[0])[:15]
         with open(os.path.join(d, "stat"), "w") as f:
             f.write(f"{pid} ({comm} (x)) S {ppid} {pid} {pid} 0 -1\n")
@@ -74,6 +80,7 @@ class FakeCgroupFs(agentshell.AgentShellCgroup):
     """cgroup.procs in a real cgroupfs moves the pid; a plain file only records the last write."""
 
     def __init__(self, *a, **kw):
+        kw.setdefault("cgroup_root", os.path.dirname(os.path.dirname(a[0])))
         super().__init__(*a, **kw)
         self.writes = []
 
@@ -93,6 +100,8 @@ class FakeCgroupFs(agentshell.AgentShellCgroup):
                 left = [p for p in f.read().split() if p != value]
             with open(src, "w") as f:
                 f.write("\n".join(left) + "\n")
+            with open(os.path.join(self.proc.root, value, "cgroup"), "w") as f:
+                f.write(f"0::{self.group_path}\n")
         super()._write(path, value)
 
 
@@ -173,6 +182,59 @@ class AgentShellTest(unittest.TestCase):
         with open(os.path.join(service, "foreground", "cgroup.procs")) as f:
             self.assertEqual(len(f.read().split()), len(TREE))
         self.assertEqual(len(self.events("moved")), 12)
+
+    # V, 2026-12-12 10:06:17: the sidecar moved an OpenClaw service relay (3571770) and its group
+    # anchor (3571777); the anchor had just forked `bash -c grep -rl … ~/.openclaw` (3571784 ->
+    # 3571785), which stayed in foreground because its parent was no longer a foreground member.
+    RACE = {
+        210: (100, [NODE, f"{CORE}/process/supervisor/service-child-relay.js"]),
+        211: (210, [NODE, f"{CORE}/process/supervisor/service-child-group-anchor.js"]),
+        212: (211, ["/bin/bash", "--noprofile", "--norc", "-c", "grep -rl cd112bee /home/openclaw/.openclaw --include=*.json"]),
+        213: (212, ["grep", "-rl", "cd112bee", "/home/openclaw/.openclaw", "--include=*.json"]),
+    }
+
+    def append_members(self, service, pids):
+        with open(os.path.join(service, "foreground", "cgroup.procs"), "a") as f:
+            f.write("\n".join(str(p) for p in pids) + "\n")
+
+    def test_child_forked_during_the_move_is_moved_as_late_child(self):
+        fake_proc(self.proc_root, self.RACE)
+        service = fake_cgroup(os.path.join(self.tmp.name, "cg"), [100, 210, 211])
+        group = FakeCgroupFs(service, proc=self.proc)
+        self.assertEqual(group.tick(), [210, 211])
+        # forked by the anchor between the read of foreground's members and the anchor's move
+        self.append_members(service, [212, 213])
+        # the rules before late-child cannot reach them: their parent left foreground
+        self.assertEqual(agentshell.plan_moves([100, 212, 213], self.proc), [])
+        self.assertEqual(group.tick(), [212, 213])
+        moved = {e["pid"]: e["why"] for e in self.events("moved")}
+        self.assertEqual(moved[212], "late-child")
+        self.assertEqual(moved[213], "late-child")
+        with open(os.path.join(service, "foreground", "cgroup.procs")) as f:
+            self.assertEqual([int(p) for p in f.read().split()], [100])
+
+    def test_child_forked_while_moving_follows_in_the_same_tick(self):
+        fake_proc(self.proc_root, self.RACE)
+        service = fake_cgroup(os.path.join(self.tmp.name, "cg"), [100, 210, 211])
+        test = self
+
+        class ForksDuringMove(FakeCgroupFs):
+            def _write(self, path, value):
+                super()._write(path, value)
+                if path.endswith("cgroup.procs") and value == "211":
+                    test.append_members(service, [212, 213])
+
+        group = ForksDuringMove(service, proc=self.proc)
+        self.assertEqual(group.tick(), [210, 211, 212, 213])
+
+    def test_child_of_a_process_in_another_cgroup_stays(self):
+        # e.g. the Gateway's database verifier: not agent-shell, so its children are not adopted
+        other = {219: (100, [NODE, f"{CORE}/verifier.js"])}
+        fake_proc(self.proc_root, other, cgroup="/openclaw-gateway.service/database-verifier")
+        fake_proc(self.proc_root, {220: (219, ["sqlite3", "x.sqlite", "pragma quick_check"])})
+        service = fake_cgroup(os.path.join(self.tmp.name, "cg"), [100, 220])
+        group = FakeCgroupFs(service, proc=self.proc)
+        self.assertEqual(group.tick(), [])
 
     def test_parse_size(self):
         self.assertEqual(agentshell.parse_size("4G"), 4 * 1024**3)

@@ -18,6 +18,15 @@ sibling `agent-shell` cgroup:
   * every process the Codex app-server starts, with its descendants, except Codex's own hook relay
     (`openclaw hooks relay`), which must answer within Codex's 10 s hook budget.
 
+  * every process whose parent is already in agent-shell but which is itself still in foreground
+    ("late-child"), with its descendants. Moving a process moves only that process: a child it
+    forked between our read of foreground's members and our write is left behind, and its parent
+    is no longer a foreground member, so none of the rules above can reach it. On V on
+    2026-12-12 10:06 an OpenClaw service relay and its group anchor were moved, the anchor's
+    `bash -c grep -rl … ~/.openclaw` had just been forked and stayed in foreground, unthrottled,
+    and the Gateway froze 40 s and 93 s. Each tick also reads the members again after moving, so
+    such a child is normally caught in the same tick.
+
 The Gateway, its Workers, the Codex app-server itself and Chrome stay where they are. A process
 started inside agent-shell stays there (children inherit their cgroup).
 
@@ -92,6 +101,17 @@ class Proc:
         except (IndexError, ValueError):
             return None
 
+    def cgroup(self, pid: int) -> str | None:
+        """The cgroup v2 path of `pid` (the `0::` line of /proc/<pid>/cgroup)."""
+        try:
+            with open(f"{self.root}/{pid}/cgroup") as fh:
+                for line in fh:
+                    if line.startswith("0::"):
+                        return line[3:].strip()
+        except OSError:
+            return None
+        return None
+
     def argv(self, pid: int) -> list[str]:
         try:
             with open(f"{self.root}/{pid}/cmdline", "rb") as fh:
@@ -124,8 +144,11 @@ def is_codex_hook_relay(argv: list[str]) -> bool:
     return "hooks" in argv and "relay" in argv
 
 
-def plan_moves(pids: list[int], proc: Proc) -> list[tuple[int, str, list[str]]]:
-    """The processes of `pids` (one cgroup's members) that belong in agent-shell, with why."""
+def plan_moves(pids: list[int], proc: Proc, group_path: str | None = None) -> list[tuple[int, str, list[str]]]:
+    """The processes of `pids` (one cgroup's members) that belong in agent-shell, with why.
+
+    `group_path` is agent-shell's cgroup path (as /proc/<pid>/cgroup spells it): a member whose
+    parent is already there was forked while its parent was being moved and belongs there too."""
     members = set(pids)
     parent = {pid: proc.ppid(pid) for pid in pids}
     argv = {pid: proc.argv(pid) for pid in pids}
@@ -133,6 +156,10 @@ def plan_moves(pids: list[int], proc: Proc) -> list[tuple[int, str, list[str]]]:
     for pid in pids:
         a = argv[pid]
         if not a:
+            continue
+        pp = parent[pid]
+        if group_path and pp is not None and pp not in members and proc.cgroup(pp) == group_path:
+            roots[pid] = "late-child"
             continue
         if is_relay(a):
             roots[pid] = "openclaw-service"
@@ -177,10 +204,12 @@ class AgentShellCgroup:
                  memory_high: int | None = 12 * 1024**3, memory_max: int | None = None,
                  pids_max: int | None = None, io_read_bps: int | None = None, io_write_bps: int | None = None,
                  io_paths: list[str] | None = None, dry_run: bool = False, proc: Proc | None = None,
-                 sysfs: str = "/sys"):
+                 sysfs: str = "/sys", cgroup_root: str = "/sys/fs/cgroup"):
         self.service = service.rstrip("/")
         self.group_dir = os.path.join(self.service, group)
         self.source_dir = os.path.join(self.service, source)
+        # agent-shell as /proc/<pid>/cgroup names it, e.g. /system.slice/openclaw-gateway.service/agent-shell
+        self.group_path = "/" + os.path.relpath(self.group_dir, cgroup_root)
         self.memory_high = memory_high
         self.memory_max = memory_max
         self.pids_max = pids_max
@@ -255,17 +284,26 @@ class AgentShellCgroup:
     def tick(self) -> list[int]:
         if not self.prepare():
             return []
-        moved = []
-        for pid, why, argv in plan_moves(self.members(), self.proc):
-            try:
-                self._write(os.path.join(self.group_dir, "cgroup.procs"), str(pid))
-            except OSError as error:
-                if error.errno in (errno.ESRCH, errno.ENOENT):
-                    continue  # it exited
-                log("move-failed", pid=pid, error=str(error))
-                continue
-            moved.append(pid)
-            log("moved", pid=pid, why=why, cmd=" ".join(argv)[:160], dryRun=self.dry_run)
+        moved: list[int] = []
+        # A process forked while its parent was being moved is left behind; read the members again
+        # so it follows in this tick rather than (as "late-child") in the next one.
+        for _ in range(4):
+            this_pass = []
+            for pid, why, argv in plan_moves(self.members(), self.proc, self.group_path):
+                if self.dry_run and pid in moved:
+                    continue
+                try:
+                    self._write(os.path.join(self.group_dir, "cgroup.procs"), str(pid))
+                except OSError as error:
+                    if error.errno in (errno.ESRCH, errno.ENOENT):
+                        continue  # it exited
+                    log("move-failed", pid=pid, error=str(error))
+                    continue
+                this_pass.append(pid)
+                log("moved", pid=pid, why=why, cmd=" ".join(argv)[:160], dryRun=self.dry_run)
+            moved += this_pass
+            if not this_pass or self.dry_run:
+                break
         return moved
 
 
