@@ -1,0 +1,186 @@
+{
+  "release": "gpt63-billing-20261212.session-relay",
+  "capturedAt": "2026-12-12T03:44:46.067Z",
+  "capturedFrom": {
+    "host": "v",
+    "runtimeDir": "/home/openclaw/.openclaw/extensions/v-session-relay",
+    "baseDir": "none"
+  },
+  "upstream": null,
+  "platformCommit": null,
+  "note": "Point-in-time capture of how the live runtime diverges from its upstream base. These bytes are the existing production state, not a reviewed source build. Entries with alsoInRepo=null had no copy anywhere except the server.",
+  "counts": {
+    "runtimeFiles": 20,
+    "baseFiles": 0,
+    "modified": 0,
+    "added": 20,
+    "removedFromBase": 0,
+    "alreadyInRepo": 0,
+    "capturedOnly": 20,
+    "residue": 0
+  },
+  "removedFromBase": [],
+  "files": [
+    {
+      "path": "./core/continuations.js",
+      "sha256": "9399c749e8adced4e503c363e14fef9887709bd22b6fac48230f4e2c8ea1287d",
+      "kind": "added",
+      "bytes": 4724,
+      "hostMtime": "2026-10-26T18:46:39.000Z",
+      "alsoInRepo": null
+    },
+    {
+      "path": "./core/contracts.js",
+      "sha256": "a1588789e1cfe44c3c6e7214f51940ab2d2dca4ba5889019fb4f05097b00156d",
+      "kind": "added",
+      "bytes": 35950,
+      "hostMtime": "2026-10-26T18:46:39.000Z",
+      "alsoInRepo": null
+    },
+    {
+      "path": "./core/copy.js",
+      "sha256": "969e595f63ce9e6e980b7312930dd5aa50a6faf293712419f612410a22114921",
+      "kind": "added",
+      "bytes": 18458,
+      "hostMtime": "2026-12-10T14:36:12.000Z",
+      "alsoInRepo": null
+    },
+    {
+      "path": "./core/engine.js",
+      "sha256": "decb10a1024fd66625dc19b6f34a7dc2d3ade120b66d03aacac2a532a9eba8ad",
+      "kind": "added",
+      "bytes": 91326,
+      "hostMtime": "2026-12-10T14:36:12.000Z",
+      "alsoInRepo": null
+    },
+    {
+      "path": "./core/guard.js",
+      "sha256": "4edf04d8147e7180de2a305744a64633b2b4795a590b6d0085847c6bbf7521d3",
+      "kind": "added",
+      "bytes": 5980,
+      "hostMtime": "2026-10-26T18:46:39.000Z",
+      "alsoInRepo": null
+    },
+    {
+      "path": "./core/host.js",
+      "sha256": "409cc1c7afa5afec91c8784ad7e32511dc4a349929b14fd03ccbd66d4667b3c7",
+      "kind": "added",
+      "bytes": 9213,
+      "hostMtime": "2026-12-10T14:36:12.000Z",
+      "alsoInRepo": null
+    },
+    {
+      "path": "./core/labels.js",
+      "sha256": "5c5b38c06b40b86e615c2397e102c9be97adef5fe61c9708f88d9bdc76c45bae",
+      "kind": "added",
+      "bytes": 7576,
+      "hostMtime": "2026-12-10T14:36:12.000Z",
+      "alsoInRepo": null
+    },
+    {
+      "path": "./core/ledger.js",
+      "sha256": "706c2505efca2e2383605eddf01d1f5dac9d18abe15ee3984fc7ea1de8664818",
+      "kind": "added",
+      "bytes": 16472,
+      "hostMtime": "2026-10-26T18:46:39.000Z",
+      "alsoInRepo": null
+    },
+    {
+      "path": "./core/policy.js",
+      "sha256": "f39e1e193eb3fab2a860f3de5e61a4601770f80b9309abcfe1fb00c8af82b19d",
+      "kind": "added",
+      "bytes": 5836,
+      "hostMtime": "2026-10-26T18:46:39.000Z",
+      "alsoInRepo": null
+    },
+    {
+      "path": "./core/queue.js",
+      "sha256": "49c08634cb8d3294a0286ab7433fb80db53cefc74106f53a30bdcd912b3e7e55",
+      "kind": "added",
+      "bytes": 2062,
+      "hostMtime": "2026-10-26T18:46:39.000Z",
+      "alsoInRepo": null
+    },
+    {
+      "path": "./core/recovery.js",
+      "sha256": "6414fa7f8e6843769d8d54aeb927dc241bcf3ec793373718f9abe85efc351b51",
+      "kind": "added",
+      "bytes": 20584,
+      "hostMtime": "2026-10-26T18:46:39.000Z",
+      "alsoInRepo": null
+    },
+    {
+      "path": "./core/requests.js",
+      "sha256": "c81edc87e66d75b5a0fb1284be2b8f33c20d577cb79f256fcb9e336c8c12ad9a",
+      "kind": "added",
+      "bytes": 6489,
+      "hostMtime": "2026-12-10T14:36:12.000Z",
+      "alsoInRepo": null
+    },
+    {
+      "path": "./core/routes.js",
+      "sha256": "eadfd0d10c5e281f66e340115aec37f66ecc4a2f9a082bf6b949b0303b8c0c12",
+      "kind": "added",
+      "bytes": 9700,
+      "hostMtime": "2026-10-26T18:46:39.000Z",
+      "alsoInRepo": null
+    },
+    {
+      "path": "./core/tasks.js",
+      "sha256": "74504ce2922fc669fc2557148908d01550358808999d4df19bd4d9387e2ead77",
+      "kind": "added",
+      "bytes": 3628,
+      "hostMtime": "2026-10-26T18:46:39.000Z",
+      "alsoInRepo": null
+    },
+    {
+      "path": "./core/transports/agent.js",
+      "sha256": "b4c2f48ebe63d8ebf48badbc013e31cf2181a7e0b984365f53cf2642ce53d2a9",
+      "kind": "added",
+      "bytes": 5718,
+      "hostMtime": "2026-10-26T18:46:39.000Z",
+      "alsoInRepo": null
+    },
+    {
+      "path": "./core/transports/bridge.js",
+      "sha256": "23731930069afc18bec4d9ee99228821c70b8693731a1f70e40ee1ceed63175c",
+      "kind": "added",
+      "bytes": 2344,
+      "hostMtime": "2026-10-26T18:46:39.000Z",
+      "alsoInRepo": null
+    },
+    {
+      "path": "./core/visible.js",
+      "sha256": "849771ebf38632303c9a4d482a59119f6c4a53e8be2f1062023a295535004bdd",
+      "kind": "added",
+      "bytes": 6130,
+      "hostMtime": "2026-10-26T18:46:39.000Z",
+      "alsoInRepo": null
+    },
+    {
+      "path": "./index.js",
+      "sha256": "35799d31b67855a9c2a60b0bd99b170b36e7905c03ec3817871962959d11068c",
+      "kind": "added",
+      "bytes": 1382,
+      "hostMtime": "2026-10-26T18:46:39.000Z",
+      "alsoInRepo": null
+    },
+    {
+      "path": "./openclaw.plugin.json",
+      "sha256": "722e4e46259fa4c0285981e378d40614a22df8de8ff3e28dbee56bb6ae818d96",
+      "kind": "added",
+      "bytes": 1811,
+      "hostMtime": "2026-10-26T18:46:39.000Z",
+      "alsoInRepo": null
+    },
+    {
+      "path": "./package.json",
+      "sha256": "f1e1c0ff694fd8930832347faff4f2fb63beacc749c2381945e3cd2b42d016b3",
+      "kind": "added",
+      "bytes": 401,
+      "hostMtime": "2026-10-26T18:46:39.000Z",
+      "alsoInRepo": null
+    }
+  ],
+  "residue": []
+}
