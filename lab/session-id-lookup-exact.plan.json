@@ -1,0 +1,11 @@
+{
+  "baseRelease": "REPLACE_AT_STAGE",
+  "files": [
+    {
+      "source": "lab/release-files/session-id-lookup-exact/session-CEfQoC2g.js",
+      "target": "openclaw/dist/session-CEfQoC2g.js",
+      "before": "a7ff4af458da7f61f657770dedf500e166e19bbeff5acd3ae57d51e60aaa4c7a",
+      "after": "3db19e3985e6e853095923ec93cad517c6f4ef7e2df528624dd0cf874149675b"
+    }
+  ]
+}
