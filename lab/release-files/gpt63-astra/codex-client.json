@@ -1,0 +1,13 @@
+{
+  "version": "0.177.3",
+  "package": "@openai/codex@0.177.3",
+  "integrity": "sha512-BsV11FZ+jcJCSurNPJjNBellFaer9zdc9V4U5JWDnxWuwxIyk7BiC3oVY8GSk4qF0Byewn3qf55TEDUqb98LPw==",
+  "linuxX64": {
+    "package": "@openai/codex@0.177.3-linux-x64",
+    "integrity": "sha512-l6avzBA53njl5CfebGNa2PN/sYb7QrNMgb598P9SRgpGmemNGVrt3IeW8Ov4ZCsZdMzkoZvl897mBzR+RjzRmg==",
+    "binary": "node_modules/@openai/codex-linux-x64/vendor/x86_64-unknown-linux-musl/bin/codex",
+    "binarySha256": "09896056e5ecc23fa753f5bc300cdde6bf0226f5d09aa2fe9f3e7271bfc72d5e"
+  },
+  "why": "0.169.1 is refused for gpt-6.3-astra with a ChatGPT account (model_not_found); 0.177.3 (npm latest, published 2026-12-11) lists it in its bundled catalog.",
+  "previous": "lab/release-files/gpt62-aliases/codex-client.json (0.169.1, kept installed for rollback)"
+}
