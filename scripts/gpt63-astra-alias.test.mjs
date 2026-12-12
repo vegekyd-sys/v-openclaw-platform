@@ -47,14 +47,14 @@ function applySets(config, sets) {
   return config;
 }
 
-test('moves /astra to 6.3 in every scope, keeps runtime and thinking, 6.2 becomes /astra62', () => {
+test('moves /astra to 6.3 on Codex in every scope, keeps thinking; 6.2 keeps its runtime as /astra62', () => {
   for (const runtime of ['vlab-worker', 'openclaw']) {
     const c = v(runtime);
     const codex = '/opt/codex-0.177.3-v/codex';
     applySets(c, plan(c, { codexCommand: codex }).sets);
     assert.deepEqual(verify(c, { codexCommand: codex }).problems, []);
-    assert.deepEqual(c.agents.defaults.models['openai/gpt-6.3-astra'], { params: { thinking: 'high' }, agentRuntime: { id: runtime }, alias: 'astra' });
-    assert.equal(c.agents.defaults.models['openai/gpt-6.2-astra'].alias, 'astra62');
+    assert.deepEqual(c.agents.defaults.models['openai/gpt-6.3-astra'], { params: { thinking: 'high' }, agentRuntime: { id: 'codex' }, alias: 'astra' });
+    assert.deepEqual(c.agents.defaults.models['openai/gpt-6.2-astra'], { params: { thinking: 'high' }, agentRuntime: { id: runtime }, alias: 'astra62' });
     for (const id of ['makaron', 'v-codex', 'hy-codex']) {
       const m = c.agents.entries[id].models;
       assert.deepEqual(m['openai/gpt-6.3-astra'], { params: { thinking: 'high' }, agentRuntime: { id: 'codex' }, alias: 'astra' });
@@ -70,6 +70,16 @@ test('moves /astra to 6.3 in every scope, keeps runtime and thinking, 6.2 become
     assert.equal(c.plugins.entries.codex.config.appServer.mode, 'yolo', 'appServer merge keeps other keys');
     assert.equal(c.plugins.entries.codex.config.appServer.command, codex);
   }
+});
+
+test('a config migrated before the Codex decision is moved onto Codex', () => {
+  const c = v();
+  applySets(c, plan(c).sets);
+  c.agents.defaults.models['openai/gpt-6.3-astra'].agentRuntime.id = 'vlab-worker';
+  assert.match(verify(c).problems.join('\n'), /defaults\.models: openai\/gpt-6\.3-astra runtime is vlab-worker/);
+  applySets(c, plan(c).sets);
+  assert.deepEqual(verify(c).problems, []);
+  assert.equal(c.agents.defaults.models['openai/gpt-6.2-astra'].agentRuntime.id, 'vlab-worker');
 });
 
 test('second run is a no-op', () => {

@@ -1,11 +1,13 @@
 #!/usr/bin/env node
-// Point /astra at GPT-6.3 Astra on OpenClaw 2026.9.1 (Tianyi 2026-12-12) and
-// keep GPT-6.2 Astra reachable as /astra62. Same recipe as gpt62-aliases.mjs:
-// one `models.providers.openai.models` row with the ChatGPT subscription route,
-// and in every scope that defines /astra the new ref copies the runtime and
-// params of the entry that owns the alias today. So the Gateway file keeps
-// `vlab-worker` where the Worker file keeps `openclaw`, and makaron / v-codex /
-// hy-codex keep `codex`. `modelPolicy.allow` already has `openai/*` on V.
+// Point /astra at GPT-6.3 Astra on OpenClaw 2026.9.1 and run it on the Codex
+// harness in every scope (Tianyi 2026-12-12: "astra默认走codex"), and keep
+// GPT-6.2 Astra reachable as /astra62 on whatever runtime it has today. Same
+// recipe as gpt62-aliases.mjs: one `models.providers.openai.models` row with
+// the ChatGPT subscription route; in every scope that defines /astra the new
+// ref copies the params (thinking high) of the entry that owns the alias today
+// and sets `agentRuntime: codex` (same id in the Gateway and Worker files). So
+// the defaults scope moves from `vlab-worker`/`openclaw` to `codex`, while
+// /astra62 stays there. `modelPolicy.allow` already has `openai/*` on V.
 //
 // The Codex harness also needs a Codex client whose catalog lists gpt-6.3-astra
 // (0.177.3; 0.169.1 does not). `--codex-command` repoints the app-server, which
@@ -36,6 +38,7 @@ export const ALIAS = 'astra';
 export const OLD_REF = 'openai/gpt-6.2-astra';
 export const NEW_REF = 'openai/gpt-6.3-astra';
 export const FALLBACK = 'astra62';
+export const RUNTIME = 'codex';
 
 const lower = (s) => String(s ?? '').toLowerCase();
 
@@ -61,13 +64,16 @@ export function plan(config, { codexCommand } = {}) {
     const own = owners(map, ALIAS);
     if (!own.length) continue; // this scope does not define /astra
     if (own.length > 1) throw new Error(`${where}: /${ALIAS} is defined by ${own.join(',')}`);
-    if (own[0] === NEW_REF) continue; // already migrated
+    if (own[0] === NEW_REF) { // already migrated; only the runtime may lag
+      if (map[NEW_REF].agentRuntime?.id !== RUNTIME) sets.push({ path: where, value: { [NEW_REF]: { agentRuntime: { id: RUNTIME } } } });
+      continue;
+    }
     if (own[0] !== OLD_REF) throw new Error(`${where}: /${ALIAS} points at ${own[0]}, expected ${OLD_REF}`);
     const taken = owners(map, FALLBACK).filter((k) => k !== OLD_REF);
     if (taken.length) throw new Error(`${where}: alias ${FALLBACK} already used by ${taken.join(',')}`);
     const { alias: _drop, ...rest } = map[OLD_REF];
     sets.push({ path: where, value: {
-      [NEW_REF]: { ...structuredClone(rest), alias: ALIAS },
+      [NEW_REF]: { ...structuredClone(rest), agentRuntime: { id: RUNTIME }, alias: ALIAS },
       [OLD_REF]: { ...structuredClone(rest), alias: FALLBACK },
     } });
   }
@@ -104,8 +110,9 @@ export function verify(config, { codexCommand } = {}) {
     report[`${where}:/${ALIAS}`] = { ref: own.join(','), runtime: map[NEW_REF]?.agentRuntime?.id, thinking: map[NEW_REF]?.params?.thinking };
     if (own.length !== 1 || own[0] !== NEW_REF) problems.push(`${where}: /${ALIAS} -> ${own}`);
     if (lower(map[OLD_REF]?.alias) !== FALLBACK) problems.push(`${where}: ${OLD_REF} alias is ${map[OLD_REF]?.alias}, expected ${FALLBACK}`);
-    const strip = ({ alias: _a, ...r }) => JSON.stringify(r);
-    if (map[OLD_REF] && map[NEW_REF] && strip(map[OLD_REF]) !== strip(map[NEW_REF])) problems.push(`${where}: ${NEW_REF} params/runtime differ from ${OLD_REF}`);
+    if (map[NEW_REF]?.agentRuntime?.id !== RUNTIME) problems.push(`${where}: ${NEW_REF} runtime is ${map[NEW_REF]?.agentRuntime?.id}, expected ${RUNTIME}`);
+    const strip = ({ alias: _a, agentRuntime: _r, ...r }) => JSON.stringify(r);
+    if (map[OLD_REF] && map[NEW_REF] && strip(map[OLD_REF]) !== strip(map[NEW_REF])) problems.push(`${where}: ${NEW_REF} params differ from ${OLD_REF}`);
   }
   const app = config.plugins?.entries?.codex?.config?.appServer;
   if (codexCommand && app && app.command !== codexCommand) problems.push(`codex appServer.command is ${app.command}`);
