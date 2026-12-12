@@ -310,8 +310,9 @@ def problems(rec, history, autogrow, policy, now, cost, mover_status):
                                                      autogrow.get("error") or "连续失败")))
     for name, ok_at in mover_status.items():
         if ok_at is None or now - ok_at > policy["mover_stale_hours"] * 3600:
-            out.append(("mover-%s" % name, "%s 已 %s 没有成功运行，冷数据不会流走。" % (
-                name, "很久" if ok_at is None else "%.0f 小时" % ((now - ok_at) / 3600))))
+            effect = (policy["movers"].get(name) or {}).get("stale_effect") or "冷数据不会流走"
+            out.append(("mover-%s" % name, "%s 已 %s 没有成功运行，%s。" % (
+                name, "很久" if ok_at is None else "%.0f 小时" % ((now - ok_at) / 3600), effect)))
     for cat, mover in policy["drain"].items():
         if mover in mover_status:
             r = rate_per_day(hist, now, lambda x, c=cat: x["cats"].get(c), days=14)
