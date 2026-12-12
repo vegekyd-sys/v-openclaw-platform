@@ -105,6 +105,40 @@
           "type": "string"
         },
         "description": "Only these OpenClaw (MCP) tools are declared to the model; unset = all."
+      },
+      "historyCatchUp": {
+        "description": "Before each prompt, tell agy the OpenClaw turns it has not seen (other models' turns since /neon's last reply; the tail for a new agy conversation), read with sessions_history. false turns it off; an object overrides the defaults in history.js HISTORY_CATCHUP.",
+        "anyOf": [
+          {
+            "type": "boolean"
+          },
+          {
+            "type": "object",
+            "additionalProperties": false,
+            "properties": {
+              "probeLimit": {
+                "type": "integer",
+                "minimum": 1
+              },
+              "limit": {
+                "type": "integer",
+                "minimum": 1
+              },
+              "maxChars": {
+                "type": "integer",
+                "minimum": 200
+              },
+              "freshMaxChars": {
+                "type": "integer",
+                "minimum": 200
+              },
+              "timeoutMs": {
+                "type": "integer",
+                "minimum": 100
+              }
+            }
+          }
+        ]
       }
     }
   }
