@@ -2944,7 +2944,7 @@
       "path": "session-CEfQoC2g.js",
       "sha256": "3db19e3985e6e853095923ec93cad517c6f4ef7e2df528624dd0cf874149675b",
       "source": "versa:ea9f019ae1e",
-      "note": "session-id-lookup-exact (2026-12-12): a 402 billing error from the model provider froze V's Gateway main thread for 107 s at 01:22:36-01:24:22 CST - the billing FailoverError suspends the run's session, and resolveStoredSessionKeyForSessionId read every makaron session row (45,987, full entry JSON) to turn one sessionId into a key; it now reads only the rows whose indexed current_session_id matches (listSessionEntriesMatchingReadOnly); OPENCLAW_V_STORED_SESSION_ID_LOOKUP_EXACT=0 restores the whole-store read (versa/port-billing-suspension-exact-20261212, on 5d8934d6489); not on V until promoted"
+      "note": "session-id-lookup-exact (2026-12-12): a 402 billing error from the model provider froze V's Gateway main thread for 107 s at 01:22:36-01:24:22 CST - the billing FailoverError suspends the run's session, and resolveStoredSessionKeyForSessionId read every makaron session row (45,987, full entry JSON) to turn one sessionId into a key; it now reads only the rows whose indexed current_session_id matches (listSessionEntriesMatchingReadOnly); OPENCLAW_V_STORED_SESSION_ID_LOOKUP_EXACT=0 restores the whole-store read (versa/port-billing-suspension-exact-20261212, on 5d8934d6489); on V since 2026-12-12 12:00 CST (gpt63-billing-20261212)"
     }
   ]
 }
