@@ -1,0 +1,327 @@
+{
+  "release": "gpt63-billing-20261212.v-map-cards",
+  "capturedAt": "2026-12-12T03:45:08.119Z",
+  "capturedFrom": {
+    "host": "v",
+    "runtimeDir": "/home/openclaw/.openclaw/v-map-cards",
+    "baseDir": "none"
+  },
+  "upstream": null,
+  "platformCommit": null,
+  "note": "Point-in-time capture of how the live runtime diverges from its upstream base. These bytes are the existing production state, not a reviewed source build. Entries with alsoInRepo=null had no copy anywhere except the server.",
+  "counts": {
+    "runtimeFiles": 36,
+    "baseFiles": 0,
+    "modified": 0,
+    "added": 36,
+    "removedFromBase": 0,
+    "alreadyInRepo": 0,
+    "capturedOnly": 36,
+    "residue": 0
+  },
+  "removedFromBase": [],
+  "selfRev": {
+    "component": "v-map-cards",
+    "owner": "openclaw",
+    "pointer": "current",
+    "releases": "releases",
+    "state": [
+      "history.log",
+      ".current.*",
+      "current.*.tmp",
+      "releases/*.staging-*"
+    ],
+    "current": "0.1.0-e80a08c8"
+  },
+  "files": [
+    {
+      "path": "./current",
+      "sha256": "a94015c91940ac555b49f4eedf40ed4f9e1170a13cc138ba2cb3b621812a5290",
+      "kind": "added",
+      "bytes": 15,
+      "hostMtime": "2026-12-09T04:31:18.000Z",
+      "alsoInRepo": null
+    },
+    {
+      "path": "./hotswap-shell.mjs",
+      "sha256": "2886beb727690c8ec3d6930bac2763bfda160add9434df44aad05a8cf3158075",
+      "kind": "added",
+      "bytes": 20853,
+      "hostMtime": "2026-12-07T17:55:24.000Z",
+      "alsoInRepo": null
+    },
+    {
+      "path": "./index.js",
+      "sha256": "2ae6b571cdeae69b2b56c9242aaa6ee18ee74ae048cc565538bf27865ee416ce",
+      "kind": "added",
+      "bytes": 910,
+      "hostMtime": "2026-12-07T17:55:24.000Z",
+      "alsoInRepo": null
+    },
+    {
+      "path": "./openclaw.plugin.json",
+      "sha256": "73970dcf49ccfb983f03ed301ad4082ff3260d5e956d33163f090c931667f98a",
+      "kind": "added",
+      "bytes": 1740,
+      "hostMtime": "2026-12-07T17:55:24.000Z",
+      "alsoInRepo": null
+    },
+    {
+      "path": "./package.json",
+      "sha256": "c6490532d4ba50b7bb3e629617498456696f23ee984ac50e9aa7f3c827117f00",
+      "kind": "added",
+      "bytes": 557,
+      "hostMtime": "2026-12-07T17:55:24.000Z",
+      "alsoInRepo": null
+    },
+    {
+      "path": "./releases/0.1.0-0fc09ef1/amap.mjs",
+      "sha256": "7bd381af0df57293ef7236817cbf0b0f017bc2c531f1e26af700731faeff398d",
+      "kind": "added",
+      "bytes": 23897,
+      "hostMtime": "2026-12-09T04:30:21.000Z",
+      "alsoInRepo": null
+    },
+    {
+      "path": "./releases/0.1.0-0fc09ef1/cards.mjs",
+      "sha256": "49914078a1364bb9c7fc9d9e1f2f32ac478b895ce97f344e8590d62693c0ed6c",
+      "kind": "added",
+      "bytes": 8683,
+      "hostMtime": "2026-12-09T04:30:21.000Z",
+      "alsoInRepo": null
+    },
+    {
+      "path": "./releases/0.1.0-0fc09ef1/feishu.mjs",
+      "sha256": "20671c3b714f8fc063de3202a8f090acff349c61ed2f915084d63e2319c785d3",
+      "kind": "added",
+      "bytes": 4175,
+      "hostMtime": "2026-12-09T04:30:21.000Z",
+      "alsoInRepo": null
+    },
+    {
+      "path": "./releases/0.1.0-0fc09ef1/impl.mjs",
+      "sha256": "784cd8d97606ed49045296d2324e952f8c23c9608c384329c134a7c001f2429c",
+      "kind": "added",
+      "bytes": 22461,
+      "hostMtime": "2026-12-09T04:30:21.000Z",
+      "alsoInRepo": null
+    },
+    {
+      "path": "./releases/0.1.0-0fc09ef1/relay.mjs",
+      "sha256": "cbe99e80c45490e10f3ecb8410441e6d27a505b8814faa4dadf62cda7dc4685a",
+      "kind": "added",
+      "bytes": 10728,
+      "hostMtime": "2026-12-09T04:30:21.000Z",
+      "alsoInRepo": null
+    },
+    {
+      "path": "./releases/0.1.0-0fc09ef1/surface.json",
+      "sha256": "bd3e67a6a9e18b924bc1f34e4dcb534ce5b4635658cc8c80e679656410758cc0",
+      "kind": "added",
+      "bytes": 1004,
+      "hostMtime": "2026-12-09T04:30:21.000Z",
+      "alsoInRepo": null
+    },
+    {
+      "path": "./releases/0.1.0-bc21822d/amap.mjs",
+      "sha256": "7bd381af0df57293ef7236817cbf0b0f017bc2c531f1e26af700731faeff398d",
+      "kind": "added",
+      "bytes": 23897,
+      "hostMtime": "2026-12-07T17:55:24.000Z",
+      "alsoInRepo": null
+    },
+    {
+      "path": "./releases/0.1.0-bc21822d/cards.mjs",
+      "sha256": "ca2072fc86b2808e16aab7cf48dcb94e1a7a662dbe0bfb2ae4f39bce7d97412c",
+      "kind": "added",
+      "bytes": 6954,
+      "hostMtime": "2026-12-07T17:55:24.000Z",
+      "alsoInRepo": null
+    },
+    {
+      "path": "./releases/0.1.0-bc21822d/feishu.mjs",
+      "sha256": "20671c3b714f8fc063de3202a8f090acff349c61ed2f915084d63e2319c785d3",
+      "kind": "added",
+      "bytes": 4175,
+      "hostMtime": "2026-12-07T17:55:24.000Z",
+      "alsoInRepo": null
+    },
+    {
+      "path": "./releases/0.1.0-bc21822d/impl.mjs",
+      "sha256": "440dc8ff7b7cee6fbd58c26bfeff33f6dc6dde7411d983c488101176de1b7348",
+      "kind": "added",
+      "bytes": 8588,
+      "hostMtime": "2026-12-07T17:55:24.000Z",
+      "alsoInRepo": null
+    },
+    {
+      "path": "./releases/0.1.0-bc21822d/relay.mjs",
+      "sha256": "cbe99e80c45490e10f3ecb8410441e6d27a505b8814faa4dadf62cda7dc4685a",
+      "kind": "added",
+      "bytes": 10728,
+      "hostMtime": "2026-12-07T17:55:24.000Z",
+      "alsoInRepo": null
+    },
+    {
+      "path": "./releases/0.1.0-bc21822d/surface.json",
+      "sha256": "bd3e67a6a9e18b924bc1f34e4dcb534ce5b4635658cc8c80e679656410758cc0",
+      "kind": "added",
+      "bytes": 1004,
+      "hostMtime": "2026-12-07T17:55:24.000Z",
+      "alsoInRepo": null
+    },
+    {
+      "path": "./releases/0.1.0-e80a08c8/amap.mjs",
+      "sha256": "7bd381af0df57293ef7236817cbf0b0f017bc2c531f1e26af700731faeff398d",
+      "kind": "added",
+      "bytes": 23897,
+      "hostMtime": "2026-12-09T04:31:17.000Z",
+      "alsoInRepo": null
+    },
+    {
+      "path": "./releases/0.1.0-e80a08c8/cards.mjs",
+      "sha256": "49914078a1364bb9c7fc9d9e1f2f32ac478b895ce97f344e8590d62693c0ed6c",
+      "kind": "added",
+      "bytes": 8683,
+      "hostMtime": "2026-12-09T04:31:17.000Z",
+      "alsoInRepo": null
+    },
+    {
+      "path": "./releases/0.1.0-e80a08c8/feishu.mjs",
+      "sha256": "20671c3b714f8fc063de3202a8f090acff349c61ed2f915084d63e2319c785d3",
+      "kind": "added",
+      "bytes": 4175,
+      "hostMtime": "2026-12-09T04:31:17.000Z",
+      "alsoInRepo": null
+    },
+    {
+      "path": "./releases/0.1.0-e80a08c8/impl.mjs",
+      "sha256": "5774ed3f823d0cbb0449e0fa6514219d5f625b7883516d90ffbbe700b5c7eb5e",
+      "kind": "added",
+      "bytes": 23192,
+      "hostMtime": "2026-12-09T04:31:17.000Z",
+      "alsoInRepo": null
+    },
+    {
+      "path": "./releases/0.1.0-e80a08c8/relay.mjs",
+      "sha256": "cbe99e80c45490e10f3ecb8410441e6d27a505b8814faa4dadf62cda7dc4685a",
+      "kind": "added",
+      "bytes": 10728,
+      "hostMtime": "2026-12-09T04:31:17.000Z",
+      "alsoInRepo": null
+    },
+    {
+      "path": "./releases/0.1.0-e80a08c8/surface.json",
+      "sha256": "bd3e67a6a9e18b924bc1f34e4dcb534ce5b4635658cc8c80e679656410758cc0",
+      "kind": "added",
+      "bytes": 1004,
+      "hostMtime": "2026-12-09T04:31:17.000Z",
+      "alsoInRepo": null
+    },
+    {
+      "path": "./releases/0.1.0-ef9f37ea/amap.mjs",
+      "sha256": "7bd381af0df57293ef7236817cbf0b0f017bc2c531f1e26af700731faeff398d",
+      "kind": "added",
+      "bytes": 23897,
+      "hostMtime": "2026-12-07T19:05:07.000Z",
+      "alsoInRepo": null
+    },
+    {
+      "path": "./releases/0.1.0-ef9f37ea/cards.mjs",
+      "sha256": "ca2072fc86b2808e16aab7cf48dcb94e1a7a662dbe0bfb2ae4f39bce7d97412c",
+      "kind": "added",
+      "bytes": 6954,
+      "hostMtime": "2026-12-07T19:05:07.000Z",
+      "alsoInRepo": null
+    },
+    {
+      "path": "./releases/0.1.0-ef9f37ea/feishu.mjs",
+      "sha256": "20671c3b714f8fc063de3202a8f090acff349c61ed2f915084d63e2319c785d3",
+      "kind": "added",
+      "bytes": 4175,
+      "hostMtime": "2026-12-07T19:05:07.000Z",
+      "alsoInRepo": null
+    },
+    {
+      "path": "./releases/0.1.0-ef9f37ea/impl.mjs",
+      "sha256": "507d452ec4499f43a0e357c2b2448327c6f0ed4305be19e634355154634340c1",
+      "kind": "added",
+      "bytes": 8657,
+      "hostMtime": "2026-12-07T19:05:07.000Z",
+      "alsoInRepo": null
+    },
+    {
+      "path": "./releases/0.1.0-ef9f37ea/relay.mjs",
+      "sha256": "cbe99e80c45490e10f3ecb8410441e6d27a505b8814faa4dadf62cda7dc4685a",
+      "kind": "added",
+      "bytes": 10728,
+      "hostMtime": "2026-12-07T19:05:07.000Z",
+      "alsoInRepo": null
+    },
+    {
+      "path": "./releases/0.1.0-ef9f37ea/surface.json",
+      "sha256": "bd3e67a6a9e18b924bc1f34e4dcb534ce5b4635658cc8c80e679656410758cc0",
+      "kind": "added",
+      "bytes": 1004,
+      "hostMtime": "2026-12-07T19:05:07.000Z",
+      "alsoInRepo": null
+    },
+    {
+      "path": "./releases/0.1.0-f5ccf275/amap.mjs",
+      "sha256": "7bd381af0df57293ef7236817cbf0b0f017bc2c531f1e26af700731faeff398d",
+      "kind": "added",
+      "bytes": 23897,
+      "hostMtime": "2026-12-08T07:15:39.000Z",
+      "alsoInRepo": null
+    },
+    {
+      "path": "./releases/0.1.0-f5ccf275/cards.mjs",
+      "sha256": "b35ec0f263c51d8910746816e81cfb640efba6d2902001db70a45e8193c03f90",
+      "kind": "added",
+      "bytes": 7848,
+      "hostMtime": "2026-12-08T07:15:39.000Z",
+      "alsoInRepo": null
+    },
+    {
+      "path": "./releases/0.1.0-f5ccf275/feishu.mjs",
+      "sha256": "20671c3b714f8fc063de3202a8f090acff349c61ed2f915084d63e2319c785d3",
+      "kind": "added",
+      "bytes": 4175,
+      "hostMtime": "2026-12-08T07:15:39.000Z",
+      "alsoInRepo": null
+    },
+    {
+      "path": "./releases/0.1.0-f5ccf275/impl.mjs",
+      "sha256": "a4e98228b705e37ccb92cf3a008eaa244b68258a5615ee0a3f51ce6f312f3af5",
+      "kind": "added",
+      "bytes": 8711,
+      "hostMtime": "2026-12-08T07:15:39.000Z",
+      "alsoInRepo": null
+    },
+    {
+      "path": "./releases/0.1.0-f5ccf275/relay.mjs",
+      "sha256": "cbe99e80c45490e10f3ecb8410441e6d27a505b8814faa4dadf62cda7dc4685a",
+      "kind": "added",
+      "bytes": 10728,
+      "hostMtime": "2026-12-08T07:15:39.000Z",
+      "alsoInRepo": null
+    },
+    {
+      "path": "./releases/0.1.0-f5ccf275/surface.json",
+      "sha256": "bd3e67a6a9e18b924bc1f34e4dcb534ce5b4635658cc8c80e679656410758cc0",
+      "kind": "added",
+      "bytes": 1004,
+      "hostMtime": "2026-12-08T07:15:39.000Z",
+      "alsoInRepo": null
+    },
+    {
+      "path": "./surface.json",
+      "sha256": "bd3e67a6a9e18b924bc1f34e4dcb534ce5b4635658cc8c80e679656410758cc0",
+      "kind": "added",
+      "bytes": 1004,
+      "hostMtime": "2026-12-07T17:55:24.000Z",
+      "alsoInRepo": null
+    }
+  ],
+  "residue": []
+}

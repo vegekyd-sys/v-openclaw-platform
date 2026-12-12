@@ -9,6 +9,39 @@
 
 流程见 `docs/vlab-v-sync-flow.md`。
 
+## gpt63-billing-20261212
+
+上线：2026-12-12 12:00 CST（11:58:26 停服，12:00:41 `[gateway] ready`）。用 `v-self-restart --while-stopped` 在停机窗口里把预先改好的两份配置一次性替换进去（`/opt/v-release-backups/gpt63-billing-20261212/swap.sh`，替换前核对线上配置哈希）。上次是干净退出，完整性检查 8/8 沿用、33 ms。
+
+**摘要**：Tianyi 12-12 批准「可以合入 上线吧 做好验收」。
+
+- #796：`/astra` 改指 GPT-6.3 Astra（`openai/gpt-6.3-astra`）。defaults、makaron、v-codex、hy-codex 四处全部走 Codex（high）；6.2 保留为 `/astra62`，runtime 不变。Codex 客户端 0.169.1 → 0.177.3（`/opt/codex-0.177.3-v`，旧目录保留），因为 0.169.1 的模型目录里没有 6.3，OpenAI 会回 model_not_found，回合会卡住。这些都是配置和客户端改动，不在下面的文件清单里。
+- #797：key 余额不足（402）时，挂起会话不再整库读 makaron 的会话（V 12-12 01:22 主线程停顿 107 s）。
+
+**共享 VLab 验收**（2026-12-12 11:16–11:28，lease release-gpt63-billing-20261212）：
+- #797 字节走 package/stage/deploy/accept。在 V 现状配置下，共享 Gateway 临时接回环 402 provider，`infer model run --gateway` 跑 3 次：402 到报错 134/54/48 ms，402 之后 /healthz 最长 0.43 s。
+- #796 配置事务和 Codex 0.177.3 叠在同一份字节上：/astra（short-v、makaron、v-codex）是 6.3、走 codex、调工具并回复；/astra62、/vcodex、/vds 通过。详见 `docs/gpt63-astra-20261212.md`。
+
+**上线后在 V 测试群 oc_260a… 验收**（Tianyi 本人身份发的消息，makaron agent）：
+- `/astra` → sessionInfo gpt-6.3-astra / codex；调用 bash 回复 `VM-8-2-ubuntu 12:02:12 ASTRA63-OK`，发到回 22 s。
+- `/astra62` → gpt-6.2-astra / codex；`/vcodex` → gpt-6.2-sol / codex（调用 bash）；`/vds` → vds-deepseek-flash / codex（调用 bash）；`/deepseek` → deepseek-flash / vlab-worker，群已切回 /deepseek。
+- Codex app-server 进程全部是 `/opt/codex-0.177.3-v`，没有 0.169.1；两份配置 `gpt63-astra-alias.mjs verify` 通过；V 上 `session-CEfQoC2g.js` = 3db19e39，与 dev 一致。
+- v-self-restart：settled 时 workers 2/2、streams 4/4；Cannot reap / model_not_found 均为 0。
+
+回滚：v-self-restart 自己的配置备份（`*.bak-self-restart-20261212-115753-8329`）+ `promote-to-v.mjs --undo`；只回退别名：两份配置跑 `gpt63-astra-alias.mjs revert`（热生效，Codex 客户端可留在 0.177.3）。
+
+相对上一版 `neon-acp-20261211`：1 个文件变化。
+
+**经 VLab 发版 `gpt63-billing-20261212`**（release-gpt63-billing-20261212，dev `cbc05afd`）
+- `core` session-CEfQoC2g.js  a7ff4af4 → 3db19e39
+
+**这期间合入 dev 的 PR**（5 个，不一定都部署到了 V；V 上实际变化以上面的文件为准）：
+- #798 fix(v): agent 命令的子进程不再漏出 agent-shell（12/12 10:08/10:11 冻结 40 s/93 s）（sidecar，由另一个会话单独上线，不在这次 Gateway 发版里）
+- #797 fix(core): key 没钱时 Gateway 不再整库读会话（12/12 01:22 停顿 107 s）
+- #796 feat(models): /astra → GPT-6.3 Astra，全部走 Codex（/astra62 回退，Codex 0.177.3）
+- #795 fix(vlab): package captured dist/ sources from captured-store (unblocks sync-vlab-from-v)
+- #793 release: capture + CHANGELOG for V neon-acp-20261211 (#791, #716)
+
 ## neon-acp-20261211
 
 上线：2026-12-11 23:09 CST（v-antigravity 由 `apps/v-antigravity/install.sh` 在 v-self-restart 停机窗口里装入，`--while-stopped`，旧目录备份在 `/opt/v-release-backups/v-antigravity-before-neon-acp-20261211`。重启前核对语音：22:45–22:54 有一通语音在调工具，等它连续 10 分钟没有调用后才开始。先停 nightshift-workboard 和 memory-snapshot 定时器；v-self-restart 20261211-230513-8002：等空闲 2 s，23:05:51 停机，23:09:40 ready（226 s），settled 17 s，stream 4/4、worker 2/2、postChecks 全 0；两个单元 23:15:52 恢复，夜班 23:17 接上）  ·  tag `neon-acp-20261211`
