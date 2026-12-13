@@ -109,6 +109,10 @@ def nightshift_sessions(snapshot, root):
         return None
     keys = defaultdict(set)
     with closing(sqlite3.connect(source.as_uri() + "?mode=ro", uri=True)) as db:
+        # The collector runs with ProtectSystem=strict, so /tmp is read-only. Once Night Shift's
+        # audit_events outgrew the page cache (2026-12-04) the UNION below needed a temp file and
+        # failed with "disk I/O error" every round. Keep temp b-trees in memory (~46k card ids).
+        db.execute("PRAGMA temp_store=MEMORY")
         cards = {card for (card,) in db.execute("""
             SELECT card_id FROM stage_runs UNION SELECT card_id FROM content_item_runs
             UNION SELECT json_extract(payload_json,'$.cardId') FROM audit_events
@@ -154,11 +158,9 @@ def nightshift_sessions(snapshot, root):
 def nightshift_or_none(snapshot, root, attempts=3):
     """Night Shift labels are optional: a failed read must not cost the whole round.
 
-    The collector opens nightshift.sqlite read-only inside a read-only mount, so SQLite cannot
-    write the WAL index; a long scan that overlaps Night Shift checkpointing its WAL then fails
-    with "disk I/O error". From 2026-12-04 20:26 to 12-13 every round died this way, nothing was
-    written and the public page stayed at 12-04. Retry a few times, then publish without the
-    Night Shift labels for this round."""
+    From 2026-12-04 20:26 to 12-13 every round died in nightshift_sessions (a temp file on the
+    read-only /tmp, fixed there), nothing was written and the public page stayed at 12-04. Any
+    other read error now costs only the Night Shift labels of that round."""
     for attempt in range(1, attempts + 1):
         try:
             return nightshift_sessions(snapshot, root)
