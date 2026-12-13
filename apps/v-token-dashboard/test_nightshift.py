@@ -3,7 +3,10 @@ import tempfile
 import unittest
 from pathlib import Path
 
-from people import nightshift_sessions
+from unittest import mock
+
+import people
+from people import nightshift_or_none, nightshift_sessions
 
 
 class NightshiftTest(unittest.TestCase):
@@ -46,3 +49,23 @@ class NightshiftTest(unittest.TestCase):
             rows = [['day','channel','user','a/'+sid] for sid in ids]
             self.assertEqual(nightshift_sessions(dict(rows=rows), root),
                              {'a/live':'n1','a/archived':'n2','a/old':'n3'})
+
+
+class NightshiftFailureTest(unittest.TestCase):
+    def test_retries_then_gives_up_without_raising(self):
+        calls = []
+        def flaky(snapshot, root):
+            calls.append(1)
+            if len(calls) < 3:
+                raise sqlite3.OperationalError("disk I/O error")
+            return {"a/x": "n1"}
+        with mock.patch.object(people, "nightshift_sessions", flaky):
+            self.assertEqual(nightshift_or_none({}, Path(".")), {"a/x": "n1"})
+        self.assertEqual(len(calls), 3)
+
+    def test_persistent_failure_returns_none(self):
+        def broken(snapshot, root):
+            raise sqlite3.OperationalError("disk I/O error")
+        with mock.patch.object(people, "nightshift_sessions", broken):
+            self.assertIsNone(nightshift_or_none({}, Path(".")))
+

@@ -151,12 +151,28 @@ def nightshift_sessions(snapshot, root):
             if len(matches) == 1 and next(iter(matches)) in cards}
 
 
+def nightshift_or_none(snapshot, root, attempts=3):
+    """Night Shift labels are optional: a failed read must not cost the whole round.
+
+    The collector opens nightshift.sqlite read-only inside a read-only mount, so SQLite cannot
+    write the WAL index; a long scan that overlaps Night Shift checkpointing its WAL then fails
+    with "disk I/O error". From 2026-12-04 20:26 to 12-13 every round died this way, nothing was
+    written and the public page stayed at 12-04. Retry a few times, then publish without the
+    Night Shift labels for this round."""
+    for attempt in range(1, attempts + 1):
+        try:
+            return nightshift_sessions(snapshot, root)
+        except sqlite3.Error as error:
+            print(f"nightshift labels: attempt {attempt}/{attempts} failed: {error}", file=sys.stderr)
+    return None
+
+
 def enrich(snapshot, root=ROOT, known=None):
     """known (incremental runs): {identity: [name, source]} for every identity the previous run
     had. Their Feishu names are kept and none of them is looked up again, so a round only asks
     Feishu about identities that are new since then (each call is a network round trip; on V a
     full lookup is ~460 calls). A full run passes None and checks everyone."""
-    snapshot["nightshift"] = nightshift_sessions(snapshot, root)
+    snapshot["nightshift"] = nightshift_or_none(snapshot, root)
     sessions, chats = session_labels(snapshot, root)
     snapshot["sessions"] = sessions
     people = {row[2] for row in snapshot["rows"] if row[2] not in NO_PERSON}
