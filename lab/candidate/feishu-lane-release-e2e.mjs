@@ -15,6 +15,10 @@
 // FT_PHASE: baseline (V's bytes) or patched (the release file). FT_SLEEP_S: length of L0's exec, default
 // 330 so that L1 stays queued past the 5-minute adoption watchdog. FT_QUEUE_MODE: followup (default, as V's
 // Codex turns behave: nothing steered) or steer (V's configured mode; a worker turn takes the steer).
+// FT_RUNTIME: worker (default: deepseek-flash in a vlab-worker process) or vds (V's /vds: the codex
+// runtime, Codex app-server + DeepSeek Flash; the path the 2026-12-14 customer group was on). vds needs no
+// ChatGPT login: it brings the shared VLab's installed codex plugin and a fresh codex-home holding only the
+// DeepSeek provider (env_key). No auth.json and no auth_profile_* rows are copied.
 import assert from "node:assert/strict";
 import { spawn, spawnSync } from "node:child_process";
 import { createHash, randomUUID } from "node:crypto";
@@ -27,6 +31,8 @@ import { patchMonitor } from "../patch-feishu-lane-release.mjs";
 const PHASE = process.env.FT_PHASE ?? "patched";
 const SLEEP_S = Number(process.env.FT_SLEEP_S ?? 330);
 const QUEUE_MODE = process.env.FT_QUEUE_MODE ?? "followup";
+const RUNTIME = process.env.FT_RUNTIME ?? "worker";
+assert(["worker", "vds"].includes(RUNTIME), `unknown FT_RUNTIME ${RUNTIME}`);
 const runtime = process.env.VLAB_CANDIDATE_RUNTIME;
 const configPath = process.env.OPENCLAW_CONFIG_PATH;
 const stateDir = process.env.OPENCLAW_STATE_DIR;
@@ -42,7 +48,7 @@ const sleep = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
 const since = () => `${((Date.now() - T_START) / 1000).toFixed(1)}s`;
 const redact = (s) => String(s).replace(/(token|api.?key|authorization|secret|bearer)([=: ]+)[^\s"]+/giu, "$1$2[redacted]");
 const sha256 = (buf) => createHash("sha256").update(buf).digest("hex");
-const evidence = { phase: PHASE, sleepSeconds: SLEEP_S, queueMode: QUEUE_MODE, steps: [], checks: [] };
+const evidence = { phase: PHASE, runtime: RUNTIME, sleepSeconds: SLEEP_S, queueMode: QUEUE_MODE, steps: [], checks: [] };
 const step = (name, data = {}) => { evidence.steps.push({ at: since(), name, ...data }); console.error(`[${since()}] ${name} ${JSON.stringify(data)}`); };
 const check = (name, ok, data = {}) => { evidence.checks.push({ name, ok: Boolean(ok), ...data }); if (!ok) console.error(`CHECK FAILED ${name} ${JSON.stringify(data)}`); };
 
@@ -315,7 +321,29 @@ if (workerPlugin) {
   workerPlugin.gatewayConfigPath = configPath;
 }
 config.bindings = [{ agentId: "makaron", match: { channel: "feishu" } }];
-if (config.agents.entries.makaron?.model) config.agents.entries.makaron.model = { primary: "deepseek/deepseek-flash", fallbacks: [] };
+const MODEL = RUNTIME === "vds" ? "deepseek/vds-deepseek-flash" : "deepseek/deepseek-flash";
+if (config.agents.entries.makaron?.model) config.agents.entries.makaron.model = { primary: MODEL, fallbacks: [] };
+if (RUNTIME === "vds") {
+  // /vds = deepseek/vds-deepseek-flash with agentRuntime codex (shared VLab config, as V). The codex plugin is a
+  // managed npm install in the shared state; the Gateway recovers its install record from state/npm/projects.
+  const sharedState = process.env.VLAB_SHARED_STATE_DIR;
+  const vds = config.agents.entries.makaron.models?.[MODEL] ?? config.agents.defaults?.models?.[MODEL];
+  assert.equal(vds?.agentRuntime?.id, "codex", "shared config must map /vds to the codex runtime");
+  const projects = path.join(sharedState, "npm", "projects");
+  const codexProject = fs.readdirSync(projects).find((n) => n.startsWith("openclaw-codex-"));
+  assert(codexProject, "shared VLab has no installed codex plugin");
+  fs.mkdirSync(path.join(stateDir, "npm", "projects"), { recursive: true });
+  const cp = spawnSync("cp", ["-a", "--reflink=auto", path.join(projects, codexProject), path.join(stateDir, "npm", "projects", codexProject)]);
+  assert.equal(cp.status, 0, `copying the codex plugin failed: ${cp.stderr}`);
+  // codex-home (homeScope agent): only the DeepSeek provider block of the shared config.toml.
+  const sharedToml = fs.readFileSync(path.join(sharedState, "agents", "makaron", "agent", "codex-home", "config.toml"), "utf8");
+  const providerBlock = sharedToml.match(/^\[model_providers\.deepseek\][\s\S]*?(?=^\[|(?![\s\S]))/mu)?.[0];
+  assert(providerBlock?.includes('env_key = "DEEPSEEK_API_KEY"'), "shared codex-home has no env_key DeepSeek provider");
+  const codexHome = path.join(stateDir, "agents", "makaron", "agent", "codex-home");
+  fs.mkdirSync(codexHome, { recursive: true, mode: 0o700 });
+  fs.writeFileSync(path.join(codexHome, "config.toml"), providerBlock, { mode: 0o600 });
+  evidence.vds = { model: MODEL, agentRuntime: vds.agentRuntime.id, codexProject, codexHomeFiles: fs.readdirSync(codexHome) };
+}
 fs.writeFileSync(configPath, `${JSON.stringify(config, null, 2)}\n`, { mode: 0o600 });
 evidence.config = { channels: Object.keys(config.channels), plugins: Object.keys(config.plugins.entries), requireMention: config.channels.feishu.requireMention, domain: "fake (127.0.0.1)" };
 
@@ -435,7 +463,9 @@ async function warmUp() {
 async function scenarioLane() {
   await warmUp();
   const plan = [
-    { id: "om_lane_l0", token: "L0", delayMs: 0, text: `请用 exec 工具在前台执行这条命令：sleep ${SLEEP_S}; echo L0-done 。把 timeout 设为 ${SLEEP_S + 120} 秒，不要后台运行，不要轮询，命令结束后只回复：完成 L0` },
+    { id: "om_lane_l0", token: "L0", delayMs: 0, text: RUNTIME === "vds"
+      ? `请在 shell 里执行这条命令：sleep ${SLEEP_S}; echo L0-done 。一直等到它输出 L0-done 为止（命令没结束就继续等，不要中途回复、不要做别的事），结束后只回复：完成 L0`
+      : `请用 exec 工具在前台执行这条命令：sleep ${SLEEP_S}; echo L0-done 。把 timeout 设为 ${SLEEP_S + 120} 秒，不要后台运行，不要轮询，命令结束后只回复：完成 L0` },
     { id: "om_lane_l1", token: "L1", delayMs: 1500, text: ask("L1") },
     { id: "om_lane_l2", token: "L2", delayMs: 20_000, text: ask("L2") },
     { id: "om_lane_l3", token: "L3", delayMs: 20_000, text: ask("L3") },
@@ -505,6 +535,22 @@ evidence.outbound = fake.posts.filter((r) => !/reactions/u.test(r.p)).map((r) =>
 evidence.toolLog = logMatches(/exec|approval|tool/iu).filter((l) => !/card-phase/u.test(l)).slice(0, 40).map((l) => redact(l.slice(14)).slice(0, 300));
 evidence.errorsLog = logMatches(/feishu.*(error|failed)/iu).slice(-15).map((l) => redact(l.slice(14)).slice(0, 400));
 evidence.turnErrorLog = logMatches(/outcome=error|FailoverError|No API key|api key|401|403|rate limit|model.*(error|failed)|embedded.*(error|failed)/iu).filter((l) => !/card-phase/u.test(l)).slice(0, 12).map((l) => redact(l.slice(14)).slice(0, 600));
+if (RUNTIME === "vds") {
+  // Proof the turns ran on Codex: rollouts in the candidate codex-home with model_provider deepseek.
+  const sessionsDir = path.join(stateDir, "agents", "makaron", "agent", "codex-home", "sessions");
+  const rollouts = [];
+  const walk = (d) => { for (const e of fs.existsSync(d) ? fs.readdirSync(d, { withFileTypes: true }) : []) { const f = path.join(d, e.name); if (e.isDirectory()) walk(f); else if (/^rollout-.*\.jsonl$/u.test(e.name)) rollouts.push(f); } };
+  walk(sessionsDir);
+  evidence.vds.rollouts = rollouts.map((f) => {
+    const recs = fs.readFileSync(f, "utf8").split("\n").filter(Boolean).map((l) => { try { return JSON.parse(l); } catch { return null; } }).filter(Boolean);
+    const meta = recs.find((r) => r.type === "session_meta")?.payload ?? {};
+    const models = [...new Set(recs.filter((r) => r.type === "turn_context").map((r) => r.payload?.model))];
+    const calls = recs.filter((r) => r.type === "response_item" && /call$/u.test(r.payload?.type ?? "")).map((r) => r.payload?.name ?? r.payload?.type);
+    return { file: path.basename(f), modelProvider: meta.model_provider ?? null, models, turns: recs.filter((r) => r.type === "turn_context").length, calls: calls.slice(0, 20) };
+  });
+  evidence.vds.harnessLog = logMatches(/codex|harness/iu).filter((l) => !/card-phase/u.test(l)).slice(0, 25).map((l) => redact(l.slice(14)).slice(0, 300));
+  check("turns ran on the codex runtime with DeepSeek (rollouts with model_provider deepseek)", evidence.vds.rollouts.some((r) => r.modelProvider === "deepseek"), { rollouts: evidence.vds.rollouts.length });
+}
 evidence.failure = failure ?? null;
 evidence.ok = !failure && evidence.checks.length > 0 && evidence.checks.every((c) => c.ok);
 console.log(JSON.stringify(evidence, null, 1));
