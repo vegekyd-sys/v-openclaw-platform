@@ -554,4 +554,10 @@ if (RUNTIME === "vds") {
 evidence.failure = failure ?? null;
 evidence.ok = !failure && evidence.checks.length > 0 && evidence.checks.every((c) => c.ok);
 console.log(JSON.stringify(evidence, null, 1));
+// A second copy outside the run directory (removed after the run), so the result survives a dropped ssh session.
+try {
+  const dir = "/var/tmp/feishu-lane-release";
+  fs.mkdirSync(dir, { recursive: true, mode: 0o700 });
+  fs.writeFileSync(path.join(dir, `${new Date(T_START).toISOString().replace(/[:.]/gu, "-")}-${RUNTIME}-${PHASE}-${SLEEP_S}s.json`), JSON.stringify(evidence, null, 1), { mode: 0o600 });
+} catch {}
 process.exitCode = evidence.ok ? 0 : 1;
