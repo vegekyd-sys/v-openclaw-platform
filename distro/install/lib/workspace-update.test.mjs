@@ -94,7 +94,7 @@ test('dry run writes nothing', (t) => {
 test('an unmanaged copy of a heading the release now manages is dropped, once', () => {
   const h = '## 重任务（视频剪辑、转码、批量渲染）——这台机器不扛';
   const sec = (body) => `<!-- v-distro:begin resources -->\n${body}\n<!-- v-distro:end resources -->`;
-  const next = `# Rules\n${sec('## 资源与等待\n- 重任务不压垮这台机器\n' + h + '\npackaged')}\n`;
+  const next = `# Rules\n${sec('## 资源与等待\n- 重任务交给计算节点\n' + h + '\npackaged')}\n`;
   const cur = `${next}\n${h}\nhand written\n\n## 主人和你后加的规则\nkeep me\n`;
   const d = dedupeUnmanaged(cur, next, [h]);
   assert.deepEqual(d.removed, [h]);
@@ -106,15 +106,15 @@ test('an unmanaged copy of a heading the release now manages is dropped, once', 
   // A heading inside the markers is managed text, never removed by this.
   assert.deepEqual(dedupeUnmanaged(next, next, [h]).removed, []);
   // The packaged rule may be a bullet, not the same heading: replacedBy names the sentence instead.
-  const bullet = `# Rules\n${sec('## 资源与等待\n- 重任务不压垮这台机器\npackaged')}\n`;
-  const d2 = dedupeUnmanaged(cur, bullet, [{ heading: h, replacedBy: '重任务不压垮这台机器' }]);
+  const bullet = `# Rules\n${sec('## 资源与等待\n- 重任务交给计算节点\npackaged')}\n`;
+  const d2 = dedupeUnmanaged(cur, bullet, [{ heading: h, replacedBy: '重任务交给计算节点' }]);
   assert.deepEqual(d2.removed, [h]);
   assert.doesNotMatch(d2.text, /hand written/);
   assert.deepEqual(dedupeUnmanaged(cur, bullet, [{ heading: h, replacedBy: '没进包的句子' }]).removed, []);
   // 小顾机器上 15:03 又把这节改成了另一个标题；两个都要认。
   const h2 = '## 重任务交给计算节点（与 V 的 Resource-Aware Execution 同款）';
   const cur2 = `${next}\n${h2}\nhand written\n`;
-  assert.deepEqual(dedupeUnmanaged(cur2, next, [{ heading: h2, replacedBy: '重任务不压垮这台机器' }]).removed, [h2]);
+  assert.deepEqual(dedupeUnmanaged(cur2, next, [{ heading: h2, replacedBy: '重任务交给计算节点' }]).removed, [h2]);
 });
 
 test('workspace update reports the dedupe and leaves one copy', (t) => {
@@ -124,12 +124,12 @@ test('workspace update reports the dedupe and leaves one copy', (t) => {
   const sec = (body) => `<!-- v-distro:begin resources -->\n${body}\n<!-- v-distro:end resources -->`;
   put(base, { 'AGENTS.md': `# Rules\n${sec('old')}\n` });
   put(ws, { 'AGENTS.md': `# Rules\n${sec('old')}\n\n${h}\nmanual\n` });
-  put(next, { 'AGENTS.md': `# Rules\n${sec('new\n- 重任务不压垮这台机器')}\n` });
-  const p = { sections: ['AGENTS.md'], dedupe: { 'AGENTS.md': [{ heading: h, replacedBy: '重任务不压垮这台机器' }] } };
+  put(next, { 'AGENTS.md': `# Rules\n${sec('new\n- 重任务交给计算节点')}\n` });
+  const p = { sections: ['AGENTS.md'], dedupe: { 'AGENTS.md': [{ heading: h, replacedBy: '重任务交给计算节点' }] } };
   const r = updateWorkspace({ workspace: ws, baseDir: base, nextDir: next, policy: p });
   const text = fs.readFileSync(path.join(ws, 'AGENTS.md'), 'utf8');
   assert.deepEqual(r.deduped, [{ path: 'AGENTS.md', removed: [h] }]);
   assert.doesNotMatch(text, /manual/);
   assert.equal(text.split(h).length - 1, 0, 'the hand-written heading is gone');
-  assert.match(text, /重任务不压垮这台机器/, 'the packaged rule is there');
+  assert.match(text, /重任务交给计算节点/, 'the packaged rule is there');
 });

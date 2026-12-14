@@ -22,19 +22,7 @@
 
 1. 本工作区的 Skill（`skills/`）——有对口 Skill 先读 SKILL.md 再动手。
 2. OpenClaw 原生工具：read / write / edit / exec、`memory_search`、`web_search`、`web_fetch`、`message`、`sessions_spawn`（子 agent）、`sessions_send`（跨会话）、定时任务（cron）。
-3. 命令行工具：`python3`、`git`、`node`、`npx`、`lark-cli`、`ffmpeg`（视 Skill 需要）。`ffmpeg` 是重任务，先按 AGENTS.md「重任务不压垮这台机器」选做法；必须本机渲染时照这个写（在工作区根目录跑）：
-   ```bash
-   W=artifacts-out/<任务名>; mkdir -p "$W/proxy" "$W/seg"
-   free -g          # available 低于 8 就先别跑
-   # 1) 每段原片单独转 720p 代理，一次一段
-   ffmpeg -nostdin -i 原片01.mp4 -vf "scale=-2:720" -c:v libx264 -preset veryfast -crf 23 -threads 2 -c:a aac "$W/proxy/01.mp4"
-   # 2) 按剪辑表一段一段出片段，每条命令的 -i 不超过 4 个原片
-   ffmpeg -nostdin -ss 12.0 -t 3.5 -i 原片01.mp4 -vf "scale=1080:1920:force_original_aspect_ratio=decrease,pad=1080:1920:(ow-iw)/2:(oh-ih)/2" -r 30 -c:v libx264 -preset veryfast -crf 20 -threads 2 -c:a aac -ar 48000 "$W/seg/001.mp4"
-   # 3) 片段参数一致，用 concat 拼起来，不再解码原片
-   for f in "$W"/seg/*.mp4; do echo "file '$PWD/$f'"; done > "$W/list.txt"
-   ffmpeg -nostdin -f concat -safe 0 -i "$W/list.txt" -c copy "$W/成片.mp4"
-   ```
-   长任务隔一会儿看一次 `free -g` 和进度；被 `Killed`（退出码 137）就是超了网关的内存上限，减段数、降分辨率再来。
+3. 命令行工具：`python3`、`git`、`node`、`npx`、`lark-cli`、`ffmpeg`（视 Skill 需要）。`ffmpeg` 是重任务，按 AGENTS.md「重任务交给计算节点（与 V 的 Resource-Aware Execution 同款）」处理。
 <!-- v-distro:end priorities -->
 
 <!-- v-distro:begin memory-search -->
