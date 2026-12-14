@@ -4,10 +4,10 @@ import os from 'node:os';
 import assert from 'node:assert/strict';
 import {fileURLToPath} from 'node:url';
 import {execFileSync} from 'node:child_process';
-import {assertMappings,assertExtraSnapshotRoot,pruneSnapshots,diskUsage,pressure,writeJsonAtomic} from './core.mjs';
+import {assertMappings,assertExtraSnapshotRoot,pruneSnapshots,diskUsage,pressure,writeJsonAtomic,withBindState} from './core.mjs';
 import {prunePackageCaches} from './package-cache.mjs';
 
-const policy=JSON.parse(fs.readFileSync(new URL('./policy.json',import.meta.url),'utf8'));
+const policy=withBindState(JSON.parse(fs.readFileSync(new URL('./policy.json',import.meta.url),'utf8')));
 assert.equal(os.hostname(),policy.host);assert.equal(process.getuid(),0);
 assert(['--audit','--apply'].includes(process.argv[2]));
 const apply=process.argv[2]==='--apply';
@@ -15,7 +15,7 @@ const apply=process.argv[2]==='--apply';
 if(apply)assert.equal(process.env.V_STORAGE_LOCK_HELD,'1','Apply requires the installed locking service');
 const status={version:1,checkedAt:new Date().toISOString(),mode:apply?'apply':'audit',actions:[],skipped:[]};
 try{
-  assertMappings(policy,{allowReadOnlyDiskRoot:true});status.mountsHealthy=true;
+  assertMappings(policy,{allowReadOnlyDiskRoot:true});status.mountsHealthy=true;status.mappingsChecked=policy.mappings.length;
   status.before={root:diskUsage('/'),data:diskUsage(policy.diskRoot)};
   status.level=pressure(policy,status.before.root,status.before.data);
   const ageHours=status.before.data.percent>=policy.warningPercent?policy.cachePressureAgeHours:policy.cacheMaxAgeHours;

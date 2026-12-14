@@ -255,12 +255,15 @@ class ToT1(Base):
         src = self.tmp / "work"
         dest = self.tmp / "disk1"
         dest.mkdir()
-        write(src / "old/a.bin", os.urandom(5000), age=20 * DAY, now=self.now)
-        age_tree(src / "old", 20 * DAY, self.now)
+        write(src / "old/a.bin", os.urandom(5000), age=8 * DAY, now=self.now)
+        age_tree(src / "old", 8 * DAY, self.now)
+        write(src / "week/c.bin", b"c", age=6 * DAY, now=self.now)
+        age_tree(src / "week", 6 * DAY, self.now)
         write(src / "new/b.bin", b"b")
-        cat = {"name": "work", "root": str(src), "action": "to-t1", "dest": str(dest), "min_age_days": 14}
+        cat = {"name": "work", "root": str(src), "action": "to-t1", "dest": str(dest), "min_age_days": 7}
         r = A.run(self.policy([cat]), self.now)
         self.assertEqual(r["moved"], ["work:old: moved"])
+        self.assertFalse(os.path.islink(src / "week"), "6 days is under the 7-day threshold")
         self.assertEqual(os.readlink(src / "old"), str(dest / "old"))
         self.assertEqual((src / "old/a.bin").stat().st_size, 5000)
         self.assertFalse(os.path.islink(src / "new"))
@@ -316,13 +319,179 @@ class BoundToT1(Base):
         src = self.tmp / "work"
         dest = self.tmp / "disk1"
         dest.mkdir()
-        write(src / "proj/a.bin", b"a", age=20 * DAY, now=self.now)
-        age_tree(src / "proj", 20 * DAY, self.now)
-        cat = {"name": "work", "root": str(src), "action": "to-t1", "dest": str(dest), "min_age_days": 14}
+        write(src / "proj/a.bin", b"a", age=8 * DAY, now=self.now)
+        age_tree(src / "proj", 8 * DAY, self.now)
+        cat = {"name": "work", "root": str(src), "action": "to-t1", "dest": str(dest), "min_age_days": 7}
         self.enterContext(mock.patch.object(A, "tier_of", side_effect=lambda p: "T1" if str(p).endswith("proj") else "T0"))
         r = A.run(self.policy([cat]), self.now)
         self.assertEqual(r["skipped"], ["work:proj: skip-already-on-t1"])
         self.assertFalse(os.path.islink(src / "proj"))
+
+
+POLICY = os.path.join(HERE, "..", "scripts", "v-storage", "policy.json")
+
+
+class ShippedPolicy(unittest.TestCase):
+    def setUp(self):
+        self.cats = {c["name"]: c for c in json.loads(Path(POLICY).read_text())["archive"]["categories"]}
+
+    def test_work_moves_after_a_week(self):
+        # 14 -> 7 on 2026-12-14 (Tianyi): the system disk had 8.3 GB left that evening.
+        self.assertEqual(self.cats["work"]["min_age_days"], 7)
+        self.assertEqual(self.cats["work"]["action"], "to-t1")
+
+    def test_codex_rollout_months_are_bound_to_the_data_disk(self):
+        c = self.cats["codex-sessions"]
+        self.assertEqual(c["action"], "bind-t1")
+        self.assertEqual(c["root"], "/home/openclaw/.openclaw/agents/makaron/agent/codex-home/sessions")
+        self.assertEqual(c["group"], "month-dir")
+        self.assertNotIn("bind_prefix", c, "names codex-sessions-YYYY-MM, like the 12-14 batch")
+
+    def test_v_archive_runs_in_the_host_mount_namespace(self):
+        """bind-t1 mounts from inside v-archive.service; any of these would hide the mount
+        from everything else (or make /etc/fstab read-only)."""
+        unit = Path(HERE, "..", "systemd", "v-archive.service").read_text()
+        for key in ("PrivateMounts", "PrivateTmp", "ProtectSystem", "ProtectHome", "ReadOnlyPaths",
+                    "ReadWritePaths", "InaccessiblePaths", "TemporaryFileSystem", "BindPaths", "MountFlags",
+                    "PrivateDevices", "ProtectKernel", "User="):
+            self.assertNotIn(key, unit)
+
+
+class FakeBind:
+    """bind_move as seen by archive.py: state in memory, copy/cutover/purge recorded."""
+
+    def __init__(self, tmp):
+        self.state, self.calls = {}, []
+        self.binds = {"dest_root": str(tmp / "disk1/t0"), "trash_root": str(tmp / "trash"), "items": []}
+        self.held = {}
+        self.Abort = type("Abort", (Exception,), {})
+        self.fail_cutover = None
+
+    def load_binds(self):
+        return self.binds, {}
+
+    def load_state(self):
+        return json.loads(json.dumps(self.state))
+
+    def save_state(self, st):
+        self.state = st
+
+    def make_item(self, binds, name, path, user=None):
+        return {"name": name, "path": path, "dest": os.path.join(binds["dest_root"], name), "trash_root": binds["trash_root"]}
+
+    def holders(self, path):
+        return self.held.get(path, [])
+
+    def cmd_copy(self, item):
+        self.calls.append(("copy", item["name"]))
+        self.state[item["name"]] = {"state": "copied", "path": item["path"], "dest": item["dest"]}
+
+    def cmd_cutover(self, item, tries, interval, lock):
+        self.calls.append(("cutover", item["name"], lock))
+        if self.fail_cutover:
+            self.state[item["name"]]["state"] = "copied"
+            raise self.fail_cutover
+        self.state[item["name"]].update({"state": "live", "trash": "/trash/" + item["name"], "cutoverAt": int(time.time())})
+
+    def purge_trash(self, item, min_age):
+        self.calls.append(("purge", item["name"], min_age))
+        rec = self.state[item["name"]]
+        if time.time() - rec["cutoverAt"] < min_age:
+            return None
+        rec["trashPurgedAt"] = int(time.time())
+        return 25 * 10 ** 9
+
+
+class BindMonths(Base):
+    def setUp(self):
+        super().setUp()
+        self.root = self.tmp / "codex-home/sessions"
+        self.cat = {"name": "codex-sessions", "root": str(self.root), "action": "bind-t1", "group": "month-dir",
+                    "min_age_days": 3, "min_bytes": 1000}
+        for month in ("2026/06", "2026/11", "2026/12"):
+            write(self.root / month / "30/rollout-a.jsonl", b"x" * 5000)
+        write(self.root / "2026/08/31/rollout-small.jsonl", b"x" * 10)  # under min_bytes
+        write(self.root / "2026/13/01/x.jsonl", b"x" * 5000)  # not a month
+        write(self.root / "2026/notes.txt", b"x")
+        self.fake = FakeBind(self.tmp)
+        self.enterContext(mock.patch.object(A, "bind_move", self.fake))
+        self.enterContext(mock.patch.object(A, "lsof_pids", return_value=[]))
+        self.enterContext(mock.patch.object(A, "tier_of", return_value="T0"))
+        self.mounted = set()
+        self.enterContext(mock.patch.object(A.os.path, "ismount", side_effect=lambda p: str(p) in self.mounted))
+        # 2027-01-02 12:00 CST: December is over but not 3 days past
+        self.jan2 = A.datetime.datetime(2027, 1, 2, 12, tzinfo=A.TZ).timestamp()
+
+    def run_at(self, now, dry=False):
+        return A.run(self.policy([self.cat]), now, dry=dry)
+
+    def test_month_dirs(self):
+        self.assertEqual([m for m, _ in A.month_dirs(str(self.root))], ["2026-06", "2026-08", "2026-11", "2026-12"])
+
+    def test_months_qualify_once_over_and_min_age_days_past(self):
+        r = self.run_at(self.jan2)
+        self.assertEqual([c[1] for c in self.fake.calls if c[0] == "copy"], ["codex-sessions-2026-06", "codex-sessions-2026-11"])
+        self.assertEqual(r["errors"], [])
+        self.assertEqual(len(r["moved"]), 2)
+        jan4 = A.datetime.datetime(2027, 1, 4, 0, 1, tzinfo=A.TZ).timestamp()
+        self.fake.calls.clear()
+        self.mounted.update(str(self.root / m) for m in ("2026/06", "2026/11"))
+        self.run_at(jan4)
+        self.assertEqual([c[1] for c in self.fake.calls if c[0] == "copy"], ["codex-sessions-2026-12"])
+
+    def test_cutover_reuses_the_archive_lock_and_records_the_category(self):
+        self.run_at(self.jan2)
+        self.assertIn(("cutover", "codex-sessions-2026-11", False), self.fake.calls)
+        rec = self.fake.state["codex-sessions-2026-11"]
+        self.assertEqual(rec["category"], "codex-sessions")
+        self.assertEqual(rec["dest"], str(self.tmp / "disk1/t0/codex-sessions-2026-11"))
+
+    def test_bound_small_and_held_months_are_left_alone(self):
+        self.mounted.add(str(self.root / "2026/06"))
+        nov = str(self.root / "2026/11")
+        self.fake.held[nov] = [(4242, "codex", "fd", nov + "/30/rollout-a.jsonl")]
+        r = self.run_at(self.jan2)
+        self.assertEqual([c for c in self.fake.calls if c[0] == "copy"], [])
+        self.assertIn("codex-sessions:2026-11: held open by ['4242 codex']", r["skipped"])
+        self.fake.held.clear()
+        with mock.patch.object(A, "lsof_pids", return_value=[777]):
+            r = self.run_at(self.jan2)
+        self.assertIn("codex-sessions:2026-11: held open by ['777 lsof']", r["skipped"])
+        self.assertEqual([c for c in self.fake.calls if c[0] == "copy"], [])
+
+    def test_dry_run_changes_nothing(self):
+        r = self.run_at(self.jan2, dry=True)
+        self.assertEqual(self.fake.calls, [])
+        self.assertEqual(self.fake.state, {})
+        self.assertEqual([x.split(" ")[0] for x in r["moved"]], ["codex-sessions:2026-06", "codex-sessions:2026-11"])
+
+    def test_failed_cutover_is_an_error_and_the_run_goes_on(self):
+        self.fake.fail_cutover = self.fake.Abort("still held open after 3 tries")
+        r = self.run_at(self.jan2)
+        self.assertEqual(len(r["errors"]), 2)
+        self.assertEqual(r["moved"], [])
+        self.assertEqual(self.fake.state["codex-sessions-2026-11"]["state"], "copied")
+
+    def test_original_is_deleted_by_a_later_run_after_the_cool_off(self):
+        self.run_at(self.jan2)
+        self.mounted.update(str(self.root / m) for m in ("2026/06", "2026/11"))
+        self.fake.calls.clear()
+        r = self.run_at(self.jan2 + 3600)
+        self.assertEqual(r["deleted"], [], "cool_hours (24) not over")
+        self.assertIn(("purge", "codex-sessions-2026-11", 24 * 3600), self.fake.calls)
+        for rec in self.fake.state.values():
+            rec["cutoverAt"] -= 25 * 3600
+        r = self.run_at(self.jan2 + 25 * 3600)
+        self.assertEqual(sorted(r["deleted"]), ["codex-sessions:codex-sessions-2026-06 original 25.0 GB",
+                                                "codex-sessions:codex-sessions-2026-11 original 25.0 GB"])
+        self.fake.calls.clear()
+        self.run_at(self.jan2 + 26 * 3600)
+        self.assertEqual([c for c in self.fake.calls if c[0] == "purge"], [], "purged once")
+
+    def test_hand_moved_months_are_never_purged(self):
+        self.fake.state["codex-sessions-2026-10"] = {"state": "live", "adoptedAt": 1, "path": "/p", "dest": "/d"}
+        self.run_at(self.jan2)
+        self.assertNotIn("codex-sessions-2026-10", [c[1] for c in self.fake.calls if c[0] == "purge"])
 
 
 if __name__ == "__main__":

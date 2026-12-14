@@ -1,6 +1,6 @@
 # V 系统盘大目录挪到数据盘：盘点与方案（2026-12-02）
 
-状态：第一批（D 类删除 + 模型缓存、output-alt、workspace/tmp 三项在线迁移）已于 2026-12-02 执行完，见文末「执行记录」。其余各批待 Tianyi 批准。
+状态：第一批（D 类删除 + 模型缓存、output-alt、workspace/tmp 三项在线迁移）已于 2026-12-02 执行完，见文末「执行记录」。第二批（Codex rollout 9–11 月、work 7 天门槛、7 个冷目录）2026-12-14 手工执行，之后转成 git 里的规则，见「执行记录（2026-12-14 CST）」。其余待 Tianyi 批准。
 
 数据来源：2026-12-02 20:30–21:00 CST 在 V 上只读测得。`df`/`findmnt`/`sar`；对具体目录做 `ionice -c3 nice -n19 du -xsh`，深度一到两层；用 `find -mtime -7` 统计 7 天新增；读一遍 `/proc/*/{fd,cwd,maps}`，看谁打开了哪个目录；参考 `/var/lib/v-storage-flow/history.jsonl`。G 指 GiB。
 
@@ -242,3 +242,70 @@ Tianyi 批准的第一批：删除 D 类两份库副本，在线挪模型缓存�
 **回滚**：在 V 上执行 `sudo /opt/v-storage/bind_move.py rollback <名字>`。它会把切换后写进副本的内容同步回 trash，然后 umount、删掉对应的 fstab 两行，再把 trash 改名回原路径。数据盘上的副本保留不删。
 
 **follow-up**：`ops/v-storage-governance/policy.json` 已把三个挂载加进 `mappings`。governance 每天 04:00 会校验挂载来源和 inode，挂载丢了就告警。已在 V 上用部署中的 `assertMappings` 对候选 policy 跑过，通过。
+
+---
+
+## 执行记录（2026-12-14 CST）
+
+Tianyi 当晚批准：「同意你的所有建议，删除的东西风险低就删掉」，并同意把这批做法定成长期规则。20:23–20:39 由 Monitor 会话手工执行，系统盘可用 **8.3G → 94G**。
+
+### 挪了什么
+
+| 项 | 原路径 | 现在的位置（数据盘） | 大小 | 方式 |
+|---|---|---|---|---|
+| Codex rollout 9、10、11 月 | `~/.openclaw/agents/makaron/agent/codex-home/sessions/2026/{09,10,11}` | `t0/codex-sessions-2026-{09,10,11}` | 1.6 + 4.8 + 25 GB | 按月目录 bind 挂回原路径。当时没有进程持有其中的文件，不用停机 |
+| work 里 7 天没动的项目 | `workspace/work/*` | `/srv/openclaw-data/disk1/work-archive` | 616 项，约 40 GB | 用临时 policy 副本（`V_STORAGE_POLICY=`，只含 work 类，`min_age_days` 7）跑了一次 v-archive，原位置留软链 |
+| 7–10 月以后没动过的 7 个目录 | `/srv/openclaw-data/disk/openclaw-storage/media`、`/srv/openclaw-data/disk/openclaw-storage/cold-migrated`、`/home/openclaw/.makaron-ad-creator`、`/home/openclaw/ppt-master`、`/srv/vlab-gpt-live`、`/home/openclaw/.openclaw/memory`、`/home/openclaw/.openclaw/worktrees` | `t0/rootmove/<原路径去掉开头的 /，其余 / 换成 _>` | 共约 16 GB | bind 挂回原路径 |
+
+`t0` 指 `/srv/openclaw-data/disk1/openclaw/t0`。手工脚本的步骤是：rsync → 清单比对 → lsof → 把原件挪开 → bind → 再同步一次、再比对一次 → 删除原件。**没有用 `bind_move.py`**，所以留下三处与 git 不一致：
+
+- fstab 新增的 10 行没有 `# v-bind-move:<名字>` 标记行（备份 `/etc/fstab.bak-20261214*`）；
+- 这 10 项不在 `scripts/v-storage/policy.json` 的 `binds.items` 里，也不在 `/var/lib/v-bind-move/state.json` 里，`bind_move.py status/verify` 看不到它们；
+- 不在 v-storage-governance 的 `mappings` 里，每天 04:00 的挂载校验不覆盖它们。
+
+另外，20:5x 只读查看（在私有 mount namespace 里卸下挂载再看）发现：这 10 个挂载点下面的空目录都是空的，但**没有设不可变标志**。`bind_move.py` 切换时会设这个标志：一旦开机时数据盘没挂上，往这些路径写会直接失败，而不是悄悄写满系统盘。
+
+### 没挪什么，为什么
+
+| 项 | 大小 | 原因 |
+|---|---|---|
+| `agents/v-codex` | 7.2G | 一个在跑的 Codex 进程开着它的库 |
+| `agents/makaron/sessions` | 14G | Gateway 会往里写删除归档。跨盘的 rename 会报 EXDEV，所以要等一次 Gateway 停机窗口（即第 3 节 B 批） |
+| `/var/lib/v-voice-candidates` | 14G | 语音线正在跑的候选服务就在这里 |
+
+### workspace/tmp 的 14 天清理为什么还没开始删
+
+`workspace/tmp` 的 tmpfiles 规则是 `cmBM:14d`：文件的 mtime 和 ctime 都超过 14 天才删。12-02 用 `bind_move.py` 把它挪到数据盘时，rsync 写出的每个新文件 ctime 都是那一刻，所以规则要到 **12-16** 才会开始删东西。这是预期行为，不是规则失效。以后每挪一次，都会重新开始计这 14 天。
+
+盘点时注意：对挂载点本身 `du -sx` 统计的是数据盘上的内容。当晚曾因此把 `workspace/tmp` 的 50G 算进了系统盘。先用 `findmnt` 看清哪些是 bind 挂载，再盘点。
+
+### 变成长期规则（PR，见下方 apply 步骤）
+
+1. **登记这 10 个挂载**：`policy.json` 的 `binds.items` 加 10 项，名字是 `codex-sessions-2026-{09,10,11}`、`storage-media`、`storage-cold-migrated`、`makaron-ad-creator`、`ppt-master`、`vlab-gpt-live`、`openclaw-memory`、`openclaw-worktrees`。item 新增可选的 `dest` 字段（相对 `dest_root`），用来对上 `rootmove/...` 这样的目录名；`vlab-gpt-live` 的属主是同名用户，所以写了 `"user"`。测试逐字节比对：policy 生成的 fstab 行与 V 上当晚那 10 行完全一致。
+2. **`bind_move.py adopt <名字>`**：接管手工建的 bind 挂载。它要求挂载来源正确、可读写，fstab 里已有与 cutover 完全相同的那一行，挂载点下面的目录是空的；满足后只做三件事：在那一行上方插入标记行（先备份 fstab），给挂载点下的空目录设不可变标志（在私有 mount namespace 里做，不影响主机的挂载），在 state 里记为 live。它不写 fstab 挂载行，也不碰数据；可以重复执行。adopt 的项没有 trash，所以 `rollback` 不可用；`verify` 只检查挂载本身和 fstab 标记。
+3. **governance**：`mappings` 加这 10 项。另外读 `/var/lib/v-bind-move/state.json`，凡是 live 状态、又不在 `mappings` 里的项（也就是下面 v-archive 自动挪的月份），一并校验。2026-12-14 21:0x 在 V 上照 unit 的沙箱（`ProtectSystem=strict`、`ProtectHome=read-only`、`PrivateTmp=true`，`ReadWritePaths` 原样照抄）对新 policy 跑 `--audit`：`mountsHealthy=true`，共校验 15 个挂载。
+4. **work 门槛 14 → 7 天**。
+5. **Codex rollout 按月自动挪**（v-archive 的 `codex-sessions` 类别，`action: bind-t1`）：
+   - 对象是 `codex-home/sessions/YYYY/MM` 月目录；整个月结束后再过 `min_age_days`（3）天才算到期，例如 12 月要等 2027-01-04 那一次 02:10 的运行；小于 `min_bytes`（1 GB）的月份不挪（目前的 06、08 月各几十 MB）。
+   - 只有在没有任何进程持有其中文件时才挪：先读 `/proc` 的 fd、cwd、mmap（`bind_move.holders`），再跑一次 `lsof +D`。任何一项有结果就跳过，第二天再试。这就解决了第 3 节 B1 担心的问题：切换时如果有进程开着旧文件，追加的内容会写到旧 inode 上丢掉；现在有人开着就根本不切。旧线程以后被恢复时按路径打开文件，走的就是新挂载。
+   - 挪法与 `bind_move.py copy` + `cutover` 完全一样，名字是 `codex-sessions-YYYY-MM`，fstab 带标记行，任一步失败会自动回滚。v-archive 本身已持有归档锁，所以 cutover 不再单独加锁。
+   - 原件先放进 `/var/lib/v-t0-trash/<日期>/`。至少 `cool_hours`（24 小时）之后的某次运行里，先把切换后误写进原件的内容补到数据盘，再完整对账一次（文件数、软链数、itemize、抽样 sha256、属主读写），对账干净而且没人持有原件，才删除原件。原件里如果有不可变或只追加的文件，就不删，留给人处理。
+   - 这样挪走的项只记在 state 里，`bind_move.py status/verify/rollback <名字>` 同样能处理（rollback 要在原件删除之前做）。
+   - 条件解读：任务里说的「至少满一个月」，这里理解成「整个月已经过完」。12 月一个月约 45G，比 12-14 手工挪 11 月时的做法只多等 3 天。要更保守，把 `min_age_days` 改成 31 即可。
+
+### 在 V 上应用（只能在 PR 合入 dev 之后、由有权限的人执行）
+
+```bash
+# 1. 先看：暂存新代码跑 --check / --report / archive --dry-run，不改任何东西
+scripts/install-v-storage.sh v --dry-run
+# 2. 安装 v-storage（bind_move.py、archive.py、policy.json；timer 不变）
+scripts/install-v-storage.sh v
+# 3. 一次性：接管 12-14 手工建的 10 个挂载（只加 fstab 标记行、设不可变标志、写 state）
+ssh v 'for n in codex-sessions-2026-09 codex-sessions-2026-10 codex-sessions-2026-11 storage-media storage-cold-migrated makaron-ad-creator ppt-master vlab-gpt-live openclaw-memory openclaw-worktrees; do sudo /opt/v-storage/bind_move.py adopt "$n" || break; done; sudo /opt/v-storage/bind_move.py status; sudo findmnt --verify 2>&1 | tail -3'
+# 4. governance：先 plan（diff + 只读 audit），再 --apply
+scripts/install-v-storage-governance.sh v
+scripts/install-v-storage-governance.sh v --apply
+```
+
+第 3 步之后，`grep -c '^# v-bind-move:' /etc/fstab` 应为 13；`/var/lib/v-bind-move/fstab.<名字>.<时间>` 是每次改动前的 fstab 备份。
+

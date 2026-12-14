@@ -4,7 +4,7 @@ import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
-import { assertExtraSnapshotRoot, eligibleSnapshot, inspectTree, pruneSnapshots } from '../ops/v-storage-governance/core.mjs';
+import { assertExtraSnapshotRoot, eligibleSnapshot, inspectTree, mappingsFromBindState, pruneSnapshots, withBindState } from '../ops/v-storage-governance/core.mjs';
 
 const OLD = Date.now() / 1000 - 5 * 24 * 3600;
 const deadPid = 999_999_001;
@@ -106,4 +106,35 @@ test('an extra root must be a real directory owned by the service user', () => {
   fs.symlinkSync(real, link);
   assert.throws(() => assertExtraSnapshotRoot(link, { uid: process.getuid() }), /canonical/);
   assert.throws(() => assertExtraSnapshotRoot('relative/dir', { uid: process.getuid() }), /absolute/);
+});
+
+test('every bind_move item in the storage policy is a checked governance mapping', () => {
+  const gov = JSON.parse(fs.readFileSync(new URL('../ops/v-storage-governance/policy.json', import.meta.url), 'utf8'));
+  const binds = JSON.parse(fs.readFileSync(new URL('../scripts/v-storage/policy.json', import.meta.url), 'utf8')).binds;
+  const byOriginal = new Map(gov.mappings.map((m) => [m.original, m]));
+  for (const item of binds.items) {
+    const m = byOriginal.get(item.path);
+    assert(m, `no governance mapping for ${item.name}`);
+    assert.equal(m.destination, path.join(binds.dest_root, item.dest ?? item.name), item.name);
+    assert.equal(m.name, `t0-${item.name}`);
+  }
+  assert.equal(new Set(gov.mappings.map((m) => m.name)).size, gov.mappings.length, 'names are unique');
+  assert.equal(gov.bindMoveState, '/var/lib/v-bind-move/state.json');
+});
+
+test('live bind_move state entries not in the policy are checked too', () => {
+  const policy = { bindMoveState: '/state.json', mappings: [{ name: 't0-huggingface', original: '/h', destination: '/d/h', aliases: [] }] };
+  const state = {
+    huggingface: { state: 'live', path: '/h', dest: '/d/h' },
+    'codex-sessions-2027-01': { state: 'live', category: 'codex-sessions', path: '/s/2027/01', dest: '/d/codex-sessions-2027-01' },
+    'codex-sessions-2027-02': { state: 'copied', path: '/s/2027/02', dest: '/d/codex-sessions-2027-02' },
+  };
+  const merged = withBindState(policy, { read: () => JSON.stringify(state) });
+  assert.deepEqual(merged.mappings.map((m) => m.name), ['t0-huggingface', 'bind-codex-sessions-2027-01']);
+  assert.deepEqual(merged.mappings[1], { name: 'bind-codex-sessions-2027-01', original: '/s/2027/01', destination: '/d/codex-sessions-2027-01', aliases: [] });
+  assert.equal(policy.mappings.length, 1, 'input policy untouched');
+  const missing = withBindState(policy, { read: () => { throw Object.assign(new Error('x'), { code: 'ENOENT' }); } });
+  assert.equal(missing.mappings.length, 1);
+  assert.throws(() => withBindState(policy, { read: () => '{' }), 'a corrupt state file fails the audit instead of skipping checks');
+  assert.equal(mappingsFromBindState(policy, null).length, 0);
 });
