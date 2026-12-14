@@ -234,6 +234,26 @@ node --test distro/build/build.test.mjs distro/install/lib/*.test.mjs distro/ins
 **不要在工作站上起 Gateway 或用 Docker 跑 x86 模拟**：2026-11-27 这样做把一台 24 GB 的 Mac 拖死了，而且
 模拟下 systemd 根本启动不了服务。安装冒烟只在测试机上跑：`distro/build/smoke/smoke.sh <ssh 主机> install …`。
 
+## 验收记录（2026-12-14，正式版 `distro-2026.12.14-memory-guard.1`）
+
+车脉 12-14 13:29：小顾用一个 ffmpeg 同时解码 33 段 HEVC 1728×3072 60fps 原片，32G 机器内存打满；网关 unit 没有 MemoryHigh/MemoryMax、swap 只有 1.9G、没开 oomd，系统 thrash 到 SSH 进不去。Tianyi 要求照 V 的做法把防护做进安装包。这一版同时带上 `allowBots` 和去掉 `V_ACCESS=owner`（同一天 A2A 排查的两个提交）。
+
+- tag `distro-2026.12.14-memory-guard.1`，dev 合并提交 `ed21629c`，PR #805。
+- 从 tag 构建两次：tarSha256 `1fa4c7daaeac03be2d569381a7f76cee3270654a2f561b5d4709e32b193b26ac` 两次一致（第二次 `tarSha256 OK`）。tgzSha256 `c249d7588d1f1f28e468baefde4187f2b81012d9fb04dcb1824758d626925a56`；别的机器构建出的 tgz 可能不同，以各自构建为准。
+- 测试机：腾讯云首尔，4 核 7.4G，从客户当前版本 `2026.12.08-agent-root.2` 升级；先造出小顾的状态（`systemctl set-property` 写 5G High/6G Max，再在 `v-distro:end resources` 后手写「## 重任务交给计算节点（与 V 的 Resource-Aware Execution 同款）」），跑正式包 `update.sh --probe`。
+
+| 项目 | 结果 |
+| --- | --- |
+| `update.sh --probe` | 退出码 0，最后一行 `Updated 2026.12.08-agent-root.2 -> 2026.12.14-memory-guard.1`；两行 `fingerprint-compare` 都是 `ok:true`（2439 个文件；第二行 `running:true`，`changedWhileRunning:1` 是测试后台写入的 `state/fp-test-writer.log`） |
+| 内存上限 | `MemoryHigh=infinity`、`MemoryMax=5994708992`、`MemorySwapMax=0`、`OOMPolicy=continue`；cgroup `memory.max` 相同；`system.control` 两个临时文件已备份到 `/var/lib/v-distro/system.control-backup/` 后删除 |
+| 重任务规则 | AGENTS.md 里「## 重任务交给计算节点（与 V 的 Resource-Aware Execution 同款）」只有 1 个（系统段内）；标记段外两个手写标题 0 个；`720p`、`artifacts-out`、`makaron-cli analyze`、`重任务不压垮这台机器` 都是 0 个；TOOLS.md 里本机渲染命令 0 个 |
+| A2A / 访问模式 | `channels.feishu.allowBots=true`；`dmPolicy=open`、`groupPolicy=open`、`groupSenderAllowFrom` 为空。另临时写 `V_ACCESS=owner` 后 reconfigure，退出码 0，结果仍是 open；删掉再 reconfigure 结果相同 |
+| 关键配置 | `V_GEMINI_BASE_URL` 1 行；`v-ctl memory-check` 为 `ok:true`；技能数 47→47；health ok |
+| OOM 演练 | 同一单元代码的候选 rc9：`stress-ng --vm 1 --vm-bytes 6G` 放进网关 cgroup，内核 `CONSTRAINT_MEMCG` 杀掉 `stress-ng-vm`；网关 MainPID `2465473` 前后不变、`NRestarts=0`、health ok；SSH 20 次 0 失败，最长 1.156 秒 |
+| 回滚 | `rolled back to 2026.12.08-agent-root.2`；旧版 unit 无内存上限；`allowBots` 未设置（config get 退出码 1，JSON `null`）；技能 47；health ok |
+
+测试机最后停在 `2026.12.08-agent-root.2`，测试数据已删、锁已释放；客户机未动。客户机上不做 OOM 演练。
+
 ## 验收记录（2026-11-27，release `db91-lifecycle-proof-20261127`）
 
 测试机：腾讯云 Ubuntu 24.04.4 x86_64、4 核 7 GB（非全新系统，旧数据未动；Node 用安装器自己下载的）。
