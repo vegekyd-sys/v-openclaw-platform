@@ -97,7 +97,8 @@ lane 机制在 ingress 层，跟 harness 无关。群聊和私聊都受影响。
 
 ## 4. VLab candidate 前后对比
 
-脚本：`lab/candidate/feishu-lane-release-e2e.mjs`，计划文件：`lab/candidate/feishu-lane-release-{baseline,patched}.plan.json`。
+脚本：`lab/candidate/feishu-lane-release-e2e.mjs`，计划文件：`lab/candidate/feishu-lane-release-{baseline,patched}.plan.json`
+（vlab-worker）和 `lab/candidate/feishu-lane-release-vds-{baseline,patched}.plan.json`（/vds，codex runtime）。
 压缩后的证据：`docs/evidence/feishu-lane-release-20261214.json`。
 
 - **真实的部分**：
@@ -105,7 +106,10 @@ lane 机制在 ingress 层，跟 harness 无关。群聊和私聊都受影响。
   - V 线上的飞书插件字节：baseline 是 `1058bb83`，patched 是 `7bcef043`。两者都在运行时断言了 hash。
   - 飞书 SDK、durable ingress、dedupe、handler，和 V 一样的回复队列（cap 20，飞书去抖 1000 ms）
     以及 `VLAB_FEISHU_STEER_*` 环境变量。
-  - vlab-worker 里的 deepseek-flash 真实回合。
+  - 两种 runtime 的真实回合：
+    - vlab-worker 里的 deepseek-flash；
+    - /vds：`deepseek/vds-deepseek-flash` + `agentRuntime=codex`，即 Codex app-server + DeepSeek Flash，
+      也就是 12-14 客户群用的那条路径（见下文「/vds」一节）。
 - **假的部分**：飞书服务端，跑在 127.0.0.1 上（REST 加 pbbp2 WebSocket）。没有用任何真实飞书凭据，
   也没有发出任何真实消息。
 - **场景**：在一个群里，L0 让 V 用 exec 前台执行 `sleep N`。1.5 秒后发 L1，它正好落在回合启动窗口里，
@@ -133,6 +137,31 @@ lane 机制在 ingress 层，跟 harness 无关。群聊和私聊都受影响。
 - 回复时间两边差不多（都在 L0 结束后 1–4 秒内依次回复）。followup 模式下，回复本来就要等当前回合
   结束。补丁改的是：消息马上被收下，用户马上看到回执，排队的消息不再丢失。
 
+### /vds（codex runtime）330 秒长回合
+
+和上面同一个场景，只是回合走 /vds：Codex app-server（共享 VLab 安装的 `@openclaw/codex`，带 /vds 补丁）
+加 DeepSeek Flash。candidate 里给 makaron 新建了一个 codex-home，里面只有共享 VLab config.toml 里的
+`[model_providers.deepseek]` 一段（`env_key = "DEEPSEEK_API_KEY"`）。没有复制 auth.json，也没有复制任何
+`auth_profile_*` 表，整个过程不碰 ChatGPT 登录。
+
+确认真的走了 Codex：两次运行的 codex-home 里都有 rollout，`session_meta.model_provider=deepseek`，
+`turn_context.model=deepseek-flash`；L0 用的是 Codex 的 `exec_command` 加 `write_stdin` 等待 sleep 结束。
+
+| 消息 | baseline 收到 | baseline 回执 | baseline 结果 | patched 收到 | patched 回执 | patched 结果 |
+|---|---|---|---|---|---|---|
+| L1（启动窗口） | 0 s，排队 | 无 | **丢失**：299 998 ms 看门狗中止（handler-timeout）→ keeping for retry → `dropping inflight event for message om_lane_l1`，从未回复 | 0 s，排队 | OnIt 0.1 s | 回复 1 次（L0 结束后） |
+| L2 | **281.3 s** | 无 | 回复 1 次 | 0 s | OnIt 0.1 s | 回复 1 次 |
+| L3 | **292.2 s** | 无 | 回复 1 次 | 0 s | OnIt 0.1 s | 回复 1 次 |
+| L4 | **274.4 s** | 无 | 回复 1 次 | 0 s | OnIt 0.2 s | 回复 1 次 |
+
+- **baseline**（candidate-8e380c78）：和 vlab-worker 的 baseline 几乎一样。L2–L4 在入口卡了 4.5–5 分钟，
+  L1 被看门狗中止后当成 inflight 丢掉，日志顺序和 V 12-14 15:27:37、15:32:39 两次一致。
+- **patched**（candidate-8de9e9bd）：L1–L4 都在 0 秒被收下、0.1–0.2 秒内得到 OnIt，日志依次出现
+  `queued behind active work; lane released, receipt OnIt`；inflight 丢弃 0 次；L1–L4 各回复 1 次，
+  没有重复。
+- 两边的回复都在 L0 的「完成 L0」写进卡片后 2–6 秒内依次发出（baseline 只有 L2–L4，L1 丢了）。
+- 45 秒的 /vds patched 冒烟（candidate-255e3086）结果相同：L1–L4 0 秒收下，全部回复，无丢失无重复。
+
 ### 45 秒短回合
 
 | 消息 | baseline 收到 | patched 收到 / 回执 |
@@ -149,8 +178,11 @@ L1 落在启动窗口，被排进队列并得到 OnIt 回执，随后被 steer �
 
 ### 没有覆盖的部分
 
-- 没有用 Codex harness（/vds、/vcodex）跑：candidate 里没有可用的 ChatGPT 登录。这个机制在 ingress
-  层，和 harness 无关，followup 模式复现的就是 V 上 Codex 回合的行为。
+- /vcodex（ChatGPT 登录的 Codex）没有单独跑。它和 /vds 是同一个 codex runtime、同一个 Codex app-server，
+  区别只在模型 provider 和登录。补丁改的是 ingress 层，消息进 handler 之前就已经起作用，这时还没
+  选 harness，也没碰到模型。要跑它，得把补丁 stage 到共享 VLab（重启共享 Gateway，占用唯一的 stage
+  位，最后 rollback），我判断为了这一点不值得，所以没做。如果要求覆盖，可以按 `vlab.mjs test
+  --message "/vcodex"` 的做法补。
 - 真实飞书客户端上 OnIt 表情的显示效果没有验证。表情类型 `OnIt` 在飞书允许的列表里，机器人自己加的
   表情不会被当成入站消息。
 

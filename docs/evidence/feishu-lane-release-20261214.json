@@ -160,7 +160,7 @@
     ],
     "tokenHits": 1,
     "replyPosts": 1,
-    "firstOutboundAfterSec": 335.0
+    "firstOutboundAfterSec": 335
    },
    {
     "id": "om_lane_l2",
@@ -1010,5 +1010,493 @@
    "2026-12-14T16:33:02.011+08:00 [feishu] feishu[default]: message om_lane_l1 queued behind active work; lane released, receipt OnIt"
   ],
   "failure": null
+ },
+ "vds-baseline-followup-330s": {
+  "candidate": "candidate-8e380c78-351d-436b-8296-868fae75b15a",
+  "sourceCommit": "ed1262b2df467cb2f8c3df5f689d704f328bdaa6",
+  "dirty": false,
+  "baseRelease": "gpt63-billing-20261212",
+  "runtimeSha": "35a57462d7115104f43e92c55c3509be9f93ffa7b130f26e5c014a53465f033e",
+  "phase": "baseline",
+  "runtime": "vds",
+  "queueMode": "followup",
+  "sleepSeconds": 330,
+  "monitorSha": "1058bb83ce91d1a17d1f0f9ae679fd0babde1c33f17f30998679315bca090030",
+  "vds": {
+   "model": "deepseek/vds-deepseek-flash",
+   "agentRuntime": "codex",
+   "codexProject": "openclaw-codex-8902d781d4",
+   "codexHomeFiles": [
+    "config.toml"
+   ],
+   "rollouts": [
+    {
+     "modelProvider": "deepseek",
+     "models": [
+      "deepseek-flash"
+     ],
+     "turns": 6,
+     "calls": [
+      "exec_command",
+      "write_stdin"
+     ]
+    }
+   ]
+  },
+  "messages": [
+   {
+    "id": "om_lane_l0",
+    "token": "L0",
+    "receivedAfterSec": 0,
+    "receivedFrom": "firsttext",
+    "firsttextRecords": 1,
+    "finalCounts": [
+     1
+    ],
+    "reactions": [
+     {
+      "emoji": "Typing",
+      "afterSec": 0.3
+     }
+    ],
+    "tokenHits": 2,
+    "replyPosts": 0
+   },
+   {
+    "id": "om_lane_l1",
+    "token": "L1",
+    "receivedAfterSec": 0,
+    "receivedFrom": "firsttext",
+    "firsttextRecords": 1,
+    "finalCounts": [
+     0
+    ],
+    "reactions": [
+     {
+      "emoji": "Typing",
+      "afterSec": 0.2
+     }
+    ],
+    "tokenHits": 0,
+    "replyPosts": 0
+   },
+   {
+    "id": "om_lane_l2",
+    "token": "L2",
+    "receivedAfterSec": 281.3,
+    "receivedFrom": "firsttext",
+    "firsttextRecords": 1,
+    "finalCounts": [
+     0
+    ],
+    "reactions": [],
+    "tokenHits": 1,
+    "replyPosts": 1
+   },
+   {
+    "id": "om_lane_l3",
+    "token": "L3",
+    "receivedAfterSec": 292.2,
+    "receivedFrom": "firsttext",
+    "firsttextRecords": 1,
+    "finalCounts": [
+     0
+    ],
+    "reactions": [],
+    "tokenHits": 1,
+    "replyPosts": 1
+   },
+   {
+    "id": "om_lane_l4",
+    "token": "L4",
+    "receivedAfterSec": 274.4,
+    "receivedFrom": "firsttext",
+    "firsttextRecords": 1,
+    "finalCounts": [
+     0
+    ],
+    "reactions": [],
+    "tokenHits": 1,
+    "replyPosts": 1
+   }
+  ],
+  "checks": [
+   {
+    "name": "L0 ran a long turn (its reply came after the sleep)",
+    "ok": true
+   },
+   {
+    "name": "baseline observed (no assertion on behaviour)",
+    "ok": true
+   },
+   {
+    "name": "turns ran on the codex runtime with DeepSeek (rollouts with model_provider deepseek)",
+    "ok": true,
+    "rollouts": 1
+   }
+  ],
+  "inflightDrops": 1,
+  "laneLog": [
+   "2026-12-14T19:52:26.536+08:00 [feishu] ingress: Channel ingress claim→adoption stalled for event ev_6b67b74406ce4b0aa1b826f3377addb7 on lane chat:oc_vlane_group_all_messages after 299998ms; applying retry policy (handler-timeout).",
+   "2026-12-14T19:52:26.541+08:00 [feishu] ingress: spooled update ev_6b67b74406ce4b0aa1b826f3377addb7 failed; keeping for retry: Channel ingress claim→adoption stalled for event ev_6b67b74406ce4b0aa1b826f3377addb7 on lane chat:oc_vlane_group_all_messages after 299998ms; applying retry policy (handler-timeout).",
+   "2026-12-14T19:52:27.844+08:00 [feishu] feishu[default]: dropping inflight event for message om_lane_l1"
+  ],
+  "replies": [
+   {
+    "at": 39.6,
+    "p": "/open-apis/im/v1/messages/om_lane_w1/reply",
+    "text": null
+   },
+   {
+    "at": 52.5,
+    "p": "/open-apis/im/v1/messages/om_lane_l0/reply",
+    "text": null
+   },
+   {
+    "at": 386,
+    "p": "/open-apis/im/v1/messages",
+    "text": "收到 L2"
+   },
+   {
+    "at": 387.3,
+    "p": "/open-apis/im/v1/messages",
+    "text": "收到 L3"
+   },
+   {
+    "at": 388.9,
+    "p": "/open-apis/im/v1/messages",
+    "text": "收到 L4"
+   }
+  ],
+  "ok": true
+ },
+ "vds-patched-followup-330s": {
+  "candidate": "candidate-8de9e9bd-1821-461f-804a-0500bc04f5d1",
+  "sourceCommit": "ed1262b2df467cb2f8c3df5f689d704f328bdaa6",
+  "dirty": false,
+  "baseRelease": "gpt63-billing-20261212",
+  "runtimeSha": "35a57462d7115104f43e92c55c3509be9f93ffa7b130f26e5c014a53465f033e",
+  "phase": "patched",
+  "runtime": "vds",
+  "queueMode": "followup",
+  "sleepSeconds": 330,
+  "monitorSha": "7bcef0431a595ff8251437320a38827435f96162a6e5868c38de68fb59895ab9",
+  "vds": {
+   "model": "deepseek/vds-deepseek-flash",
+   "agentRuntime": "codex",
+   "codexProject": "openclaw-codex-8902d781d4",
+   "codexHomeFiles": [
+    "config.toml"
+   ],
+   "rollouts": [
+    {
+     "modelProvider": "deepseek",
+     "models": [
+      "deepseek-flash"
+     ],
+     "turns": 7,
+     "calls": [
+      "exec_command",
+      "write_stdin"
+     ]
+    }
+   ]
+  },
+  "messages": [
+   {
+    "id": "om_lane_l0",
+    "token": "L0",
+    "receivedAfterSec": 0,
+    "receivedFrom": "firsttext",
+    "firsttextRecords": 1,
+    "finalCounts": [
+     1
+    ],
+    "reactions": [
+     {
+      "emoji": "Typing",
+      "afterSec": 0.3
+     }
+    ],
+    "tokenHits": 2,
+    "replyPosts": 0
+   },
+   {
+    "id": "om_lane_l1",
+    "token": "L1",
+    "receivedAfterSec": 0,
+    "receivedFrom": "firsttext",
+    "firsttextRecords": 1,
+    "finalCounts": [
+     0
+    ],
+    "reactions": [
+     {
+      "emoji": "OnIt",
+      "afterSec": 0.1
+     },
+     {
+      "emoji": "Typing",
+      "afterSec": 0.1
+     }
+    ],
+    "tokenHits": 1,
+    "replyPosts": 1
+   },
+   {
+    "id": "om_lane_l2",
+    "token": "L2",
+    "receivedAfterSec": 0,
+    "receivedFrom": "firsttext",
+    "firsttextRecords": 1,
+    "finalCounts": [
+     0
+    ],
+    "reactions": [
+     {
+      "emoji": "OnIt",
+      "afterSec": 0.1
+     },
+     {
+      "emoji": "Typing",
+      "afterSec": 0.1
+     }
+    ],
+    "tokenHits": 1,
+    "replyPosts": 1
+   },
+   {
+    "id": "om_lane_l3",
+    "token": "L3",
+    "receivedAfterSec": 0,
+    "receivedFrom": "firsttext",
+    "firsttextRecords": 1,
+    "finalCounts": [
+     0
+    ],
+    "reactions": [
+     {
+      "emoji": "OnIt",
+      "afterSec": 0.1
+     },
+     {
+      "emoji": "Typing",
+      "afterSec": 0.1
+     }
+    ],
+    "tokenHits": 1,
+    "replyPosts": 1
+   },
+   {
+    "id": "om_lane_l4",
+    "token": "L4",
+    "receivedAfterSec": 0,
+    "receivedFrom": "firsttext",
+    "firsttextRecords": 1,
+    "finalCounts": [
+     0
+    ],
+    "reactions": [
+     {
+      "emoji": "OnIt",
+      "afterSec": 0.2
+     },
+     {
+      "emoji": "Typing",
+      "afterSec": 0.2
+     }
+    ],
+    "tokenHits": 1,
+    "replyPosts": 1
+   }
+  ],
+  "checks": [
+   {
+    "name": "L0 ran a long turn (its reply came after the sleep)",
+    "ok": true
+   },
+   {
+    "name": "L2..L4 received within 10 s while L0 runs",
+    "ok": true,
+    "rows": [
+     [
+      "L1",
+      0
+     ],
+     [
+      "L2",
+      0
+     ],
+     [
+      "L3",
+      0
+     ],
+     [
+      "L4",
+      0
+     ]
+    ]
+   },
+   {
+    "name": "every queued message got a visible OnIt receipt or was steered into the running turn",
+    "ok": true,
+    "rows": [
+     [
+      "L1",
+      [
+       {
+        "emoji": "OnIt",
+        "afterSec": 0.1
+       },
+       {
+        "emoji": "Typing",
+        "afterSec": 0.1
+       }
+      ]
+     ],
+     [
+      "L2",
+      [
+       {
+        "emoji": "OnIt",
+        "afterSec": 0.1
+       },
+       {
+        "emoji": "Typing",
+        "afterSec": 0.1
+       }
+      ]
+     ],
+     [
+      "L3",
+      [
+       {
+        "emoji": "OnIt",
+        "afterSec": 0.1
+       },
+       {
+        "emoji": "Typing",
+        "afterSec": 0.1
+       }
+      ]
+     ],
+     [
+      "L4",
+      [
+       {
+        "emoji": "OnIt",
+        "afterSec": 0.2
+       },
+       {
+        "emoji": "Typing",
+        "afterSec": 0.2
+       }
+      ]
+     ]
+    ]
+   },
+   {
+    "name": "no message lost (each token answered)",
+    "ok": true,
+    "rows": [
+     [
+      "L0",
+      2
+     ],
+     [
+      "L1",
+      1
+     ],
+     [
+      "L2",
+      1
+     ],
+     [
+      "L3",
+      1
+     ],
+     [
+      "L4",
+      1
+     ]
+    ]
+   },
+   {
+    "name": "no inflight drop",
+    "ok": true,
+    "lostOrDropped": 0
+   },
+   {
+    "name": "no duplicate reply posts",
+    "ok": true,
+    "rows": [
+     [
+      "L0",
+      0
+     ],
+     [
+      "L1",
+      1
+     ],
+     [
+      "L2",
+      1
+     ],
+     [
+      "L3",
+      1
+     ],
+     [
+      "L4",
+      1
+     ]
+    ]
+   },
+   {
+    "name": "turns ran on the codex runtime with DeepSeek (rollouts with model_provider deepseek)",
+    "ok": true,
+    "rollouts": 1
+   }
+  ],
+  "inflightDrops": 0,
+  "laneLog": [
+   "2026-12-14T19:47:42.851+08:00 [feishu] feishu[default]: message om_lane_l1 queued behind active work; lane released, receipt OnIt",
+   "2026-12-14T19:48:02.855+08:00 [feishu] feishu[default]: message om_lane_l2 queued behind active work; lane released, receipt OnIt",
+   "2026-12-14T19:48:22.853+08:00 [feishu] feishu[default]: message om_lane_l3 queued behind active work; lane released, receipt OnIt",
+   "2026-12-14T19:48:42.887+08:00 [feishu] feishu[default]: message om_lane_l4 queued behind active work; lane released, receipt OnIt"
+  ],
+  "replies": [
+   {
+    "at": 41.1,
+    "p": "/open-apis/im/v1/messages/om_lane_w1/reply",
+    "text": null
+   },
+   {
+    "at": 53.8,
+    "p": "/open-apis/im/v1/messages/om_lane_l0/reply",
+    "text": null
+   },
+   {
+    "at": 386.5,
+    "p": "/open-apis/im/v1/messages",
+    "text": "收到 L1"
+   },
+   {
+    "at": 387.7,
+    "p": "/open-apis/im/v1/messages",
+    "text": "收到 L2"
+   },
+   {
+    "at": 389.3,
+    "p": "/open-apis/im/v1/messages",
+    "text": "收到 L3"
+   },
+   {
+    "at": 390.4,
+    "p": "/open-apis/im/v1/messages",
+    "text": "收到 L4"
+   }
+  ],
+  "ok": true
  }
 }
