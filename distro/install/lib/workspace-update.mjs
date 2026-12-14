@@ -53,7 +53,7 @@ export function sectionsOf(text) {
  * unmanaged copy so the workspace does not end up with the rule twice. Only when the target's managed
  * sections really contain that heading; text inside markers is never touched.
  */
-export function dedupeUnmanaged(text, nextText, headings) {
+export function dedupeUnmanaged(text, nextText, entries) {
   const managed = [];
   for (const m of text.matchAll(BEGIN)) {
     const end = text.indexOf(`<!-- v-distro:end ${m[1]} -->`, m.index);
@@ -64,8 +64,11 @@ export function dedupeUnmanaged(text, nextText, headings) {
   const lines = text.split('\n');
   const drop = new Set();
   const removed = [];
-  for (const heading of headings) {
-    if (!nextTextAll.includes(heading)) continue;
+  for (const entry of entries) {
+    const heading = typeof entry === 'string' ? entry : entry.heading;
+    // A string must reappear verbatim; an object can name the packaged sentence that replaced it.
+    const evidence = typeof entry === 'string' ? heading : entry.replacedBy;
+    if (!nextTextAll.includes(evidence)) continue;
     let hit = false;
     for (let at = 0; at < lines.length; at += 1) {
       if (lines[at].trim() !== heading) continue;

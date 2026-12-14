@@ -1,6 +1,6 @@
 {
  "schema": "v-distro-workspace-policy/1",
- "note": "Which workspace files an update may replace. Only files that are in the payload, match `system` (or `sections`) and match no `owner` pattern are managed, by three-way comparison against the rendered base of the last install or update: unchanged since the base -> take the new version (or delete it when the new payload drops it); changed -> keep it, write <file>.new and report it. `sections` files are managed only between <!-- v-distro:begin <id> --> and <!-- v-distro:end <id> -->; text outside the markers belongs to the owner. A file installed before it had markers is compared as a whole file once. Globs: `*` (no slash) and `**`. Owner wins over system. `dedupe` names headings the release now manages: an unmanaged copy left by an earlier hand edit is removed when the target's marked sections contain the same heading.",
+ "note": "Which workspace files an update may replace. Only files that are in the payload, match `system` (or `sections`) and match no `owner` pattern are managed, by three-way comparison against the rendered base of the last install or update: unchanged since the base -> take the new version (or delete it when the new payload drops it); changed -> keep it, write <file>.new and report it. `sections` files are managed only between <!-- v-distro:begin <id> --> and <!-- v-distro:end <id> -->; text outside the markers belongs to the owner. A file installed before it had markers is compared as a whole file once. Globs: `*` (no slash) and `**`. Owner wins over system. `dedupe` names headings the release now manages: an unmanaged copy left by an earlier hand edit is removed when the target's marked sections contain the heading (a string entry) or the sentence that replaced it (`{heading, replacedBy}`).",
  "system": [
   "skills/**",
   "scripts/**",
@@ -22,7 +22,10 @@
  ],
  "dedupe": {
   "AGENTS.md": [
-   "## 重任务（视频剪辑、转码、批量渲染）——这台机器不扛"
+   {
+    "heading": "## 重任务（视频剪辑、转码、批量渲染）——这台机器不扛",
+    "replacedBy": "重任务不压垮这台机器"
+   }
   ]
  },
  "owner": [

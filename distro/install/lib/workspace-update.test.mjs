@@ -105,6 +105,12 @@ test('an unmanaged copy of a heading the release now manages is dropped, once', 
   assert.deepEqual(dedupeUnmanaged(cur, `# Rules\n${sec('nothing')}\n`, [h]), { text: cur, removed: [] });
   // A heading inside the markers is managed text, never removed by this.
   assert.deepEqual(dedupeUnmanaged(next, next, [h]).removed, []);
+  // The packaged rule may be a bullet, not the same heading: replacedBy names the sentence instead.
+  const bullet = `# Rules\n${sec('## 资源与等待\n- 重任务不压垮这台机器\npackaged')}\n`;
+  const d2 = dedupeUnmanaged(cur, bullet, [{ heading: h, replacedBy: '重任务不压垮这台机器' }]);
+  assert.deepEqual(d2.removed, [h]);
+  assert.doesNotMatch(d2.text, /hand written/);
+  assert.deepEqual(dedupeUnmanaged(cur, bullet, [{ heading: h, replacedBy: '没进包的句子' }]).removed, []);
 });
 
 test('workspace update reports the dedupe and leaves one copy', (t) => {
@@ -114,11 +120,12 @@ test('workspace update reports the dedupe and leaves one copy', (t) => {
   const sec = (body) => `<!-- v-distro:begin resources -->\n${body}\n<!-- v-distro:end resources -->`;
   put(base, { 'AGENTS.md': `# Rules\n${sec('old')}\n` });
   put(ws, { 'AGENTS.md': `# Rules\n${sec('old')}\n\n${h}\nmanual\n` });
-  put(next, { 'AGENTS.md': `# Rules\n${sec('new\n' + h)}\n` });
-  const p = { sections: ['AGENTS.md'], dedupe: { 'AGENTS.md': [h] } };
+  put(next, { 'AGENTS.md': `# Rules\n${sec('new\n- 重任务不压垮这台机器')}\n` });
+  const p = { sections: ['AGENTS.md'], dedupe: { 'AGENTS.md': [{ heading: h, replacedBy: '重任务不压垮这台机器' }] } };
   const r = updateWorkspace({ workspace: ws, baseDir: base, nextDir: next, policy: p });
   const text = fs.readFileSync(path.join(ws, 'AGENTS.md'), 'utf8');
   assert.deepEqual(r.deduped, [{ path: 'AGENTS.md', removed: [h] }]);
   assert.doesNotMatch(text, /manual/);
-  assert.equal(text.split(h).length - 1, 1);
+  assert.equal(text.split(h).length - 1, 0, 'the hand-written heading is gone');
+  assert.match(text, /重任务不压垮这台机器/, 'the packaged rule is there');
 });
