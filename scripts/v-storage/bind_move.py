@@ -9,7 +9,13 @@ symlinks; a bind mount is not one, and realpath() of a file under it is unchange
 Items come from /etc/v-storage/policy.json "binds":
 
   {"dest_root": "/srv/openclaw-data/disk1/openclaw/t0", "trash_root": "/var/lib/v-t0-trash",
-   "items": [{"name": "output-alt", "path": "/srv/openclaw-data/output-alt"}, ...]}
+   "items": [{"name": "output-alt", "path": "/srv/openclaw-data/output-alt"},
+             {"name": "ppt-master", "path": "/home/openclaw/ppt-master",
+              "dest": "rootmove/home_openclaw_ppt-master"}, ...]}
+
+"dest" (relative to dest_root, or absolute) is optional and defaults to the item's name.
+Items that v-archive moved by itself (its "bind-t1" categories, archive.py) are not in
+the policy; they are read from the state file, so every command below works on them too.
 
     bind_move.py plan <name>       facts only: size, who holds it open, room on the data disk
     bind_move.py copy <name>       live copy, two rsync passes (repeatable)
@@ -19,6 +25,9 @@ Items come from /etc/v-storage/policy.json "binds":
     bind_move.py verify <name>     re-run the checks of a finished cutover
     bind_move.py rollback <name>   copy anything written since the cutover back, unmount,
                                    put the original back (the data-disk copy is kept)
+    bind_move.py adopt <name>      register a bind mount that was set up by hand (2026-12-14):
+                                   check it, mark its fstab entry, make the empty directory
+                                   under it immutable, record it as live; changes no data
     bind_move.py status            every item's state
 
 Never deletes the original: it stays in <trash_root>/<YYYYMMDD>/<name> on the system disk
@@ -69,9 +78,24 @@ def load_binds():
     pol = json.loads(POLICY_PATH.read_text()).get("binds") or {}
     items = {i["name"]: dict(i) for i in pol.get("items", [])}
     for i in items.values():
-        i["dest"] = os.path.join(pol["dest_root"], i["name"])
+        i["dest"] = os.path.join(pol["dest_root"], i.get("dest") or i["name"])
         i.setdefault("trash_root", pol["trash_root"])
+    # moved by v-archive (bind-t1): known from the state file only
+    for name, rec in load_state().items():
+        if name not in items and rec.get("path") and rec.get("dest"):
+            items[name] = {"name": name, "path": rec["path"], "dest": rec["dest"],
+                           "trash_root": rec.get("trash_root", pol.get("trash_root"))}
+            if rec.get("user"):
+                items[name]["user"] = rec["user"]
     return pol, items
+
+
+def make_item(binds, name, path, user=None):
+    """An item that is not in the policy (v-archive's bind-t1 months)."""
+    item = {"name": name, "path": path, "dest": os.path.join(binds["dest_root"], name), "trash_root": binds["trash_root"]}
+    if user:
+        item["user"] = user
+    return item
 
 
 def load_state():
@@ -420,12 +444,13 @@ HOLD_TRIES = int(os.environ.get("V_BIND_HOLD_TRIES", "30"))
 HOLD_INTERVAL = float(os.environ.get("V_BIND_HOLD_INTERVAL", "10"))
 
 
-def cmd_cutover(item, tries=HOLD_TRIES, interval=HOLD_INTERVAL):
+def cmd_cutover(item, tries=HOLD_TRIES, interval=HOLD_INTERVAL, lock=True):
+    """lock=False: the caller (archive.py) already holds v-archive's lock."""
     preflight(item, for_cutover=True)
     st = load_state()
     if st.get(item["name"], {}).get("state") != "copied" or not os.path.isdir(item["dest"]):
         raise Abort("run copy first")
-    lock = archive_lock()
+    lock = archive_lock() if lock else None
     src, dest = item["path"], item["dest"]
     trash = trash_path(item)
     if os.path.lexists(trash):
@@ -479,7 +504,8 @@ def cmd_cutover(item, tries=HOLD_TRIES, interval=HOLD_INTERVAL):
         undo(item, trash, done)
         raise
     finally:
-        lock.close()
+        if lock:
+            lock.close()
 
 
 def undo(item, trash, done):
@@ -503,7 +529,8 @@ def undo(item, trash, done):
         save_state(st)
 
 
-def verify(item, trash):
+def verify_mount(item):
+    """The path is the data-disk copy, bound from the right place, usable by its user."""
     src, dest = item["path"], item["dest"]
     problems = []
     m = mount_at(src)
@@ -514,6 +541,19 @@ def verify(item, trash):
         problems.append("path is not on the data disk")
     if os.stat(src).st_ino != os.stat(dest).st_ino:
         problems.append("path and copy are different directories")
+    user = item.get("user", "openclaw")
+    if run_as(user, "test", "-r", src, "-a", "-x", src) != 0:
+        problems.append("%s cannot read %s" % (user, src))
+    if item.get("writable", True):
+        probe = os.path.join(src, ".v-bind-move-probe")
+        if run_as(user, "sh", "-c", "echo ok > '%s' && rm -f '%s'" % (probe, probe)) != 0:
+            problems.append("%s cannot write %s" % (user, src))
+    return problems
+
+
+def verify(item, trash):
+    src, dest = item["path"], item["dest"]
+    problems = verify_mount(item)
     a = tree_facts(trash)
     b = tree_facts(dest)
     for k in ("files", "links"):
@@ -531,13 +571,6 @@ def verify(item, trash):
     if bad:
         problems.append("sha256 differs: %s" % bad[:5])
     owner = os.stat(src)
-    user = item.get("user", "openclaw")
-    if run_as(user, "test", "-r", src, "-a", "-x", src) != 0:
-        problems.append("%s cannot read %s" % (user, src))
-    if item.get("writable", True):
-        probe = os.path.join(src, ".v-bind-move-probe")
-        if run_as(user, "sh", "-c", "echo ok > '%s' && rm -f '%s'" % (probe, probe)) != 0:
-            problems.append("%s cannot write %s" % (user, src))
     return {"problems": problems, "trash": trash, "original": {k: a[k] for k in ("files", "bytes", "links")},
             "dest": {k: b[k] for k in ("files", "bytes", "links")}, "sampled": n, "uid": owner.st_uid,
             "fstab": fstab_line(item) in FSTAB.read_text().splitlines()}
@@ -547,6 +580,13 @@ def cmd_verify(item):
     st = load_state().get(item["name"]) or {}
     if st.get("state") not in ("live", "cutover"):
         raise Abort("%s has not been cut over" % item["name"])
+    if not st.get("trash") or not os.path.isdir(st["trash"]):
+        # adopted, or the original was removed: only the mount itself can be checked
+        report = {"problems": verify_mount(item) + fstab_problems(item), "original": None}
+        print(json.dumps(report, ensure_ascii=False, indent=1))
+        if report["problems"]:
+            raise Abort("problems found")
+        return
     rsync(st["trash"], item["dest"], extra=["--update"])  # late writes into the original
     report = verify(item, st["trash"])
     print(json.dumps(report, ensure_ascii=False, indent=1))
@@ -566,6 +606,120 @@ def cmd_rollback(item, tries=HOLD_TRIES, interval=HOLD_INTERVAL):
         log("rolled back: %s is the original directory again; copy kept at %s" % (item["path"], item["dest"]))
     finally:
         lock.close()
+
+
+def fstab_problems(item):
+    lines = [l.strip() for l in FSTAB.read_text().splitlines()]
+    line = fstab_line(item)
+    if line not in lines:
+        return ["no fstab entry %s" % line]
+    i = lines.index(line)
+    if i == 0 or lines[i - 1] != MARK % item["name"]:
+        return ["fstab entry is not marked %s" % (MARK % item["name"])]
+    return []
+
+
+def fstab_mark(item):
+    """Put the marker line right above an existing, unmarked entry (written by hand)."""
+    text = FSTAB.read_text()
+    lines = text.splitlines()
+    line = fstab_line(item)
+    idx = [i for i, l in enumerate(lines) if l.strip() == line]
+    if len(idx) != 1:
+        raise Abort("expected exactly one fstab entry %s, found %d" % (line, len(idx)))
+    i = idx[0]
+    if i > 0 and lines[i - 1].strip() == MARK % item["name"]:
+        return False
+    backup = STATE_DIR / ("fstab.%s.%s" % (item["name"], time.strftime("%Y%m%dT%H%M%S")))
+    STATE_DIR.mkdir(parents=True, exist_ok=True, mode=0o700)
+    backup.write_text(text)
+    lines.insert(i, MARK % item["name"])
+    tmp = FSTAB.with_name(FSTAB.name + ".v-bind-move")
+    tmp.write_text("\n".join(lines) + "\n")
+    os.chmod(tmp, 0o644)
+    os.replace(tmp, FSTAB)
+    return True
+
+
+# Looks at the directory a bind mount covers, in a private mount namespace, so the host's
+# mounts are untouched. Prints "entries=<n> immutable=<0|1>"; with "fix", makes the empty
+# directory immutable (the flag is on the inode, so it holds outside the namespace too).
+UNDER_SCRIPT = r'''
+umount -l -- "$1" || exit 3
+n=$(find "$1" -mindepth 1 -maxdepth 1 | wc -l)
+case "$(lsattr -d -- "$1" | cut -c1-22)" in *i*) imm=1;; *) imm=0;; esac
+if [ "$2" = fix ] && [ "$n" = 0 ] && [ "$imm" = 0 ]; then chattr +i -- "$1" && imm=1; fi
+echo "entries=$n immutable=$imm"
+'''
+
+
+def under_mount(path, fix=False):
+    """(entries, immutable) of the directory under the mount at path."""
+    if os.environ.get("V_BIND_NO_UNSHARE"):  # tests without root
+        return 0, True
+    r = subprocess.run(["unshare", "--mount", "--propagation", "private", "sh", "-c", UNDER_SCRIPT, "sh",
+                        path, "fix" if fix else "check"], capture_output=True, text=True)
+    if r.returncode:
+        raise Abort("cannot look under %s: %s" % (path, r.stderr.strip()[-300:]))
+    facts = dict(kv.split("=") for kv in r.stdout.split())
+    return int(facts["entries"]), facts["immutable"] == "1"
+
+
+def cmd_adopt(item):
+    """A bind mount made by hand (the 2026-12-14 batch): same end state as cutover, minus the
+    trash. Refuses unless the path is already bound from item["dest"] with the exact fstab
+    entry cutover writes; then marks that entry, makes the empty directory under the mount
+    immutable, and records the item as live. Data is not touched. Repeatable."""
+    src = item["path"]
+    if not os.path.ismount(DISK_ROOT) or dev_of(DISK_ROOT) == dev_of("/"):
+        raise Abort("data disk is not mounted at %s" % DISK_ROOT)
+    problems = verify_mount(item)
+    if problems:
+        raise Abort("not a healthy bind mount: %s" % problems)
+    if fstab_line(item) not in [l.strip() for l in FSTAB.read_text().splitlines()]:
+        raise Abort("no fstab entry %s; adopt only marks entries, it does not write them" % fstab_line(item))
+    entries, immutable = under_mount(src)
+    if entries:
+        raise Abort("the directory under the mount is not empty (%d entries): data hidden on the system disk" % entries)
+    marked = fstab_mark(item)
+    if not immutable:
+        under_mount(src, fix=True)
+    st = load_state()
+    rec = st.get(item["name"]) or {}
+    if rec.get("state") != "live":
+        rec = {"state": "live", "adoptedAt": int(time.time()), "path": src, "dest": item["dest"]}
+    rec["verify"] = {"problems": [], "fstab": True, "mountPointImmutable": True}
+    st[item["name"]] = rec
+    save_state(st)
+    log("adopted %s (fstab marker %s, mount point %s)" % (item["name"], "added" if marked else "already there",
+                                                          "made immutable" if not immutable else "already immutable"))
+
+
+def purge_trash(item, min_age_seconds):
+    """Delete the original of a live item from the trash once it has cooled: re-run verify
+    (which first copies anything written late into the original), and only if it is clean
+    and nobody holds the original. Returns bytes freed, or None if it was not purged."""
+    st = load_state()
+    rec = st.get(item["name"]) or {}
+    trash = rec.get("trash")
+    if rec.get("state") != "live" or not trash or not os.path.isdir(trash) or rec.get("trashPurgedAt"):
+        return None
+    if time.time() - rec.get("cutoverAt", time.time()) < min_age_seconds:
+        return None
+    if holders(trash):
+        raise Abort("the original %s is still held open" % trash)
+    rsync(trash, item["dest"], extra=["--update"])
+    report = verify(item, trash)
+    if report["problems"]:
+        raise Abort("verification failed, original kept: %s" % report["problems"])
+    if tree_facts(trash)["protected"]:
+        raise Abort("%s holds immutable or append-only files; a person removes those" % trash)
+    freed = report["original"]["bytes"]
+    subprocess.run(["rm", "-rf", "--one-file-system", "--", trash], check=True)
+    rec.update({"trashPurgedAt": int(time.time()), "verify": report})
+    st[item["name"]] = rec
+    save_state(st)
+    return freed
 
 
 def cmd_status(items):
@@ -588,7 +742,7 @@ def main():
         raise SystemExit("unknown item; known: %s" % ", ".join(items))
     item = items[args[1]]
     fn = {"plan": cmd_plan, "copy": cmd_copy, "cutover": cmd_cutover, "verify": cmd_verify,
-          "rollback": cmd_rollback}.get(args[0])
+          "rollback": cmd_rollback, "adopt": cmd_adopt}.get(args[0])
     if not fn:
         raise SystemExit(__doc__)
     if os.geteuid() != 0 and not os.environ.get("V_BIND_TEST"):

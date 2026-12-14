@@ -26,6 +26,16 @@ Categories come from /etc/v-storage/policy.json "archive.categories":
       item = all files of one calendar month (by mtime) in a flat directory; the stub
       is ARCHIVED-<YYYY-MM>.md listing the files.
 
+  {"name": "codex-sessions", "root": ".../codex-home/sessions", "action": "bind-t1",
+   "group": "month-dir", "min_age_days": 3, "min_bytes": 1000000000}
+      item = each <root>/YYYY/MM directory (Codex writes its rollouts by start date), once
+      the whole month is over and min_age_days have passed since its last day. Moved with
+      bind_move.py (copy, cutover, verify) to <binds.dest_root>/<name>-YYYY-MM and bind-
+      mounted back at the same path, only when no process holds anything in it (bind_move's
+      /proc scan of fds, cwds and mappings, and lsof). The original waits in the bind trash
+      on the system disk; a later run, at least `cool_hours` after the cutover, verifies
+      again and deletes it. Smaller months than min_bytes stay where they are.
+
 A "to-t1" category whose root (or item) is already on the data disk, because it was
 bind-mounted there (bind_move.py), is skipped: moving it would only copy within the data
 disk and leave a symlink, which OpenClaw's attachment reader refuses. Such a directory
@@ -59,6 +69,7 @@ import time
 from pathlib import Path
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+import bind_move  # noqa: E402
 import cos  # noqa: E402
 
 STATE_DIR = Path(os.environ.get("V_ARCHIVE_STATE_DIR", "/var/lib/v-archive"))
@@ -194,6 +205,97 @@ def items(cat):
             continue
         out.append((name, [p]))
     return out
+
+
+def month_dirs(root):
+    """[(YYYY-MM, path)] for every <root>/YYYY/MM directory (not links)."""
+    out = []
+    for y in sorted(os.listdir(root)):
+        yp = os.path.join(root, y)
+        if not (len(y) == 4 and y.isdigit()) or os.path.islink(yp) or not os.path.isdir(yp):
+            continue
+        for m in sorted(os.listdir(yp)):
+            mp = os.path.join(yp, m)
+            if len(m) == 2 and m.isdigit() and 1 <= int(m) <= 12 and not os.path.islink(mp) and os.path.isdir(mp):
+                out.append(("%s-%s" % (y, m), mp))
+    return out
+
+
+def lsof_pids(path):
+    """PIDs lsof reports under path (empty if lsof is missing)."""
+    try:
+        r = subprocess.run(["lsof", "-w", "-n", "-P", "-t", "+D", path], capture_output=True, text=True, timeout=600)
+    except FileNotFoundError:
+        return []
+    return [int(x) for x in r.stdout.split() if x.isdigit() and int(x) != os.getpid()]
+
+
+def bind_months(cat, now, dry, report, budget, deadline, cool_hours):
+    """One bind-t1 category: finish (purge) earlier moves that have cooled, then move
+    months that qualify. Returns bytes counted against the run budget."""
+    binds, _ = bind_move.load_binds()
+    state = bind_move.load_state()
+    prefix = cat.get("bind_prefix", cat["name"])
+    used = 0
+    # 1. the original of an earlier move, once it has cooled and verifies again
+    for name, rec in sorted(state.items()):
+        if rec.get("category") != cat["name"] or rec.get("trashPurgedAt") or rec.get("state") != "live":
+            continue
+        item = bind_move.make_item(binds, name, rec["path"], rec.get("user"))
+        uid = "%s:%s" % (cat["name"], name)
+        if dry:
+            if now - rec.get("cutoverAt", now) >= cool_hours * 3600:
+                report["deleted"].append("%s original (would)" % uid)
+            continue
+        try:
+            freed = bind_move.purge_trash(item, cool_hours * 3600)
+            if freed is not None:
+                report["deleted"].append("%s original %.1f GB" % (uid, freed / 1e9))
+        except Exception as e:
+            report["errors"].append("%s: %s" % (uid, e))
+    # 2. months that are over and cold
+    root = cat["root"]
+    if not os.path.isdir(root):
+        return used
+    for month, path in month_dirs(root):
+        uid = "%s:%s" % (cat["name"], month)
+        name = "%s-%s" % (prefix, month)
+        if budget - used <= 0 or time.monotonic() > deadline:
+            break
+        if now - month_end(month) < cat.get("min_age_days", 0) * DAY:
+            continue
+        if os.path.ismount(path) or tier_of(path) != "T0":
+            continue  # bound already (by an earlier run or by hand)
+        facts = scan([path], "mtime")
+        if facts["bytes"] < cat.get("min_bytes", 0):
+            continue
+        busy = ["%d %s" % h[:2] for h in bind_move.holders(path)] + ["%d lsof" % p for p in lsof_pids(path)]
+        if busy:
+            report["skipped"].append("%s: held open by %s" % (uid, busy[:3]))
+            continue
+        if facts["problem"] == "protected-file":
+            report["skipped"].append("%s: protected-file" % uid)
+            continue
+        if dry:
+            report["moved"].append("%s %.1f GB -> bind %s (would)" % (uid, facts["bytes"] / 1e9, name))
+            used += facts["bytes"]
+            continue
+        item = bind_move.make_item(binds, name, path, cat.get("user"))
+        used += facts["bytes"]
+        try:
+            bind_move.cmd_copy(item)
+            st = bind_move.load_state()
+            st[name]["category"] = cat["name"]  # the later purge finds it by this
+            if cat.get("user"):
+                st[name]["user"] = cat["user"]  # whose access verify checks (default openclaw)
+            bind_move.save_state(st)
+            # cutover puts everything back by itself if any step fails
+            bind_move.cmd_cutover(item, tries=3, interval=10, lock=False)  # main() holds the lock
+        except Exception as e:
+            report["errors"].append("%s: %s" % (uid, e))
+            continue
+        report["moved"].append("%s: bound %.1f GB -> %s" % (uid, facts["bytes"] / 1e9, item["dest"]))
+    return used
 
 
 def old_enough(cat, item_id, facts, now):
@@ -495,6 +597,9 @@ def run(policy, now, dry=False):
 
     # 2. move new candidates
     for cat in policy["categories"]:
+        if cat["action"] == "bind-t1":
+            budget -= bind_months(cat, now, dry, report, budget, deadline, policy["cool_hours"])
+            continue
         if cat["action"] == "to-t1" and os.path.isdir(cat["root"]) and tier_of(cat["root"]) != "T0":
             report["skipped"].append("%s: root is on the data disk already (bind mount), nothing to move" % cat["name"])
             continue

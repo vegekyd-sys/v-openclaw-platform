@@ -2952,6 +2952,20 @@
       "sha256": "3db19e3985e6e853095923ec93cad517c6f4ef7e2df528624dd0cf874149675b",
       "source": "versa:ea9f019ae1e",
       "note": "session-id-lookup-exact (2026-12-12): a 402 billing error from the model provider froze V's Gateway main thread for 107 s at 01:22:36-01:24:22 CST - the billing FailoverError suspends the run's session, and resolveStoredSessionKeyForSessionId read every makaron session row (45,987, full entry JSON) to turn one sessionId into a key; it now reads only the rows whose indexed current_session_id matches (listSessionEntriesMatchingReadOnly); OPENCLAW_V_STORED_SESSION_ID_LOOKUP_EXACT=0 restores the whole-store read (versa/port-billing-suspension-exact-20261212, on 5d8934d6489); on V since 2026-12-12 12:00 CST (gpt63-billing-20261212)"
+    },
+    {
+      "layer": "core",
+      "path": "execute.runtime-DRmvah87.js",
+      "sha256": "cc425ab521d1771125cf666a13c2d1d72299a6a7a3224dafe9deb95f0c55f553",
+      "source": "versa:4fc83409b05",
+      "note": "cli-yield-echo (2026-12-14): a /vcc (claude-cli) turn sent \"Turn yielded.\" to Feishu group oc_78ba435b as its reply at 10:41:48 CST - the Claude CLI turn keeps going after sessions_yield returns, the model wrote the yield status, and buildCliRunResult delivered it; the loopback capture now keeps the private yield message (yieldMessage) for the echo check (versa/port-cli-yield-echo-20261214, on bfcb8cbe429); not on V until promoted"
+    },
+    {
+      "layer": "core",
+      "path": "cli-runner-CQZaLUVE.js",
+      "sha256": "bb6aa754711e2cd408310296611437044e36461cc4777eab93081614a130295c",
+      "source": "versa:4fc83409b05",
+      "note": "cli-yield-echo (2026-12-14): a /vcc (claude-cli) turn sent \"Turn yielded.\" to Feishu group oc_78ba435b as its reply at 10:41:48 CST - the Claude CLI turn keeps going after sessions_yield returns, the model wrote the yield status, and buildCliRunResult delivered it; a yielded turn whose final text is only the yield status or the private yield message is NO_REPLY, a real waiting reply is unchanged (versa/port-cli-yield-echo-20261214, on bfcb8cbe429); not on V until promoted"
     }
   ]
 }

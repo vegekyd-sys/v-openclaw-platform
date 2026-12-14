@@ -1,0 +1,17 @@
+{
+  "baseRelease": "REPLACE_AT_STAGE",
+  "files": [
+    {
+      "source": "lab/release-files/cli-yield-echo/execute.runtime-DRmvah87.js",
+      "target": "openclaw/dist/execute.runtime-DRmvah87.js",
+      "before": "2cb9b0e9ba7706db85dd322a3b98e48740cfbe68c2db283a0046778ef6b419d5",
+      "after": "cc425ab521d1771125cf666a13c2d1d72299a6a7a3224dafe9deb95f0c55f553"
+    },
+    {
+      "source": "lab/release-files/cli-yield-echo/cli-runner-CQZaLUVE.js",
+      "target": "openclaw/dist/cli-runner-CQZaLUVE.js",
+      "before": "014de572e871b386877edb5c12f2d6fe1d12e021e30a3766c2da5e9adb0e550b",
+      "after": "bb6aa754711e2cd408310296611437044e36461cc4777eab93081614a130295c"
+    }
+  ]
+}
