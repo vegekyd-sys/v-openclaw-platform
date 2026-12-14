@@ -9,6 +9,49 @@
 
 流程见 `docs/vlab-v-sync-flow.md`。
 
+## lane-yield-20261214
+
+上线：2026-12-14 22:09:56 CST `[gateway] ready`。21:56:54 停 nightshift-workboard 和 memory-snapshot 定时器，复查两个都是 inactive 后立刻提交 v-self-restart 20261214-215655-1df3（`--ready-timeout 3600 --idle-timeout 1800 --if-busy abort`）。等空闲 477 s（有一条群消息和两个 22:00 的 cron 回合在跑），22:05:24 停机，22:05:25 启动。上次是干净退出，完整性 8/8 沿用、90 ms。22:09:56 ready（启动到 ready 271 s），22:10:28 settled：workers 2/2、streams 4/4。两个单元 22:10:18 恢复。字节在 21:45:35 由 promote-to-v 装到 V，备份在 `/opt/v-release-backups/lane-yield-20261214-20261214T134535`。重启前查过：没有语音通话；Gateway cgroup 里只有夜班的 makaron-cli 等待命令（由 #125 随重启暂停和续上）。  ·  tag `lane-yield-20261214`
+
+**摘要**：Tianyi 12-14 21:0x 批准「807 804 都可以合入，上线后做好验证」。
+
+- #807：群里有回合在跑时，后到的消息不再把这个群的入口占住。进了队列的消息马上加 OnIt 表情作回执（环境变量 `OPENCLAW_FEISHU_QUEUED_ACK_EMOJI`，设 `off` 关掉）。排队期间每 100 s 续一次看门狗（最长 2 h），不再在 5 分钟时被中止后当作 inflight 丢掉。
+- #804：/vcc（claude-cli）的回合在 sessions_yield 之后，如果正文只是 yield 状态或 yield 的私有 message 的回显，最终回复改为 NO_REPLY；真实的等待说明照常发出。
+
+**共享 VLab 验收**（2026-12-14 21:37–21:39，lease release-lane-yield-20261214）：起点 parity ALIGNED（18985 个文件）。package、stage、deploy 44 s，三个文件字节与 dev 一致。`feishu[default] WebSocket client started`，钉钉 connected，`vlab.mjs test` 的 makaron 回合正常（vds-deepseek-flash / codex）。功能证据用的是同一份字节的 candidate：#807 见 `docs/evidence/feishu-lane-release-20261214.md`（worker 和 /vds，followup 队列模式），#804 见 `lab/release-files/cli-yield-echo/README.md`。
+
+**上线后在 V 测试群 oc_260a… 验收**（Tianyi 本人身份发的消息，makaron agent）：
+- **/vds（codex）**：L0 让 V 前台执行 `sleep 180`，回合实际跑了 3 分钟（22:11:54 → 22:14:54）。L1、L2、L3 在这期间发出，飞书送达后 0.3–3.5 s 内日志都有 `queued behind active work; lane released, receipt OnIt`，三条都挂上了 V 的 OnIt 表情（从发送算 3–9 s，其中飞书投递占 2–5 s）。L0 完成后依次回复 vds-L0 完成 / vds-L1 / vds-L2 / vds-L3（22:14:55–22:15:06），每条一次，没有丢失，没有重复。
+- **/deepseek（vlab-worker）**，跑了两轮，没有丢失，没有重复，会话记录里顺序正确。行为和 /vds 不一样，有两点：
+  - worker 的 exec 最多前台 120 s（请求 yieldMs 200000 也只等了 120 s），之后转成后台命令，L0 回合随即结束。命令跑完后，"ds-L0 完成"没有单独回出来。这是已知的 exec 后台完成不唤醒问题，不是这次的改动。
+  - V 是 steer 队列模式。L1 马上拿到 OnIt，但它的 dispatch 要等 worker 下一次调模型、把 L1 作为 steer 注入（约 95 s）才结束。飞书插件按群串行处理消息，所以 L2、L3 在这之前没有被收下（各等了约 76 s 和 56 s），收下后 1 s 内就打上了 OnIt。三条 steer 回复写进 L0 同一张流式卡片，飞书上只看得到最后一条（ds2-L3）。V 的 candidate 用的是 followup 模式，所以没有暴露这一点。
+- **/vcc（claude-cli）**：
+  - vcc-Y：sessions_spawn 后调用了 sessions_yield，模型写的是一句真实的等待说明，照常发出；子 agent 的结果「子任务完成-4711」送达。
+  - vcc-Y2：让模型在 yield 后只写「Turn yielded.」。日志 `cli turn … outBytes=13 outHash=b3e16264e7c3`，与 12-14 10:41 那次事故是同一个哈希。最终回复被压成了 NO_REPLY（`dispatch complete (queuedFinal=false, replies=0)`，事故那次是 replies=1）。但流式卡片在判定之前已经把这段字显示出来，final-body 没有清掉，**群里仍然看得见「Turn yielded.」**。#804 在飞书流式卡片这条路径上还没有达到用户可见的目标，需要后续补卡片侧的处理。这不是回归，行为不比修复前差。
+- Gateway：`health` ok（1.6 s），事件循环 p99 55 ms；飞书、钉钉 running + connected，企微 running；worker 池 started、没有 closing，2/2 ready。
+- 哨兵（就绪后 30 分钟，22:09–22:40）：ingress_stalled 一直是 0；slow_turns_10m 最高 2（阈值 3），没有告警。Gateway 日志里 `claim→adoption stalled` 0 条，`dropping inflight` 0 条。生产流量里另有 4 条消息按新逻辑排队并打上了 OnIt。`per-chat task exceeded 600000ms` 出现 1 次（22:21，oc_b2f12716 一个跑满 10 分钟的回合）。这个上限在发版前每天出现十几到几十次，是既有行为。
+- 重启的影响：Tianyi 的群 oc_b2f12716 22:11 发了「继续 刚刚断了」，那个群在重启前有 V 的后台 exec 在跑。
+- 漂移哨兵：9364 个文件 / 11 个根，0 findings；promote 结束时 align 记为 aligned（22:32:20 CST）。
+
+回滚：`node scripts/promote-to-v.mjs --undo /opt/v-release-backups/lane-yield-20261214-20261214T134535` 加一次 v-self-restart。如果只想关掉 OnIt 表情，在 Gateway 环境里设 `OPENCLAW_FEISHU_QUEUED_ACK_EMOJI=off`（要重启）。
+
+相对上一版 `gpt63-billing-20261212`：3 个文件变化。
+
+**经 VLab 发版 `lane-yield-20261214`**（release-lane-yield-20261214，dev `475486dc`）
+- `core` cli-runner-CQZaLUVE.js  014de572 → bb6aa754
+- `core` execute.runtime-DRmvah87.js  2cb9b0e9 → cc425ab5
+- `feishu` dist/monitor.account-WFdlCDhR.js  1058bb83 → 7bcef043
+
+**这期间合入 dev 的 PR**（8 个，不一定都部署到了 V；V 上实际变化以上面的文件为准）：
+- #807 fix(feishu): release the chat lane for messages queued behind active work
+- #804 fix(core): a /vcc turn that only echoes its sessions_yield status stays silent
+- #808 v-storage: make the 2026-12-14 storage moves permanent rules（存储脚本，不在这次 Gateway 发版里）
+- #806 docs: record the 2026.12.14 memory-guard release
+- #805 distro: 车脉 12-14 防护（网关内存上限、重任务规则、allowBots、去掉 owner 模式）（distro，不在 V 上）
+- #803 fix(v-token-dashboard): 夜班读数改用内存临时表（#802 的真正根因）
+- #802 fix(v-token-dashboard): 夜班数据读失败不再让整轮采集作废
+- #794 docs(neon-acp): follow-up — explicitly backgrounded commands are not closed out
+
 ## gpt63-billing-20261212
 
 上线：2026-12-12 12:00 CST（11:58:26 停服，12:00:41 `[gateway] ready`）。用 `v-self-restart --while-stopped` 在停机窗口里把预先改好的两份配置一次性替换进去（`/opt/v-release-backups/gpt63-billing-20261212/swap.sh`，替换前核对线上配置哈希）。上次是干净退出，完整性检查 8/8 沿用、33 ms。
