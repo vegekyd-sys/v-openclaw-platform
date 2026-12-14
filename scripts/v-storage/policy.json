@@ -39,7 +39,15 @@
         "root": "/home/openclaw/makaron-openclaw/.openclaw-local/workspace/work",
         "action": "to-t1",
         "dest": "/srv/openclaw-data/disk1/work-archive",
-        "min_age_days": 14
+        "min_age_days": 7
+      },
+      {
+        "name": "codex-sessions",
+        "root": "/home/openclaw/.openclaw/agents/makaron/agent/codex-home/sessions",
+        "action": "bind-t1",
+        "group": "month-dir",
+        "min_age_days": 3,
+        "min_bytes": 1000000000
       },
       {
         "name": "output-alt",
@@ -108,7 +116,17 @@
       {
         "name": "workspace-tmp",
         "path": "/home/openclaw/makaron-openclaw/.openclaw-local/workspace/tmp"
-      }
+      },
+      {"name": "codex-sessions-2026-09", "path": "/home/openclaw/.openclaw/agents/makaron/agent/codex-home/sessions/2026/09"},
+      {"name": "codex-sessions-2026-10", "path": "/home/openclaw/.openclaw/agents/makaron/agent/codex-home/sessions/2026/10"},
+      {"name": "codex-sessions-2026-11", "path": "/home/openclaw/.openclaw/agents/makaron/agent/codex-home/sessions/2026/11"},
+      {"name": "storage-media", "path": "/srv/openclaw-data/disk/openclaw-storage/media", "dest": "rootmove/srv_openclaw-data_disk_openclaw-storage_media"},
+      {"name": "storage-cold-migrated", "path": "/srv/openclaw-data/disk/openclaw-storage/cold-migrated", "dest": "rootmove/srv_openclaw-data_disk_openclaw-storage_cold-migrated"},
+      {"name": "makaron-ad-creator", "path": "/home/openclaw/.makaron-ad-creator", "dest": "rootmove/home_openclaw_.makaron-ad-creator"},
+      {"name": "ppt-master", "path": "/home/openclaw/ppt-master", "dest": "rootmove/home_openclaw_ppt-master"},
+      {"name": "vlab-gpt-live", "path": "/srv/vlab-gpt-live", "dest": "rootmove/srv_vlab-gpt-live", "user": "vlab-gpt-live"},
+      {"name": "openclaw-memory", "path": "/home/openclaw/.openclaw/memory", "dest": "rootmove/home_openclaw_.openclaw_memory"},
+      {"name": "openclaw-worktrees", "path": "/home/openclaw/.openclaw/worktrees", "dest": "rootmove/home_openclaw_.openclaw_worktrees"}
     ]
   }
 }

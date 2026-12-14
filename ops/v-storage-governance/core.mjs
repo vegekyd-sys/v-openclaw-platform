@@ -81,6 +81,20 @@ export function assertMappings(policy,{allowReadOnlyDiskRoot=false}={}){
     for(const alias of m.aliases){assert.equal(fs.realpathSync(alias),m.original,'Alias changed');assert.equal(fs.statSync(alias).ino,b.ino);}
   }
 }
+// Directories bind_move.py (or v-archive's bind-t1 categories) moved to the data disk are
+// recorded in its state file; a live one that is not listed in policy.mappings is checked
+// the same way, so a month v-archive moves on its own is covered from its first night.
+export function mappingsFromBindState(policy,state){
+  const known=new Set(policy.mappings.map(m=>m.original));
+  return Object.entries(state??{}).filter(([,r])=>r&&r.state==='live'&&r.path&&r.dest&&!known.has(r.path))
+    .sort(([a],[b])=>a<b?-1:a>b?1:0)
+    .map(([name,r])=>({name:'bind-'+name,original:r.path,destination:r.dest,aliases:[]}));
+}
+export function withBindState(policy,{read=f=>fs.readFileSync(f,'utf8')}={}){
+  if(!policy.bindMoveState)return policy;
+  let text;try{text=read(policy.bindMoveState);}catch(e){if(e.code==='ENOENT')return policy;throw e;}
+  return{...policy,mappings:[...policy.mappings,...mappingsFromBindState(policy,JSON.parse(text))]};
+}
 export function diskUsage(p){const s=fs.statfsSync(p);return{availableBytes:s.bavail*s.bsize,totalBytes:s.blocks*s.bsize,usedBytes:(s.blocks-s.bfree)*s.bsize,percent:Math.ceil(100*(s.blocks-s.bfree)/(s.blocks-s.bfree+s.bavail))};}
 export function pressure(policy,root,data){
   if(root.percent>=policy.criticalPercent||data.percent>=policy.criticalPercent)return'critical';

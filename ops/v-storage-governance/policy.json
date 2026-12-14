@@ -15,6 +15,7 @@
   "maxDeletesPerRun": 24,
   "serviceUser": "openclaw",
   "extraSnapshotRoots": ["/home/openclaw/.openclaw/nightshift/.cache/openclaw"],
+  "bindMoveState": "/var/lib/v-bind-move/state.json",
   "mappings": [
     {
       "name": "backups",
@@ -44,6 +45,66 @@
       "name": "t0-workspace-tmp",
       "original": "/home/openclaw/makaron-openclaw/.openclaw-local/workspace/tmp",
       "destination": "/srv/openclaw-data/disk1/openclaw/t0/workspace-tmp",
+      "aliases": []
+    },
+    {
+      "name": "t0-codex-sessions-2026-09",
+      "original": "/home/openclaw/.openclaw/agents/makaron/agent/codex-home/sessions/2026/09",
+      "destination": "/srv/openclaw-data/disk1/openclaw/t0/codex-sessions-2026-09",
+      "aliases": []
+    },
+    {
+      "name": "t0-codex-sessions-2026-10",
+      "original": "/home/openclaw/.openclaw/agents/makaron/agent/codex-home/sessions/2026/10",
+      "destination": "/srv/openclaw-data/disk1/openclaw/t0/codex-sessions-2026-10",
+      "aliases": []
+    },
+    {
+      "name": "t0-codex-sessions-2026-11",
+      "original": "/home/openclaw/.openclaw/agents/makaron/agent/codex-home/sessions/2026/11",
+      "destination": "/srv/openclaw-data/disk1/openclaw/t0/codex-sessions-2026-11",
+      "aliases": []
+    },
+    {
+      "name": "t0-storage-media",
+      "original": "/srv/openclaw-data/disk/openclaw-storage/media",
+      "destination": "/srv/openclaw-data/disk1/openclaw/t0/rootmove/srv_openclaw-data_disk_openclaw-storage_media",
+      "aliases": []
+    },
+    {
+      "name": "t0-storage-cold-migrated",
+      "original": "/srv/openclaw-data/disk/openclaw-storage/cold-migrated",
+      "destination": "/srv/openclaw-data/disk1/openclaw/t0/rootmove/srv_openclaw-data_disk_openclaw-storage_cold-migrated",
+      "aliases": []
+    },
+    {
+      "name": "t0-makaron-ad-creator",
+      "original": "/home/openclaw/.makaron-ad-creator",
+      "destination": "/srv/openclaw-data/disk1/openclaw/t0/rootmove/home_openclaw_.makaron-ad-creator",
+      "aliases": []
+    },
+    {
+      "name": "t0-ppt-master",
+      "original": "/home/openclaw/ppt-master",
+      "destination": "/srv/openclaw-data/disk1/openclaw/t0/rootmove/home_openclaw_ppt-master",
+      "aliases": []
+    },
+    {
+      "name": "t0-vlab-gpt-live",
+      "original": "/srv/vlab-gpt-live",
+      "destination": "/srv/openclaw-data/disk1/openclaw/t0/rootmove/srv_vlab-gpt-live",
+      "aliases": []
+    },
+    {
+      "name": "t0-openclaw-memory",
+      "original": "/home/openclaw/.openclaw/memory",
+      "destination": "/srv/openclaw-data/disk1/openclaw/t0/rootmove/home_openclaw_.openclaw_memory",
+      "aliases": []
+    },
+    {
+      "name": "t0-openclaw-worktrees",
+      "original": "/home/openclaw/.openclaw/worktrees",
+      "destination": "/srv/openclaw-data/disk1/openclaw/t0/rootmove/home_openclaw_.openclaw_worktrees",
       "aliases": []
     }
   ]
