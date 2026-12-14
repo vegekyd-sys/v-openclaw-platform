@@ -2394,6 +2394,13 @@
       "note": "feishu-block-media-v1 (2026-11-28, Gateway): a reply block that carries media is sent at once when block streaming is off and its text is not a streaming card (core already counts that media as sent and drops it from the final); renderMode auto + streaming.block.enabled false on V lost the files of every plain-text reply with a MEDIA: line; versa/port-feishu-block-media-20261128 (on V's Feishu lineage f73ee277c7e); not yet on V"
     },
     {
+      "layer": "feishu",
+      "path": "dist/monitor.account-WFdlCDhR.js",
+      "sha256": "7bcef0431a595ff8251437320a38827435f96162a6e5868c38de68fb59895ab9",
+      "source": "versa:54feffbf05e",
+      "note": "feishu-lane-release-v1 (2026-12-14, Gateway): a message queued behind active work releases its chat lane (deferredLaneOccupancy release, as Telegram and Slack), heartbeats its adoption watchdog until its followup run adopts it, gives its dedupe claim back on abort, and gets an OnIt reaction as a receipt; on V later messages of the chat waited 3-6 min at the ingress and claims queued over 5 min were retried and dropped as in flight (lost); versa/port-feishu-lane-release-20261214 (on feishu-block-media 9d4e383b30c); not yet on V"
+    },
+    {
       "layer": "core",
       "path": "cli-live-session-registry-Bux1JHPe.js",
       "sha256": "83fe2b9f43ec2d5f98e95fe00db477e4f6a22e9f94e2ab5fed12cf2b301c9a98",

@@ -564,6 +564,7 @@
         "lab/v-identity-line.test.mjs",
         "lab/workspace-html-attach.test.mjs",
         "lab/feishu-block-media.test.mjs",
+        "lab/feishu-lane-release.test.mjs",
         "lab/browser-lifecycle-unwedge.test.mjs",
         "lab/subagent-activate-settled.test.mjs",
         "lab/plugin-run-retention.test.mjs",
