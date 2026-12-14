@@ -1,0 +1,27 @@
+{
+  "support": [
+    "lab/candidate/cli-yield-echo.mjs",
+    "lab/candidate/fake-claude.mjs"
+  ],
+  "command": [
+    "/opt/vlab/node-v22.23.1-linux-x64/bin/node",
+    "lab/candidate/cli-yield-echo.mjs"
+  ],
+  "timeoutSeconds": 3600,
+  "user": "lab-db91-parity",
+  "env": {
+    "CYE_ARM": "fixed"
+  },
+  "files": [
+    {
+      "source": "lab/release-files/cli-yield-echo/execute.runtime-DRmvah87.js",
+      "target": "openclaw/dist/execute.runtime-DRmvah87.js",
+      "before": "2cb9b0e9ba7706db85dd322a3b98e48740cfbe68c2db283a0046778ef6b419d5"
+    },
+    {
+      "source": "lab/release-files/cli-yield-echo/cli-runner-CQZaLUVE.js",
+      "target": "openclaw/dist/cli-runner-CQZaLUVE.js",
+      "before": "014de572e871b386877edb5c12f2d6fe1d12e021e30a3766c2da5e9adb0e550b"
+    }
+  ]
+}

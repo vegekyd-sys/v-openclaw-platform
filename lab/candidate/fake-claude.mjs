@@ -8,7 +8,8 @@
 //
 // Per user message it lists the loopback tools and, for every directive in the prompt
 //   FAKECC call <tool> <json args>
-// calls that tool once, in order. The reply text reports both, and every step is appended to
+// calls that tool once, in order. A line "FAKECC final <text>" makes <text> the whole final reply
+// (what a model writes after its tool calls); otherwise the reply text reports both. Every step is appended to
 // $FAKE_CLAUDE_LOG (or <this dir>/fake-claude.jsonl) with this process's pid and start time, so a
 // test can tell a reused live process from a fresh one.
 //
@@ -129,7 +130,9 @@ async function handleUser(message) {
       lines.push(`FAKECC call ${tool} EXCEPTION: ${error.message}`);
     }
   }
-  const reply = lines.join('\n');
+  const final = text.match(/^FAKECC final (.+)$/mu)?.[1];
+  const reply = final ?? lines.join('\n');
+  if (final !== undefined) log({ kind: 'final-override', turn, report: lines.join(' | ').slice(0, 600) });
   const usage = { input_tokens: 1, output_tokens: 1, cache_creation_input_tokens: 0, cache_read_input_tokens: 0 };
   out({ type: 'system', subtype: 'init', session_id: sessionId, uuid: randomUUID(), cwd: process.cwd(), model: argValues('--model')[0] ?? 'claude-opus-5-5', permissionMode: 'default', apiKeySource: 'none', tools: names.map((n) => `mcp__openclaw__${n}`), mcp_servers: Object.keys(servers).map((name) => ({ name, status: 'connected' })), slash_commands: [], output_style: 'default', claude_code_version: '2.1.999' });
   out({ type: 'assistant', session_id: sessionId, uuid: randomUUID(), parent_tool_use_id: null, message: { id: `msg_${randomUUID().replaceAll('-', '')}`, type: 'message', role: 'assistant', model: 'claude-opus-5-5', content: [{ type: 'text', text: reply }], stop_reason: 'end_turn', stop_sequence: null, usage } });

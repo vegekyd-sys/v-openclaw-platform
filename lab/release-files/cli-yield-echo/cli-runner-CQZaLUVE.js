@@ -414,10 +414,39 @@ function buildCliDeliveredFailure(params) {
 		...evidence.messagingToolSourceReplyPayloads?.length ? { messagingToolSourceReplyPayloads: evidence.messagingToolSourceReplyPayloads } : {}
 	};
 }
+//#region src/agents/tools/sessions-yield-status.ts (cli-yield-echo)
+const SESSIONS_YIELD_DEFAULT_MESSAGE = "Turn yielded.";
+const YIELD_ECHO_WRAPPER_CHARS = "\"'`*_~「」『』“”‘’()（）[]【】<>";
+const YIELD_ECHO_TRAILING_PUNCTUATION = /[\s.。!！…]+$/u;
+function normalizeYieldEchoText(value) {
+	let text = value.normalize("NFKC").trim();
+	for (;;) {
+		const before = text;
+		text = text.replace(YIELD_ECHO_TRAILING_PUNCTUATION, "").trim();
+		while (text.length > 0 && YIELD_ECHO_WRAPPER_CHARS.includes(text[0] ?? "")) text = text.slice(1).trim();
+		while (text.length > 0 && YIELD_ECHO_WRAPPER_CHARS.includes(text.at(-1) ?? "")) text = text.slice(0, -1).trim();
+		if (text === before) break;
+	}
+	return text.replace(/\s+/gu, " ").toLowerCase();
+}
+/** True when a yielded turn's final text is only the yield status or the private yield message. */
+function isSessionsYieldStatusEcho(text, yieldMessage) {
+	if (!text) return false;
+	const normalized = normalizeYieldEchoText(text);
+	if (!normalized) return false;
+	if (normalized === normalizeYieldEchoText(SESSIONS_YIELD_DEFAULT_MESSAGE)) return true;
+	const privateMessage = yieldMessage ? normalizeYieldEchoText(yieldMessage) : "";
+	return privateMessage.length > 0 && normalized === privateMessage;
+}
+//#endregion
 function buildCliRunResult(params) {
 	const { assistantTranscriptOwned, assistantTranscriptIdempotencyKey, bindingFlushOk, context, effectiveCliSessionId, output, preparedContextAgentMeta, sessionBindingDisabled, usedHistoryPrompt, userTurnHandled } = params;
 	const runParams = context.params;
-	const text = output.text?.trim();
+	const finalText = output.text?.trim();
+	// cli-yield-echo: a Claude CLI turn keeps going after sessions_yield returns, so the model writes one
+	// more message. When it only repeats the yield status or the private yield message, the turn
+	// ended silently: NO_REPLY instead of sending "Turn yielded." to the chat (V, 2026-12-14).
+	const text = output.yielded === true && isSessionsYieldStatusEcho(finalText, output.yieldMessage) ? SILENT_REPLY_TOKEN : finalText;
 	const rawText = output.rawText?.trim();
 	const sourceReplyMirror = resolveCliSourceReplyMirror({
 		evidence: output,

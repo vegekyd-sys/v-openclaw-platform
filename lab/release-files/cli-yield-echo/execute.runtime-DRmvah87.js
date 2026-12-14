@@ -2118,6 +2118,8 @@ function createCliToolTracking(context) {
 	let gatewayCaptureKey;
 	let yielded = false;
 	let yieldAcknowledgment;
+	// cli-yield-echo: the private sessions_yield message, to tell an echo of it from a reply
+	let yieldMessage;
 	let didSendViaMessagingTool = false;
 	let didDeliverSourceReplyViaMessageTool = false;
 	let inFlightUnclassifiedMcpRequests = 0;
@@ -2301,8 +2303,9 @@ function createCliToolTracking(context) {
 		const isPreparedDelivery = (toolName, toolArgs) => toolArgs.dryRun !== true && isMessagingToolDeliveryAction(normalizeCliMessagingToolName(toolName), toolArgs);
 		beginMcpLoopbackToolCallCapture({
 			captureKey,
-			onYield: (_message, acknowledgment) => {
+			onYield: (message, acknowledgment) => {
 				yielded = true;
+				yieldMessage = message;
 				yieldAcknowledgment = acknowledgment;
 			},
 			onRequestStart: () => {
@@ -2487,6 +2490,7 @@ function createCliToolTracking(context) {
 				...output,
 				...yielded ? { yielded: true } : {},
 				...yieldAcknowledgment ? { yieldAcknowledgment } : {},
+				...yielded && yieldMessage ? { yieldMessage } : {},
 				...current.didSendViaMessagingTool ? { didSendViaMessagingTool: true } : {},
 				...current.didDeliverSourceReplyViaMessageTool ? { didDeliverSourceReplyViaMessageTool: true } : {},
 				...current.messagingToolSentTexts.length > 0 ? { messagingToolSentTexts: current.messagingToolSentTexts.slice() } : {},
