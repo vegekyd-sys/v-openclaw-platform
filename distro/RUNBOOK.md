@@ -795,7 +795,7 @@ sudo v-ctl reconfigure 2>&1 | sudo tee /root/v-dual-agent-on.log
 - **不开 systemd-oomd**：V 没开；它按整个 cgroup 杀，会把网关连同子进程一起杀掉；它的 swap 触发条件对 `MemorySwapMax=0` 的网关也不起作用。
 - **工作区**：AGENTS.md「资源与等待」加「重任务不压垮这台机器」，TOOLS.md「优先级」第 3 条加本机渲染的命令写法：看视频走 `makaron-cli analyze`，剪辑交 Makaron，必须本机渲染时先转 720p 代理、按段 `-threads 2` 再 concat、一个 ffmpeg 不超过 4 段原片、开跑前 `free` 可用 8G 以上、中间文件放 `artifacts-out/`。这两段是系统段，Agent 没改过就随升级换新；改过的会留 `.new`，升级日志的 `workspace-update` 里能看到。
 - **临时上限会被清理**：车脉当时用 `systemctl set-property openclaw-gateway MemoryHigh=25G MemoryMax=27G` 顶了一下，文件在 `/etc/systemd/system.control/openclaw-gateway.service.d/`，优先级高于 unit 和普通 drop-in。`vctl units`（安装、升级、回滚、`sudo v-ctl reconfigure` 都会跑）发现这些文件后**先备份到 `/var/lib/v-distro/system.control-backup/<时间>/`，再删除**；`--runtime` 的 `/run/systemd/system.control` 同样处理。之后只有 unit 一个来源，`systemctl show` 看到的就是这一版算出来的值。日志（`v-ctl units` 的 JSON）里有 `memoryOverrides` 列出删了哪些文件。回滚到旧版后这些文件不会自己回来（旧版 unit 没有上限）；要恢复临时值，从备份目录拷回并 `sudo systemctl daemon-reload`。
-- **AGENTS 手写段去重**：如果之前有人在 `<!-- v-distro:end resources -->` 之后手写过一节 `## 重任务（视频剪辑、转码、批量渲染）——这台机器不扛`，升级会删掉这一节（新版系统段里已经有同样的规则），并在 `workspace-update` 的 `deduped` 里列出。判断依据是这一节不在标记段内、且新包的系统段里确实有替换它的句子（`update-policy.json` 里 `dedupe` 的 `replacedBy`，这里是「重任务不压垮这台机器」）；标记段内的内容不动。
+- **AGENTS 手写段去重**：如果之前有人在 `<!-- v-distro:end resources -->` 之后手写过 `## 重任务（视频剪辑、转码、批量渲染）——这台机器不扛` 或 `## 重任务交给计算节点（与 V 的 Resource-Aware Execution 同款）`，升级会删掉这一节（新版系统段里已经有同样的规则），并在 `workspace-update` 的 `deduped` 里列出。判断依据是这一节不在标记段内、且新包的系统段里确实有替换它的句子（`update-policy.json` 里 `dedupe` 的 `replacedBy`，这里是「重任务不压垮这台机器」）；标记段内的内容不动。
 
 **验收**（升级到这一版后）：
 

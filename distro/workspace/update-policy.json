@@ -25,6 +25,10 @@
    {
     "heading": "## 重任务（视频剪辑、转码、批量渲染）——这台机器不扛",
     "replacedBy": "重任务不压垮这台机器"
+   },
+   {
+    "heading": "## 重任务交给计算节点（与 V 的 Resource-Aware Execution 同款）",
+    "replacedBy": "重任务不压垮这台机器"
    }
   ]
  },

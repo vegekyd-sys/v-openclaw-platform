@@ -111,6 +111,10 @@ test('an unmanaged copy of a heading the release now manages is dropped, once', 
   assert.deepEqual(d2.removed, [h]);
   assert.doesNotMatch(d2.text, /hand written/);
   assert.deepEqual(dedupeUnmanaged(cur, bullet, [{ heading: h, replacedBy: '没进包的句子' }]).removed, []);
+  // 小顾机器上 15:03 又把这节改成了另一个标题；两个都要认。
+  const h2 = '## 重任务交给计算节点（与 V 的 Resource-Aware Execution 同款）';
+  const cur2 = `${next}\n${h2}\nhand written\n`;
+  assert.deepEqual(dedupeUnmanaged(cur2, next, [{ heading: h2, replacedBy: '重任务不压垮这台机器' }]).removed, [h2]);
 });
 
 test('workspace update reports the dedupe and leaves one copy', (t) => {
