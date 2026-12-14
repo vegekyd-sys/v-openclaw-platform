@@ -48,6 +48,7 @@ import * as vbrowser from './vbrowser.mjs';
 import { installAgentAdmin } from './agent-admin.mjs';
 import * as staff from './staff.mjs';
 import { gatewayMemoryLimits } from './gateway-memory.mjs';
+import { takeOverGatewayMemoryOverrides } from './gateway-memory-overrides.mjs';
 
 export const PATHS = {
   prefix: process.env.V_PREFIX || '/opt/v',
@@ -55,6 +56,9 @@ export const PATHS = {
   user: process.env.V_USER || 'openclaw',
   home: process.env.V_HOME || '/home/openclaw',
   units: process.env.V_SYSTEMD_DIR || '/etc/systemd/system',
+  // `systemctl set-property` writes here, and systemd reads it before the unit and its drop-ins.
+  systemControl: process.env.V_SYSTEM_CONTROL_DIR || (process.env.V_SYSTEMD_DIR ? path.join(path.dirname(process.env.V_SYSTEMD_DIR), 'system.control') : '/etc/systemd/system.control'),
+  systemControlRuntime: process.env.V_SYSTEM_CONTROL_RUNTIME || '/run/systemd/system.control',
   evidence: process.env.V_EVIDENCE_DIR || '/var/lib/v-distro/probes',
   backups: process.env.V_BACKUP_DIR || '/var/backups/v',
   varLib: process.env.V_VAR_LIB || '/var/lib/v-distro',
@@ -1365,10 +1369,18 @@ function cmdUnits() {
       fs.rmSync(path.join(P.units, unit), { force: true });
     }
   }
+  // `systemctl set-property openclaw-gateway MemoryHigh=… MemoryMax=…` (车脉 2026-12-14, a stopgap) writes
+  // system.control drop-ins that systemd prefers over this unit. Take them over: keep the files, set them
+  // to the unit's values, so `systemctl show` and the cgroup match what this release computed.
+  const backups = path.join(P.varLib, 'system.control-backup', new Date().toISOString().replace(/[:.]/g, '-'));
+  const memoryOverrides = process.env.V_NO_SYSTEMCTL ? [] : [
+    ...takeOverGatewayMemoryOverrides({ root: P.systemControl, high: memory.high, max: memory.max, backupDir: backups }),
+    ...takeOverGatewayMemoryOverrides({ root: P.systemControlRuntime, high: memory.high, max: memory.max }),
+  ];
   // The agent's sudo and `sudo v-self-restart`, the other half of the unit's NoNewPrivileges=false (agent-admin.mjs).
   const admin = installAgentAdmin({ user: P.user, prefix: P.prefix, home: P.home, agentId: readJson(path.join(P.current, 'manifest.json')).agentId || 'makaron', root: process.env.V_ADMIN_ROOT || '' });
   if (!process.env.V_NO_SYSTEMCTL) run('systemctl', ['daemon-reload']);
-  out({ step: 'units', written, desktop, vbrowser: vbOn, tunnel, dualAgent: dualOn, heapMb: vars['@HEAP_MB@'], gatewayMemory: { high: memory.high, max: memory.max }, agentAdmin: admin });
+  out({ step: 'units', written, desktop, vbrowser: vbOn, tunnel, dualAgent: dualOn, heapMb: vars['@HEAP_MB@'], gatewayMemory: { high: memory.high, max: memory.max }, memoryOverrides, agentAdmin: admin });
 }
 
 /** Stop and remove V Browser's units and the Gateway's drop-in (V_BROWSER off, or a release without it). State stays. */

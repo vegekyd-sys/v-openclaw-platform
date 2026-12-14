@@ -4,7 +4,7 @@ import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
-import { globToRegex, managedPaths, mergeFile, mergeSections, updateWorkspace } from './workspace-update.mjs';
+import { dedupeUnmanaged, globToRegex, managedPaths, mergeFile, mergeSections, updateWorkspace } from './workspace-update.mjs';
 
 const B = (s) => (s == null ? null : Buffer.from(s));
 const tmp = (t) => { const d = fs.mkdtempSync(path.join(os.tmpdir(), 'v-ws-')); t.after(() => fs.rmSync(d, { recursive: true, force: true })); return d; };
@@ -89,4 +89,36 @@ test('dry run writes nothing', (t) => {
   put(base, { 'skills/a/SKILL.md': 'a1' }); put(ws, { 'skills/a/SKILL.md': 'a1' }); put(next, { 'skills/a/SKILL.md': 'a2' });
   assert.deepEqual(updateWorkspace({ workspace: ws, baseDir: base, nextDir: next, policy, dryRun: true }).updated, ['skills/a/SKILL.md']);
   assert.equal(fs.readFileSync(path.join(ws, 'skills/a/SKILL.md'), 'utf8'), 'a1');
+});
+
+test('an unmanaged copy of a heading the release now manages is dropped, once', () => {
+  const h = '## 重任务（视频剪辑、转码、批量渲染）——这台机器不扛';
+  const sec = (body) => `<!-- v-distro:begin resources -->\n${body}\n<!-- v-distro:end resources -->`;
+  const next = `# Rules\n${sec('## 资源与等待\n- 重任务不压垮这台机器\n' + h + '\npackaged')}\n`;
+  const cur = `${next}\n${h}\nhand written\n\n## 主人和你后加的规则\nkeep me\n`;
+  const d = dedupeUnmanaged(cur, next, [h]);
+  assert.deepEqual(d.removed, [h]);
+  assert.doesNotMatch(d.text, /hand written/);
+  assert.match(d.text, /keep me/);
+  assert.equal(d.text.split(h).length - 1, 1, 'the packaged copy stays');
+  // The release does not carry the heading: the hand edit is not ours to touch.
+  assert.deepEqual(dedupeUnmanaged(cur, `# Rules\n${sec('nothing')}\n`, [h]), { text: cur, removed: [] });
+  // A heading inside the markers is managed text, never removed by this.
+  assert.deepEqual(dedupeUnmanaged(next, next, [h]).removed, []);
+});
+
+test('workspace update reports the dedupe and leaves one copy', (t) => {
+  const root = tmp(t);
+  const [base, ws, next] = ['base', 'ws', 'next'].map((d) => path.join(root, d));
+  const h = '## 重任务（视频剪辑、转码、批量渲染）——这台机器不扛';
+  const sec = (body) => `<!-- v-distro:begin resources -->\n${body}\n<!-- v-distro:end resources -->`;
+  put(base, { 'AGENTS.md': `# Rules\n${sec('old')}\n` });
+  put(ws, { 'AGENTS.md': `# Rules\n${sec('old')}\n\n${h}\nmanual\n` });
+  put(next, { 'AGENTS.md': `# Rules\n${sec('new\n' + h)}\n` });
+  const p = { sections: ['AGENTS.md'], dedupe: { 'AGENTS.md': [h] } };
+  const r = updateWorkspace({ workspace: ws, baseDir: base, nextDir: next, policy: p });
+  const text = fs.readFileSync(path.join(ws, 'AGENTS.md'), 'utf8');
+  assert.deepEqual(r.deduped, [{ path: 'AGENTS.md', removed: [h] }]);
+  assert.doesNotMatch(text, /manual/);
+  assert.equal(text.split(h).length - 1, 1);
 });
