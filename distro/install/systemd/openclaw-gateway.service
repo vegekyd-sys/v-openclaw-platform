@@ -50,6 +50,13 @@ UMask=0077
 LimitNOFILE=1048576
 TasksMax=16384
 MemoryAccounting=true
+# A ceiling under RAM, as V's drop-in (MemoryMax=52G on 61G): a child past it (an ffmpeg, a render) is
+# OOM-killed inside this cgroup and, with OOMPolicy=continue, the Gateway keeps running; sshd and the rest
+# keep their share. Without it the machine thrashes instead (车脉 2026-12-14). `vctl units` fills Max with
+# 85% of RAM and High with infinity (gateway-memory.mjs: with no swap, High only throttles the whole
+# cgroup, Gateway included, and nothing gets killed); install.env V_GATEWAY_MEMORY_MAX / _HIGH override.
+MemoryHigh=@MEMORY_HIGH@
+MemoryMax=@MEMORY_MAX@
 MemorySwapMax=0
 Delegate=memory
 DelegateSubgroup=foreground

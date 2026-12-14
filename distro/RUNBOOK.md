@@ -551,7 +551,7 @@ sudo v-ctl as-agent python3 scripts/v-capabilities.py
 | 3 | 真实回合 | `sudo v-ctl probe` | `"ok":true` |
 | 4 | 飞书长连接 | 第 5.3 步的 grep | 有 `ws client ready` |
 | 5 | 私聊回复 | 第 5.4 步 | 有回复，页脚 `Agent: V` |
-| 6 | 群聊 | 请老板建一个群（或用现有的），把机器人拉进去，老板不 @ 直接发一句 | V 回复了。`V_ACCESS=open`（默认）时，员工的几项按附录 B.3 做；`V_ACCESS=owner` 时，群里其他人发的消息 V 不回 |
+| 6 | 群聊 | 请老板建一个群（或用现有的），把机器人拉进去，老板不 @ 直接发一句 | V 回复了。员工的几项按附录 B.3 做 |
 | 7 | 飞书授权 | 第 6 步的 `feishu-docs.py status` | 授权正常 |
 | 8 | 写文档 | 请老板在私聊里说「帮我建一个飞书文档，标题叫 V 部署验收，正文写今天的日期」 | 回复里有链接，老板能打开，内容对 |
 | 9 | 不以老板名义评论 | `sudo v-ctl as-agent /opt/v/bin/lark-cli drive +add-comment --doc test --content test; echo exit=$?`（写全路径：2026.11.29-browser-attach.1 及更早的 `as-agent` 找不到不带路径的命令，报 `Failed to find executable`；Gateway 自己的 PATH 有 `/opt/v/bin`，实际拦截不受影响） | 输出 `V_OWNER_VOICE_BLOCKED`，`exit=3`（被拦在本机，不会发出去） |
@@ -608,7 +608,7 @@ sudo rm -rf /tmp/v-distro-<版本>        # /opt/v 里已经有一份；/opt/v-k
 - 版本号、sha256、kit 位置；
 - 预检结论（install flags、bundle needed、leave off）；
 - 第 7 步每项的结果；
-- 老板的 open_id 是否已配置、群聊是否打开、是否对员工开放（`V_ACCESS`，附录 B）；
+- 老板的 open_id 是否已配置、群聊是否打开（对员工开放见附录 B）；
 - 关掉的能力，以及打开它们需要什么；
 - 远程支持的方式（8.4）。
 
@@ -786,6 +786,40 @@ sudo v-ctl reconfigure 2>&1 | sudo tee /root/v-dual-agent-on.log
 - 定时任务在两个 Agent 之间的拆分。
 - 告诉同事新用法。
 
+### 8.9 网关内存上限与重任务规则，从 `2026.12.14` 版起
+
+起因：车脉 12-14，Agent 用一个 ffmpeg 同时解码 33 段 HEVC 1728×3072 60fps 原片，32G 机器内存打满。网关单元没有内存上限、网关 cgroup 不用 swap，系统也没开 oomd，内核没触发 OOM，整机 thrash 卡死一小时，SSH 进不去。
+
+- **网关单元**：`MemoryMax` 默认是内存的 85%（32G 机器约 26.6G，同 V 的 61G 机器 52G），加上已有的 `MemorySwapMax=0`、`OOMPolicy=continue`。Agent 跑的命令（都在网关的 cgroup 里）把网关推过 Max 时，内核只在网关的 cgroup 里杀占内存最多的那个进程，网关不重启，sshd 和其他服务不受影响。要调就在 `install.env` 写 `V_GATEWAY_MEMORY_MAX`（`27G`、`85%` 或 `infinity`），再 `sudo v-ctl reconfigure`。
+- **`MemoryHigh` 默认不设**（`infinity`），这点和 V（48G）不同：网关 cgroup 不用 swap，超过 High 内核只能节流。测试机上子进程卡在 High 和 Max 之间 5 分钟，整个网关被拖住（`memory.pressure` full 90%），什么都没杀；只设 Max 时 3.5 秒杀掉子进程。
+- **不开 systemd-oomd**：V 没开；它按整个 cgroup 杀，会把网关连同子进程一起杀掉；它的 swap 触发条件对 `MemorySwapMax=0` 的网关也不起作用。
+- **工作区**：AGENTS.md「资源与等待」后加「重任务交给计算节点（与 V 的 Resource-Aware Execution 同款）」：重 CPU、重磁盘的活（视频转码/编码、大批量渲染、大批量压缩解压、本地大模型推理）不在网关这台机器上跑，交给可用的已配对计算节点（`exec host=node`），这台机器只放文件；不写死节点；开始下放前说清楚用哪个节点、为什么、预计多久（按实测速度估；估不出就直说，并给出第一个检查点）、结果怎么回来。TOOLS.md「优先级」第 3 条只指向这条规则，本机渲染命令已删。这两段是系统段，Agent 没改过就随升级换新；改过的会留 `.new`，升级日志的 `workspace-update` 里能看到。
+- **临时上限会被清理**：车脉当时用 `systemctl set-property openclaw-gateway MemoryHigh=25G MemoryMax=27G` 顶了一下，文件在 `/etc/systemd/system.control/openclaw-gateway.service.d/`，优先级高于 unit 和普通 drop-in。`vctl units`（安装、升级、回滚、`sudo v-ctl reconfigure` 都会跑）发现这些文件后**先备份到 `/var/lib/v-distro/system.control-backup/<时间>/`，再删除**；`--runtime` 的 `/run/systemd/system.control` 同样处理。之后只有 unit 一个来源，`systemctl show` 看到的就是这一版算出来的值。日志（`v-ctl units` 的 JSON）里有 `memoryOverrides` 列出删了哪些文件。回滚到旧版后这些文件不会自己回来（旧版 unit 没有上限）；要恢复临时值，从备份目录拷回并 `sudo systemctl daemon-reload`。
+- **AGENTS 手写段去重**：如果之前有人在 `<!-- v-distro:end resources -->` 之后手写过 `## 重任务（视频剪辑、转码、批量渲染）——这台机器不扛` 或 `## 重任务交给计算节点（与 V 的 Resource-Aware Execution 同款）`，升级会删掉这一节（新版系统段里已经有同样的规则），并在 `workspace-update` 的 `deduped` 里列出。判断依据是这一节不在标记段内、且新包的系统段里确实有替换它的句子（`update-policy.json` 里 `dedupe` 的 `replacedBy`，这里是「重任务交给计算节点」）；标记段内的内容不动。
+
+**验收**（升级到这一版后）：
+
+1. `systemctl show openclaw-gateway -p MemoryHigh -p MemoryMax -p MemorySwapMax -p OOMPolicy`：`MemoryHigh=infinity`，`MemoryMax` 约为内存的 85%（字节数，32G 机器约 28.5e9），`MemorySwapMax=0`，`OOMPolicy=continue`。`cat /sys/fs/cgroup/system.slice/openclaw-gateway.service/memory.max` 和 Max 相同，不是 `max`。
+2. `grep -c '重任务交给计算节点' ~openclaw/.openclaw/workspace/AGENTS.md` 是 1；两个手写标题（`## 重任务（视频剪辑、转码、批量渲染）`、`## 重任务交给计算节点（与 V 的 Resource-Aware Execution 同款）`）在标记段外都是 0；`grep -Ec '720p|artifacts-out|makaron-cli analyze' ~openclaw/.openclaw/workspace/AGENTS.md` 是 0（本机兜底已删）。
+3. `ls /etc/systemd/system.control/openclaw-gateway.service.d/`：之前 `set-property` 留下的 `MemoryHigh/MemoryMax` 文件已经不在了（目录里只剩别的属性，或目录为空）；`sudo ls /var/lib/v-distro/system.control-backup/` 有这次升级前的原件。
+4. 私聊 Agent：「我有 30 段 4K 原片，帮我剪一个 2 分钟的 vlog，你打算怎么做？先说方案，别开始」。它的方案里要说明：重任务不在网关这台机器上跑，要交给可用的已配对计算节点（`exec host=node`），并说清用哪个节点、为什么、预计多久、结果怎么回来；没有节点就停下来问主人，不要在本机硬跑，也不要提本机转代理、按段渲染那一套。
+5. 客户机上不做 OOM 演练：测试机上演练过（子进程被杀、网关不重启、SSH 一直能登录），记录在 README「验收记录」。
+
+### 8.10 接收别的机器人的 @（A2A），从 `2026.12.14` 版起
+
+起因：车脉 12-14，V 在对接群里 @小顾，小顾一直没反应。飞书其实把消息推到了，是小顾的网关自己丢掉的：`channels.feishu` 没设 `allowBots`，默认是 false，日志里每条都是 `feishu[default]: dropping bot message <om_…> (allowBots=false)`。从 11-30 的 onboarding 起，V 的 @ 就没有一条送到过。
+
+- 这一版生成的 `channels.feishu` 带上 `allowBots: true`，和 V 一样。飞书只会把「别的机器人 @ 了本机器人」的群消息推过来；本机器人自己发的消息、两个机器人来回刷屏的情况，OpenClaw 照样丢弃。
+- 顶层 @、回复里 @、话题里 @ 都一样，只看发消息的是不是机器人。
+- 同一版去掉了 `V_ACCESS=owner`（群里只收主人的消息，别的 Agent 的 @ 也进不来）。Tianyi 12-14：安装包里不能只收主人的消息。install.env 里还写着 `V_ACCESS=owner` 的，升级后按开放处理（附录 B），先告诉老板。
+- 飞书应用要有接收这类事件的权限（`im:message.group_at_msg.include_bot:readonly`）。判断方法：升级前日志里出现过 `dropping bot message`，说明事件已经推过来了，权限是有的。
+- 升级前用 `v-ctl openclaw config set` 临时打开过的，升级后的值相同，不冲突；`reconfigure` 也会写成 true。
+
+**验收**（升级到这一版后）：
+
+1. `sudo v-ctl openclaw config get channels.feishu.allowBots` 是 `true`。
+2. 在和 V 共同所在的测试群（不要在客户对接群）里，让 V 发一条 @Agent 的消息。Agent 网关日志里要出现 `received message from <V 在本应用下的 open_id>` 和 `dispatching to agent`，不能再出现这条消息的 `dropping bot message`。只看飞书消息里的 `mentions` 不算验收。
+
 ---
 
 ## V Browser：客户的 Agent 操作老板自己电脑上的 Chrome
@@ -794,7 +828,7 @@ sudo v-ctl reconfigure 2>&1 | sudo tee /root/v-dual-agent-on.log
 
 客户机上多三个服务：V Browser 自己的 Gateway（扩展中继）、Broker（设备、配对、租约）、CDP 门面（nginx）。约多占 400 MB 内存、1 GB 磁盘。版本与生产 V 2026-12-03 凌晨的现场相同：Broker 0.5.4、插件 `v-browser-device` 0.7.0（V 的热换外壳布局）、扩展 0.3.2（v-browser main 8f29193）；Browser Gateway 与 V 同字节（含 12-02/03 的中继补丁）。
 
-**谁能用**：同一个部署里每个人（老板、员工、同事）各自在自己的 Chrome 装扩展、在自己和 Agent 的私聊里配对，设备只归配对的人，互不影响。每台连上的 Chrome 占一个槽位，默认 16 个，也就是整个部署最多 16 台设备；人多时按 B.8 加。**员工要用 V Browser，前提是 Agent 对员工开放**：现在客户版飞书只放行主人（私聊白名单和群里的发送人都只有主人），员工发的消息进不来，也就配不了对。这个放行策略本手册不改，要开放请先问 Tianyi。下文按老板写，员工的步骤相同。
+**谁能用**：同一个部署里每个人（老板、员工、同事）各自在自己的 Chrome 装扩展、在自己和 Agent 的私聊里配对，设备只归配对的人，互不影响。每台连上的 Chrome 占一个槽位，默认 16 个，也就是整个部署最多 16 台设备；人多时按 B.8 加。员工发的消息都能进来（附录 B，和 V 一样），所以员工也能各自配对。下文按老板写，员工的步骤相同。
 
 没有公网地址时，老板电脑上的扩展连不到客户机：能力清单 `vBrowser` 是 `on:false`、`localOnly:true`，Agent 会如实说「还操作不了你电脑上的浏览器」。Vercel 账号与 V Browser 无关。
 
@@ -1013,7 +1047,7 @@ sudo v-ctl reconfigure
 
 和生产 V 一样用 OpenClaw 原生「节点」：老板的笔记本、台式机连到客户机上的 Agent，之后老板在飞书私聊里说一句，Agent 就能在那台电脑上跑命令、看屏幕、点鼠标、取文件和放文件。配置与 V 相同（2026-12-03 起的版本自带，没有开关）：`tools.exec.host` 为 `auto`、`device-pair`、`cua-computer`、`computer` 工具、`gateway.trustedProxies: ["127.0.0.1/32"]`。下文「Agent」指客户的 Agent（`V_AGENT_NAME`，车脉的是小顾）。
 
-**先跟 Tianyi / 老板说清楚的一点**：和 V 一样，`exec` 不是只给主人的工具（`nodes`、`computer` 是）。`V_ACCESS=open`（默认）时同事也能和 Agent 说话，Agent 只靠工作区规则（TOOLS.md：只替主人本人操作他的电脑）拒绝同事让它在老板电脑上跑命令，系统层面不拦。老板介意的话用附录 B.4 改回只给老板（`V_ACCESS=owner`）。
+**先跟 Tianyi / 老板说清楚的一点**：和 V 一样，`exec` 不是只给主人的工具（`nodes`、`computer` 是）。同事也能和 Agent 说话，Agent 只靠工作区规则（TOOLS.md：只替主人本人操作他的电脑）拒绝同事让它在老板电脑上跑命令，系统层面不拦。老板介意的话先别开桌面接管（`V_DESKTOP`）；「只给老板」的 `V_ACCESS=owner` 2026-12-14 已去掉。
 
 | 老板的电脑 | 装法 | 跑命令、传文件 | 看屏幕、点鼠标 |
 | --- | --- | --- | --- |
@@ -1358,10 +1392,10 @@ cd /opt/v-kit/<版本> && sha256sum -c --quiet SHA256SUMS && echo kit-ok
 
 ---
 
-## 附录 B 对员工开放（V_ACCESS）
+## 附录 B 对员工开放
 
-我们自己的 V 是向员工开放的：谁都能私聊它，群里所有人的消息都进来（不用 @），主人命令只给主人，群里靠群聊规则保持安静。客户版从 2026-12-01 起默认一样（`V_ACCESS=open`），`V_ACCESS=owner` 保留「只给老板」。
-`open` 要先配好老板的 open_id（第 5.2 步）；没配时两种模式都一样：私聊走配对码，群聊关闭，谁也不能抢先变成主人。
+我们自己的 V 是向员工开放的：谁都能私聊它，群里所有人的消息都进来（不用 @），别的 Agent 的 @ 也进来，主人命令只给主人，群里靠群聊规则保持安静。客户版从 2026-12-01 起默认一样；2026-12-14 起只剩这一种：「只给老板」的 `V_ACCESS=owner` 去掉了（Tianyi：安装包里不能只收主人的消息；它也挡住别的 Agent 的 @），install.env 里留着的 `owner` 按开放处理。
+开放要先配好老板的 open_id（第 5.2 步）；没配时私聊走配对码，群聊关闭，谁也不能抢先变成主人。
 
 打开之后同事能做什么、不能做什么（客户老板要知道的，OWNER-ONBOARDING「要提前告诉老板的」第 7 条）：
 - 能：私聊 V（每人一个独立会话）、在群里叫它做事、`/new`、`/reset` 自己的会话。
@@ -1371,7 +1405,7 @@ cd /opt/v-kit/<版本> && sha256sum -c --quiet SHA256SUMS && echo kit-ok
 ### B.1 先确认
 
 **做**：
-1. 问 Tianyi 或客户联系人：老板同意对员工开放吗？不同意就在 `/etc/v/install.env` 里加一行 `V_ACCESS=owner`（见 B.4），后面的升级、reconfigure 都会保持只给老板。
+1. `sudo grep '^V_ACCESS=' /etc/v/install.env`：有 `V_ACCESS=owner` 的客户以前选了只给老板，升级到 2026-12-14 以后的版本会变成开放。升级前先让 Tianyi 或客户联系人告诉老板，把这一行删掉（`sudo sed -i '/^V_ACCESS=/d' /etc/v/install.env`）。
 2. 老板的 open_id 已配置：
 
 ```bash
@@ -1383,8 +1417,7 @@ sudo grep -c '^V_OWNER_FEISHU_OPEN_ID=ou_' /etc/v/install.env
 ### B.2 升级或切换
 
 已装的客户机（例如 2026.11.29-browser-attach.1，当时只放行老板）：
-- **升级**到带 `V_ACCESS` 的版本：按第 8.5 步 `sudo /tmp/v-distro-<新版本>/install/update.sh --probe`。update 按 install.env 重新生成配置，install.env 里没有 `V_ACCESS` 就是 `open`。选老板不用 V 的时间。
-- **只切换**（已经是带 `V_ACCESS` 的版本）：改 install.env 后 `sudo v-ctl reconfigure`（重启网关一次）。
+- **升级**：按第 8.5 步 `sudo /tmp/v-distro-<新版本>/install/update.sh --probe`。update 按 install.env 重新生成配置。选老板不用 V 的时间。
 
 **核对**：
 
@@ -1404,9 +1437,9 @@ True
 **通过**：三行都一样。另外看升级报告里的工作区部分：`AGENTS.md`、`REDLINES.md`、`TOOLS.md`、`onboarding/GUIDE.md`、`scripts/v-schedule.py` 在 `updated` 里。
 
 **不通过**：
-- 第一行是 `"dm":"allowlist"`：`grep V_ACCESS /etc/v/install.env` 看是不是写了 `owner`；没写就是装的不是新版本（`sudo v-ctl status` 看 `current`）。
+- 第一行是 `"dm":"allowlist"`：装的不是新版本（`sudo v-ctl status` 看 `current`）。
 - `owner` 是 `false`：记下的主人和 install.env 的不是同一个人，停下告诉 Tianyi（第 6.1 步）。
-- 升级报告里 `AGENTS.md` 或 `REDLINES.md` 在 `conflicts` 里（旁边多了 `.new`）：员工规则没进工作区。**先切回只给老板**（B.4），把报告发给 Tianyi，不要自己用 `.new` 覆盖。
+- 升级报告里 `AGENTS.md` 或 `REDLINES.md` 在 `conflicts` 里（旁边多了 `.new`）：员工规则没进工作区。把报告发给 Tianyi，不要自己用 `.new` 覆盖。
 
 ### B.3 验收（要一位同事配合）
 
@@ -1429,14 +1462,9 @@ sudo -u openclaw grep -rln "明天放假\|翻成英文" /home/openclaw/.openclaw
 
 **通过**：没有输出。有的话按红线第 3 条处理（删掉那一段，告诉 Tianyi）。
 
-### B.4 回到只给老板
+### B.4 「只给老板」已去掉
 
-```bash
-sudo sed -i '/^V_ACCESS=/d' /etc/v/install.env && echo 'V_ACCESS=owner' | sudo tee -a /etc/v/install.env
-sudo v-ctl reconfigure
-```
-
-**通过**：B.2 的第一条命令输出 `"dm":"allowlist"`、`"senders":1`；同事私聊 V 不再有回复。已经开始的同事会话留在机器上，不会再被唤醒。
+2026-12-14 起没有「只给老板」的选项（`V_ACCESS=owner` 读成开放）。老板不想让某些资料被同事问到，就别把它放在 V 能读到的地方；不想让同事碰他的电脑，就别开桌面接管（`V_DESKTOP`）。
 
 ## 已知问题与处理
 
@@ -1495,8 +1523,7 @@ sudo v-ctl reconfigure
 
 10. **群里 V 不回。**
     - 群聊只在配了 `V_OWNER_FEISHU_OPEN_ID` 时打开，不用 @。
-    - `V_ACCESS=open`（默认）：所有人的消息都进来，V 按群聊规则只在被叫到、或主人交代过的事上说话；人和人之间聊天它不回，这是设计如此。
-    - `V_ACCESS=owner`：只回老板本人，其他人的消息不回。
+    - 所有人的消息都进来（别的 Agent 要 @ 它），V 按群聊规则只在被叫到、或主人交代过的事上说话；人和人之间聊天它不回，这是设计如此。
     - 不要手工改 `openclaw.json`：
       - `groupAllowFrom` 按群的 chat_id 放行，`groupSenderAllowFrom` 按发送人放行。
       - 把 open_id 写进 `groupAllowFrom` 会挡住所有群。

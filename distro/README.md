@@ -155,11 +155,12 @@ PR #13 合并后要把 `manifest.json` 的提交换成合并后的 main 提交�
   原因：环境里有 `LARKSUITE_CLI_APP_*` 时，lark-cli 会禁用 auth 命令，也拿不到应用令牌；有 `OPENCLAW_*` 时，它会要求先 `config bind`，并把配置写到另一个 profile 目录，B 线的脚本读不到。
   `/opt/v/bin/lark-cli` 和 B 线的 `feishu-docs.py` 会去掉同一批变量。
 - B 线工作区靠 `LARKSUITE_CLI_APP_ID/SECRET/CONFIG_DIR` 判断有没有绑定飞书应用，由 `/etc/v/lark.env` 提供给 Gateway（agent 的 exec 会继承）。缺了这个文件，上手引导会说「接不上飞书」。
-- 谁能和它说话（`V_ACCESS`，要先填 `V_OWNER_FEISHU_OPEN_ID`；没填主人时私聊走配对码、群聊关闭）：
-  - `open`（默认，和 V 一样）：同事能私聊它（`dmPolicy: open` + `allowFrom: ["*"]`，每人一个独立会话），群里所有人的消息都进来、不用 @（`groupPolicy: open` + `groupAllowFrom: ["*"]` + `requireMention: false`）。群里什么时候开口、替同事做事时不用主人的飞书授权、不以主人名义发言、不给别人看主人的记忆和别的会话，靠工作区的 AGENTS.md / REDLINES.md（「主人以外的人」）和 lark-cli 的主人发言拦截；主人命令（`commands.ownerAllowFrom`）和 OpenClaw 的主人专用工具（定时任务、gateway、computer 等）仍只给主人，同事只能 `/new`、`/reset` 自己的会话。
-  - `owner`：只有主人。群里只有主人的消息进来，不用 @（`groupPolicy: open` + `groupSenderAllowFrom: [主人]`）。
+- 谁能和它说话（要先填 `V_OWNER_FEISHU_OPEN_ID`；没填主人时私聊走配对码、群聊关闭）：
+  - 和 V 一样对所有人开放：同事能私聊它（`dmPolicy: open` + `allowFrom: ["*"]`，每人一个独立会话），群里所有人的消息都进来、不用 @（`groupPolicy: open` + `groupAllowFrom: ["*"]` + `requireMention: false`）。群里什么时候开口、替同事做事时不用主人的飞书授权、不以主人名义发言、不给别人看主人的记忆和别的会话，靠工作区的 AGENTS.md / REDLINES.md（「主人以外的人」）和 lark-cli 的主人发言拦截；主人命令（`commands.ownerAllowFrom`）和 OpenClaw 的主人专用工具（定时任务、gateway、computer 等）仍只给主人，同事只能 `/new`、`/reset` 自己的会话。
+  - 别的 Agent（机器人）在群里 @ 它也收（`allowBots: true`，同 V），这样 V 和客户 Agent 能在群里互相交代事（A2A）。
+  - 「只给主人」的 `V_ACCESS=owner` 在 2026-12-14 去掉了（Tianyi：安装包里不能只收主人的消息；它也会挡住别的 Agent 的 @）。install.env 里还留着 `V_ACCESS=owner` 的，按开放处理，升级不会因此失败。
   - 注意：这个插件里 `groupAllowFrom` 按群的 chat_id 放行（`"*"` 放行所有群）、`groupSenderAllowFrom` 按发送人放行；把 open_id 写进 `groupAllowFrom` 会挡住所有群。
-  - 改了 `V_ACCESS` 跑 `sudo v-ctl reconfigure`；install、update 都按 install.env 重新生成。给已装客户机切换的步骤见 RUNBOOK 附录 B。
+  - install、update、`sudo v-ctl reconfigure` 都按 install.env 重新生成。已装客户机升级到这一版后的核对见 RUNBOOK 附录 B。
 - 卡片页脚显示的名字来自 `V_AGENT_NAME`（默认 `V`）。内部 agent id 仍是 makaron（见 CONTRACT 第 4 节）；`V_OWNER_NAME` 等配置不受影响。
 
 ## 备份与恢复

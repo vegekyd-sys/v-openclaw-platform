@@ -47,6 +47,8 @@ import { verifyPackage, installRelease, installTools, installLibs, readJson, cop
 import * as vbrowser from './vbrowser.mjs';
 import { installAgentAdmin } from './agent-admin.mjs';
 import * as staff from './staff.mjs';
+import { gatewayMemoryLimits } from './gateway-memory.mjs';
+import { removeGatewayMemoryOverrides } from './gateway-memory-overrides.mjs';
 
 export const PATHS = {
   prefix: process.env.V_PREFIX || '/opt/v',
@@ -54,6 +56,9 @@ export const PATHS = {
   user: process.env.V_USER || 'openclaw',
   home: process.env.V_HOME || '/home/openclaw',
   units: process.env.V_SYSTEMD_DIR || '/etc/systemd/system',
+  // `systemctl set-property` writes here, and systemd reads it before the unit and its drop-ins.
+  systemControl: process.env.V_SYSTEM_CONTROL_DIR || (process.env.V_SYSTEMD_DIR ? path.join(path.dirname(process.env.V_SYSTEMD_DIR), 'system.control') : '/etc/systemd/system.control'),
+  systemControlRuntime: process.env.V_SYSTEM_CONTROL_RUNTIME || '/run/systemd/system.control',
   evidence: process.env.V_EVIDENCE_DIR || '/var/lib/v-distro/probes',
   backups: process.env.V_BACKUP_DIR || '/var/backups/v',
   varLib: process.env.V_VAR_LIB || '/var/lib/v-distro',
@@ -980,10 +985,9 @@ export function capabilities(env, { unreachable = new Set(), usageToken } = {}) 
     socialSearch: keyed(['APIFY_API_KEY', 'APIFY_TOKEN'], 'apify', 'social-media and image search skills'),
     voiceTranscription: keyed('VOLCENGINE_API_KEY', 'volcengine', 'voice messages to text'),
     feishu: cap(has('FEISHU_APP_ID') && has('FEISHU_APP_SECRET'), 'no Feishu app', 'FEISHU_APP_ID in install.env, FEISHU_APP_SECRET in secrets.env'),
-    // Colleagues in DMs and groups (V_ACCESS, default open as on V); needs the owner's open_id, else it pairs.
-    staffAccess: String(env.V_ACCESS ?? '').trim().toLowerCase() === 'owner'
-      ? cap(false, 'V_ACCESS=owner: only the owner can talk to V', 'remove V_ACCESS (or V_ACCESS=open) in install.env, then v-ctl reconfigure')
-      : cap(has('FEISHU_APP_ID') && has('V_OWNER_FEISHU_OPEN_ID'), 'owner open_id not set', 'v-ctl feishu-owner --mobile <phone> --write, then v-ctl reconfigure'),
+    // Colleagues (and other agents' @) in DMs and groups, as on V; needs the owner's open_id, else it pairs.
+    // V_ACCESS=owner was removed 2026-12-14 and no longer turns this off.
+    staffAccess: cap(has('FEISHU_APP_ID') && has('V_OWNER_FEISHU_OPEN_ID'), 'owner open_id not set', 'v-ctl feishu-owner --mobile <phone> --write, then v-ctl reconfigure'),
     groupChats: cap(has('V_OWNER_FEISHU_OPEN_ID'), 'owner open_id not set', 'v-ctl feishu-owner --mobile <phone> --write, then v-ctl reconfigure'),
     desktop: cap(env.V_DESKTOP === '1', 'V_DESKTOP is off', 'V_DESKTOP=1 in install.env (amd64, about 1 GB more memory), then v-ctl reconfigure'),
     publicLinks: cap(has('V_PUBLIC_ORIGIN'), 'no V_PUBLIC_ORIGIN', 'a tunnel or reverse proxy (CLOUDFLARE_TUNNEL_TOKEN + V_PUBLIC_ORIGIN); takeover links open only on this machine until then'),
@@ -1281,9 +1285,12 @@ function cmdUsage(sub, opts) {
 
 function cmdUnits() {
   const tpl = path.join(P.current, 'install', 'systemd');
+  const memory = gatewayMemoryLimits(os.totalmem(), allEnv());
   const vars = {
     '@PREFIX@': P.prefix, '@USER@': P.user, '@HOME@': P.home, '@ETC@': P.etc,
     '@PORT@': String(gatewayPort()), '@HEAP_MB@': String(heapMb()), '@TZ@': allEnv().TZ || 'Asia/Shanghai',
+    // The Gateway's MemoryMax / MemoryHigh (gateway-memory.mjs): 85% of RAM / infinity unless install.env says otherwise.
+    '@MEMORY_HIGH@': memory.high, '@MEMORY_MAX@': memory.max,
     // The release's real path: some of V's services decide they are the main module by comparing
     // argv[1] with their own resolved path, and do nothing (exit 0) when started through current/.
     // units is rerun on every switch, update and rollback, so this follows the active release.
@@ -1361,10 +1368,18 @@ function cmdUnits() {
       fs.rmSync(path.join(P.units, unit), { force: true });
     }
   }
+  // `systemctl set-property openclaw-gateway MemoryHigh=… MemoryMax=…` (车脉 2026-12-14, a stopgap) writes
+  // system.control drop-ins that systemd prefers over this unit. Remove them (originals backed up) so the
+  // unit is the only source of truth; a rollback then really has no ceiling again.
+  const backups = path.join(P.varLib, 'system.control-backup', new Date().toISOString().replace(/[:.]/g, '-'));
+  const memoryOverrides = process.env.V_NO_SYSTEMCTL ? [] : [
+    ...removeGatewayMemoryOverrides({ root: P.systemControl, backupDir: backups }),
+    ...removeGatewayMemoryOverrides({ root: P.systemControlRuntime }),
+  ];
   // The agent's sudo and `sudo v-self-restart`, the other half of the unit's NoNewPrivileges=false (agent-admin.mjs).
   const admin = installAgentAdmin({ user: P.user, prefix: P.prefix, home: P.home, agentId: readJson(path.join(P.current, 'manifest.json')).agentId || 'makaron', root: process.env.V_ADMIN_ROOT || '' });
   if (!process.env.V_NO_SYSTEMCTL) run('systemctl', ['daemon-reload']);
-  out({ step: 'units', written, desktop, vbrowser: vbOn, tunnel, dualAgent: dualOn, heapMb: vars['@HEAP_MB@'], agentAdmin: admin });
+  out({ step: 'units', written, desktop, vbrowser: vbOn, tunnel, dualAgent: dualOn, heapMb: vars['@HEAP_MB@'], gatewayMemory: { high: memory.high, max: memory.max }, memoryOverrides, agentAdmin: admin });
 }
 
 /** Stop and remove V Browser's units and the Gateway's drop-in (V_BROWSER off, or a release without it). State stays. */

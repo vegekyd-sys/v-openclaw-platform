@@ -404,6 +404,21 @@ test("cross-session: the receiver writes its result once in the final reply; the
   assert.match(fs.readFileSync(path.join(PAYLOAD, "skills/feishu-task-room-router/SKILL.md"), "utf8"), /结果只写在你的最终回复里/);
 });
 
+test("heavy tasks mirror V's Resource-Aware Execution; the local render fallback is gone", () => {
+  const agents = fs.readFileSync(path.join(PAYLOAD, "AGENTS.md"), "utf8");
+  const start = agents.indexOf("## 重任务交给计算节点（与 V 的 Resource-Aware Execution 同款）");
+  assert.notEqual(start, -1);
+  const rule = agents.slice(start, agents.indexOf("<!-- v-distro:end resources -->", start));
+  assert.ok(rule.includes("重 CPU、重磁盘的活（视频转码/编码、大批量渲染、大批量压缩解压、本地大模型推理）不在网关这台机器上跑，交给可用的已配对计算节点（`exec host=node`），这台机器只放文件；不写死节点；"));
+  assert.ok(rule.includes("开始下放前说清楚：用哪个节点、为什么、预计多久（按实测速度估；估不出就直说，并给出第一个检查点），结果怎么回来。"));
+  for (const gone of ["720p", "artifacts-out", "makaron-cli analyze", "Makaron", "按段", "free -g", "重任务不压垮这台机器"])
+    assert.ok(!rule.includes(gone), `heavy-task rule still has ${gone}`);
+  const tools = fs.readFileSync(path.join(PAYLOAD, "TOOLS.md"), "utf8");
+  assert.ok(tools.includes("按 AGENTS.md「重任务交给计算节点"));
+  for (const gone of ["W=artifacts-out", "720p 代理", "按段", "重任务不压垮这台机器"])
+    assert.ok(!tools.includes(gone), `TOOLS still has ${gone}`);
+});
+
 test("comments and messages that would show as the owner are never sent as the owner; doc comment replies go out as the final reply", () => {
   const tools = fs.readFileSync(path.join(PAYLOAD, "TOOLS.md"), "utf8");
   assert.match(tools, /会显示成主人在说话的，不用主人身份发/);

@@ -22,7 +22,7 @@
 
 1. 本工作区的 Skill（`skills/`）——有对口 Skill 先读 SKILL.md 再动手。
 2. OpenClaw 原生工具：read / write / edit / exec、`memory_search`、`web_search`、`web_fetch`、`message`、`sessions_spawn`（子 agent）、`sessions_send`（跨会话）、定时任务（cron）。
-3. 命令行工具：`python3`、`git`、`node`、`npx`、`lark-cli`、`ffmpeg`（视 Skill 需要）。
+3. 命令行工具：`python3`、`git`、`node`、`npx`、`lark-cli`、`ffmpeg`（视 Skill 需要）。`ffmpeg` 是重任务，按 AGENTS.md「重任务交给计算节点（与 V 的 Resource-Aware Execution 同款）」处理。
 <!-- v-distro:end priorities -->
 
 <!-- v-distro:begin memory-search -->

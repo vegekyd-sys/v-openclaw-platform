@@ -48,6 +48,44 @@ export function sectionsOf(text) {
   return out.size ? out : null;
 }
 
+/**
+ * A heading the release now manages, but that an earlier hand edit put outside the markers: drop the
+ * unmanaged copy so the workspace does not end up with the rule twice. Only when the target's managed
+ * sections really contain that heading; text inside markers is never touched.
+ */
+export function dedupeUnmanaged(text, nextText, entries) {
+  const managed = [];
+  for (const m of text.matchAll(BEGIN)) {
+    const end = text.indexOf(`<!-- v-distro:end ${m[1]} -->`, m.index);
+    if (end >= 0) managed.push([m.index, end]);
+  }
+  const nextSections = sectionsOf(nextText);
+  const nextTextAll = nextSections ? [...nextSections.values()].join('\n') : '';
+  const lines = text.split('\n');
+  const drop = new Set();
+  const removed = [];
+  for (const entry of entries) {
+    const heading = typeof entry === 'string' ? entry : entry.heading;
+    // A string must reappear verbatim; an object can name the packaged sentence that replaced it.
+    const evidence = typeof entry === 'string' ? heading : entry.replacedBy;
+    if (!nextTextAll.includes(evidence)) continue;
+    let hit = false;
+    for (let at = 0; at < lines.length; at += 1) {
+      if (lines[at].trim() !== heading) continue;
+      // Character offset of the heading line, to leave anything inside the marked sections alone.
+      const offset = lines.slice(0, at).reduce((n, l) => n + l.length + 1, 0);
+      if (managed.some(([a, b]) => offset >= a && offset <= b)) continue;
+      let end = at + 1;
+      while (end < lines.length && !/^##\s/.test(lines[end])) end += 1;
+      for (let i = at; i < end; i += 1) drop.add(i);
+      hit = true;
+    }
+    if (hit) removed.push(heading);
+  }
+  if (!removed.length) return { text, removed: [] };
+  return { text: lines.filter((_, i) => !drop.has(i)).join('\n'), removed };
+}
+
 /** Three-way on one file's bytes. */
 export function mergeFile(base, current, next) {
   if (same(current, next)) return { action: 'unchanged' };
@@ -108,11 +146,16 @@ const read = (dir, rel) => { const p = path.join(dir, rel); return fs.existsSync
 export function updateWorkspace({ workspace, baseDir, nextDir, policy, dryRun = false }) {
   const paths = managedPaths(policy, [...new Set([...listFiles(baseDir), ...listFiles(nextDir)])]);
   const sectioned = new Set(policy.sections ?? []);
-  const report = { updated: [], added: [], deleted: [], unchanged: 0, conflicts: [], keptModified: [], keptDeleted: [] };
+  const report = { updated: [], added: [], deleted: [], unchanged: 0, conflicts: [], keptModified: [], keptDeleted: [], deduped: [] };
+  const dedupe = policy.dedupe ?? {};
   for (const rel of paths) {
     const base = read(baseDir, rel);
-    const current = read(workspace, rel);
+    let current = read(workspace, rel);
     const next = read(nextDir, rel);
+    if (current && next && dedupe[rel]?.length) {
+      const d = dedupeUnmanaged(current.toString('utf8'), next.toString('utf8'), dedupe[rel]);
+      if (d.removed.length) { current = Buffer.from(d.text); report.deduped.push({ path: rel, removed: d.removed }); }
+    }
     const r = sectioned.has(rel) ? mergeSections(base, current, next) : mergeFile(base, current, next);
     const dest = path.join(workspace, rel);
     const write = (to, content) => { if (!dryRun) { fs.mkdirSync(path.dirname(to), { recursive: true }); fs.writeFileSync(to, content); } };

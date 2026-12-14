@@ -60,10 +60,8 @@ test('without the codex CLI the Worker pool is primary; without Google, memory s
   assert.equal(cfg.memory.search.store.fts.tokenizer, 'trigram');
 });
 
-test('Feishu V_ACCESS=owner: owner open_id gives an allowlist and owner; without it the first DM pairs', () => {
-  const owner = make({ FEISHU_APP_ID: 'cli_x', V_OWNER_FEISHU_OPEN_ID: 'ou_abc123', V_ACCESS: 'owner' });
-  assert.equal(owner.channels.feishu.dmPolicy, 'allowlist');
-  assert.deepEqual(owner.channels.feishu.allowFrom, ['ou_abc123']);
+test('Feishu: owner open_id gives open access and owner commands; without it the first DM pairs', () => {
+  const owner = make({ FEISHU_APP_ID: 'cli_x', V_OWNER_FEISHU_OPEN_ID: 'ou_abc123' });
   assert.deepEqual(owner.commands.ownerAllowFrom, ['feishu:ou_abc123']);
   assert.equal(owner.channels.feishu.connectionMode, 'websocket');
   assert.ok(owner.plugins.allow.includes('feishu'));
@@ -72,12 +70,8 @@ test('Feishu V_ACCESS=owner: owner open_id gives an allowlist and owner; without
   assert.equal(owner.tools.web.search.provider, 'deepseek');
   const vercel = make({ V_MODEL_PRESET: 'vercel' });
   assert.ok(!vercel.plugins.load.paths.some((p) => p.endsWith('deepseek-web')));
-  // Task rooms: in groups only the owner's messages come in, no @ needed. groupAllowFrom would gate
-  // chat ids (oc_...), so an open_id there would shut every group.
-  assert.equal(owner.channels.feishu.groupPolicy, 'open');
-  assert.deepEqual(owner.channels.feishu.groupSenderAllowFrom, ['ou_abc123']);
-  assert.equal(owner.channels.feishu.groupAllowFrom, undefined);
-  assert.equal(owner.channels.feishu.requireMention, false);
+  // A2A: another bot's @ must reach the agent (车脉 12-14: V's @小顾 was dropped with allowBots=false).
+  assert.equal(owner.channels.feishu.allowBots, true);
   const pairing = make({ FEISHU_APP_ID: 'cli_x' });
   assert.equal(pairing.channels.feishu.dmPolicy, 'pairing');
   assert.equal(pairing.channels.feishu.groupPolicy, 'disabled', 'no known owner, no groups');
@@ -102,11 +96,10 @@ test('Feishu V_ACCESS=open (default): anyone may DM, every group and sender come
   assert.deepEqual(open.commands.ownerAllowFrom, ['feishu:ou_abc123'], 'owner commands and owner-only tools stay the owner\'s');
   assert.equal(open.commands.allowFrom, undefined, 'no commands.allowFrom: a colleague gets /new and /reset only');
   assert.equal(open.tools.elevated.enabled, false);
-  // Everything but the access keys is the same as owner-only.
-  const owner = make({ ...env, V_ACCESS: 'owner' });
-  const strip = (c) => { const x = structuredClone(c); for (const k of ['dmPolicy', 'allowFrom', 'groupPolicy', 'groupAllowFrom', 'groupSenderAllowFrom', 'requireMention']) delete x.channels.feishu[k]; return x; };
-  assert.deepEqual(strip(open), strip(owner));
-  // Without the owner's open_id, open is the same as owner-only: pairing, no groups (nobody else can become the owner).
+  // V_ACCESS=owner was removed 2026-12-14 (it also shut out other agents' @): a leftover owner reads as open,
+  // so the group admits every sender, other bots included, and an update never fails on the old line.
+  assert.deepEqual(make({ ...env, V_ACCESS: 'owner' }), open);
+  // Without the owner's open_id: pairing, no groups (nobody else can become the owner).
   for (const mode of ['open', 'owner']) {
     const p = make({ FEISHU_APP_ID: 'cli_x', V_ACCESS: mode }).channels.feishu;
     assert.equal(p.dmPolicy, 'pairing');
@@ -121,12 +114,12 @@ test('Feishu V_ACCESS=open (default): anyone may DM, every group and sender come
   assert.equal(open.session.dmScope, 'per-channel-peer');
 });
 
-test('V_ACCESS: only open or owner; a typo fails the configure even without Feishu', () => {
+test('V_ACCESS: only open; a leftover owner reads as open; a typo fails the configure even without Feishu', () => {
   assert.equal(accessMode({}), 'open');
   assert.equal(accessMode({ V_ACCESS: '' }), 'open');
-  assert.equal(accessMode({ V_ACCESS: 'OWNER' }), 'owner');
-  for (const bad of ['all', 'staff', 'allowlist', 'pairing']) assert.throws(() => make({ V_ACCESS: bad }), /V_ACCESS must be one of open, owner/);
-  assert.deepEqual(feishuAccess('', 'open'), { dmPolicy: 'pairing', groupPolicy: 'disabled', requireMention: true });
+  assert.equal(accessMode({ V_ACCESS: 'OWNER' }), 'open');
+  for (const bad of ['all', 'staff', 'allowlist', 'pairing']) assert.throws(() => make({ V_ACCESS: bad }), /V_ACCESS must be one of open/);
+  assert.deepEqual(feishuAccess(''), { dmPolicy: 'pairing', groupPolicy: 'disabled', requireMention: true });
 });
 
 test('sandbox profile: no channel even with a Feishu app, sandbox-only tool denies, same runtime', () => {
