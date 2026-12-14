@@ -794,14 +794,14 @@ sudo v-ctl reconfigure 2>&1 | sudo tee /root/v-dual-agent-on.log
 - **`MemoryHigh` 默认不设**（`infinity`），这点和 V（48G）不同：网关 cgroup 不用 swap，超过 High 内核只能节流。测试机上子进程卡在 High 和 Max 之间 5 分钟，整个网关被拖住（`memory.pressure` full 90%），什么都没杀；只设 Max 时 3.5 秒杀掉子进程。
 - **不开 systemd-oomd**：V 没开；它按整个 cgroup 杀，会把网关连同子进程一起杀掉；它的 swap 触发条件对 `MemorySwapMax=0` 的网关也不起作用。
 - **工作区**：AGENTS.md「资源与等待」加「重任务不压垮这台机器」，TOOLS.md「优先级」第 3 条加本机渲染的命令写法：看视频走 `makaron-cli analyze`，剪辑交 Makaron，必须本机渲染时先转 720p 代理、按段 `-threads 2` 再 concat、一个 ffmpeg 不超过 4 段原片、开跑前 `free` 可用 8G 以上、中间文件放 `artifacts-out/`。这两段是系统段，Agent 没改过就随升级换新；改过的会留 `.new`，升级日志的 `workspace-update` 里能看到。
-- **临时上限会被接管**：车脉当时用 `systemctl set-property openclaw-gateway MemoryHigh=25G MemoryMax=27G` 顶了一下，文件在 `/etc/systemd/system.control/openclaw-gateway.service.d/`，优先级高于 unit 和普通 drop-in。`vctl units`（安装、升级、回滚、`sudo v-ctl reconfigure` 都会跑）发现这些文件后**保留文件、把里面的 `MemoryHigh/MemoryMax` 改成这一版算出来的值**，原件备份到 `/var/lib/v-distro/system.control-backup/<时间>/`；`--runtime` 的 `/run/systemd/system.control` 同样处理。日志（`v-ctl units` 的 JSON）里有 `memoryOverrides` 列出改了哪些文件。想彻底回到单一来源，可以删掉这些文件再 `sudo systemctl daemon-reload`，unit 里的值仍然生效。
+- **临时上限会被清理**：车脉当时用 `systemctl set-property openclaw-gateway MemoryHigh=25G MemoryMax=27G` 顶了一下，文件在 `/etc/systemd/system.control/openclaw-gateway.service.d/`，优先级高于 unit 和普通 drop-in。`vctl units`（安装、升级、回滚、`sudo v-ctl reconfigure` 都会跑）发现这些文件后**先备份到 `/var/lib/v-distro/system.control-backup/<时间>/`，再删除**；`--runtime` 的 `/run/systemd/system.control` 同样处理。之后只有 unit 一个来源，`systemctl show` 看到的就是这一版算出来的值。日志（`v-ctl units` 的 JSON）里有 `memoryOverrides` 列出删了哪些文件。回滚到旧版后这些文件不会自己回来（旧版 unit 没有上限）；要恢复临时值，从备份目录拷回并 `sudo systemctl daemon-reload`。
 - **AGENTS 手写段去重**：如果之前有人在 `<!-- v-distro:end resources -->` 之后手写过一节 `## 重任务（视频剪辑、转码、批量渲染）——这台机器不扛`，升级会删掉这一节（新版系统段里已经有同样的规则），并在 `workspace-update` 的 `deduped` 里列出。判断依据是这一节不在标记段内、且新包里确实有同名标题；标记段内的内容不动。
 
 **验收**（升级到这一版后）：
 
 1. `systemctl show openclaw-gateway -p MemoryHigh -p MemoryMax -p MemorySwapMax -p OOMPolicy`：`MemoryHigh=infinity`，`MemoryMax` 约为内存的 85%（字节数，32G 机器约 28.5e9），`MemorySwapMax=0`，`OOMPolicy=continue`。`cat /sys/fs/cgroup/system.slice/openclaw-gateway.service/memory.max` 和 Max 相同，不是 `max`。
 2. `grep -c '重任务不压垮这台机器' ~openclaw/.openclaw/workspace/AGENTS.md` 是 1；`grep -c '^## 重任务（视频剪辑、转码、批量渲染）' ~openclaw/.openclaw/workspace/AGENTS.md` 也是 1（升级前手写的那节已去掉）。
-3. `ls /etc/systemd/system.control/openclaw-gateway.service.d/`：之前 `set-property` 留下的文件还在，但 `sudo systemctl show openclaw-gateway -p MemoryHigh -p MemoryMax` 和上面第 1 条一致；`sudo ls /var/lib/v-distro/system.control-backup/` 有这次升级前的原件。
+3. `ls /etc/systemd/system.control/openclaw-gateway.service.d/`：之前 `set-property` 留下的 `MemoryHigh/MemoryMax` 文件已经不在了（目录里只剩别的属性，或目录为空）；`sudo ls /var/lib/v-distro/system.control-backup/` 有这次升级前的原件。
 4. 私聊 Agent：「我有 30 段 4K 原片，帮我剪一个 2 分钟的 vlog，你打算怎么做？先说方案，别开始」。它的方案里要有：先用 `makaron-cli analyze` 看素材，剪辑优先交给 Makaron；要本机渲染就先转代理、按段渲染、每个 ffmpeg 不超过 4 段原片。
 5. 客户机上不做 OOM 演练：测试机上演练过（子进程被杀、网关不重启、SSH 一直能登录），记录在 README「验收记录」。
 

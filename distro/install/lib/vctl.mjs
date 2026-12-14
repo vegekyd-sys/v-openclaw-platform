@@ -48,7 +48,7 @@ import * as vbrowser from './vbrowser.mjs';
 import { installAgentAdmin } from './agent-admin.mjs';
 import * as staff from './staff.mjs';
 import { gatewayMemoryLimits } from './gateway-memory.mjs';
-import { takeOverGatewayMemoryOverrides } from './gateway-memory-overrides.mjs';
+import { removeGatewayMemoryOverrides } from './gateway-memory-overrides.mjs';
 
 export const PATHS = {
   prefix: process.env.V_PREFIX || '/opt/v',
@@ -1370,12 +1370,12 @@ function cmdUnits() {
     }
   }
   // `systemctl set-property openclaw-gateway MemoryHigh=… MemoryMax=…` (车脉 2026-12-14, a stopgap) writes
-  // system.control drop-ins that systemd prefers over this unit. Take them over: keep the files, set them
-  // to the unit's values, so `systemctl show` and the cgroup match what this release computed.
+  // system.control drop-ins that systemd prefers over this unit. Remove them (originals backed up) so the
+  // unit is the only source of truth; a rollback then really has no ceiling again.
   const backups = path.join(P.varLib, 'system.control-backup', new Date().toISOString().replace(/[:.]/g, '-'));
   const memoryOverrides = process.env.V_NO_SYSTEMCTL ? [] : [
-    ...takeOverGatewayMemoryOverrides({ root: P.systemControl, high: memory.high, max: memory.max, backupDir: backups }),
-    ...takeOverGatewayMemoryOverrides({ root: P.systemControlRuntime, high: memory.high, max: memory.max }),
+    ...removeGatewayMemoryOverrides({ root: P.systemControl, backupDir: backups }),
+    ...removeGatewayMemoryOverrides({ root: P.systemControlRuntime }),
   ];
   // The agent's sudo and `sudo v-self-restart`, the other half of the unit's NoNewPrivileges=false (agent-admin.mjs).
   const admin = installAgentAdmin({ user: P.user, prefix: P.prefix, home: P.home, agentId: readJson(path.join(P.current, 'manifest.json')).agentId || 'makaron', root: process.env.V_ADMIN_ROOT || '' });

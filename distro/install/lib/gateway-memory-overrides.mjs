@@ -1,8 +1,8 @@
 // Memory limits set with `systemctl set-property` live in /etc/systemd/system.control (or
 // /run/systemd/system.control for --runtime), which systemd reads before the unit and its normal
 // drop-ins. On 车脉 2026-12-14 V added 25G/27G that way as a stopgap; after this release those files
-// would keep overriding the values in the unit. `vctl units` takes them over instead of leaving two
-// sources of truth: the files stay, their MemoryHigh/MemoryMax lines become the unit's values.
+// would keep overriding the values in the unit. `vctl units` removes them (originals backed up) so the
+// unit is the only source of truth, and a rollback to an older unit really has no ceiling again.
 import fs from 'node:fs';
 import path from 'node:path';
 
@@ -34,27 +34,18 @@ export function memoryOverrideFiles(root, unit = 'openclaw-gateway.service') {
 }
 
 /**
- * Rewrite MemoryHigh/MemoryMax in those files to `{ high, max }`. Original files are copied to
- * backupDir first (when given). Returns the files whose bytes changed; idempotent.
+ * Remove those files, copying each to backupDir first (when given). Returns the files removed;
+ * idempotent.
  */
-export function takeOverGatewayMemoryOverrides({ root, unit = 'openclaw-gateway.service', high, max, backupDir = null }) {
-  const values = { MemoryHigh: high, MemoryMax: max };
-  const changed = [];
+export function removeGatewayMemoryOverrides({ root, unit = 'openclaw-gateway.service', backupDir = null }) {
+  const removed = [];
   for (const { file, text } of memoryOverrideFiles(root, unit)) {
-    let next = text;
-    for (const key of KEYS) {
-      if (values[key] == null) continue;
-      next = next.replace(new RegExp(`^(\\s*${key}\\s*=).*$`, 'gm'), `$1${values[key]}`);
-    }
-    if (next === text) continue;
     if (backupDir) {
       fs.mkdirSync(backupDir, { recursive: true });
       fs.writeFileSync(path.join(backupDir, path.basename(file)), text);
     }
-    const tmp = `${file}.v-distro-tmp`;
-    fs.writeFileSync(tmp, next, { mode: 0o644 });
-    fs.renameSync(tmp, file);
-    changed.push(file);
+    fs.rmSync(file, { force: true });
+    removed.push(file);
   }
-  return changed;
+  return removed;
 }
