@@ -1,0 +1,17 @@
+{
+  "support": [
+    "lab/candidate/feishu-lane-release-e2e.mjs",
+    "lab/patch-feishu-lane-release.mjs"
+  ],
+  "command": [
+    "/opt/vlab/node-v22.23.1-linux-x64/bin/node",
+    "lab/candidate/feishu-lane-release-e2e.mjs"
+  ],
+  "env": {
+    "FT_PHASE": "patched",
+    "FT_SLEEP_S": "330",
+    "FT_QUEUE_MODE": "followup"
+  },
+  "timeoutSeconds": 1200,
+  "user": "lab-db91-parity"
+}
