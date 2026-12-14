@@ -1,16 +1,20 @@
-// The Gateway unit's memory ceiling (systemd/openclaw-gateway.service MemoryHigh / MemoryMax), as on V:
-// V's drop-ins put MemoryHigh=48G, MemoryMax=52G on a 61G machine (about 78% and 85%), with no swap and
-// OOMPolicy=continue. A child that runs past MemoryMax (an ffmpeg, a render) is OOM-killed inside the
-// Gateway's own cgroup and the Gateway keeps running; without a ceiling the whole machine thrashes
-// instead (车脉 2026-12-14: 33 HEVC sources in one ffmpeg, 1 hour with no SSH and no OOM kill).
+// The Gateway unit's memory ceiling (systemd/openclaw-gateway.service MemoryMax, MemoryHigh). With
+// no swap and OOMPolicy=continue, a child that runs past MemoryMax (an ffmpeg, a render) is OOM-killed
+// inside the Gateway's own cgroup and the Gateway keeps running; without a ceiling the whole machine
+// thrashes instead (车脉 2026-12-14: 33 HEVC sources in one ffmpeg, 1 hour with no SSH and no OOM kill).
 //
-// install.env V_GATEWAY_MEMORY_HIGH / V_GATEWAY_MEMORY_MAX override either one: a systemd size
-// (25G, 25600M), a percentage of RAM (78%), or infinity (no ceiling).
+// MemoryMax is 85% of RAM, as on V (52G on its 61G machine). MemoryHigh stays off (infinity), unlike
+// V's 48G: the Gateway's cgroup has MemorySwapMax=0, so above High the kernel can only throttle. On the
+// test box a child past High sat between High and Max for 5 minutes, the whole cgroup (the Gateway too)
+// stalled 90% of the time and nothing was killed; with Max alone it was killed in 3.5 seconds.
+//
+// install.env V_GATEWAY_MEMORY_MAX / V_GATEWAY_MEMORY_HIGH override either one: a systemd size
+// (27G, 27648M), a percentage of RAM (85%), or infinity (no ceiling).
 
 const MIB = 1048576;
 const SUFFIX = { '': 1 / MIB, K: 1 / 1024, M: 1, G: 1024, T: 1048576 };
 
-export const RATIO = { high: 0.78, max: 0.85 };
+export const MAX_RATIO = 0.85;
 /** Left to the rest of the machine (sshd, journald, the other v-* services) above MemoryMax. */
 export const RESERVE_MIB = 2048;
 /** On small machines the reserve gives way so that the Gateway (its V8 heap alone is 2G) still gets 75%. */
@@ -29,7 +33,7 @@ export function parseMemory(value, totalMiB, key) {
   } else if (size) {
     mib = Math.floor(Number(size[1]) * SUFFIX[size[2].toUpperCase()]);
   } else {
-    throw new Error(`${key}=${v}: use a size like 25G or 25600M, a percentage like 78%, or infinity`);
+    throw new Error(`${key}=${v}: use a size like 27G or 27648M, a percentage like 85%, or infinity`);
   }
   if (mib < 1024) throw new Error(`${key}=${v}: below 1G, the Gateway itself would not fit`);
   return mib;
@@ -38,17 +42,15 @@ export function parseMemory(value, totalMiB, key) {
 const render = (mib) => (mib === Infinity ? 'infinity' : `${mib}M`);
 
 /**
- * { high, max } for the unit (`25030M` or `infinity`) plus the MiB values. Defaults: 78% / 85% of RAM,
- * Max leaving at least 2G to the rest of the machine (but never under 75% of RAM), High at least 1G below Max.
+ * { high, max } for the unit (`27209M` or `infinity`) plus the MiB values. Default Max: 85% of RAM,
+ * leaving at least 2G to the rest of the machine (but never under 75% of RAM). Default High: infinity.
  */
 export function gatewayMemoryLimits(totalBytes, env = {}) {
   const totalMiB = Math.floor(totalBytes / MIB);
   const max = env.V_GATEWAY_MEMORY_MAX
     ? parseMemory(env.V_GATEWAY_MEMORY_MAX, totalMiB, 'V_GATEWAY_MEMORY_MAX')
-    : Math.max(Math.min(Math.floor(totalMiB * RATIO.max), totalMiB - RESERVE_MIB), Math.floor(totalMiB * MAX_FLOOR));
-  const high = env.V_GATEWAY_MEMORY_HIGH
-    ? parseMemory(env.V_GATEWAY_MEMORY_HIGH, totalMiB, 'V_GATEWAY_MEMORY_HIGH')
-    : Math.min(Math.floor(totalMiB * RATIO.high), max - 1024);
-  if (high > max) throw new Error(`V_GATEWAY_MEMORY_HIGH (${render(high)}) is above V_GATEWAY_MEMORY_MAX (${render(max)})`);
+    : Math.max(Math.min(Math.floor(totalMiB * MAX_RATIO), totalMiB - RESERVE_MIB), Math.floor(totalMiB * MAX_FLOOR));
+  const high = env.V_GATEWAY_MEMORY_HIGH ? parseMemory(env.V_GATEWAY_MEMORY_HIGH, totalMiB, 'V_GATEWAY_MEMORY_HIGH') : Infinity;
+  if (high !== Infinity && high > max) throw new Error(`V_GATEWAY_MEMORY_HIGH (${render(high)}) is above V_GATEWAY_MEMORY_MAX (${render(max)})`);
   return { high: render(high), max: render(max), highMiB: high, maxMiB: max, totalMiB };
 }

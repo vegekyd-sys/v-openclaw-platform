@@ -1286,7 +1286,7 @@ function cmdUnits() {
   const vars = {
     '@PREFIX@': P.prefix, '@USER@': P.user, '@HOME@': P.home, '@ETC@': P.etc,
     '@PORT@': String(gatewayPort()), '@HEAP_MB@': String(heapMb()), '@TZ@': allEnv().TZ || 'Asia/Shanghai',
-    // The Gateway's MemoryHigh / MemoryMax (gateway-memory.mjs): 78% / 85% of RAM unless install.env says otherwise.
+    // The Gateway's MemoryMax / MemoryHigh (gateway-memory.mjs): 85% of RAM / infinity unless install.env says otherwise.
     '@MEMORY_HIGH@': memory.high, '@MEMORY_MAX@': memory.max,
     // The release's real path: some of V's services decide they are the main module by comparing
     // argv[1] with their own resolved path, and do nothing (exit 0) when started through current/.
