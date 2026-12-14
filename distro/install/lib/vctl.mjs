@@ -47,6 +47,7 @@ import { verifyPackage, installRelease, installTools, installLibs, readJson, cop
 import * as vbrowser from './vbrowser.mjs';
 import { installAgentAdmin } from './agent-admin.mjs';
 import * as staff from './staff.mjs';
+import { gatewayMemoryLimits } from './gateway-memory.mjs';
 
 export const PATHS = {
   prefix: process.env.V_PREFIX || '/opt/v',
@@ -1281,9 +1282,12 @@ function cmdUsage(sub, opts) {
 
 function cmdUnits() {
   const tpl = path.join(P.current, 'install', 'systemd');
+  const memory = gatewayMemoryLimits(os.totalmem(), allEnv());
   const vars = {
     '@PREFIX@': P.prefix, '@USER@': P.user, '@HOME@': P.home, '@ETC@': P.etc,
     '@PORT@': String(gatewayPort()), '@HEAP_MB@': String(heapMb()), '@TZ@': allEnv().TZ || 'Asia/Shanghai',
+    // The Gateway's MemoryHigh / MemoryMax (gateway-memory.mjs): 78% / 85% of RAM unless install.env says otherwise.
+    '@MEMORY_HIGH@': memory.high, '@MEMORY_MAX@': memory.max,
     // The release's real path: some of V's services decide they are the main module by comparing
     // argv[1] with their own resolved path, and do nothing (exit 0) when started through current/.
     // units is rerun on every switch, update and rollback, so this follows the active release.
@@ -1364,7 +1368,7 @@ function cmdUnits() {
   // The agent's sudo and `sudo v-self-restart`, the other half of the unit's NoNewPrivileges=false (agent-admin.mjs).
   const admin = installAgentAdmin({ user: P.user, prefix: P.prefix, home: P.home, agentId: readJson(path.join(P.current, 'manifest.json')).agentId || 'makaron', root: process.env.V_ADMIN_ROOT || '' });
   if (!process.env.V_NO_SYSTEMCTL) run('systemctl', ['daemon-reload']);
-  out({ step: 'units', written, desktop, vbrowser: vbOn, tunnel, dualAgent: dualOn, heapMb: vars['@HEAP_MB@'], agentAdmin: admin });
+  out({ step: 'units', written, desktop, vbrowser: vbOn, tunnel, dualAgent: dualOn, heapMb: vars['@HEAP_MB@'], gatewayMemory: { high: memory.high, max: memory.max }, agentAdmin: admin });
 }
 
 /** Stop and remove V Browser's units and the Gateway's drop-in (V_BROWSER off, or a release without it). State stays. */

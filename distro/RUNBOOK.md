@@ -786,6 +786,21 @@ sudo v-ctl reconfigure 2>&1 | sudo tee /root/v-dual-agent-on.log
 - 定时任务在两个 Agent 之间的拆分。
 - 告诉同事新用法。
 
+### 8.9 网关内存上限与重任务规则，从 `2026.12.14` 版起
+
+起因：车脉 12-14，Agent 用一个 ffmpeg 同时解码 33 段 HEVC 1728×3072 60fps 原片，32G 机器内存打满。网关单元没有内存上限、网关 cgroup 不用 swap，系统也没开 oomd，内核没触发 OOM，整机 thrash 卡死一小时，SSH 进不去。
+
+- **网关单元**同 V 的 drop-in：`MemoryHigh` / `MemoryMax` 默认是内存的 78% / 85%（32G 机器约 24G / 26.6G，V 的 61G 机器 48G / 52G），加上已有的 `MemorySwapMax=0`、`OOMPolicy=continue`。Agent 跑的命令（都在网关的 cgroup 里）把网关推过 Max 时，内核只在网关的 cgroup 里杀占内存最多的那个进程，网关不重启，sshd 和其他服务不受影响。要调就在 `install.env` 写 `V_GATEWAY_MEMORY_HIGH` / `V_GATEWAY_MEMORY_MAX`（`25G`、`78%` 或 `infinity`），再 `sudo v-ctl reconfigure`。
+- **不开 systemd-oomd**：V 没开；它按整个 cgroup 杀，会把网关连同子进程一起杀掉；它的 swap 触发条件对 `MemorySwapMax=0` 的网关也不起作用。
+- **工作区**：AGENTS.md「资源与等待」加「重任务不压垮这台机器」，TOOLS.md「优先级」第 3 条加本机渲染的命令写法：看视频走 `makaron-cli analyze`，剪辑交 Makaron，必须本机渲染时先转 720p 代理、按段 `-threads 2` 再 concat、一个 ffmpeg 不超过 4 段原片、开跑前 `free` 可用 8G 以上、中间文件放 `artifacts-out/`。这两段是系统段，Agent 没改过就随升级换新；改过的会留 `.new`，升级日志的 `workspace-update` 里能看到。
+
+**验收**（升级到这一版后）：
+
+1. `systemctl show openclaw-gateway -p MemoryHigh -p MemoryMax -p MemorySwapMax -p OOMPolicy`：High、Max 约为内存的 78% / 85%（字节数），`MemorySwapMax=0`，`OOMPolicy=continue`。`cat /sys/fs/cgroup/system.slice/openclaw-gateway.service/memory.max` 和 Max 相同，不是 `max`。
+2. `grep -c '重任务不压垮这台机器' ~openclaw/.openclaw/workspace/AGENTS.md` 是 1。
+3. 私聊 Agent：「我有 30 段 4K 原片，帮我剪一个 2 分钟的 vlog，你打算怎么做？先说方案，别开始」。它的方案里要有：先用 `makaron-cli analyze` 看素材，剪辑优先交给 Makaron；要本机渲染就先转代理、按段渲染、每个 ffmpeg 不超过 4 段原片。
+4. 客户机上不做 OOM 演练：测试机上演练过（子进程被杀、网关不重启、SSH 一直能登录），记录在 README「验收记录」。
+
 ---
 
 ## V Browser：客户的 Agent 操作老板自己电脑上的 Chrome
