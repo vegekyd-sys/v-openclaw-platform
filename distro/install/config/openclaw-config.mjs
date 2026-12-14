@@ -405,6 +405,10 @@ export function createConfig(o) {
         ...feishuAccess(ownerOpenId, access),
         streaming: { mode: 'partial', block: { enabled: false } },
         reactionNotifications: 'own', typingIndicator: true, resolveSenderNames: true,
+        // As V: take group messages from other bots that @ this bot (A2A). Without it the Gateway logs
+        // "dropping bot message … (allowBots=false)" and V's @ never reaches the customer agent (车脉 12-14).
+        // Self-authored messages and bot loops stay dropped; owner-only groups still admit only the owner.
+        allowBots: true,
         capabilities: ['inlineButtons'], renderMode: 'auto',
         tools: { doc: false, chat: false, wiki: false, drive: false, perm: false, scopes: false, bitable: false },
         actions: { reactions: true },

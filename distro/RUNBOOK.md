@@ -805,6 +805,21 @@ sudo v-ctl reconfigure 2>&1 | sudo tee /root/v-dual-agent-on.log
 4. 私聊 Agent：「我有 30 段 4K 原片，帮我剪一个 2 分钟的 vlog，你打算怎么做？先说方案，别开始」。它的方案里要有：先用 `makaron-cli analyze` 看素材，剪辑优先交给 Makaron；要本机渲染就先转代理、按段渲染、每个 ffmpeg 不超过 4 段原片。
 5. 客户机上不做 OOM 演练：测试机上演练过（子进程被杀、网关不重启、SSH 一直能登录），记录在 README「验收记录」。
 
+### 8.10 接收别的机器人的 @（A2A），从 `2026.12.14` 版起
+
+起因：车脉 12-14，V 在对接群里 @小顾，小顾一直没反应。飞书其实把消息推到了，是小顾的网关自己丢掉的：`channels.feishu` 没设 `allowBots`，默认是 false，日志里每条都是 `feishu[default]: dropping bot message <om_…> (allowBots=false)`。从 11-30 的 onboarding 起，V 的 @ 就没有一条送到过。
+
+- 这一版生成的 `channels.feishu` 带上 `allowBots: true`，和 V 一样。飞书只会把「别的机器人 @ 了本机器人」的群消息推过来；本机器人自己发的消息、两个机器人来回刷屏的情况，OpenClaw 照样丢弃。
+- 顶层 @、回复里 @、话题里 @ 都一样，只看发消息的是不是机器人。
+- `V_ACCESS=owner` 时，群里本来就只收主人发的消息（`groupSenderAllowFrom`），机器人的 @ 还是进不来。这次没改这一点。
+- 飞书应用要有接收这类事件的权限（`im:message.group_at_msg.include_bot:readonly`）。判断方法：升级前日志里出现过 `dropping bot message`，说明事件已经推过来了，权限是有的。
+- 升级前用 `v-ctl openclaw config set` 临时打开过的，升级后的值相同，不冲突；`reconfigure` 也会写成 true。
+
+**验收**（升级到这一版后）：
+
+1. `sudo v-ctl openclaw config get channels.feishu.allowBots` 是 `true`。
+2. 在和 V 共同所在的测试群（不要在客户对接群）里，让 V 发一条 @Agent 的消息。Agent 网关日志里要出现 `received message from <V 在本应用下的 open_id>` 和 `dispatching to agent`，不能再出现这条消息的 `dropping bot message`。只看飞书消息里的 `mentions` 不算验收。
+
 ---
 
 ## V Browser：客户的 Agent 操作老板自己电脑上的 Chrome

@@ -78,6 +78,9 @@ test('Feishu V_ACCESS=owner: owner open_id gives an allowlist and owner; without
   assert.deepEqual(owner.channels.feishu.groupSenderAllowFrom, ['ou_abc123']);
   assert.equal(owner.channels.feishu.groupAllowFrom, undefined);
   assert.equal(owner.channels.feishu.requireMention, false);
+  // A2A: another bot's @ must reach the agent (车脉 12-14: V's @小顾 was dropped with allowBots=false).
+  assert.equal(owner.channels.feishu.allowBots, true);
+  assert.equal(make({ FEISHU_APP_ID: 'cli_x', V_OWNER_FEISHU_OPEN_ID: 'ou_abc123' }).channels.feishu.allowBots, true);
   const pairing = make({ FEISHU_APP_ID: 'cli_x' });
   assert.equal(pairing.channels.feishu.dmPolicy, 'pairing');
   assert.equal(pairing.channels.feishu.groupPolicy, 'disabled', 'no known owner, no groups');
