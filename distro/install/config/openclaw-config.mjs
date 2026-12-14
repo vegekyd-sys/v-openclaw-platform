@@ -113,30 +113,31 @@ export function vcodexSetup() {
   };
 }
 
-// Who may talk to the bot (install.env V_ACCESS). Owner commands (commands.ownerAllowFrom) and the
-// owner-only core tools (cron, gateway, computer, ...) stay the owner's in every mode.
-export const ACCESS_MODES = ['open', 'owner'];
+// Who may talk to the bot: everyone, as on V. Owner commands (commands.ownerAllowFrom) and the
+// owner-only core tools (cron, gateway, computer, ...) stay the owner's.
+// V_ACCESS=owner (only the owner, in DMs and groups) was removed on 2026-12-14 (Tianyi): it also shut out
+// other agents' @ in groups, so A2A could not work. Old install.env files that still say owner are read
+// as open, so an update never fails on them; anything else is a typo and fails the configure.
+export const ACCESS_MODES = ['open'];
+const REMOVED_ACCESS_MODES = ['owner'];
 
-/** V_ACCESS: open (default, as on V: colleagues may DM it and talk to it in groups) or owner (only the owner). */
+/** V_ACCESS: open (default and only mode). A leftover `owner` reads as open. */
 export function accessMode(env) {
   const raw = String(env?.V_ACCESS ?? '').trim().toLowerCase();
-  if (!raw) return 'open';
-  if (!ACCESS_MODES.includes(raw)) throw new Error(`V_ACCESS must be one of ${ACCESS_MODES.join(', ')}`);
+  if (!raw || REMOVED_ACCESS_MODES.includes(raw)) return 'open';
+  if (!ACCESS_MODES.includes(raw)) throw new Error(`V_ACCESS must be one of ${ACCESS_MODES.join(', ')} (owner was removed on 2026-12-14)`);
   return raw;
 }
 
 /**
- * channels.feishu access keys. Both modes need the owner's open_id: without it the first DM pairs
+ * channels.feishu access keys. They need the owner's open_id: without it the first DM pairs
  * (`v-ctl pair`) and groups stay off, so nobody else can become the owner by writing first.
- *  - open: V's own policy (2026-12-01): DMs from anyone (dmPolicy open + allowFrom "*"), every group
- *    and every sender in it without an @ (groupPolicy open + groupAllowFrom "*"); AGENTS.md's group
- *    and "people other than the owner" rules decide when to answer and what never to use for them.
- *  - owner: only the owner, in DMs and in groups. In this plugin groupAllowFrom gates group chat ids
- *    and groupSenderAllowFrom gates senders, so: groups open, senders = the owner.
+ * With it, V's own policy (2026-12-01): DMs from anyone (dmPolicy open + allowFrom "*"), every group
+ * and every sender in it without an @ (groupPolicy open + groupAllowFrom "*"); AGENTS.md's group and
+ * "people other than the owner" rules decide when to answer and what never to use for them.
  */
-export function feishuAccess(ownerOpenId, mode = 'open') {
+export function feishuAccess(ownerOpenId) {
   if (!ownerOpenId) return { dmPolicy: 'pairing', groupPolicy: 'disabled', requireMention: true };
-  if (mode === 'owner') return { dmPolicy: 'allowlist', allowFrom: [ownerOpenId], groupPolicy: 'open', groupSenderAllowFrom: [ownerOpenId], requireMention: false };
   return { dmPolicy: 'open', allowFrom: ['*'], groupPolicy: 'open', groupAllowFrom: ['*'], requireMention: false };
 }
 
@@ -255,7 +256,7 @@ export function createConfig(o) {
   const feishu = standalone && has('FEISHU_APP_ID') && has('FEISHU_APP_SECRET');
   const ownerOpenId = env.V_OWNER_FEISHU_OPEN_ID || '';
   if (ownerOpenId && !/^ou_[0-9a-zA-Z]+$/.test(ownerOpenId)) throw new Error('V_OWNER_FEISHU_OPEN_ID must look like ou_...');
-  const access = accessMode(env);
+  accessMode(env); // a V_ACCESS typo fails the configure
   // Services preflight found unreachable from this machine (install.env V_UNREACHABLE=google,xai):
   // their key, if given, is left unused so V does not keep failing on them.
   const unreachable = unreachableServices(env);
@@ -402,12 +403,12 @@ export function createConfig(o) {
       feishu: {
         enabled: true, appId: ref('FEISHU_APP_ID'), appSecret: ref('FEISHU_APP_SECRET'),
         domain: env.FEISHU_DOMAIN === 'lark' ? 'lark' : 'feishu', connectionMode: 'websocket',
-        ...feishuAccess(ownerOpenId, access),
+        ...feishuAccess(ownerOpenId),
         streaming: { mode: 'partial', block: { enabled: false } },
         reactionNotifications: 'own', typingIndicator: true, resolveSenderNames: true,
         // As V: take group messages from other bots that @ this bot (A2A). Without it the Gateway logs
         // "dropping bot message … (allowBots=false)" and V's @ never reaches the customer agent (车脉 12-14).
-        // Self-authored messages and bot loops stay dropped; owner-only groups still admit only the owner.
+        // Self-authored messages and bot loops stay dropped.
         allowBots: true,
         capabilities: ['inlineButtons'], renderMode: 'auto',
         tools: { doc: false, chat: false, wiki: false, drive: false, perm: false, scopes: false, bitable: false },
