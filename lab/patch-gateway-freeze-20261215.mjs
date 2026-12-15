@@ -23,11 +23,19 @@ import { createHash } from 'node:crypto';
 // workboard-dispatch-bounded (runtime-api-1CCazqtv.js): a dispatch without cardIds on a board of more
 //   than 500 cards (counted from the sort keys, no card read) is refused with an error that says to pass
 //   cardIds or use workboard.cards.start. OPENCLAW_V_WORKBOARD_DISPATCH_BOUNDED=0 restores it.
+// fts-delete-unindexed-session (session-transcript-index-9itOio9h.js; V bytes already carry
+//   lifecycle-stall): 13:43, 15:45 and 16:48 CST, 60 s each - preparing an internal run's hidden session
+//   (prepareInternalSessionEffectsSession -> replaceTranscriptEvents) dropped the transcript index of a
+//   brand-new session with DELETE FROM session_transcript_fts WHERE session_id = ?, which reads the whole
+//   FTS table (UNINDEXED column) under the writer on the main thread. A session with neither an index
+//   state row nor active event rows owns no FTS rows, so the index delete and the rebuild skip the FTS
+//   delete there. OPENCLAW_V_FTS_DELETE_UNINDEXED_SKIP=0 restores it.
 
 export const MARKERS = {
   'delivery-info-rRPpTaD0.js': 'delivery-lookup-keyed',
   'collector-DyqVHdcZ.js': 'health-summary-no-main-thread',
   'runtime-api-1CCazqtv.js': 'workboard-dispatch-bounded',
+  'session-transcript-index-9itOio9h.js': 'fts-delete-unindexed-session',
 };
 export const sha256 = (value) => createHash('sha256').update(value).digest('hex');
 
@@ -149,6 +157,25 @@ export const DISPATCH_CALL_AFTER = `\t\t\tconst model = options.directCard && ty
 \t\t\tconst result = await dispatchAndStartWorkboardCards({
 `;
 
+// ---- session-transcript-index-9itOio9h.js (V bytes: stock 9.1 db91.6 + lifecycle-stall) ----
+export const FTS_HELPER_BEFORE = 'function deleteSessionTranscriptIndexInTransaction(db, sessionId, ftsOwnerRows) {\n';
+export const FTS_HELPER_AFTER = `/**
+* fts-delete-unindexed-session: DELETE FROM session_transcript_fts WHERE session_id = ? reads the whole
+* FTS table (session_id is UNINDEXED). FTS rows are written only together with the session's index
+* state row, and the index delete drops both, so a session with neither an index state row nor active
+* event rows owns no FTS rows: skip the delete there (versa fts-delete-unindexed-session-v1).
+*/
+function vSessionMayOwnTranscriptFtsRows(db, sessionId) {
+\tif (process.env.OPENCLAW_V_FTS_DELETE_UNINDEXED_SKIP === "0") return true;
+\tconst kysely = getIndexKysely(db);
+\treturn executeSqliteQueryTakeFirstSync(db, kysely.selectFrom("session_transcript_index_state").select("session_id").where("session_id", "=", sessionId)) !== void 0 || executeSqliteQueryTakeFirstSync(db, kysely.selectFrom("session_transcript_active_events").select("session_id").where("session_id", "=", sessionId).limit(1)) !== void 0;
+}
+${FTS_HELPER_BEFORE}`;
+export const FTS_DELETE_BEFORE = '\tif (!ftsOwnerRows || !deleteFtsRowsByOwnerScan(db, sessionId, ftsOwnerRows)) deleteFtsRows(db, sessionId);\n';
+export const FTS_DELETE_AFTER = '\tif ((!ftsOwnerRows || !deleteFtsRowsByOwnerScan(db, sessionId, ftsOwnerRows)) && vSessionMayOwnTranscriptFtsRows(db, sessionId)) deleteFtsRows(db, sessionId);\n';
+export const FTS_REBUILD_BEFORE = 'function rebuildSessionTranscriptIndexInTransaction(db, sessionId) {\n\tdeleteFtsRows(db, sessionId);\n';
+export const FTS_REBUILD_AFTER = 'function rebuildSessionTranscriptIndexInTransaction(db, sessionId) {\n\tif (vSessionMayOwnTranscriptFtsRows(db, sessionId)) deleteFtsRows(db, sessionId);\n';
+
 export const FILES = {
   'delivery-info-rRPpTaD0.js': {
     before: '2f018cc4b965886782115d0205083006d45dfbd8a87fd34bcb7887800c5b6c1d',
@@ -169,6 +196,14 @@ export const FILES = {
     ...swap(MARKERS['runtime-api-1CCazqtv.js'], [
       [DISPATCH_FN_BEFORE, DISPATCH_FN_AFTER, 'createWorkboardDispatchHandler'],
       [DISPATCH_CALL_BEFORE, DISPATCH_CALL_AFTER, 'dispatch call'],
+    ]),
+  },
+  'session-transcript-index-9itOio9h.js': {
+    before: 'bcabcef13e7007cba21f18e895ea5aef94266ddcdf0052012f0631839b6dd2d9',
+    ...swap(MARKERS['session-transcript-index-9itOio9h.js'], [
+      [FTS_HELPER_BEFORE, FTS_HELPER_AFTER, 'index delete function'],
+      [FTS_DELETE_BEFORE, FTS_DELETE_AFTER, 'index delete FTS call'],
+      [FTS_REBUILD_BEFORE, FTS_REBUILD_AFTER, 'rebuild FTS call'],
     ]),
   },
 };

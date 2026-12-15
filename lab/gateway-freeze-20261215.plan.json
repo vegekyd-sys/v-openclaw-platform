@@ -18,6 +18,12 @@
       "target": "openclaw/dist/runtime-api-1CCazqtv.js",
       "before": "ec8d7bdca5753442e194826a3f2f274282a8380158aba584d44b3c44466c4190",
       "after": "e70990038bbbde23803025a3353ebcaa1ea9ec08d43c72958f724a3e93e50d49"
+    },
+    {
+      "source": "lab/release-files/gateway-freeze-20261215/session-transcript-index-9itOio9h.js",
+      "target": "openclaw/dist/session-transcript-index-9itOio9h.js",
+      "before": "bcabcef13e7007cba21f18e895ea5aef94266ddcdf0052012f0631839b6dd2d9",
+      "after": "66e86d460ad12999205fa89c6d92a937233c9507fb32e5549b260e3659734fb0"
     }
   ]
 }

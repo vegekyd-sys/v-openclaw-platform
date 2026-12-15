@@ -12,8 +12,9 @@ for (const [name, file] of Object.entries(FILES)) {
   const source = `lab/release-files/gateway-freeze-20261215/${name}`;
   const target = path.join(repo, source);
   const existing = fs.existsSync(target) ? fs.readFileSync(target, 'utf8') : undefined;
-  const original = process.argv[2]
-    ? fs.readFileSync(path.join(process.argv[2], name), 'utf8')
+  const fromV = process.argv[2] && path.join(process.argv[2], name);
+  const original = fromV && fs.existsSync(fromV)
+    ? fs.readFileSync(fromV, 'utf8')
     : existing.includes(file.marker) ? file.unpatch(existing) : existing;
   if (sha256(original) !== file.before) throw new Error(`Unexpected ${name} checksum ${sha256(original)}`);
   const patched = file.patch(original);
