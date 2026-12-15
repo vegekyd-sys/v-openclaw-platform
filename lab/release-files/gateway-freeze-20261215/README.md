@@ -111,6 +111,43 @@ reader's transient-error result for every store (no session summary in that prob
 SQLite failure already does. `OPENCLAW_V_HEALTH_SUMMARY_MAIN_THREAD_FALLBACK=1` restores the
 main-thread read.
 
+## 13:43 — 60.5 s write-transaction hold (located, cause inside not proven; no change here)
+
+Reported by the monitor session: `host timing gap … ~64264ms` at 13:44:29.020, liveness
+`overdue=64264ms elapsed=94264ms`; no `memory pressure` line, rss ~3.0 GB afterwards.
+
+- Last Gateway line before the stop: 13:43:20.417 (`tools.invoke`).
+- 13:44:23.015, Gateway pid 1710295: `slow SQLite transaction hold` — makaron, `operation: agent.write`,
+  `async: false`, **`elapsedMs: 60562`**, first caller `session-accessor-K0XuW6ln.js:2115:3`
+  (V sha `1e8c641d…`) = `replaceTranscriptEvents`' `runOpenClawAgentWriteTransaction`. It started
+  ~13:43:22.45. A *hold*, not a lock wait: lock waits on V log separately (`busyTimeoutMs: 5000`,
+  `step: begin`), and none is logged here.
+- The only async caller of `replaceTranscriptEvents` in V's dist is
+  `prepareInternalSessionEffectsSession` (`internal-session-effects-C8FWqbuL.js:53`, the header of a
+  hidden run-owned session). The next run to start was internal-session-effects run `abfdc85b`
+  (openrouter `deepseek-v4.1-flash-1214`): startup stages logged 13:44:31 with `totalMs=7959`, i.e.
+  it started at ~13:44:23.0, the moment the hold ended. 13:42:41 a CLI client (`id=2:`) had started
+  an `agent` run on the same model that failed on `Thinking level "high"`.
+- It is the only Gateway write hold over 5 s on 12-14/12-15; the next internal-session prep
+  (run `7f6d3bf2`, 13:46) was fast.
+
+VLab candidate `lab/candidate/internal-session-prep-cost.plan.json` (receipt
+`candidate-73e576c9-…`, 49,175 rows / 1.6 GB, V's own `prepareInternalSessionEffectsSession`):
+
+| | first call in a process | second call |
+|---|---|---|
+| lean canonical scan (default) | **7.2 s** blocked, heap +14 MB | 86 ms |
+| `OPENCLAW_CANONICAL_SCAN_LEAN=0` | 10.7 s, heap +56 MB | 71 ms |
+
+The first call pays `ensureTranscriptSessionRoot` → `assertCanonicalSqliteSessionKeysCurrent` →
+a canonical-key scan of every session row (mostly SQLite-side JSON work: little JS heap, which
+matches V's missing memory-pressure line); at V's 5.6 GB, uncached on a 70 GB database, 60 s is in
+range. **Not proven**: a Gateway that has been up since 12-14 22:0x keeps that proof per path
+(`validatedDatabasePaths`), and only `setCanonicalSqliteSessionMainKey` clears it, so why it would
+be cold at 13:43 is unexplained; a WAL checkpoint at commit is the other candidate (no checkpoint
+line at 13:43). Pinning it needs a main-thread profile on V (Tianyi's call) or a repeat with more
+logging.
+
 ## Not explained here
 
 - Slow dispatches *with* card ids on Night Shift's own connection (26 s, 44 s, 11 s earlier that
