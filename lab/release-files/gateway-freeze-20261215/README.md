@@ -148,6 +148,21 @@ be cold at 13:43 is unexplained; a WAL checkpoint at commit is the other candida
 line at 13:43). Pinning it needs a main-thread profile on V (Tianyi's call) or a repeat with more
 logging.
 
+### Update 16:30 — it happened again at 15:45 (frozen ~51 s)
+
+- 15:46:17.590, Gateway pid 1710295: `slow SQLite transaction hold`, makaron `agent.write`,
+  **`elapsedMs: 59628`**, the same caller `session-accessor-K0XuW6ln.js:2115`; `host timing gap … ~51383ms`
+  at 15:46:21.65. The next run was internal-session-effects run `5d8862d6` (deepseek `vds-deepseek-flash`).
+- `:2115` holds on 12-15: 60562, 2895, 1526, 1533, 59628 ms. So the step is not slow only the first time
+  after a restart, and the "cold canonical-key cache" reading is now weaker: a cache that is warm at 13:46
+  (1.5 s) has nothing that should clear it before 15:45. Two holds of ~60 s (60.6 / 59.6) also hint at a
+  wait with a fixed bound, not at work that scales with data. Still unproven.
+- Armed probe on V (Tianyi approved a profile, 2026-12-15): `lab/gateway-freeze-probe-20261215.mjs`
+  attaches to the Gateway's existing `--inspect=127.0.0.1:9229` (no SIGUSR1: it restarts the Gateway here),
+  keeps a 50 ms CPU profile (rotated every 4 h), samples the main thread's `/proc` state each second, and
+  on the next hold or stop >= 15 s writes profile + `/proc` ring and exits (48 h at most). Started 16:25 CST;
+  starting the profile cost one 1.3 s liveness overdue.
+
 ## Not explained here
 
 - Slow dispatches *with* card ids on Night Shift's own connection (26 s, 44 s, 11 s earlier that
