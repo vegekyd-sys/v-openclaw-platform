@@ -1,0 +1,23 @@
+{
+  "baseRelease": "REPLACE_AT_STAGE",
+  "files": [
+    {
+      "source": "lab/release-files/gateway-freeze-20261215/delivery-info-rRPpTaD0.js",
+      "target": "openclaw/dist/delivery-info-rRPpTaD0.js",
+      "before": "2f018cc4b965886782115d0205083006d45dfbd8a87fd34bcb7887800c5b6c1d",
+      "after": "e4faaf6c7a3ec4404f4ff0fb0fed037e2e4474a53bfd9f4ed09a5317e83e7aca"
+    },
+    {
+      "source": "lab/release-files/gateway-freeze-20261215/collector-DyqVHdcZ.js",
+      "target": "openclaw/dist/collector-DyqVHdcZ.js",
+      "before": "376387c50a24a360aab39aa9d6c11eed7897e45a0b23bb0da93a626d3e860644",
+      "after": "3bd2770e675cb5f18b88abfd330aacc3c5b97412f08a46534fbd55a8c278cd42"
+    },
+    {
+      "source": "lab/release-files/gateway-freeze-20261215/runtime-api-1CCazqtv.js",
+      "target": "openclaw/dist/runtime-api-1CCazqtv.js",
+      "before": "ec8d7bdca5753442e194826a3f2f274282a8380158aba584d44b3c44466c4190",
+      "after": "e70990038bbbde23803025a3353ebcaa1ea9ec08d43c72958f724a3e93e50d49"
+    }
+  ]
+}
