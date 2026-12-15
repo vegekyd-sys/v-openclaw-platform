@@ -1,0 +1,23 @@
+{
+  "id": "v-node-tool-guard",
+  "name": "V Node Tool Guard",
+  "description": "Node-hosted tools (nodeHost.mcp.servers) are owner only; the policy file is read live, so new node tools need no restart.",
+  "activation": {
+    "onStartup": true
+  },
+  "configSchema": {
+    "type": "object",
+    "additionalProperties": false,
+    "required": ["owners"],
+    "properties": {
+      "owners": { "type": "array", "minItems": 1, "items": { "type": "string" } },
+      "policyFile": { "type": "string" },
+      "allNodeTools": { "type": "boolean" },
+      "ownerOnly": { "type": "array", "items": { "type": "string" } },
+      "public": { "type": "array", "items": { "type": "string" } },
+      "directInvoke": { "type": "boolean" },
+      "directOnlyArgs": { "type": "object", "additionalProperties": { "type": "array", "items": { "type": "string" } } },
+      "publicVisitors": { "type": "array", "items": { "type": "string" } }
+    }
+  }
+}
