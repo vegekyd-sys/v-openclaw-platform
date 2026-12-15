@@ -32,6 +32,8 @@ export function buildVScaleSessionDatabase({
   // every Nth cloned row carries a label (1 = all). V has 745 labeled of 43,633 rows (2026-12-10), ~1 in 58;
   // a non-null label after entry_json makes a label-column scan walk that row's whole overflow chain
   labelEvery = 1,
+  // which existing rows are cloned (SQL over session_nodes); the shared VLab store may have no subagent rows
+  templateWhere = "session_key LIKE 'agent:makaron:subagent:%' AND entry_valid = 1",
 }) {
   assert(!fs.existsSync(dstPath), `private database already exists at ${dstPath}`);
   fs.mkdirSync(path.dirname(dstPath), { recursive: true });
@@ -64,8 +66,8 @@ export function buildVScaleSessionDatabase({
 
   const nodeCols = dst.prepare("PRAGMA table_info(session_nodes)").all().map((c) => c.name);
   const winCols = dst.prepare("PRAGMA table_info(session_windows)").all().map((c) => c.name);
-  const templates = dst.prepare("SELECT * FROM session_nodes WHERE session_key LIKE 'agent:makaron:subagent:%' AND entry_valid = 1").all();
-  assert(templates.length > 0, "no subagent template rows in the shared VLab store");
+  const templates = dst.prepare(`SELECT * FROM session_nodes WHERE ${templateWhere}`).all();
+  assert(templates.length > 0, `no template rows (${templateWhere}) in the shared VLab store`);
   const windowOf = dst.prepare("SELECT * FROM session_windows WHERE session_id = ?");
   const insNode = dst.prepare(`INSERT INTO session_nodes (${nodeCols.map((c) => `"${c}"`).join(",")}) VALUES (${nodeCols.map(() => "?").join(",")})`);
   const insWin = dst.prepare(`INSERT INTO session_windows (${winCols.map((c) => `"${c}"`).join(",")}) VALUES (${winCols.map(() => "?").join(",")})`);

@@ -1,0 +1,20 @@
+{
+  "support": [
+    "lab/candidate/fts-delete-unindexed-ab.mjs",
+    "lab/candidate/v-scale-session-fixture.mjs",
+    "lab/gateway-freeze-20261215.plan.json",
+    "lab/release-files/gateway-freeze-20261215/session-transcript-index-9itOio9h.js"
+  ],
+  "command": [
+    "/opt/vlab/node-v22.23.1-linux-x64/bin/node",
+    "lab/candidate/fts-delete-unindexed-ab.mjs"
+  ],
+  "timeoutSeconds": 0,
+  "user": "lab-db91-parity",
+  "env": {
+    "TARGET_ROWS": "5000",
+    "ENTRY_BYTES": "24000",
+    "FTS_ROWS": "300000",
+    "FTS_TEXT_BYTES": "1400"
+  }
+}
