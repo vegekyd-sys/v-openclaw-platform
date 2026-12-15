@@ -12,6 +12,7 @@ const DIR = 'lab/release-files/gateway-freeze-20261215';
 const DELIVERY = 'delivery-info-rRPpTaD0.js';
 const COLLECTOR = 'collector-DyqVHdcZ.js';
 const WORKBOARD = 'runtime-api-1CCazqtv.js';
+const FTS = 'session-transcript-index-9itOio9h.js';
 const released = (name) => read(`${DIR}/${name}`);
 const removedLines = (original, release) => {
   const releaseLines = new Set(release.split('\n'));
@@ -45,7 +46,7 @@ const withEnv = (name, value, fn) => {
 };
 
 test('plan pins V bytes before and the release files after', () => {
-  assert.deepEqual(plan.files.map((f) => f.target), [DELIVERY, COLLECTOR, WORKBOARD].map((n) => `openclaw/dist/${n}`));
+  assert.deepEqual(plan.files.map((f) => f.target), [DELIVERY, COLLECTOR, WORKBOARD, FTS].map((n) => `openclaw/dist/${n}`));
   for (const file of plan.files) {
     const name = file.target.slice('openclaw/dist/'.length);
     const release = released(name);
@@ -65,6 +66,10 @@ test('each file changes only the lines it means to', () => {
   assert.deepEqual(removed(DELIVERY), ['const store = openSessionEntryReadView({ storePath });']);
   assert.deepEqual(removed(COLLECTOR), []);
   assert.deepEqual(removed(WORKBOARD), []);
+  assert.deepEqual(removed(FTS), [
+    'if (!ftsOwnerRows || !deleteFtsRowsByOwnerScan(db, sessionId, ftsOwnerRows)) deleteFtsRows(db, sessionId);',
+    'deleteFtsRows(db, sessionId);',
+  ]);
   assert.match(released(DELIVERY), /import \{ listSessionEntriesMatchingReadOnly \} from "\.\/v-session-entries-matching\.mjs";/);
 });
 
@@ -264,4 +269,40 @@ test('the bound runs only for unscoped dispatches, inside the handler\'s error r
   const listRange = slice(release, '\tasync listRange(filter, offset, limit, maxTotal = Number.POSITIVE_INFINITY) {', '\tasync listBoards() {');
   assert.match(listRange, /if \(keys\.length > maxTotal\) return \{\n\t\t\tcards: \[\],\n\t\t\ttotal: keys\.length\n\t\t\};/);
   assert.match(release, /^const WORKBOARD_CARDS_LIST_MAX = 500;$/m);
+});
+
+// ---- fts-delete-unindexed-session -----------------------------------------------------------
+
+test('fts-delete-unindexed-session: every whole-table FTS delete is behind the index-state check', () => {
+  const release = released(FTS);
+  // deleteFtsRows is defined once and called only behind vSessionMayOwnTranscriptFtsRows.
+  const calls = release.split('\n').filter((line) => line.includes('deleteFtsRows(db, sessionId)') && !line.startsWith('function '));
+  assert.equal(calls.length, 2);
+  for (const line of calls) assert.match(line, /vSessionMayOwnTranscriptFtsRows\(db, sessionId\)\) deleteFtsRows\(db, sessionId\);$/);
+  // The owner scan of lifecycle-stall still runs first, and the check is keyed on session_id only.
+  assert.match(release, /if \(\(!ftsOwnerRows \|\| !deleteFtsRowsByOwnerScan\(db, sessionId, ftsOwnerRows\)\) && vSessionMayOwnTranscriptFtsRows\(db, sessionId\)\) deleteFtsRows\(db, sessionId\);/);
+  const helper = slice(release, 'function vSessionMayOwnTranscriptFtsRows(db, sessionId) {', 'function deleteSessionTranscriptIndexInTransaction(');
+  assert.match(helper, /selectFrom\("session_transcript_index_state"\)\.select\("session_id"\)\.where\("session_id", "=", sessionId\)/);
+  assert.match(helper, /selectFrom\("session_transcript_active_events"\)\.select\("session_id"\)\.where\("session_id", "=", sessionId\)\.limit\(1\)/);
+  assert.match(helper, /OPENCLAW_V_FTS_DELETE_UNINDEXED_SKIP === "0"\) return true;/);
+});
+
+test('fts-delete-unindexed-session: the check runs V helpers with the right answers', () => {
+  const source = slice(released(FTS), 'function vSessionMayOwnTranscriptFtsRows(db, sessionId) {', 'function deleteSessionTranscriptIndexInTransaction(');
+  const tables = { session_transcript_index_state: new Set(), session_transcript_active_events: new Set() };
+  const getIndexKysely = () => ({
+    selectFrom: (table) => {
+      const q = { table, where: (_c, _op, id) => ({ ...q, id, limit: () => ({ ...q, id }) }) };
+      q.select = () => q;
+      return q;
+    },
+  });
+  const executeSqliteQueryTakeFirstSync = (_db, q) => (tables[q.table].has(q.id) ? { session_id: q.id } : undefined);
+  const check = new Function('getIndexKysely', 'executeSqliteQueryTakeFirstSync', `${source}\nreturn vSessionMayOwnTranscriptFtsRows;`)(getIndexKysely, executeSqliteQueryTakeFirstSync);
+  assert.equal(check({}, 'fresh'), false);
+  tables.session_transcript_index_state.add('indexed');
+  assert.equal(check({}, 'indexed'), true);
+  tables.session_transcript_active_events.add('active-only');
+  assert.equal(check({}, 'active-only'), true);
+  withEnv('OPENCLAW_V_FTS_DELETE_UNINDEXED_SKIP', '0', () => assert.equal(check({}, 'fresh'), true));
 });

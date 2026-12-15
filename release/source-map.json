@@ -2987,6 +2987,13 @@
       "sha256": "e70990038bbbde23803025a3353ebcaa1ea9ec08d43c72958f724a3e93e50d49",
       "source": "versa:db06d38cc86",
       "note": "workboard-dispatch-bounded (2026-12-15): V's Gateway main thread stopped for 85 s at 11:29:31-11:30:57 CST (heap 8.2 GiB) - an agent ran `openclaw workboard dispatch --board nightshift` (the CLI sends no card ids; workboard.cards.dispatchWithOptions took 103 s) and store.dispatch listed every card of the Night Shift board; a dispatch without cardIds on a board of more than 500 cards (counted from the sort keys) is now refused with an error that says to pass cardIds or use workboard.cards.start; Night Shift dispatches by id and is unaffected; OPENCLAW_V_WORKBOARD_DISPATCH_BOUNDED=0 restores it (versa/port-workboard-dispatch-bounded-20261215, on 9c4920ab867); not yet on V"
+    },
+    {
+      "layer": "core",
+      "path": "session-transcript-index-9itOio9h.js",
+      "sha256": "66e86d460ad12999205fa89c6d92a937233c9507fb32e5549b260e3659734fb0",
+      "source": "versa:f5c52d07124",
+      "note": "fts-delete-unindexed-session (2026-12-15): preparing an internal run's hidden session (openclaw infer model run -> prepareInternalSessionEffectsSession -> replaceTranscriptEvents) dropped the transcript index of a brand-new session with DELETE FROM session_transcript_fts WHERE session_id = ? (UNINDEXED column), a read of the whole FTS table under the writer on the Gateway main thread: V 13:43, 15:45 and 16:48 CST, 59.6-60.5 s each, main thread in D state on pread64 at 30-40 MB/s (armed profile: 1203/1400 samples in deleteFtsRows). A session with neither an index state row nor active event rows owns no FTS rows, so the index delete and the rebuild skip the FTS delete there; OPENCLAW_V_FTS_DELETE_UNINDEXED_SKIP=0 restores it. On V's lifecycle-stall bytes (versa/port-gateway-freeze-20261215, on ea9f019ae1e); VLab A/B candidate-b3ef966b: warm prep 307-312 ms / 588 MB read -> 65-70 ms / 0 MB; not yet on V"
     }
   ]
 }

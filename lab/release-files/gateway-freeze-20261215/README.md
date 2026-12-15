@@ -163,6 +163,41 @@ logging.
   on the next hold or stop >= 15 s writes profile + `/proc` ring and exits (48 h at most). Started 16:25 CST;
   starting the profile cost one 1.3 s liveness overdue.
 
+## 13:43 / 15:45 / 16:48 — root cause: whole-table FTS delete for a brand-new session (fixed: 4th file)
+
+Profile captured on V at 16:48:40-16:49:40 (`lab/gateway-freeze-probe-20261215.mjs`, Tianyi approved):
+1203 of 1400 samples (50 ms) sit in one stack:
+`prepareInternalSessionEffectsSession -> replaceTranscriptEvents -> replaceSqliteTranscriptEventsInTransaction
+-> deleteSessionTranscriptIndexInTransaction -> deleteFtsRows`, i.e.
+`DELETE FROM session_transcript_fts WHERE session_id = ?`. `session_id` is `UNINDEXED` in the FTS5 table,
+so the statement reads the whole FTS content table, for a session that was created a moment earlier and
+owns no FTS row. The `/proc` ring shows the main thread in state D on `pread64` (syscall 17) for the
+whole hold, ~2 % CPU, 25-43 MB/s of disk reads (~2 GB in 59 s): the duration is the table size over
+the disk's throughput on a cold page cache, not a timeout; 13:46's prep took 1.5 s because 13:43 had
+just pulled the pages into the cache.
+
+Trigger: `openclaw infer model run --model deepseek/vds-deepseek-flash ...` (sessionId `model-run-<uuid>`,
+`modelRun: true` -> internal session effects). It is the reply-brief format-repair step of DealClaw's
+marketing inbound job, which was being tuned on 12-15 (Feishu DM `ou_221f6e81...`). The model name it
+passes is rejected by DeepSeek (`400 ... supported API model names are deepseek-flash, deepseek-v4-pro`), so
+every call also falls back to `openai/gpt-6-luna`.
+
+Fix (marker `fts-delete-unindexed-session`, versa `f5c52d07124`): FTS rows are written only with the
+session's index state row and dropped with it, so a session with neither an index state row nor active
+event rows owns none: the index delete and the rebuild skip the FTS delete there (two session_id-keyed
+lookups). `OPENCLAW_V_FTS_DELETE_UNINDEXED_SKIP=0` restores it.
+
+VLab A/B `lab/candidate/fts-delete-unindexed-ab.plan.json` (receipt `candidate-b3ef966b-...`, 5,000 sessions,
+300,000 FTS rows / 401 MB text, V's own `prepareInternalSessionEffectsSession`, fresh processes, B A B A):
+
+| | 2nd call in a process (canonical proof cached, as in the Gateway) | bytes read |
+|---|---|---|
+| A, V bytes | 307 / 312 ms | 588 MB (the FTS table) |
+| B, release | 65 / 70 ms | 0 MB |
+
+The 1st call in a fresh process costs ~9 s in both arms (canonical-key proof of the store, 4.1-4.7 GB read):
+that is the earlier 7.2 s measurement, and it is not what V's Gateway pays (its proof is cached).
+
 ## Not explained here
 
 - Slow dispatches *with* card ids on Night Shift's own connection (26 s, 44 s, 11 s earlier that
