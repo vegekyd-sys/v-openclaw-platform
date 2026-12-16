@@ -4,6 +4,7 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { buildAntigravityCliBackend } from '../apps/v-antigravity/plugin/backend.js';
+import { selectCatchUp, renderCatchUp, buildCatchUp, messageText } from '../apps/v-antigravity/plugin/history.js';
 import { accountModel, readHostArgs, toAgyMcpConfig, composePrompt, createClaudeStreamTranslator, agentFile, describeToolCall, earlyEndNote, formatDuration, listDescendants, guardSlashCommand, answerAgentRequest } from '../apps/v-antigravity/plugin/runtime.js';
 
 // A stand-in for `agy acp` that behaves like agy 1.5.18 did on VLab
@@ -100,7 +101,7 @@ require('node:readline').createInterface({ input: process.stdin }).on('line', as
 });
 `;
 
-function setup(t, { config: extra = {}, deps: extraDeps = {} } = {}) {
+function setup(t, { config: extra = {}, deps: extraDeps = {}, history } = {}) {
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'agy-test-'));
   t.after(() => fs.rmSync(dir, { recursive: true, force: true }));
   const fake = path.join(dir, 'agy');
@@ -109,6 +110,7 @@ function setup(t, { config: extra = {}, deps: extraDeps = {} } = {}) {
   const mcpConfig = path.join(dir, 'host-mcp.json');
   fs.writeFileSync(mcpConfig, JSON.stringify({ mcpServers: { openclaw: { type: 'http', url: 'http://127.0.0.1:1/mcp', headers: { Authorization: 'Bearer t0k' } } } }));
   const handles = new Map();
+  const historyCalls = [];
   let activated = false;
   const capability = {
     fingerprint: 'fp-1',
@@ -121,6 +123,13 @@ function setup(t, { config: extra = {}, deps: extraDeps = {} } = {}) {
   const fetchImpl = async (_url, init) => {
     if (!activated) return new Response(JSON.stringify({ jsonrpc: '2.0', id: 1, error: { code: -32001, message: 'unauthorized' } }), { headers: { 'content-type': 'application/json' } });
     const body = JSON.parse(init.body);
+    // OpenClaw's sessions_history over the loopback MCP: the session's tail, oldest first.
+    if (body.method === 'tools/call' && body.params?.name === 'sessions_history') {
+      historyCalls.push(body.params.arguments);
+      const all = typeof history === 'function' ? history() : history ?? [];
+      const messages = all.slice(-body.params.arguments.limit);
+      return new Response(JSON.stringify({ jsonrpc: '2.0', id: body.id, result: { content: [{ type: 'text', text: JSON.stringify({ sessionKey: 'agent:makaron:explicit:t', messages }) }] } }), { headers: { 'content-type': 'application/json' } });
+    }
     const result = body.method === 'tools/list' ? { tools: [{ name: 'memory_search', description: `Search memory. ${'Long guidance. '.repeat(40)}`, inputSchema: { type: 'object', properties: { query: { type: 'string', description: 'what to look for' } }, required: ['query'] } }, { name: 'message' }] } : {};
     return new Response(JSON.stringify({ jsonrpc: '2.0', id: body.id, result }), { headers: { 'content-type': 'application/json' } });
   };
@@ -139,7 +148,7 @@ function setup(t, { config: extra = {}, deps: extraDeps = {} } = {}) {
   const read = (f) => (fs.existsSync(f) ? fs.readFileSync(f, 'utf8').trim().split('\n').filter(Boolean).map((l) => JSON.parse(l)) : []);
   const logs = () => read(log);
   const rpcs = () => read(`${log}.rpc`);
-  return { dir, ctx, run, logs, rpcs, capability, handles };
+  return { dir, ctx, run, logs, rpcs, capability, handles, historyCalls };
 }
 
 // What OpenClaw's Claude stream-json parser reads from the yielded records.
@@ -605,4 +614,101 @@ test('background helpers', () => {
   assert.deepEqual(listDescendants(10, () => [[11, 10], [12, 11], [13, 1], [14, 10]]), [11, 12, 14]);
   assert.deepEqual(listDescendants(10, () => []), []);
   assert.match(agentFile('PROMPT'), /PROMPT\n\n## Long commands on this harness\n.*manage_task.*stopped about 30 seconds later/su);
+});
+
+// The OpenClaw transcript as sessions_history returns it (oldest first).
+const T0 = Date.parse('2026-12-12T17:00:00+08:00');
+const msg = (role, text, extra = {}, i = 0) => ({ role, content: role === 'user' ? text : [{ type: 'text', text }], timestamp: T0 + i * 1000, ...extra });
+const neon = { provider: 'antigravity-cli', model: 'gemini-4-neon' };
+const switchedSession = () => [
+  msg('user', 'make up a code N1', {}, 1),
+  msg('assistant', 'N1=QZRMKT', neon, 2),
+  msg('user', '/vcodex', {}, 3),
+  msg('assistant', 'Model set to vcodex (openai/gpt-6.2-sol) for this session only.', { provider: 'openclaw', model: 'gateway-injected' }, 4),
+  msg('user', 'make up a code X1', {}, 5),
+  { role: 'assistant', content: [{ type: 'thinking', thinking: 'secret plan' }, { type: 'text', text: 'X1=VHPLNX' }], provider: 'openai', model: 'gpt-6.2-sol', timestamp: T0 + 6000 },
+  { role: 'toolResult', content: [{ type: 'text', text: 'tool output' }], timestamp: T0 + 6500 },
+  msg('user', '/neon', {}, 7),
+  msg('user', 'what is X1?', {}, 8),
+];
+
+test('catch-up after a resumed conversation: only what came after /neon\'s last reply, no switches, thinking or tools', () => {
+  const { found, messages } = selectCatchUp(switchedSession(), { resumed: true, prompt: 'Tianyi: what is X1?' });
+  assert.equal(found, true);
+  assert.deepEqual(messages.map((m) => [m.role, m.text]), [['user', 'make up a code X1'], ['assistant', 'X1=VHPLNX']]);
+  const block = renderCatchUp(messages, { resumed: true, maxChars: 24_000 });
+  assert.match(block, /^<openclaw_conversation_catchup>\nThese turns of this conversation happened on other models since your last reply/u);
+  assert.match(block, /\] User: make up a code X1\n\[2026-12-12 \d\d:00\] Assistant \(gpt-6\.2-sol\): X1=VHPLNX\n<\/openclaw_conversation_catchup>$/u);
+  assert.doesNotMatch(block, /secret plan|tool output|Model set|N1=/u);
+  assert.equal(messageText({ content: [{ type: 'thinking', thinking: 'x' }, { type: 'text', text: ' a ' }, { type: 'image' }] }), 'a');
+});
+
+test('catch-up adds nothing when /neon replied last, or when the prompt already carries the turns (a Feishu group window)', () => {
+  const own = [msg('user', 'hi', {}, 1), msg('assistant', 'hello', neon, 2), msg('user', 'again', {}, 3)];
+  assert.deepEqual(selectCatchUp(own, { resumed: true, prompt: 'again' }).messages, []);
+  const group = 'Chat history since last reply: ⟦openclaw:ctx⟧\n#session:a User: [message_id: om_1] Tianyi（蔡天懿）: make up a code X1\n#session:b Assistant: X1=VHPLNX\n\nTianyi（蔡天懿）: what is X1?';
+  const picked = selectCatchUp([msg('assistant', 'N1', neon, 1), msg('user', 'Tianyi（蔡天懿）: make up a code X1', {}, 2), msg('assistant', 'X1=VHPLNX', { provider: 'openai' }, 3), msg('user', 'Tianyi（蔡天懿）: what is X1?', {}, 4)], { resumed: true, prompt: group });
+  assert.deepEqual(picked.messages, [], 'already in the window');
+});
+
+test('a new agy conversation gets the tail, the newest turns kept within the budget', () => {
+  const many = Array.from({ length: 40 }, (_, i) => msg(i % 2 ? 'assistant' : 'user', `turn ${i} ${'x'.repeat(50)}`, i % 2 ? { provider: 'deepseek', model: 'deepseek-flash' } : {}, i));
+  const { found, messages } = selectCatchUp(many, { resumed: false, prompt: 'next' });
+  assert.equal(found, true);
+  assert.equal(messages.length, 40);
+  const block = renderCatchUp(messages, { resumed: false, maxChars: 800 });
+  assert.match(block, /This conversation started before this session of yours/u);
+  assert.match(block, /\n\[older turns omitted\]\n/u);
+  assert.match(block, /turn 39 x+\n<\/openclaw_conversation_catchup>$/u, 'the newest turn is kept');
+  assert.doesNotMatch(block, /turn 0 /u);
+  assert(block.length < 800 + 400);
+  // A single message longer than the budget keeps its end.
+  const huge = renderCatchUp([{ role: 'user', text: `start ${'y'.repeat(5000)} end` }], { resumed: true, maxChars: 300 });
+  assert.match(huge, /…y+ end\n<\//u);
+});
+
+test('buildCatchUp reads a short tail first and a long one only when /neon\'s last reply is not in it; failures do not block the turn', async () => {
+  const calls = [];
+  const tail = [msg('assistant', 'old', neon, 0), ...Array.from({ length: 20 }, (_, i) => msg(i % 2 ? 'assistant' : 'user', `other ${i}`, i % 2 ? { provider: 'openai' } : {}, i + 1))];
+  const client = { callTool: async (name, args) => { calls.push([name, args]); return { content: [{ type: 'text', text: JSON.stringify({ messages: tail.slice(-args.limit) }) }] }; } };
+  const r = await buildCatchUp({ client, resumed: true, prompt: 'now' });
+  assert.deepEqual(calls.map(([n, a]) => [n, a.sessionKey, a.limit]), [['sessions_history', 'current', 12], ['sessions_history', 'current', 60]]);
+  assert.equal(r.stats.found, true);
+  assert.equal(r.stats.messages, 20);
+  const failing = { callTool: async () => { throw new Error('unauthorized'); } };
+  const f = await buildCatchUp({ client: failing, resumed: true, prompt: 'now' });
+  assert.equal(f.block, '');
+  assert.match(f.stats.error, /unauthorized/u);
+  const reseeded = await buildCatchUp({ client: failing, resumed: false, prompt: 'Continue this conversation...\n<conversation_history>\n...' });
+  assert.equal(reseeded.stats.skipped, 'core-reseed');
+});
+
+test('switching back to /neon: agy is told what other models did since its last reply, before the new message', async (t) => {
+  let history = [msg('user', 'make up a code N1', {}, 1), msg('assistant', 'N1=QZRMKT', neon, 2)];
+  const { ctx, run, rpcs, handles, historyCalls } = setup(t, { history: () => history });
+  await run(ctx({ prompt: 'warm up' }));
+  // Other models' turns while /neon was away; then the user comes back.
+  history = [...switchedSession()];
+  const records = await run(ctx({ prompt: 'what is X1?' }));
+  const prompts = rpcs().filter((c) => c.method === 'session/prompt').map((c) => c.params.prompt[0].text);
+  assert.equal(prompts.length, 2);
+  assert.match(prompts[1], /^<openclaw_conversation_catchup>\n[\s\S]*User: make up a code X1\n[\s\S]*Assistant \(gpt-6\.2-sol\): X1=VHPLNX\n<\/openclaw_conversation_catchup>\n\nwhat is X1\?$/u);
+  assert.doesNotMatch(prompts[1], /N1=QZRMKT/u, 'agy already has its own turns');
+  assert.equal(historyCalls.at(-1).sessionKey, 'current');
+  assert.match(view(records).results[0], /what is X1\?>$/u);
+  const h = handles.get('k'); h.close('test'); await h.waitForExit();
+});
+
+test('a new agy conversation in an existing OpenClaw session starts with the tail; historyCatchUp:false turns it off', async (t) => {
+  const history = switchedSession();
+  const on = setup(t, { history });
+  await on.run(on.ctx({ prompt: 'what is X1?' }));
+  const first = on.rpcs().find((c) => c.method === 'session/prompt').params.prompt[0].text;
+  assert.match(first, /^<openclaw_conversation_catchup>\nThis conversation started before this session of yours[\s\S]*N1=QZRMKT[\s\S]*X1=VHPLNX\n<\/openclaw_conversation_catchup>\n\nwhat is X1\?$/u);
+  { const h = on.handles.get('k'); h.close('test'); await h.waitForExit(); }
+  const off = setup(t, { history, config: { historyCatchUp: false } });
+  await off.run(off.ctx({ prompt: 'what is X1?' }));
+  assert.equal(off.rpcs().find((c) => c.method === 'session/prompt').params.prompt[0].text, 'what is X1?');
+  assert.equal(off.historyCalls.length, 0);
+  { const h = off.handles.get('k'); h.close('test'); await h.waitForExit(); }
 });

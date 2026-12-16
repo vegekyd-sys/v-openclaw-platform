@@ -191,6 +191,101 @@ async function finish(sessionKey, { r }, limitMs = TURN_TIMEOUT_MS + 30_000) {
 }
 const turn = async (key, message, extra) => finish(key, await send(key, message, extra));
 
+// CONTEXT_SWITCH_PROBE: does /neon see what other models did in the same OpenClaw session
+// (history.js)? Direct-chat shaped sessions (explicit keys: no Feishu group window). With
+// FAKE_AGY=1 agy is a stand-in ACP server that records every prompt it receives and answers
+// NEON_SAW[<codes found in the prompt>], so no Google quota is spent and the check is exact;
+// without it the real agy answers. Other turns run on /deepseek (vlab-worker).
+//   resumed: /neon turn, /deepseek remembers CTX-<A>, back to /neon -> the prompt carries the
+//            /deepseek turns after /neon's last reply (not /neon's own), log mode=resumed found=yes
+//   fresh:   /deepseek remembers CTX-<B> in a new session, first /neon -> the tail, mode=fresh
+//   group-like skip and failures are unit-tested (tests/v-antigravity.test.mjs).
+if (process.env.CONTEXT_SWITCH_PROBE) {
+  const entry = config.plugins.entries["v-antigravity"].config;
+  const promptLog = path.join(stateDir, "fake-agy-prompts.jsonl");
+  if (process.env.FAKE_AGY) {
+    const fake = path.join(stateDir, "fake-agy.cjs");
+    fs.writeFileSync(fake, `#!${process.execPath}
+const fs = require("node:fs");
+const out = (o) => process.stdout.write(JSON.stringify(o) + "\\n");
+let sid;
+require("node:readline").createInterface({ input: process.stdin }).on("line", (l) => {
+  const m = JSON.parse(l);
+  const reply = (result) => out({ jsonrpc: "2.0", id: m.id, result });
+  if (m.method === "initialize") return reply({ protocolVersion: 1, agentCapabilities: { loadSession: true, sessionCapabilities: { resume: {} } } });
+  if (m.method === "session/new") { sid = "fake-" + process.pid + "-" + Date.now(); return reply({ sessionId: sid, models: { currentModelId: "x" } }); }
+  if (m.method === "session/resume") { sid = m.params.sessionId; return reply({ models: { currentModelId: "x" } }); }
+  if (m.method === "session/set_model") return reply({});
+  if (m.method !== "session/prompt") return;
+  const text = m.params.prompt.map((p) => p.text ?? "").join("");
+  fs.appendFileSync(${JSON.stringify(promptLog)}, JSON.stringify({ at: Date.now(), sid, text }) + "\\n");
+  const codes = [...new Set(text.match(/CTX-[A-Z0-9]+/g) ?? [])];
+  const u = (update) => out({ jsonrpc: "2.0", method: "session/update", params: { sessionId: sid, update } });
+  u({ sessionUpdate: "usage_update", used: 0, size: 1048576 });
+  u({ sessionUpdate: "agent_message_chunk", content: { type: "text", text: "NEON_SAW[" + codes.join(",") + "]" } });
+  u({ sessionUpdate: "usage_update", used: 50, size: 1048576 });
+  reply({ stopReason: "end_turn", usage: { inputTokens: 1, outputTokens: 1 } });
+});
+`, { mode: 0o755 });
+    entry.agyBin = fake;
+  }
+  fs.writeFileSync(configPath, `${JSON.stringify(config, null, 2)}\n`, { mode: 0o600 });
+  const prompts = () => (fs.existsSync(promptLog) ? fs.readFileSync(promptLog, "utf8").trim().split("\n").filter(Boolean).map((l) => JSON.parse(l)) : []);
+  const catchUpLines = (from) => lines.filter((l) => l.at >= from && /history catch-up|process start: |cli exec: provider=antigravity/u.test(l.line)).map((l) => redact(l.line.replace(/\x1b\[[0-9;]*m/gu, "")).replace(/^.*?(\[v-antigravity\]|cli exec:)/u, "$1").slice(0, 260));
+  const out = {};
+  const tag = Math.random().toString(36).slice(2, 8).toUpperCase();
+  try {
+    startGateway();
+    await connectGateway();
+    const deadline = Date.now() + 240_000;
+    while (Date.now() < deadline && !lines.some((l) => l.line.includes("[worker-runtime-prewarm.3]"))) await sleep(500);
+    // resumed
+    const k1 = `agent:makaron:explicit:neon-ctx-a-${Date.now()}`;
+    const t0 = Date.now();
+    const r = (out.resumed = {});
+    await turn(k1, "/neon");
+    r.neon1 = await turn(k1, `（平台自动化测试）记住暗号 CTX-N${tag}，只回复 OK`);
+    await turn(k1, "/deepseek");
+    r.ds = await turn(k1, `（平台自动化测试）记住暗号 CTX-A${tag}，只回复 OK`);
+    await turn(k1, "/neon");
+    const mark = Date.now();
+    r.neon2 = await turn(k1, "（平台自动化测试）刚才在 deepseek 那边记住的暗号是什么？只回复暗号");
+    r.prompt = prompts().filter((p) => p.at >= mark).map((p) => p.text).at(-1) ?? null;
+    r.log = catchUpLines(t0);
+    // fresh
+    const k2 = `agent:makaron:explicit:neon-ctx-b-${Date.now()}`;
+    const t1 = Date.now();
+    const f = (out.fresh = {});
+    await turn(k2, "/deepseek");
+    f.ds = await turn(k2, `（平台自动化测试）记住暗号 CTX-B${tag}，只回复 OK`);
+    await turn(k2, "/neon");
+    const mark2 = Date.now();
+    f.neon = await turn(k2, "（平台自动化测试）刚才记住的暗号是什么？只回复暗号");
+    f.prompt = prompts().filter((p) => p.at >= mark2).map((p) => p.text).at(-1) ?? null;
+    f.log = catchUpLines(t1);
+    console.log(JSON.stringify({ contextSwitch: out }, null, 1));
+    for (const t of [r.neon1, r.neon2, f.neon]) assert.equal(`${t.terminal} ${t.provider}/${t.model}`, "final antigravity-cli/gemini-4-neon", JSON.stringify(t));
+    for (const t of [r.ds, f.ds]) assert.equal(t.terminal, "final", JSON.stringify(t));
+    if (process.env.FAKE_AGY) {
+      assert.match(r.prompt, /^<openclaw_conversation_catchup>\nThese turns/u, "resumed: catch-up first");
+      assert(r.prompt.includes(`CTX-A${tag}`) && !r.prompt.includes(`CTX-N${tag}`), "resumed: the /deepseek turn, not /neon's own");
+      assert.match(r.neon2.text, new RegExp(`CTX-A${tag}`, "u"));
+      assert.match(f.prompt, /^<openclaw_conversation_catchup>\nThis conversation started before/u, "fresh: the tail");
+      assert(f.prompt.includes(`CTX-B${tag}`));
+    } else {
+      assert.match(r.neon2.text, new RegExp(`CTX-A${tag}`, "u"), "real agy answers the /deepseek code after switching back");
+      assert.match(f.neon.text, new RegExp(`CTX-B${tag}`, "u"), "real agy answers the code from before its conversation existed");
+    }
+    assert(r.log.some((l) => /history catch-up: mode=resumed window=12 found=yes messages=[1-9]/u.test(l)), `resumed log: ${JSON.stringify(r.log)}`);
+    assert(f.log.some((l) => /history catch-up: mode=fresh window=60 found=yes messages=[1-9]/u.test(l)), `fresh log: ${JSON.stringify(f.log)}`);
+    console.log("PASS /neon sees other models' turns after a switch");
+  } finally {
+    await stopGateway();
+    fs.rmSync(path.join(AGY_HOME, `openclaw-runs-${process.pid}`), { recursive: true, force: true });
+  }
+  process.exit(0);
+}
+
 // First-token A/B (AB_FIRSTTEXT=1): for each arm in AB_ARMS (all = every OpenClaw tool declared,
 // none = no OpenClaw tools, or a comma list after "only:" via AB_ONLY; agy=<path> = every tool, that
 // agy binary, so two CLI versions can alternate), restart the Gateway with that
