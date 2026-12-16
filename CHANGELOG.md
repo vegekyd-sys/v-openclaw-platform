@@ -9,6 +9,53 @@
 
 流程见 `docs/vlab-v-sync-flow.md`。
 
+## gateway-freeze-20261215
+
+上线：2026-12-15 23:19:25 CST `[gateway] ready`。23:14:22 停 nightshift-workboard 和 memory-snapshot 定时器，复查两个都是 inactive 后立刻提交 v-self-restart 20261215-231422-5b27（`--ready-timeout 3600 --idle-timeout 1800 --if-busy abort`，先跑过 `--check`）。等空闲 89 s（90 秒内有新消息），23:15:53 停机。上次是干净退出，完整性 8/8 沿用，用时 109 ms。23:19:25 ready（启动到 ready 211 s），23:19:51 settled：workers 2/2、streams 4/4，postChecks 全 0。两个单元 23:20 恢复。字节在 23:03:39 由 promote-to-v 装到 V，备份在 `/opt/v-release-backups/gateway-freeze-20261215-20261215T150331`。重启前查过：没有语音通话（26242 无连接）；Tianyi 私聊 22:58 开始的回合 23:13:23 已结束；Gateway cgroup 里只有 4 个常驻 watcher（x-mention-bridge、page-reviews、grokbot 两个）。  ·  tag `gateway-freeze-20261215`
+
+**摘要**：Tianyi 12-15「812 合入并且上线」。这次修的是 12-15 白天 Gateway 的五次冻结：
+
+- 13:43、15:45、16:48，每次约 60 s：`openclaw infer model run` 每次都会建一个隐藏会话，建会话时执行 FTS 全文索引的 `DELETE ... WHERE session_id = ?`。`session_id` 是 UNINDEXED 列，这条语句会把约 2 GB 的表整表冷读一遍，主线程处于 D 态，等在 pread64 上。修复后，没有 index_state、也没有 active_events 的会话跳过这一步（`fts-delete-unindexed-session`，versa f5c52d07124；设 `OPENCLAW_V_FTS_DELETE_UNINDEXED_SKIP=0` 恢复原行为）。
+- 12:31，240 s：cron 被自动停用后发通知，查投递目标时把全库读了两遍。修复后改为按 key 查（`delivery-lookup-keyed`）。
+- 11:29，85 s：CLI 执行不带卡号的 `workboard dispatch` 会扫全板。修复后超过 500 张卡就拒绝（`workboard-dispatch-bounded`）。
+- 另外，health 的会话摘要 Worker 失败或超时时，不再回退到主线程读全部 agent 库（`health-summary-no-main-thread`）。
+
+**共享 VLab 验收**（2026-12-15 22:53–22:59，lease release-gateway-freeze-20261215）：
+- 起点 parity ALIGNED。package、stage、deploy 共 44 s。
+- `vlab.mjs test` 跑了一个 makaron 回合：调用 bash，回复 GF-OK。
+- `infer model run --gateway` 跑了 5 次，都正常回复。其中 2 次期间挂了不暂停的计数断点：`deleteSessionTranscriptIndexInTransaction` 4 次，新判断函数 2 次，`deleteFtsRows` 0 次。
+- 不带卡号的 dispatch 被拒（2561 张卡，超过 500）。health 带会话摘要。
+- 各条路径的对照实验：`lab/candidate/fts-delete-unindexed-ab`（candidate-b3ef966b，热路径读取 588 MB → 0 MB、310 → 68 ms），以及 `lab/release-files/gateway-freeze-20261215/README.md`。
+
+**上线后在 V 上验收**：
+- 字节：4 个文件与 after 哈希一致。Gateway 23:15:53 启动，晚于 23:03:39 的安装。进程环境和 drop-in 里都没有关闭修复的变量。
+- 真实回合：以 Tianyi 本人身份在测试群 oc_260a… 发消息。V（VM-8-2-ubuntu）调用 bash，回复 `GF-V-OK VM-8-2-ubuntu 23:21:01`，dispatch 13 s，replies=1。群里另有一个机器人（VM-0-6-ubuntu）也回了一条，那条不是 V 发的。
+- FTS 路径（正向断言）：跑一次 `openclaw infer model run --gateway --model deepseek/deepseek-flash`，同时在 9229 上挂了 55 s 的计数断点（条件恒为假，不会暂停）。结果：`deleteSessionTranscriptIndexInTransaction` 2 次，判断函数 1 次，`deleteFtsRows` 0 次，模型正常回复。
+  - 断点本身的代价：Debugger.enable 让主线程停了 1.4 s；断点挂着的这段时间 ELU 0.96、事件循环最大延迟 262 ms（23:24 有一条 liveness warning）。撤掉断点后恢复。
+  - model run 结束时仍有一次约 2.2 s 的 `slow SQLite session write`。这是 11-17 就记下的已知问题，与 FTS 无关（删除次数为 0）。
+- workboard：CLI 执行不带卡号的 `openclaw workboard dispatch` 被拒，提示「would examine all 50300 cards … Pass cardIds」。
+- health：`gateway call health` 返回 ok，317 ms，带会话摘要（path/count/recent）。
+- delivery-lookup-keyed：重启后还没有 cron 被自动停用，正向验证要等下一次真实停用，届时看还有没有 host timing gap。功能证据见 #812 的 candidate。
+- 重启后 23:19–23:21 有几次 1.3–3.3 s 的持锁和约 2 s 的会话写，属于启动尾部，以前的重启也有。之后主线程空闲时每 10 s 只读 12 MB。
+
+漂移哨兵：9364 个文件 / 11 个根，0 findings；captured-store `31971dedbd43`。promote-to-v 的 capture 这一步因为跨境 ssh 断线失败了（一次 exit 255，一次 truncated gzip），之后按 promote-to-v 第 5 步的顺序手动补完：capture → publish → 哨兵 → align。align 记为 aligned（2026-12-16 00:08:35 CST，parity 比对 18985 个文件，ALIGNED）。
+
+回滚：`node scripts/promote-to-v.mjs --undo /opt/v-release-backups/gateway-freeze-20261215-20261215T150331`，再跑一次 v-self-restart。只想关掉 FTS 跳过：在 Gateway 环境里设 `OPENCLAW_V_FTS_DELETE_UNINDEXED_SKIP=0`。只想让 health 恢复回退主线程：设 `OPENCLAW_V_HEALTH_SUMMARY_MAIN_THREAD_FALLBACK=1`。这两项都要重启才生效。
+
+**还没处理的触发源**：DealClaw 回信解读里的格式修复仍然调用 `openclaw infer model run --model deepseek/vds-deepseek-flash`。DeepSeek 不认这个模型名（返回 400），每次都会退到 gpt-6-luna。这需要调用方自己改。
+
+相对上一版 `lane-yield-20261214`：4 个文件变化。
+
+**经 VLab 发版 `gateway-freeze-20261215`**（release-gateway-freeze-20261215，dev `1703635d`）
+> 验收：shared VLab 2026-12-15 22:55-23:05 CST, dev 1703635d (#812, 4 core dist; befores equal V live bytes): Gateway pid 938077 ready; vlab.mjs test makaron turn vds-deepseek-flash/codex called bash and replied GF-OK 22:55:40; infer model run --gateway deepseek-flash x5 replied (2.5-4.5 s); never-pausing call-count breakpoints over 2 model runs: deleteSessionTranscriptIndexInTransaction 4, vSessionMayOwn…
+- `core` collector-DyqVHdcZ.js  376387c5 → 3bd2770e
+- `core` delivery-info-rRPpTaD0.js  2f018cc4 → e4faaf6c
+- `core` runtime-api-1CCazqtv.js  ec8d7bdc → e7099003
+- `core` session-transcript-index-9itOio9h.js  bcabcef1 → 66e86d46
+
+**这期间合入 dev 的 PR**（1 个，不一定都部署到了 V；V 上实际变化以上面的文件为准）：
+- #812 12/15 白天两次 Gateway 冻结：cron 停用通知全库查投递、无卡号派卡、health 回退主线程
+
 ## lane-yield-20261214
 
 上线：2026-12-14 22:09:56 CST `[gateway] ready`。21:56:54 停 nightshift-workboard 和 memory-snapshot 定时器，复查两个都是 inactive 后立刻提交 v-self-restart 20261214-215655-1df3（`--ready-timeout 3600 --idle-timeout 1800 --if-busy abort`）。等空闲 477 s（有一条群消息和两个 22:00 的 cron 回合在跑），22:05:24 停机，22:05:25 启动。上次是干净退出，完整性 8/8 沿用、90 ms。22:09:56 ready（启动到 ready 271 s），22:10:28 settled：workers 2/2、streams 4/4。两个单元 22:10:18 恢复。字节在 21:45:35 由 promote-to-v 装到 V，备份在 `/opt/v-release-backups/lane-yield-20261214-20261214T134535`。重启前查过：没有语音通话；Gateway cgroup 里只有夜班的 makaron-cli 等待命令（由 #125 随重启暂停和续上）。  ·  tag `lane-yield-20261214`
