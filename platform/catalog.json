@@ -585,7 +585,8 @@
         "lab/cli-progress-card-prompt.test.mjs",
         "lab/relay-cron-requester.test.mjs",
         "lab/warm-exact-in-transaction.test.mjs",
-        "lab/gateway-freeze-20261215.test.mjs"
+        "lab/gateway-freeze-20261215.test.mjs",
+        "lab/cron-turn.test.mjs"
       ]
     },
     {
