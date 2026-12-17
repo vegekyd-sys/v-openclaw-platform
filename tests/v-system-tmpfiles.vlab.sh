@@ -43,10 +43,21 @@ grep -qx 'D /tmp 1777 root root cmBM:3d' "$file"
 cp "$file" "$root/installed"
 # Scale only the fixture age to seconds. Test real systemd including subrule precedence.
 cd "$root/tmp"
-touch reread untouched openclaw/downloads/child
+mkdir -p openclaw-state-locks-1002 .v-desktop-99/runtime openclaw/.chromium \
+  playwright_chromiumdev_profile-test drive-test .com.google.Chrome.test
+protected=(openclaw-state-locks-1002/gateway.lock.sqlite job.lock .v-desktop-99/runtime/bus \
+  openclaw/.chromium/fontcache xq-weekly-sync.log playwright_chromiumdev_profile-test/db \
+  drive-test/db .com.google.Chrome.test/db)
+touch reread untouched openclaw/downloads/child unrelated.log "${protected[@]}"
+for path in "${protected[@]}" reread unrelated.log; do echo payload > "$path"; done
+# Compare #814 and the guarded rule with POSIX record locks held throughout.
+echo payload > unprotected.sqlite
 sleep 4
 # Read normally. touch -a changes ctime as well, masking the regression.
-cat reread > /dev/null
+for path in "${protected[@]}" reread unrelated.log unprotected.sqlite; do
+  cat "$path" > /dev/null
+  [[ $(stat -c %X "$path") -gt $(stat -c %Z "$path") ]]
+done
 stat -c 'atime=%X ctime=%Z' reread
 [[ $(stat -c %X reread) -gt $(stat -c %Z reread) ]]
 touch -m -d 2020-01-01 fresh-extract
@@ -56,9 +67,20 @@ systemd-tmpfiles --root="$root" --clean
 ls -1
 [[ -e reread && ! -e untouched && -e openclaw/downloads/child ]]
 sed 's/:3d$/:3s/' "$root/installed" > "$file"
-systemd-tmpfiles --root="$root" --clean
+python3 - "$root" <<'CHECK'
+import fcntl, os, subprocess, sys
+lock = "openclaw-state-locks-1002/gateway.lock.sqlite"
+with open(lock, "r+") as live, open("unprotected.sqlite", "r+") as control:
+    for f in (live, control):
+        fcntl.lockf(f, fcntl.LOCK_EX | fcntl.LOCK_NB)
+    subprocess.run(["systemd-tmpfiles", "--root=" + sys.argv[1], "--clean"], check=True)
+    assert os.fstat(control.fileno()).st_nlink == 0, "unprotected POSIX lock survived"
+    assert os.path.samestat(os.stat(lock), os.fstat(live.fileno()))
+    print("PASS control unlinked despite POSIX lock, protected inode unchanged")
+CHECK
 ls -1
-[[ ! -e reread && -e fresh-extract && -e new && -e openclaw/downloads/child ]]
+for path in "${protected[@]}"; do [[ -e $path ]] || { echo "missing: $path"; exit 1; }; done
+[[ ! -e unrelated.log && ! -e reread && -e fresh-extract && -e new && -e openclaw/downloads/child ]]
 # Make the post-install effective-rule check fail and require restoration.
 cd "$root/.."
 cp "$root/original" "$file"

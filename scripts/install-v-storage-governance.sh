@@ -30,23 +30,33 @@ wstmp=/home/openclaw/makaron-openclaw/.openclaw-local/workspace/tmp
 if [[ $apply == --system-tmp ]]; then
   mode=${3:---plan}
   [[ $# -le 3 && ( $mode == --plan || $mode == --apply ) ]] || exit 2
-  rule=$(grep -Ev '^[[:space:]]*(#|$)' "$src/tmpfiles/tmp.conf")
-  [[ $rule == 'D /tmp 1777 root root cmBM:3d' ]] || exit 2
-  ssh "$host" sudo -n bash -s -- "$mode" "${rule##* }" <<'REMOTE'
+  policy=$(grep -Ev '^[[:space:]]*(#|$)' "$src/tmpfiles/tmp.conf")
+  [[ ${policy%%$'\n'*} == 'D /tmp 1777 root root cmBM:3d' ]] || exit 2
+  grep -Fxq 'x /tmp/openclaw-state-locks-*' <<<"$policy" || exit 2
+  encoded=$(printf '%s' "$policy" | base64 | tr -d '\n')
+  ssh "$host" sudo -n bash -s -- "$mode" "$encoded" <<'REMOTE'
 set -euo pipefail
 file=/etc/tmpfiles.d/tmp.conf
 old='D /tmp 1777 root root 3d'
-new="D /tmp 1777 root root $2"
+new=$(printf '%s' "$2" | base64 -d)
 [[ -f $file && ! -L $file ]] || exit 1
 # Reject a changed local override or another effective rule for the same path.
-rules() { systemd-tmpfiles --cat-config | awk '$1 !~ /^#/ && $2 == "/tmp" {$1=$1; print}'; }
+rules() {
+  systemd-tmpfiles --cat-config | awk -v policy="$new" '
+    BEGIN {
+      n=split(policy, lines, "\n")
+      for (i=1; i<=n; ++i) { split(lines[i], fields, " "); paths[fields[2]]=1 }
+    }
+    $1 !~ /^#/ && ($2 in paths) { $1=$1; print }'
+}
 current=$(grep -Ev '^[[:space:]]*(#|$)' "$file")
 if [[ $current != "$(rules)" || ( $current != "$old" && $current != "$new" ) ]]; then
   echo 'Unexpected /tmp policy. Review tmpfiles.d before proceeding.' >&2
   exit 1
 fi
 if [[ $current == "$new" ]]; then echo "Already configured: $new"; exit 0; fi
-printf '%s\n' "- $old" "+ $new"
+printf '%s\n' "- $old"
+printf '%s\n' "$new" | sed 's/^/+ /'
 [[ $1 == --apply ]] || exit 0
 [[ $(systemd-tmpfiles --version | awk 'NR==1 {print $2}') -ge 255 ]] || exit 1
 backup=$(mktemp -d /var/lib/v-storage-governance/previous-tmp.XXXXXXXX)
@@ -54,7 +64,8 @@ cp -a "$file" "$backup/"
 echo "Backup: $backup/tmp.conf"
 stage=$(mktemp "$file.XXXXXXXX")
 trap 'rm -f -- "$stage"' EXIT
-sed "s|^$old$|$new|" "$backup/tmp.conf" > "$stage"
+awk -v old="$old" '$0 != old' "$backup/tmp.conf" > "$stage"
+printf '\n%s\n' "$new" >> "$stage"
 chmod 0644 "$stage"
 cmp -s "$file" "$backup/tmp.conf"
 mv -fT "$stage" "$file"
