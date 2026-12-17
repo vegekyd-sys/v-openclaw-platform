@@ -9,6 +9,20 @@
 
 流程见 `docs/vlab-v-sync-flow.md`。
 
+## cron-turn-20261218
+
+2026-12-18 CST。Tianyi 授权发布平台 #818 和 #816，暂缓 #817 和源码仓库的合并。#816 的源码仍在 openclaw-versa #3，source-map 保留提交 `a23505716c16`。
+
+- #818 修正哨兵对回复截断的判断。只有失败前已经出现过正文，才计入截断。独立安装到主机，01:10 定时执行成功。备份在 `/opt/v-release-backups/sentinel-cutoff-20261218/sentinel.py`。
+- #816 复用已有的消息幂等键。定时任务写入用户消息后若从 CLI 切换到 Worker，后者能够识别同一条输入。生产备份在 `/opt/v-release-backups/cron-turn-20261218-20261217T171432`。11 个运行目录共 9364 个文件通过漂移检查。
+- 本地合并后 74 项测试通过。共享 VLab 第一轮遇到旧进程登记和备用模型认证错误，重试后主模型工具调用及后续对话通过。Candidate `97bbce4f` 用已部署文件模拟写入后 CLI 失败，重复输入从 1 条减到 0 条。生产重启后观察到定时任务正常完成及带幂等键的输入，没有人为触发失败或重放任务。
+- 受控重启 `20261218-012147-f65c`。语音空闲、Gateway 空闲检查通过，01:21:50 停机，01:26:34 飞书长连接就绪，01:28:30 Gateway 就绪，01:30:30 Worker 2/2、常驻任务 4/4，后置检查通过。语音服务在等待 Gateway 时重试 8 次，已恢复就绪。停机窗口内 01:25 的私聊、群聊分别于 01:30:29、01:31:17 写入会话，晚于后发消息。两处后续回复均在飞书端确认。启动耗时和延迟仍需跟进。
+
+相对上一版 `gateway-freeze-20261215`：1 个文件变化。
+
+**经 VLab 发版 `cron-turn-20261218`**（01a159db-a22a-7343-91b0-e9357199994e，dev `0a9d0c83`）
+- `core` run-executor.runtime-J-VMYXzF.js  ccee9356 → 0443954d
+
 ## gateway-freeze-20261215
 
 上线：2026-12-15 23:19:25 CST `[gateway] ready`。23:14:22 停 nightshift-workboard 和 memory-snapshot 定时器，复查两个都是 inactive 后立刻提交 v-self-restart 20261215-231422-5b27（`--ready-timeout 3600 --idle-timeout 1800 --if-busy abort`，先跑过 `--check`）。等空闲 89 s（90 秒内有新消息），23:15:53 停机。上次是干净退出，完整性 8/8 沿用，用时 109 ms。23:19:25 ready（启动到 ready 211 s），23:19:51 settled：workers 2/2、streams 4/4，postChecks 全 0。两个单元 23:20 恢复。字节在 23:03:39 由 promote-to-v 装到 V，备份在 `/opt/v-release-backups/gateway-freeze-20261215-20261215T150331`。重启前查过：没有语音通话（26242 无连接）；Tianyi 私聊 22:58 开始的回合 23:13:23 已结束；Gateway cgroup 里只有 4 个常驻 watcher（x-mention-bridge、page-reviews、grokbot 两个）。  ·  tag `gateway-freeze-20261215`
