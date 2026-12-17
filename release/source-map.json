@@ -2994,6 +2994,13 @@
       "sha256": "66e86d460ad12999205fa89c6d92a937233c9507fb32e5549b260e3659734fb0",
       "source": "versa:f5c52d07124",
       "note": "fts-delete-unindexed-session (2026-12-15): preparing an internal run's hidden session (openclaw infer model run -> prepareInternalSessionEffectsSession -> replaceTranscriptEvents) dropped the transcript index of a brand-new session with DELETE FROM session_transcript_fts WHERE session_id = ? (UNINDEXED column), a read of the whole FTS table under the writer on the Gateway main thread: V 13:43, 15:45 and 16:48 CST, 59.6-60.5 s each, main thread in D state on pread64 at 30-40 MB/s (armed profile: 1203/1400 samples in deleteFtsRows). A session with neither an index state row nor active event rows owns no FTS rows, so the index delete and the rebuild skip the FTS delete there; OPENCLAW_V_FTS_DELETE_UNINDEXED_SKIP=0 restores it. On V's lifecycle-stall bytes (versa/port-gateway-freeze-20261215, on ea9f019ae1e); VLab A/B candidate-b3ef966b: warm prep 307-312 ms / 588 MB read -> 65-70 ms / 0 MB; on V since 2026-12-15 23:19 CST (gateway-freeze-20261215)"
+    },
+    {
+      "layer": "core",
+      "path": "run-executor.runtime-J-VMYXzF.js",
+      "sha256": "0443954ddf2f8df1e498e1e0a8c6c3d872525f88fd5b4dd910abff7ae8196f91",
+      "source": "versa:a23505716c16de39ecf90fe83cf6b906d39b5180",
+      "note": "cron-turn (2026-12-17 candidate): key each new cron recorder once so a fallback Worker recognizes the existing CLI user row. Source PR must land on versa/main before promotion."
     }
   ]
 }
