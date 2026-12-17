@@ -1,0 +1,11 @@
+{
+  "tests": ["lab/idle-flush.test.mjs"],
+  "support": ["lab/patch-idle-flush.mjs", "lab/release-files/run-start-phases/agent-runner.runtime-CAdsMsQt.js"],
+  "files": [{
+    "source": "lab/release-files/idle-flush/agent-runner.runtime-CAdsMsQt.js",
+    "target": "openclaw/dist/agent-runner.runtime-CAdsMsQt.js",
+    "before": "94b1522e19098deddd841ce1816b8ce63e45e50c38cddf5b40615aa976d2f0ab"
+  }],
+  "user": "lab-db91-parity",
+  "timeoutSeconds": 120
+}
