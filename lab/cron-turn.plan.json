@@ -1,0 +1,11 @@
+{
+  "baseRelease": "gateway-freeze-20261215",
+  "files": [
+    {
+      "source": "lab/release-files/cron-turn/run-executor.runtime-J-VMYXzF.js",
+      "target": "openclaw/dist/run-executor.runtime-J-VMYXzF.js",
+      "before": "ccee935666973bfc37368a4cd7c2977a8f4f74309a06418f6aceaedc512e7467",
+      "after": "0443954ddf2f8df1e498e1e0a8c6c3d872525f88fd5b4dd910abff7ae8196f91"
+    }
+  ]
+}
