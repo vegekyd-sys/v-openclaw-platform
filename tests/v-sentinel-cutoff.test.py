@@ -9,6 +9,7 @@ ones from that day.
 import importlib.util
 import os
 import unittest
+from unittest import mock
 
 spec = importlib.util.spec_from_file_location(
     "v_sentinel",
@@ -18,6 +19,8 @@ mod = importlib.util.module_from_spec(spec)
 spec.loader.exec_module(mod)
 
 RUN = "7a60961c-ee57-45ae-bb86-3174e2dbd73c"
+RATE_LIMIT = "[agent/embedded] embedded run agent end: runId=%s isError=true model=grok rawError=429"
+HANDOFF = "[agent/embedded] settledHandoff runId=%s model=luna"
 STREAMED = ('[vlab-worker:1] [firsttext-metrics] {"runId":"%s","callId":"%s:model:1",'
             '"stage":"first-nonempty-text","chars":33}')
 MIDTURN_END = ("[vlab-worker:1] [feishu] embedded run agent end: runId=%s isError=true "
@@ -34,6 +37,56 @@ COMPACT_FAILED = ("[vlab-worker:0] Auto-compaction failed (Context overflow: "
 
 
 class ScanCutoffs(unittest.TestCase):
+    def test_first_text_after_fallback_does_not_turn_retries_into_cutoffs(self):
+        # 2026-12-17: three 429s, then Luna emitted the run's first text.
+        j = "\n".join([RATE_LIMIT % RUN] * 3 + [HANDOFF % RUN, STREAMED % (RUN, RUN)])
+        self.assertEqual(mod.scan_cutoffs(j), ([], "", 0))
+        # If another attempt breaks after streaming, report that error once.
+        hits, cause, _ = mod.scan_cutoffs(j + "\n" + TOOL_CALL_END % RUN)
+        self.assertEqual(hits, [RUN])
+        self.assertTrue(cause.startswith("Provider returned an incomplete"))
+
+    def test_later_text_does_not_erase_an_earlier_cutoff(self):
+        text = STREAMED % (RUN, RUN)
+        j = "\n".join([RATE_LIMIT % RUN, HANDOFF % RUN, text])
+        self.assertEqual(mod.scan_cutoffs(text + "\n" + j), ([RUN], "429", 0))
+        self.assertEqual(mod.scan_cutoffs(j, lambda ids: text), ([RUN], "429", 0))
+
+    def test_interleaved_runs_keep_their_own_order_and_cause(self):
+        other = "other"
+        j = "\n".join([TOOL_CALL_END % RUN, STREAMED % (other, other),
+                       RATE_LIMIT % other, STREAMED % (RUN, RUN)])
+        lookback = mock.Mock(return_value=STREAMED % ("unrelated", "unrelated"))
+        self.assertEqual(mod.scan_cutoffs(j, lookback), ([other], "429", 0))
+        lookback.assert_called_once_with([RUN])
+
+    def test_sample_lookback_ends_before_window_even_if_text_arrives_during_scan(self):
+        text = STREAMED % (RUN, RUN)
+        dispatch = ('[diagnostic] message dispatch completed: channel=feishu sessionKey=room '
+                    'source=replyResolver outcome=error duration=106ms error="delivery failed"')
+
+        def shell(cmd, timeout=30):
+            if "journalctl" not in cmd:
+                return ""
+            if "grep" in cmd:
+                # An unbounded query sees the new first text after the failure.
+                return "" if "--until" in cmd else text
+            return "\n".join([RATE_LIMIT % RUN, dispatch])
+
+        with mock.patch.object(mod.time, "time_ns", return_value=1_700_000_000_000_000_000), \
+                mock.patch.object(mod, "sh", side_effect=shell) as sh, \
+                mock.patch.object(mod, "scan_crashes", return_value=([], "c")), \
+                mock.patch.object(mod, "missing_plugin_paths", return_value=[]), \
+                mock.patch.object(mod, "codex_plugin_mcp", return_value=[]), \
+                mock.patch.object(mod, "disk_space", return_value=None):
+            sample = mod.sample()
+        self.assertEqual(sample["cutoff_ids"], [])
+        self.assertEqual(sample["dispatch_fail"], [(None, "room", "delivery failed")])
+        queries = [call.args[0] for call in sh.call_args_list if "journalctl" in call.args[0]]
+        self.assertEqual(len(queries), 2)
+        self.assertIn("--since @1699999820.000000 ", queries[0])
+        self.assertIn("--since @1699998800.000000 --until @1699999819.999999 ", queries[1])
+
     def test_mid_turn_compaction_is_not_a_cutoff(self):
         j = "\n".join([STREAMED % (RUN, RUN), MIDTURN_END % RUN,
                        "[agent/embedded] context overflow detected (attempt 1/3); "
