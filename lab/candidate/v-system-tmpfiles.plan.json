@@ -1,0 +1,10 @@
+{
+  "support": [
+    "scripts/install-v-storage-governance.sh",
+    "ops/v-storage-governance/tmpfiles/tmp.conf",
+    "tests/v-system-tmpfiles.vlab.sh"
+  ],
+  "command": ["/bin/bash", "tests/v-system-tmpfiles.vlab.sh"],
+  "databases": [],
+  "timeoutSeconds": 60
+}

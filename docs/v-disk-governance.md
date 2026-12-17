@@ -168,3 +168,25 @@ makaron 会话库（在线写入）、`codex-home/*.sqlite`、`agents/makaron/se
 `ops/v-storage-governance/tmpfiles/v-workspace-tmp.conf`：`e <workspace>/tmp - - - cmBM:14d`，由系统自带的 `systemd-tmpfiles-clean.timer`（每天 22:52）执行。
 
 必须写 `cmBM:`。systemd 255 默认按 `abcmABM`（访问、创建、状态变化、修改时间里最新的那个）判断年龄。11/07 tmp 里内容 14 天没改过的 8.8 GB 文件全部在最近两天被读过：agent 的递归搜索会整树读一遍，relatime 每 24 小时刷新一次 atime，默认规则下这里永远不会过期。`cmBM` 让文件只看 ctime/mtime、目录只看创建和修改时间；ctime 让刚解压出来、带旧 mtime 的文件不被误删。`tests/v-workspace-tmpfiles.vlab.sh` 在 vlab91 上用独立的 ext4 镜像和 debugfs 改时间戳验证：默认 `14d` 留下了「旧但刚被读过」的文件，`cmBM:14d` 删掉它，同时保留新文件和刚解压的文件。
+
+## 2026-12-17 系统盘 /tmp 的保留期修正（候选）
+
+V 上的 `/tmp` 和 `workspace/tmp` 分属系统盘和数据盘。#733、#734 和 #808
+已落地，后者按 `cmBM:14d` 过期。前者由 systemd 255 每日执行
+`systemd-tmpfiles --clean`，现有 `D /tmp 1777 root root 3d` 仍考虑访问时间。
+12 月 17 日晚在 /tmp 顶层及部分一级目录内，单链接普通文件中约
+11.9 GiB 已超过三天未修改、未变更元数据，却在三天内被读取。
+按分配块计算，未检查所有排除项、文件锁和业务引用，不能当作承诺回收量。
+另有 18.28 GiB 临时数据库副本尚不足三天，改规则也无法立即释放。
+
+按 [分层方案第 6 节](v-root-to-data-disk-plan.md#6-防复发tmp) 复用原生
+[年龄选择](https://man7.org/linux/man-pages/man5/tmpfiles.d.5.html)，仅替换现有
+`tmp.conf` 的年龄字段。文件按状态变更和修改时间、目录按创建和修改时间判断。
+保留原有 D 类型和权限，子目录的独立规则不变。无需新增定时器、改 Gateway
+或自动终止进程。OpenClaw 会话预算和 doctor 管理会话库，无法控制任意
+shell 写入 /tmp 的副本。数据盘 autogrow 也不会改变系统盘余量。
+
+- 在任务 worktree 运行 `node /Users/tianyicai/vlab-dev/lab/vlab.mjs candidate --repo "$PWD" --owner THREAD_ID --plan "$PWD/lab/candidate/v-system-tmpfiles.plan.json"`。使用独立目录及真实 systemd-tmpfiles，测试中将三天缩为三秒。
+- 只读预览用 `bash scripts/install-v-storage-governance.sh v --system-tmp`。默认治理安装不包含此变更。遇到其他有效规则、未知的本机覆盖配置或符号链接，停止并核查。
+- **单独授权后**才可加 `--apply`。先确认没有业务靠反复读取来长期保留临时文件，检查在用路径和独立保留规则。普通打开的文件也可能被解除链接，长期依赖的输入需先安排持久位置或独立保护。首次执行前若无法排除风险，维持旧配置。
+- 安装只备份、替换及核对配置。让现有清理定时器按原周期运行，检查服务结果及根分区可用量。无需重启。回滚时用安装输出中的完整备份路径执行 `sudo cp -a "$backup/tmp.conf" /etc/tmpfiles.d/tmp.conf`，再预览核对。回滚配置无法恢复已被清理的文件。

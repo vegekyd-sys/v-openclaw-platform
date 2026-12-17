@@ -4,6 +4,8 @@
 #   scripts/install-v-storage-governance.sh v            # plan: show the diff against V, run --audit
 #   scripts/install-v-storage-governance.sh v --apply    # install, keep the old copy, run --audit
 #
+#   scripts/install-v-storage-governance.sh v --system-tmp [--apply]  # host /tmp only
+#
 # --apply copies the old files to /var/lib/v-storage-governance/previous-<ts>/ first, so
 #   sudo cp -a /var/lib/v-storage-governance/previous-<ts>/lib/. /usr/local/lib/v-storage-governance/
 # puts them back. It never deletes anything itself and never starts the service:
@@ -14,7 +16,7 @@
 # what that rule would remove today. Remove the file to turn the rule off.
 set -euo pipefail
 
-host=${1:?usage: install-v-storage-governance.sh <ssh-host> [--apply]}
+host=${1:?usage: install-v-storage-governance.sh <ssh-host> [--system-tmp] [--apply]}
 apply=${2:-}
 repo_root=$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)
 src="$repo_root/ops/v-storage-governance"
@@ -22,6 +24,50 @@ lib=/usr/local/lib/v-storage-governance
 unit=/etc/systemd/system/v-storage-governance.service
 tmpfiles=/etc/tmpfiles.d/v-workspace-tmp.conf
 wstmp=/home/openclaw/makaron-openclaw/.openclaw-local/workspace/tmp
+
+# Host /tmp has a separate approval boundary. Never change it on a normal --apply.
+# This mode skips the workspace scan and the rest of the governance install.
+if [[ $apply == --system-tmp ]]; then
+  mode=${3:---plan}
+  [[ $# -le 3 && ( $mode == --plan || $mode == --apply ) ]] || exit 2
+  rule=$(grep -Ev '^[[:space:]]*(#|$)' "$src/tmpfiles/tmp.conf")
+  [[ $rule == 'D /tmp 1777 root root cmBM:3d' ]] || exit 2
+  ssh "$host" sudo -n bash -s -- "$mode" "${rule##* }" <<'REMOTE'
+set -euo pipefail
+file=/etc/tmpfiles.d/tmp.conf
+old='D /tmp 1777 root root 3d'
+new="D /tmp 1777 root root $2"
+[[ -f $file && ! -L $file ]] || exit 1
+# Reject a changed local override or another effective rule for the same path.
+rules() { systemd-tmpfiles --cat-config | awk '$1 !~ /^#/ && $2 == "/tmp" {$1=$1; print}'; }
+current=$(grep -Ev '^[[:space:]]*(#|$)' "$file")
+if [[ $current != "$(rules)" || ( $current != "$old" && $current != "$new" ) ]]; then
+  echo 'Unexpected /tmp policy. Review tmpfiles.d before proceeding.' >&2
+  exit 1
+fi
+if [[ $current == "$new" ]]; then echo "Already configured: $new"; exit 0; fi
+printf '%s\n' "- $old" "+ $new"
+[[ $1 == --apply ]] || exit 0
+[[ $(systemd-tmpfiles --version | awk 'NR==1 {print $2}') -ge 255 ]] || exit 1
+backup=$(mktemp -d /var/lib/v-storage-governance/previous-tmp.XXXXXXXX)
+cp -a "$file" "$backup/"
+echo "Backup: $backup/tmp.conf"
+stage=$(mktemp "$file.XXXXXXXX")
+trap 'rm -f -- "$stage"' EXIT
+sed "s|^$old$|$new|" "$backup/tmp.conf" > "$stage"
+chmod 0644 "$stage"
+cmp -s "$file" "$backup/tmp.conf"
+mv -fT "$stage" "$file"
+if [[ $(rules) != "$new" ]]; then
+  cp -a "$backup/tmp.conf" "$file"
+  echo 'Effective /tmp rule mismatch. Restored previous file.' >&2
+  exit 1
+fi
+echo "Installed: $new"
+REMOTE
+  exit 0
+fi
+[[ $# -le 2 && ( -z $apply || $apply == --apply ) ]] || exit 2
 
 stage=$(ssh "$host" 'mktemp -d')
 trap 'ssh "$host" "rm -rf -- $stage"' EXIT
