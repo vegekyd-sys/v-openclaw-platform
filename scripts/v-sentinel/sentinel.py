@@ -261,33 +261,36 @@ STREAMED = re.compile(r'"runId":"([^"]+)"[^\n]*"stage":"first-nonempty-text"')
 def scan_cutoffs(journal, lookback=None):
     """Return (cut-off run ids, cause of the first, compaction failure count).
 
-    A user-facing run that emitted first-nonempty-text and still ended
-    isError=true: someone watched an answer start and stop. This cannot be
-    confused with the agent choosing not to reply, which never streams.
+    Require first-nonempty-text BEFORE isError=true for the same run.
+    A retry or provider handoff can produce the very first text after an
+    error. It also cannot undo a failure that followed earlier output.
 
     A long turn starts streaming minutes before it fails (2026-10-08 17:50 ->
     17:53), outside the scan window. lookback(run_ids) returns older journal
-    text for just those runs, and is only called when a failure has no
-    streamed line in the window.
+    text for just those runs, strictly before the window.
     """
-    streamed, failed, compact_fail = set(), {}, 0
+    streamed, failed, cutoffs = set(), {}, set()
+    compact_fail = 0
     for line in journal.splitlines():
         if "first-nonempty-text" in line:
-            m = re.search(r'"runId":"([^"]+)"', line)
+            m = STREAMED.search(line)
             if m: streamed.add(m.group(1))
         elif "isError=true" in line:
             m = re.search(r"runId=([0-9a-zA-Z:_-]+)", line)
             if m and "(mid-turn precheck)" not in line:
+                run = m.group(1)
                 cause = re.search(r"rawError=([^\"]{0,60})", line)
-                failed[m.group(1)] = cause.group(1).strip() if cause else "?"
+                failed[run] = cause.group(1).strip() if cause else "?"
+                if run in streamed:
+                    cutoffs.add(run)
         if COMPACT_FAIL.search(line):
             compact_fail += 1
-    unseen = sorted(set(failed) - streamed)
+    unseen = sorted(set(failed) - cutoffs)
     if unseen and lookback:
-        streamed.update(r for r in STREAMED.findall(lookback(unseen)) if r in failed)
+        cutoffs.update(STREAMED.findall(lookback(unseen)))
     # Inter-session room turns (v-a2a-…) stay in: people in that chat watched it stop.
-    hits = [r for r in streamed & set(failed)
-            if not r.startswith(("workboard", "nightshift", "announce"))
+    hits = [r for r in failed if r in cutoffs
+            and not r.startswith(("workboard", "nightshift", "announce"))
             and "internal-session-effects" not in r and "skill-workshop" not in r]
     return hits, (failed[hits[0]] if hits else ""), compact_fail
 
@@ -861,7 +864,14 @@ def sample(cursor=None):
         out["gw_up_s"] = int(boot - mono / 1e6) if mono else None
     except Exception:
         out["gw_up_s"] = None
-    j = sh("journalctl -u %s --since '-%ds' --no-pager -o cat" % (UNIT, WINDOW), timeout=60)
+    # Pin both queries to one boundary. journalctl includes both endpoints,
+    # so stop lookback one microsecond before the main window starts.
+    def journal_time(us):
+        return "@%d.%06d" % divmod(us, 1_000_000)
+
+    now_us = time.time_ns() // 1000
+    start_us = now_us - WINDOW * 1_000_000
+    j = sh("journalctl -u %s --since %s --no-pager -o cat" % (UNIT, journal_time(start_us)), timeout=60)
     out["closing"] = j.count("worker pool is closing")
     out["stall"] = (j.count("Worker stream acknowledgement timed out")
                     + j.count("made no progress for")
@@ -872,8 +882,10 @@ def sample(cursor=None):
         # 20-minute dump. scan_cutoffs only yields [0-9a-zA-Z:_-] ids, none of
         # which is special in an ERE or inside single quotes.
         pat = "|".join(run_ids)
-        return sh("journalctl -u %s --since '-1200s' --no-pager -o cat "
-                  "| grep -aE '(%s).*first-nonempty-text'" % (UNIT, pat), timeout=60)
+        since = journal_time(now_us - 1200 * 1_000_000)
+        until = journal_time(start_us - 1)
+        return sh("journalctl -u %s --since %s --until %s --no-pager -o cat "
+                  "| grep -aE '(%s).*first-nonempty-text'" % (UNIT, since, until, pat), timeout=60)
     out["cutoff_ids"], out["cutoff_cause"], out["compact_fail"] = scan_cutoffs(j, lookback)
     out["cutoff"] = len(out["cutoff_ids"])
     out["received"] = j.count("received message from")
