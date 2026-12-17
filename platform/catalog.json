@@ -385,6 +385,7 @@
         "lab/image-hold.test.mjs",
         "lab/gateway-first-message.test.mjs",
         "lab/memory-flush-defer.test.mjs",
+        "lab/idle-flush.test.mjs",
         "lab/patch-context-window-read.test.mjs",
         "lab/patch-codex-process-inspection-budget.test.mjs",
         "lab/patch-subagent-lazy-session-store.test.mjs",

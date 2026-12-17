@@ -2994,6 +2994,13 @@
       "sha256": "66e86d460ad12999205fa89c6d92a937233c9507fb32e5549b260e3659734fb0",
       "source": "versa:f5c52d07124",
       "note": "fts-delete-unindexed-session (2026-12-15): preparing an internal run's hidden session (openclaw infer model run -> prepareInternalSessionEffectsSession -> replaceTranscriptEvents) dropped the transcript index of a brand-new session with DELETE FROM session_transcript_fts WHERE session_id = ? (UNINDEXED column), a read of the whole FTS table under the writer on the Gateway main thread: V 13:43, 15:45 and 16:48 CST, 59.6-60.5 s each, main thread in D state on pread64 at 30-40 MB/s (armed profile: 1203/1400 samples in deleteFtsRows). A session with neither an index state row nor active event rows owns no FTS rows, so the index delete and the rebuild skip the FTS delete there; OPENCLAW_V_FTS_DELETE_UNINDEXED_SKIP=0 restores it. On V's lifecycle-stall bytes (versa/port-gateway-freeze-20261215, on ea9f019ae1e); VLab A/B candidate-b3ef966b: warm prep 307-312 ms / 588 MB read -> 65-70 ms / 0 MB; on V since 2026-12-15 23:19 CST (gateway-freeze-20261215)"
+    },
+    {
+      "layer": "core",
+      "path": "agent-runner.runtime-CAdsMsQt.js",
+      "sha256": "3a3e7cfe75c7be486c4bad18b3f124e886c428d0619d6da730d18ffd3e124ca4",
+      "source": "versa:c8133323b524f77b3007f144a4cdb69e4d1e8f51",
+      "note": "Candidate only. Recheck memory after durable Codex compaction via existing idle deferral. Source codex/idle-flush-1217 on b61c13eb1a3, the deployed memory gate lineage. Runtime based on run-start-phases 94b1522e."
     }
   ]
 }
