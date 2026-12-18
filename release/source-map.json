@@ -3001,6 +3001,13 @@
       "sha256": "0443954ddf2f8df1e498e1e0a8c6c3d872525f88fd5b4dd910abff7ae8196f91",
       "source": "versa:a23505716c16de39ecf90fe83cf6b906d39b5180",
       "note": "cron-turn-20261218 (platform #816): key each new cron recorder once so a fallback Worker recognizes the existing CLI user row. Tianyi explicitly approved deploying these bytes while deferring the merge of openclaw-versa PR #3. The mapped commit is on the source PR branch."
+    },
+    {
+      "layer": "core",
+      "path": "transcript-DhHr8x2-.js",
+      "sha256": "328955c8d14ee172616af9bf8c61e33a033c7349d3f647ef67450f5a8996ee67",
+      "source": "versa:368a107ee51b4f4801c32c4c281f5cb2bf625e31",
+      "note": "mirror-tail candidate on cron-turn-20261218. Use the active message page for delivery deduplication. Source PR #5 pending review."
     }
   ]
 }
