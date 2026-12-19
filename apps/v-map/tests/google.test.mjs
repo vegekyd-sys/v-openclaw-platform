@@ -7,7 +7,7 @@ import test from "node:test";
 import { encodeLine, placeId } from "../impl/amap.mjs";
 import { createImpl as createCards } from "../impl/card-tool.mjs";
 import { cardText, feishuCard, placeDetail } from "../impl/cards.mjs";
-import { createGoogleMaps, googleHours, googlePlace, mapsKey } from "../impl/google.mjs";
+import { createGoogleMaps, googleCardImage, googleHours, googlePlace, mapsKey } from "../impl/google.mjs";
 import { createImpl } from "../impl/impl.mjs";
 import { inMainland } from "../impl/mainland.mjs";
 import { mapLookup } from "../impl/providers.mjs";
@@ -237,4 +237,44 @@ test("single card, mixed selections, text fallback and existing mainland links k
   assert.doesNotMatch(card, /打车|dianping|高德/u);
   const text = cardText({ kind: "pick", places: [foreign, domestic] });
   assert.match(text, /Google Maps 详情/u); assert.match(text, /uri\.amap\.com/u);
+});
+
+test("same-building labels on a Google card are distinct and each leader starts at the exact place", async () => {
+  const render = async points => {
+    let params;
+    const places = points.map((point, n) => Object.freeze({ ...googlePlace(place(n + 1), now()), ...point }));
+    await googleCardImage(places, { key: "test", fetchImpl: async url => {
+      params = new URL(url).searchParams;
+      return new Response(Uint8Array.of(1), { headers: { "content-type": "image/png" } });
+    } });
+    const markers = params.getAll("markers").map(v => v.split("|").at(-1));
+    const paths = params.getAll("path").filter(v => v.includes("weight:2|")).map(v => v.split("|").slice(-2));
+    const pair = p => [p.lat, p.lng].map(n => n.toFixed(6)).join(",");
+    assert.equal(new Set(markers).size, places.length);
+    for (const [i, p] of places.entries()) {
+      if (markers[i] !== pair(p)) assert.ok(paths.some(([a, b]) => a === pair(p) && b === markers[i]));
+    }
+    return { paths, params, markers };
+  };
+  const station = { lat: 35.6798, lng: 139.7649 };
+  const single = await render([station]);
+  assert.equal(single.params.get("center"), "35.679800,139.764900");
+  assert.equal(single.params.get("zoom"), "16");
+  assert.equal(single.paths.length, 0);
+  const shops = await render(Array(6).fill(station));
+  assert.equal(shops.paths.length, 6);
+  const z = Number(shops.params.get("zoom"));
+  const pins = shops.markers.map(s => {
+    const [lat,lng] = s.split(",").map(Number);
+    return [lng, Math.asinh(Math.tan(lat * Math.PI / 180)) * 180 / Math.PI].map(n => n * 256 * 2 ** z / 360);
+  });
+  for (const [i, a] of pins.entries()) for (const b of pins.slice(i+1)) {
+    assert.ok(Math.abs(a[0]-b[0]) >= 36 || Math.abs(a[1]-b[1]) >= 46);
+  }
+  const mixed = await render([station, { ...station, lng: 139.76492 }, { ...station, lat: 35.683 }]);
+  assert.equal(mixed.paths.length, 2);
+  assert.equal(mixed.markers[2], "35.683000,139.764900");
+  const dateLine = await render([{lat:1,lng:-179.99999},{lat:1,lng:179.99999}]);
+  assert.equal(dateLine.paths.length, 2);
+  assert.ok(Math.abs(Number(dateLine.params.get("center").split(",")[1])) > 179.9);
 });
