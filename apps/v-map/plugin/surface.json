@@ -3,7 +3,7 @@
     {
       "name": "map",
       "label": "Map",
-      "description": "高德地图（中国大陆）。find：找地方（餐厅、咖啡、酒店）；locate：认一个地名；route：查路线。用户说“我附近”就不填 near/from；不知道位置时会返回 missing:location，请用户说个地名。地名带城市。结果里的 id 可直接当 route 的 to。",
+      "description": "全球地图（大陆高德，境外 Google Maps）。find：找餐厅、咖啡、酒店、景点等；locate：认一个地名；route：查路线。用户说“我附近”就不填 near/from；不知道位置时会返回 missing:location，请用户说个地名。地名带城市。结果里的 id 可直接当 route 的 to。",
       "parameters": {
         "type": "object",
         "additionalProperties": false,

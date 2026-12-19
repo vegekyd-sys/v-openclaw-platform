@@ -29,6 +29,18 @@
       "target": "v-map-mcp/impl/impl.mjs"
     },
     {
+      "source": "apps/v-map/impl/google.mjs",
+      "target": "v-map-mcp/impl/google.mjs"
+    },
+    {
+      "source": "apps/v-map/impl/mainland.mjs",
+      "target": "v-map-mcp/impl/mainland.mjs"
+    },
+    {
+      "source": "apps/v-map/impl/providers.mjs",
+      "target": "v-map-mcp/impl/providers.mjs"
+    },
+    {
       "source": "apps/v-map/impl/amap.mjs",
       "target": "v-map-mcp/impl/amap.mjs"
     },

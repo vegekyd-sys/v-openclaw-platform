@@ -19,10 +19,10 @@ import path from "node:path";
 import { fileURLToPath } from "node:url";
 
 const here = path.dirname(fileURLToPath(import.meta.url));
-const IMPL = ["impl.mjs", "amap.mjs", "relay.mjs"];
+const IMPL = ["impl.mjs", "amap.mjs", "relay.mjs", "google.mjs", "mainland.mjs", "providers.mjs"];
 const SHELL = ["index.js", "hotswap-shell.mjs", "surface.json", "openclaw.plugin.json", "package.json"];
 // The map_card release: card-tool.mjs becomes the shell's impl.mjs; its imports sit next to it.
-const CARDS = { "card-tool.mjs": "impl.mjs", "cards.mjs": "cards.mjs", "amap.mjs": "amap.mjs", "feishu.mjs": "feishu.mjs", "relay.mjs": "relay.mjs" };
+const CARDS = { "card-tool.mjs": "impl.mjs", "cards.mjs": "cards.mjs", "google.mjs": "google.mjs", "amap.mjs": "amap.mjs", "feishu.mjs": "feishu.mjs", "relay.mjs": "relay.mjs" };
 
 export function cardsRev() {
   const hash = crypto.createHash("sha256");

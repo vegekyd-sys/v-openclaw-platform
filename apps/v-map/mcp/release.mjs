@@ -232,7 +232,7 @@ function rollback(rev, root) {
 }
 
 // ------------------------------------------------------------------ the map_card plugin
-const CARD_FILES = { "card-tool.mjs": "impl.mjs", "cards.mjs": "cards.mjs", "amap.mjs": "amap.mjs", "feishu.mjs": "feishu.mjs", "relay.mjs": "relay.mjs" };
+const CARD_FILES = { "card-tool.mjs": "impl.mjs", "cards.mjs": "cards.mjs", "google.mjs": "google.mjs", "amap.mjs": "amap.mjs", "feishu.mjs": "feishu.mjs", "relay.mjs": "relay.mjs" };
 
 export function stageCards(srcDir, pluginRoot) {
   const surfaceFile = path.join(srcDir, "cards-plugin", "surface.json");
