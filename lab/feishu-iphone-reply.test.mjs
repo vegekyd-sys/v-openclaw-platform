@@ -1,5 +1,6 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
+import { createHash } from 'node:crypto';
 import vm from 'node:vm';
 import fs from 'node:fs';
 import { patchFeishuIphoneReply } from './patch-feishu-iphone-reply.mjs';
@@ -49,4 +50,20 @@ test('patch requires the expected dispatcher and rejects drift or a repeated app
   assert.throws(()=>patchFeishuIphoneReply(patched));
   assert.throws(()=>patchFeishuIphoneReply(''));
   assert.throws(()=>patchFeishuIphoneReply(fixture+fixture));
+});
+
+test('the shared trial stages exactly the tested Feishu transform and three guard files',()=>{
+  const read = name => fs.readFileSync(new URL('../'+name,import.meta.url),'utf8');
+  const { files } = JSON.parse(read('lab/feishu-iphone-reply.plan.json'));
+  const base = read('lab/release-files/feishu-reply-backoff/monitor.account-WFdlCDhR.js');
+  assert.equal(files.length,4);
+  assert.equal(files[0].before,createHash('sha256').update(base).digest('hex'));
+  assert.equal(read(files[0].source),patchFeishuIphoneReply(base));
+  assert(files[0].target.endsWith('/@openclaw/feishu/dist/monitor.account-WFdlCDhR.js'));
+  for(const [i,file] of ['index.js','core/policy.js','openclaw.plugin.json'].entries()) {
+    const row=files[i+1];
+    assert.equal(row.source,'apps/v-node-tool-guard/plugin/'+file);
+    assert.equal(row.target,'extensions/v-node-tool-guard/'+file);
+    assert.match(row.before,/^[0-9a-f]{64}$/u);
+  }
 });
