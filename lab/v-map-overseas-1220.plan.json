@@ -1,0 +1,119 @@
+{
+  "baseRelease": "astra-persistent-1219",
+  "selfRev": {
+    "components": [
+      {
+        "component": "v-map-cards",
+        "rev": "0.1.0-91d6efbe",
+        "switch": true
+      },
+      {
+        "component": "v-map",
+        "rev": "0.1.0-373ff892",
+        "switch": true
+      }
+    ]
+  },
+  "files": [
+    {
+      "source": "lab/release-files/v-map-overseas-1220/v-map-cards/releases/0.1.0-91d6efbe/amap.mjs",
+      "target": "extensions/v-map-cards/releases/0.1.0-91d6efbe/amap.mjs",
+      "before": null
+    },
+    {
+      "source": "lab/release-files/v-map-overseas-1220/v-map-cards/releases/0.1.0-91d6efbe/cards.mjs",
+      "target": "extensions/v-map-cards/releases/0.1.0-91d6efbe/cards.mjs",
+      "before": null
+    },
+    {
+      "source": "lab/release-files/v-map-overseas-1220/v-map-cards/releases/0.1.0-91d6efbe/feishu.mjs",
+      "target": "extensions/v-map-cards/releases/0.1.0-91d6efbe/feishu.mjs",
+      "before": null
+    },
+    {
+      "source": "lab/release-files/v-map-overseas-1220/v-map-cards/releases/0.1.0-91d6efbe/google.mjs",
+      "target": "extensions/v-map-cards/releases/0.1.0-91d6efbe/google.mjs",
+      "before": null
+    },
+    {
+      "source": "lab/release-files/v-map-overseas-1220/v-map-cards/releases/0.1.0-91d6efbe/impl.mjs",
+      "target": "extensions/v-map-cards/releases/0.1.0-91d6efbe/impl.mjs",
+      "before": null
+    },
+    {
+      "source": "lab/release-files/v-map-overseas-1220/v-map-cards/releases/0.1.0-91d6efbe/relay.mjs",
+      "target": "extensions/v-map-cards/releases/0.1.0-91d6efbe/relay.mjs",
+      "before": null
+    },
+    {
+      "source": "lab/release-files/v-map-overseas-1220/v-map-cards/releases/0.1.0-91d6efbe/surface.json",
+      "target": "extensions/v-map-cards/releases/0.1.0-91d6efbe/surface.json",
+      "before": null
+    },
+    {
+      "source": "lab/release-files/v-map-overseas-1220/v-map/releases/0.1.0-373ff892/impl/amap.mjs",
+      "target": "v-map/releases/0.1.0-373ff892/impl/amap.mjs",
+      "before": null
+    },
+    {
+      "source": "lab/release-files/v-map-overseas-1220/v-map/releases/0.1.0-373ff892/impl/card-tool.mjs",
+      "target": "v-map/releases/0.1.0-373ff892/impl/card-tool.mjs",
+      "before": null
+    },
+    {
+      "source": "lab/release-files/v-map-overseas-1220/v-map/releases/0.1.0-373ff892/impl/cards.mjs",
+      "target": "v-map/releases/0.1.0-373ff892/impl/cards.mjs",
+      "before": null
+    },
+    {
+      "source": "lab/release-files/v-map-overseas-1220/v-map/releases/0.1.0-373ff892/impl/feishu.mjs",
+      "target": "v-map/releases/0.1.0-373ff892/impl/feishu.mjs",
+      "before": null
+    },
+    {
+      "source": "lab/release-files/v-map-overseas-1220/v-map/releases/0.1.0-373ff892/impl/google.mjs",
+      "target": "v-map/releases/0.1.0-373ff892/impl/google.mjs",
+      "before": null
+    },
+    {
+      "source": "lab/release-files/v-map-overseas-1220/v-map/releases/0.1.0-373ff892/impl/impl.mjs",
+      "target": "v-map/releases/0.1.0-373ff892/impl/impl.mjs",
+      "before": null
+    },
+    {
+      "source": "lab/release-files/v-map-overseas-1220/v-map/releases/0.1.0-373ff892/impl/mainland.mjs",
+      "target": "v-map/releases/0.1.0-373ff892/impl/mainland.mjs",
+      "before": null
+    },
+    {
+      "source": "lab/release-files/v-map-overseas-1220/v-map/releases/0.1.0-373ff892/impl/providers.mjs",
+      "target": "v-map/releases/0.1.0-373ff892/impl/providers.mjs",
+      "before": null
+    },
+    {
+      "source": "lab/release-files/v-map-overseas-1220/v-map/releases/0.1.0-373ff892/impl/relay.mjs",
+      "target": "v-map/releases/0.1.0-373ff892/impl/relay.mjs",
+      "before": null
+    },
+    {
+      "source": "lab/release-files/v-map-overseas-1220/v-map/releases/0.1.0-373ff892/manifest.json",
+      "target": "v-map/releases/0.1.0-373ff892/manifest.json",
+      "before": null
+    },
+    {
+      "source": "lab/release-files/v-map-overseas-1220/v-map/releases/0.1.0-373ff892/surface.json",
+      "target": "v-map/releases/0.1.0-373ff892/surface.json",
+      "before": null
+    },
+    {
+      "source": "lab/release-files/v-map-overseas-1220/v-map-cards/current",
+      "target": "extensions/v-map-cards/current",
+      "before": "a94015c91940ac555b49f4eedf40ed4f9e1170a13cc138ba2cb3b621812a5290"
+    },
+    {
+      "source": "lab/release-files/v-map-overseas-1220/v-map/current",
+      "target": "v-map/current",
+      "before": "ebd8aaa54c98aa6a452ec10d7d326a6afbfa218621a74c7e46985bfc983531d1"
+    }
+  ]
+}
