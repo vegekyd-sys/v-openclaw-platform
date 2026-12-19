@@ -3049,14 +3049,14 @@
       "path": "dist/monitor.account-WFdlCDhR.js",
       "sha256": "71ac5b5b3ac4ceb2fa7bb3175f30e0b09a4ff30e7696f55a98cc000a83d011af",
       "source": "versa:7583008ac4f02de197579467f470bf78b9f3d5f9",
-      "note": "feishu-reply-backoff candidate on feishu-lane-release (54feffbf05e). Keep withdrawn/missing reply targets local to the dispatcher. Pending review."
+      "note": "Shipped in feishu-820-824-20261220. Keep withdrawn or missing reply targets local to the dispatcher. Source PR #6 remains a draft by request."
     },
     {
       "layer": "core",
       "path": "transcript-DhHr8x2-.js",
       "sha256": "328955c8d14ee172616af9bf8c61e33a033c7349d3f647ef67450f5a8996ee67",
       "source": "versa:368a107ee51b4f4801c32c4c281f5cb2bf625e31",
-      "note": "mirror-tail candidate on cron-turn-20261218. Use the active message page for delivery deduplication. Source PR #5 pending review."
+      "note": "Shipped in feishu-820-824-20261220. Read the active message page for delivery deduplication. Source PR #5 remains a draft by request."
     }
   ]
 }
