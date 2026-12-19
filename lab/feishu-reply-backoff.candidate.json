@@ -1,0 +1,9 @@
+{
+  "tests": ["lab/feishu-reply-backoff.test.mjs"],
+  "support": [
+    "lab/feishu-reply-backoff.plan.json",
+    "lab/release-files/feishu-reply-backoff/monitor.account-WFdlCDhR.js",
+    "release/source-map.json"
+  ],
+  "timeoutSeconds": 90
+}

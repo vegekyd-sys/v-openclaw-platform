@@ -9,6 +9,39 @@
 
 流程见 `docs/vlab-v-sync-flow.md`。
 
+## v-map-overseas-20261220
+
+2026-12-20 CST。V 和 V Voice 按查询地点选择地图。中国大陆沿用高德和已核实的大众点评店铺链接。境外可以点开 Google Maps 分店详情，接着问「怎么去第二家」。导航终点和屏幕上的分店一致，同一栋楼里的商户也能分开选。
+
+- 共享 VLab 调用地图、卡片和路线工具，在回复中核对三家分店及第二家的步行路线。20 个文件与验收包 `7e8c80ec015890feb8be1669d5b8d802f05c8957169426751b90778e90b60301` 逐一匹配。
+- 生产按东京站地名和大阪坐标找店，上海仍走高德。真实底图及分店链接通过模拟飞书收件端验证。Voice 经生产 Gateway 验证重新排序后的第二家、地图放大与步行终点。此次未代拨电话或向真人发送地图。
+- 卡片热更新并单独重连地图节点，沿用 Astra 发布后的 Gateway 进程。Voice 两个节点同步切到 `4a00e462`。生产备份在 `/opt/v-release-backups/v-map-overseas-20261220-20261219T164624`，运行文件存档为 captured-store `734002d6db6e`。
+
+相对上一版 `astra-persistent-20261220`，11 份运行目录清单中有 20 个文件变化。
+
+**经 VLab 发版 `v-map-overseas-1220`**（dev `53f47223`）
+
+- `v-map-cards` current  a94015c9 → 444e78b2
+- `v-map-cards` releases/0.1.0-91d6efbe/amap.mjs  — → 7bd381af
+- `v-map-cards` releases/0.1.0-91d6efbe/cards.mjs  — → 77b90c3a
+- `v-map-cards` releases/0.1.0-91d6efbe/feishu.mjs  — → 20671c3b
+- `v-map-cards` releases/0.1.0-91d6efbe/google.mjs  — → 9c9ebb49
+- `v-map-cards` releases/0.1.0-91d6efbe/impl.mjs  — → b8cb0120
+- `v-map-cards` releases/0.1.0-91d6efbe/relay.mjs  — → cbe99e80
+- `v-map-cards` releases/0.1.0-91d6efbe/surface.json  — → bd3e67a6
+- `v-map` current  ebd8aaa5 → d6edb039
+- `v-map` releases/0.1.0-373ff892/impl/amap.mjs  — → 7bd381af
+- `v-map` releases/0.1.0-373ff892/impl/card-tool.mjs  — → b8cb0120
+- `v-map` releases/0.1.0-373ff892/impl/cards.mjs  — → 77b90c3a
+- `v-map` releases/0.1.0-373ff892/impl/feishu.mjs  — → 20671c3b
+- `v-map` releases/0.1.0-373ff892/impl/google.mjs  — → 9c9ebb49
+- `v-map` releases/0.1.0-373ff892/impl/impl.mjs  — → a434323f
+- `v-map` releases/0.1.0-373ff892/impl/mainland.mjs  — → 8d0b904f
+- `v-map` releases/0.1.0-373ff892/impl/providers.mjs  — → 8a526a81
+- `v-map` releases/0.1.0-373ff892/impl/relay.mjs  — → cbe99e80
+- `v-map` releases/0.1.0-373ff892/manifest.json  — → 85b14e40
+- `v-map` releases/0.1.0-373ff892/surface.json  — → 5929eecd
+
 ## astra-persistent-20261220
 
 2026-12-20 CST。Astra 6.3 可在聊天中使用 Codex Persistent。发 `/astrap` 或 `/persistent` 选择当前会话，指令后带任务时只影响当轮。`/astra` 与 `/persistent off` 选择 High。`/stop` 中止当前任务。休眠时展示北京时间，提前唤醒沿用 V 的飞书插话机制。运行中的等待依赖 Gateway 在线。

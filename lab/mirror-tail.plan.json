@@ -1,0 +1,11 @@
+{
+  "baseRelease": "cron-turn-20261218",
+  "files": [
+    {
+      "source": "lab/release-files/mirror-tail/transcript-DhHr8x2-.js",
+      "target": "openclaw/dist/transcript-DhHr8x2-.js",
+      "before": "7bc5f10715e649052a5a06637910a1fd950c4322b58329161ac9f19b7b76bf6e",
+      "after": "328955c8d14ee172616af9bf8c61e33a033c7349d3f647ef67450f5a8996ee67"
+    }
+  ]
+}
