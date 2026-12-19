@@ -10,6 +10,7 @@
 //   MAP_HARNESS = worker | vds | vcodex     MAP_SKIP_TURN = 1 (release path only)
 //   MAP_TRIGGER = 1: instead, does V send cards unprompted? The same natural questions (no word
 //     「卡片」) with v_map's card hint off, then (release switch, nothing restarts) on; each in a fresh session.
+//   MAP_WORLD = 1 with V_MAP_GOOGLE_KEY_FILE: Japan GPS, exact place, route, live model → mock Feishu
 //   MAP_RELAY_URLS = Shanghai tunnels (else a relay here)
 import assert from "node:assert/strict";
 import crypto from "node:crypto";
@@ -25,6 +26,7 @@ const { OWNER, dmKey, sleep, redact } = S;
 const HARNESS = process.env.MAP_HARNESS ?? "worker";
 assert(["worker", "vds", "vcodex"].includes(HARNESS), `unknown MAP_HARNESS ${HARNESS}`);
 const PROBE = process.env.MAP_PROBE === "1";
+const WORLD = process.env.MAP_WORLD === "1";
 const SKIP_TURN = process.env.MAP_SKIP_TURN === "1";
 const TRIGGER = process.env.MAP_TRIGGER === "1";
 const TRIGGER_QUICK = process.env.MAP_TRIGGER_QUICK === "1"; // the hint release only, the five multi-place questions
@@ -32,7 +34,7 @@ const SERVER = "v";
 const TOOL = `${SERVER}_map`;
 const summary = { kind: "v-map-cards", harness: HARNESS, probe: PROBE, tool: TOOL, startedAt: new Date().toISOString(), notes: [], turns: {} };
 const sha = (b) => crypto.createHash("sha256").update(b).digest("hex");
-const KEY_FILE = "/srv/vlab-production-mirror/labs/instances/db91-parity/state/secrets/amap-web-key";
+const KEY_FILE = process.env.MAP_AMAP_KEY_FILE || "/srv/vlab-production-mirror/labs/instances/db91-parity/state/secrets/amap-web-key";
 const CANARY = { lat: 31.2345671, lng: 121.4567891 };
 
 // ------------------------------------------------------------------ candidate + config
@@ -149,7 +151,7 @@ const nodeConfigPath = path.join(zr, "node-openclaw.json");
 const mapRoot = path.join(zr, "map-root");
 const mapServer = {
   enabled: true, transport: "stdio", command: process.execPath, args: [path.join(mapDir, "mcp", "server.mjs")],
-  env: { V_MAP_KEY_FILE: KEY_FILE, V_MAP_RELAY_URLS: relayUrls.join(","), V_MAP_RELAY_TIMEOUT_MS: "4000", V_MAP_STATE_DIR: path.join(zr, "map-state"), V_MAP_ROOT: mapRoot },
+  env: { ...(WORLD ? { V_MAP_GOOGLE_KEY_FILE: process.env.V_MAP_GOOGLE_KEY_FILE } : {}), V_MAP_KEY_FILE: KEY_FILE, V_MAP_RELAY_URLS: relayUrls.join(","), V_MAP_RELAY_TIMEOUT_MS: "4000", V_MAP_STATE_DIR: path.join(zr, "map-state"), V_MAP_ROOT: mapRoot },
   connectionTimeoutMs: 10_000, requestTimeoutMs: 60_000,
 };
 const writeNodeConfig = (servers) => fs.writeFileSync(nodeConfigPath, JSON.stringify({ browser: { enabled: false }, nodeHost: { browserProxy: { enabled: false }, mcp: { servers } } }, null, 2), { mode: 0o600 });
@@ -277,6 +279,53 @@ function buttons(node, out = []) {
   else if (node && typeof node === "object") { if (node.tag === "button") out.push(node); for (const v of Object.values(node)) buttons(v, out); }
   return out;
 }
+async function worldRun() {
+  assert.equal(process.env.ISC_FEISHU_MODE, "mock");
+  assert.ok(process.env.V_MAP_GOOGLE_KEY_FILE, "provide a server-only key file");
+  const at = { lat: 35.6812996, lng: 139.7670658 }; // public landmark, Tokyo Station
+  const check = async (args, source = "google") => {
+    const res = await invoke(args);
+    assert.equal(res.details?.source, source, `${args.action} ${res.error || res.details?.error || res.text.slice(0, 100)}`);
+    assert.equal(res.details?.ok, true);
+    return res.details;
+  };
+  const gps = await check({ action: "find", at, query: "拉面", details: true });
+  assert.ok(gps.datum === "wgs84" && gps.from === "here" && gps.places.length >= 2);
+  assert.deepEqual(gps.center, at);
+  const place = gps.places[1];
+  const route = await check({ action: "route", at, to: place.id, mode: "walking", details: true });
+  assert.ok(route.route?.seconds && route.route?.line);
+  const link = new URL(route.route.open);
+  assert.equal(link.searchParams.get("destination_place_id"), place.googlePlaceId);
+  assert.equal(link.searchParams.has("origin"), false);
+  const tokyo = await check({ action: "find", query: "咖啡", near: "东京站" });
+  assert.ok(tokyo.places.every(p => p.detail?.includes("query_place_id=")));
+  const osaka = await check({ action: "find", at: { lat: 34.6684, lng: 135.5016 }, query: "便利店", details: true });
+  assert.ok(osaka.places.length > 0);
+  const cn = await check({ action: "find", near: "上海新天地", query: "咖啡", details: true }, "amap");
+  assert.ok(cn.datum === "gcj02" && cn.places.length);
+  const rows = JSON.parse(fs.readFileSync(cardsEntry.config.placesFile, "utf8")).filter(([, p]) => p.googlePlaceId);
+  assert.ok(rows.length > 0 && rows.every(([, p]) => Object.keys(p).length === 1));
+  const report = summary.world = { tokyo: gps.places.length, walking: route.route.seconds, osaka: osaka.places.length,
+    named: tokyo.places.length, mainland: cn.places.length, googleIdsOnly: true };
+  if (SKIP_TURN) return;
+  const before = new Set(cardsIn(S.DM_CHAT).map(m => m.id));
+  const ev = await cand.dm("日本东京站附近有哪些拉面店？明天中午想去吃，推荐三家让我选。");
+  const end = await waitTurnEnd(dmKey(), ev.at, 180_000);
+  report.tools = S.toolCalls(end.transcript).map(t => t.name);
+  report.replyChars = end.reply?.length ?? 0;
+  const pick = await S.maybeUntil(async () => cardsIn(S.DM_CHAT).find(m => !before.has(m.id) && /query_place_id=/u.test(JSON.stringify(m.card)) && /img_mock_/u.test(JSON.stringify(m.card))), { timeoutMs: 18_000, intervalMs: 1000 });
+  assert.ok(pick, `no Google Maps card with image, tools=${report.tools.join(",")}`);
+  const card = JSON.stringify(pick.card);
+  const ids = [...card.matchAll(/query_place_id=([\w-]+)/gu)].map(m => m[1]);
+  const destinations = [...card.matchAll(/destination_place_id=([\w-]+)/gu)].map(m => m[1]);
+  assert.ok(ids.length >= 2);
+  assert.deepEqual(ids, destinations);
+  assert.match(card, /Google Maps 详情/u);
+  assert.doesNotMatch(card, /OLD_CARD|打车过去|高德|amap\.com|dianping|AIza/u);
+  report.visibleGoogleCard = { rows: ids.length, sameDestinations: true, image: true };
+}
+
 const CARD_PROMPT = [
   "这是一次自动化测试，请严格按步骤执行，只用 v_map 和 map_card 两个工具（code mode 里经 exec 调用也可以），不要用 shell、网页搜索或 message 工具。",
   "1. 调用 v_map，action 为 find，query 为「咖啡」，near 为「上海新天地」。",
@@ -367,7 +416,24 @@ async function triggerRun() {
 let gatewayPid = null;
 try {
   // ---------------------------------------------------------------- V's release path: first release
-  const first = await release("stage", mapDir, "--root", mapRoot);
+  // Start WORLD with a mainland-only description and a distinct card
+  // implementation. Change both under the same live candidate Gateway.
+  let initial = mapDir;
+  if (WORLD) {
+    initial = variantSource(s => s);
+    const surfaceFile = path.join(initial, "plugin", "surface.json");
+    const surface = JSON.parse(fs.readFileSync(surfaceFile, "utf8"));
+    surface.tools[0].description = "高德地图（中国大陆）。find / locate / route";
+    fs.writeFileSync(surfaceFile, JSON.stringify(surface));
+    fs.cpSync(path.join(mapDir, "cards-plugin"), path.join(initial, "cards-plugin"), { recursive: true });
+    const file = path.join(initial, "impl", "cards.mjs");
+    fs.writeFileSync(file, fs.readFileSync(file, "utf8").replaceAll("Google Maps 详情", "OLD_CARD"));
+    const cards = await release("cards", "stage", initial, "--cards-root", cardsDir);
+    assert.equal(cards.code, 0);
+    assert.notEqual(cards.out.rev, summary.cardsBuild);
+    assert.equal((await release("cards", "switch", cards.out.rev, "--cards-root", cardsDir)).code, 0);
+  }
+  const first = await release("stage", initial, "--root", mapRoot);
   assert.equal(first.code, 0, `stage: ${JSON.stringify(first.out)}`);
   const revA = first.out.rev;
   const sw = await release("switch", revA, "--root", mapRoot, "--node-config", nodeConfigPath);
@@ -385,7 +451,31 @@ try {
   const catalog = await cand.rpc("tools.catalog", { agentId: "makaron", includePlugins: true });
   summary.catalogHasMapCard = (catalog.groups ?? []).some((g) => (g.tools ?? []).some((tool) => tool.id === "map_card"));
 
-  if (TRIGGER) await triggerRun();
+  if (WORLD) {
+    const pid = node.pid;
+    const stage = await release("stage", mapDir, "--root", mapRoot);
+    assert.equal(stage.code, 0);
+    const cards = await release("cards", "switch", summary.cardsBuild, "--cards-root", cardsDir);
+    assert.equal(cards.code, 0);
+    const changed = await release("switch", stage.out.rev, "--root", mapRoot, "--node-config", nodeConfigPath);
+    assert.equal(changed.code, 0);
+    assert.equal(changed.out.needsNodeRestart, true);
+    const before = (await nodeTools()).tools.get(TOOL);
+    assert.doesNotMatch(before.description, /Google/u);
+    // The implementation is already live. Only the new description needs
+    // the map node to reconnect. Nothing here touches the shared instance.
+    const probe = await invoke({ action: "locate", name: "京都駅", details: true });
+    assert.equal(probe.details.source, "google");
+    assert.equal(probe.details.ok, true);
+    assert.equal(node.pid, pid);
+    await stopNode();
+    startNode();
+    const ready = await waitTools(t => /Google Maps/u.test(t.get(TOOL)?.description), Date.now(), "map description");
+    await worldRun();
+    summary.world.switch = { descriptionReloaded: true, cardChanged: cards.out.from !== cards.out.rev,
+      mapNodeChanged: pid !== node.pid, nodeReadyMs: ready.ms, gatewayPidSame: cand.gateway.pid === gatewayPid && cand.gateway.exitCode === null };
+    assert.ok(summary.world.switch.gatewayPidSame && summary.world.switch.cardChanged && summary.world.switch.mapNodeChanged);
+  } else if (TRIGGER) await triggerRun();
   else {
     // ---------------------------------------------------------------- self-update under a live node
     const u = (summary.selfUpdate = {});

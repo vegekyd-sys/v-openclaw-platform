@@ -33,6 +33,18 @@
       "target": "extensions/v-map/releases/c1/impl.mjs"
     },
     {
+      "source": "apps/v-map/impl/google.mjs",
+      "target": "extensions/v-map/releases/c1/google.mjs"
+    },
+    {
+      "source": "apps/v-map/impl/mainland.mjs",
+      "target": "extensions/v-map/releases/c1/mainland.mjs"
+    },
+    {
+      "source": "apps/v-map/impl/providers.mjs",
+      "target": "extensions/v-map/releases/c1/providers.mjs"
+    },
+    {
       "source": "apps/v-map/impl/amap.mjs",
       "target": "extensions/v-map/releases/c1/amap.mjs"
     },

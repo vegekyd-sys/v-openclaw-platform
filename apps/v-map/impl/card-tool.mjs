@@ -24,6 +24,7 @@ import { amapFetch, createAmap, errorCode } from "./amap.mjs";
 import { cardText, feishuCard, KINDS, MAX_PICK } from "./cards.mjs";
 import { FeishuApi, feishuCredentials, feishuReceiver } from "./feishu.mjs";
 import { createRelayLookup } from "./relay.mjs";
+import { createGoogleMaps, mapsKey, googleCardImage, isGoogle } from "./google.mjs";
 
 const ID = /^[0-9a-f]{12}$/u;
 const PICK_TTL_MS = 24 * 3600_000;
@@ -209,6 +210,11 @@ export async function createImpl({ config = {}, host = {}, store = {}, fetchImpl
 
   // {bytes, type, via} or {why}: a short reason (no key, no URL) the details carry.
   async function staticMap(places, numbered) {
+    if (places.some(isGoogle)) {
+      if (!places.every(isGoogle)) return { why: "mixed-maps" };
+      try { return await googleCardImage(places, { key: mapsKey(config), fetchImpl, timeoutMs: config.imageTimeoutMs }); }
+      catch (error) { return { why: errorCode(error) }; }
+    }
     const key = readKey(config.keyFile);
     if (!key) return { why: "no-key" };
     const source = createRelayLookup({ urls: relayUrls, key, timeoutMs: config.relayImageTimeoutMs ?? 8000, direct: createAmap({ key, fetchImpl: imageFetch, timeoutMs: config.imageTimeoutMs ?? 30000 }), ...(relayPost ? { postImpl: relayPost } : {}) });
@@ -305,7 +311,7 @@ export async function createImpl({ config = {}, host = {}, store = {}, fetchImpl
     let cachedHits = 0;
     const toFetch = [];
     for (const p of places) {
-      if (!p.poi || NON_MERCHANT_NAME.test(String(p.name ?? ""))) continue;
+      if (isGoogle(p) || !p.poi || NON_MERCHANT_NAME.test(String(p.name ?? ""))) continue;
       const ckey = p.poi;
       const entry = cache.get(ckey);
       if (entry) {
@@ -348,9 +354,18 @@ export async function createImpl({ config = {}, host = {}, store = {}, fetchImpl
         const max = kind === "place" ? 1 : MAX_PICK;
         if (!ids.length || (kind === "pick" && ids.length < 2)) return result(kind === "pick" ? "pick 要 2–6 个 id（v_map 结果里的 id）。" : "place 要 1 个 id（v_map 结果里的 id）。", { ok: false, error: "no-ids" });
         const known = readPlaces(config.placesFile);
-        const places = ids.slice(0, max).map((id) => (known.has(id) ? { id, ...known.get(id) } : null));
-        const missing = ids.slice(0, max).filter((_, i) => !places[i]);
+        const saved = ids.slice(0, max).map((id) => (known.has(id) ? { id, ...known.get(id) } : null));
+        const missing = ids.slice(0, max).filter((_, i) => !saved[i]);
         if (missing.length) return result(`这些 id 不认识：${missing.join(", ")}。先用 v_map 查，再用结果里的 id。`, { ok: false, error: "unknown-id", missing });
+        // Only Google place IDs are shared. Refresh the requested rows in
+        // parallel, in selection order. Even if Places is down, the exact
+        // ID still opens the right Google Maps page and directions.
+        const google = saved.some(isGoogle) ? createGoogleMaps({ key: mapsKey(config), fetchImpl, now }) : null;
+        const places = await Promise.all(saved.map(async (p, index) => {
+          if (!isGoogle(p)) return p;
+          const fresh = await google.details(p.googlePlaceId).catch(() => null);
+          return fresh ?? { id: p.id, googlePlaceId: p.googlePlaceId, name: `地点 ${index + 1}（详情暂不可用）` };
+        }));
         const metres = (Array.isArray(params.metres) ? params.metres : []).slice(0, max).map((m) => (Number.isFinite(Number(m)) && Number(m) >= 0 ? Math.round(Number(m)) : NaN));
         const title = typeof params.title === "string" ? params.title.trim().slice(0, 40) : "";
         const today = new Date(now()).toLocaleDateString("en-CA", { timeZone: "Asia/Shanghai" });
@@ -410,14 +425,17 @@ export async function createImpl({ config = {}, host = {}, store = {}, fetchImpl
             store.pending.add(patch);
             patch.finally(() => store.pending.delete(patch));
           }
-          const said = kind === "pick"
+          const said = google
+            ? `已发地图卡片（${places.length} 个地点），境外地点可点开 Google Maps 详情和导航。不要重复地址或链接。`
+            : kind === "pick"
             ? `已发目的地卡片（${places.length} 个候选，每家带地址、打电话、打车过去、导航）。不用再逐个列出。用户点「打车过去」会发来「帮我打车去 名字（地址），先报价…」，按那句话用滴滴打车办。`
             : `已发地图卡片：${places[0].name}（带地址、打电话、打车过去、导航）。不用再重复地址、电话和链接。`;
           return result(said, {
             ok: true, sent: true, kind, channel, messageId, image,
             ...(picResult?.via ? { imageVia: picResult.via } : {}),
             ...(imageWhy ? { imageWhy } : {}),
-            dianping: { matched: sentDpSnapshot.size, total: places.length, cached: dp.cachedHits, pending: !dpDone },
+            ...(google ? { google: { total: saved.filter(isGoogle).length, loaded: places.filter(p => isGoogle(p) && p.detail).length } } : {}),
+            ...(places.every(isGoogle) ? {} : { dianping: { matched: sentDpSnapshot.size, total: places.filter(p => !isGoogle(p)).length, cached: dp.cachedHits, pending: !dpDone } }),
             ms: now() - started,
           });
         } catch (error) {

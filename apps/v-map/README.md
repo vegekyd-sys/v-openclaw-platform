@@ -1,21 +1,30 @@
-# V Map：`map` 工具（高德）
+# V Map · 高德与 Google Maps
 
-2026-12-07 CST。文字 V 和语音 V 共用的一个 OpenClaw 工具，像 `memory_search` 一样：
+文字 V 和 V Voice 共用 OpenClaw 地图工具。
 - 模型在回合里直接调用；
-- 语音服务用 Gateway 的 `tools.catalog`（`includePlugins: true`）拿到它，再用 `tools.invoke {agentId, sessionKey, name: "map", args}` 直接调用，不经过模型。
+- 语音服务用 Gateway 的 `tools.catalog`（`includePlugins: true`）拿到它，再用 `tools.invoke {agentId, sessionKey, name: "v_map", args}` 直接调用，不经过模型。
 
 接口以 places 会话的交接说明为准（v-voice PR #356 的 `map-tool-monitor-handover.md`）。高德查询代码从 v-voice `lab/realtime-direct-tools/amap.mjs`、`amap-relay.mjs` 搬来，补了 locate 和 route。
+
+## 按查询地点切换
+
+- 中国大陆使用高德。飞书有已核实的大众点评页面时优先打开它，否则沿用高德 POI。中国大陆以外（含港澳台）使用 Google Places、Google Maps 和 Routes。境外保留电话与导航，不提供滴滴叫车。
+- 手机位置由 Voice 直传。`impl/mainland.mjs` 用本地服务范围多边形判断，边界附近有误差。只在高德路径转成 GCJ-02。文字 V 没有设备定位时需要地标，例如「东京站附近找三家拉面店」。地名按目标城市和解析结果判断，避免人在上海规划日本行程时搜到本地同名商户。地图和导航不会混合两种坐标系。
+- `impl/google.mjs` 调用 Places API (New) 查询附近、定位地名并按 ID 刷新详情。门店营业状态、当天营业时段和价格以店铺所在地为准。地图卡使用 Maps Static API，图中只有公开目的地。详情与导航分别带 `query_place_id` 与 `destination_place_id`。明确起点时可以使用 `origin_place_id`，手机当前位置不会进入跳转链接。
+- `places.json` 对 Google 地点只存 `{googlePlaceId}`。卡片和后续路线用它重新查询当前数据。Google 没有返回路线时，`linkOnly: true` 只给出相应模式的 Google Maps 入口，不估算时长。自动选择出行方式且缺少公交路线时也可以显示驾车时间，另保留公交链接。
+- 服务端专用密钥存放在高德 Web key 同目录的 `google-maps-server-key`，权限 0600，可用 `V_MAP_GOOGLE_KEY_FILE` 指定路径。只放行对应 API 和服务器出口。V Voice 的底图服务读同一个文件。密钥不进入网页、飞书、命令行参数或仓库，原有用于点评检索的配置独立。
+- 运行 `node --test apps/v-map/tests/*.test.mjs` 验证离线边界、隐私、卡片和热切换。隔离 candidate 以 `MAP_WORLD=1` 和密钥文件路径运行 `v-map-cards-worker.plan.json`，必须使用模拟飞书。先切卡片再切节点实现，工具说明变化时重连独立地图节点，Gateway 保持运行。实际发布走 `docs/self-rev-components.md` 的两组件流程并保留回滚版本。
 
 ## 目录
 
 | 路径 | 内容 |
 |---|---|
 | `plugin/` | 热换外壳（`docs/plugin-hotswap-plan-20261202.md`）：`index.js`、vendored `hotswap-shell.mjs`（与 `platform/plugin-hotswap/` 逐字节相同，测试会比对）、`surface.json`（注册面）、`openclaw.plugin.json`、`package.json` |
-| `impl/` | 实现，打包后放进 `releases/<rev>/`：`impl.mjs`（工具本身）、`amap.mjs`（高德查询，不依赖 OpenClaw）、`relay.mjs`（上海机器两端的协议） |
+| `impl/` | 实现，打包后放进 `releases/<rev>/`：`impl.mjs`（工具本身）、`providers.mjs` 与 `mainland.mjs`（地区选择）、`google.mjs`（境外）、`amap.mjs`（高德查询）、`relay.mjs`（上海机器两端的协议） |
 | `relay/server.mjs` | 上海机器上的转发服务入口 |
 | `mcp/server.mjs` | 节点形态：stdio MCP server，由 `openclaw node run` 发布；和插件共用 `impl/`。设了 `V_MAP_ROOT` 就是 releases 模式（见「V 自己更新」） |
 | `mcp/release.mjs` | V 自己发布用的命令：`status / stage / check / switch / rollback`，`cards …` 管卡片插件 |
-| `cards-plugin/` | Gateway 插件 `v-map-cards`（热换外壳），只注册一个工具 `map_card`；实现是 `impl/card-tool.mjs` + `impl/cards.mjs` + `impl/feishu.mjs`（另带 `amap.mjs`、`relay.mjs` 取静态图） |
+| `cards-plugin/` | Gateway 插件 `v-map-cards`（热换外壳），只注册一个工具 `map_card`；实现是 `impl/card-tool.mjs` + `impl/cards.mjs` + `impl/feishu.mjs`（另带 `google.mjs`、`amap.mjs`、`relay.mjs` 取详情和静态图） |
 | `skill/SKILL.md` | 给 V 的 skill `v-map-maintainer`：能改什么、怎么发布、验证、回退 |
 | `build.mjs` | 组装安装目录：`node apps/v-map/build.mjs <out>`（插件），`--relay`（上海机器），`--mcp`（节点），`--cards`（卡片插件） |
 | `tests/*.test.mjs` | 单测，数据全部编造（`mcp.test.mjs` 是节点形态） |
@@ -32,19 +41,19 @@
 ```
 
 - 工具说明 140 字、参数 schema 约 600 字符（测试卡 160 字 / 800 字符）。`additionalProperties: false`。
-- `to` 可以是 `find` 结果里的地点 id（12 位十六进制，同一个高德 POI 每次一样）。各 worker 是不同进程，id 也写进一个小文件（`<状态目录>/plugin-hotswap/v-map/places.json`，只有高德的公开地点：名字和坐标）。
+- `to` 可以是 `find` 结果里的地点 id（12 位十六进制，同一来源的同一 ID 每次一样）。各 worker 是不同进程，id 也写进一个小文件（`<状态目录>/plugin-hotswap/v-map/places.json`，高德的公开 POI 信息或 Google 地点 ID）。
 - `region` 不填时用这个会话上一次查到的城市（只在内存）。
 - `mode` 不填：1.5 km 内步行，40 km 内公交地铁，再远开车。没有公交路线时改开车，`route.asked` 记下原来要的方式。
 
-返回 `{content, details}`。`content` 是给模型的几行字（每家一行：名字、距离、评分、人均、今天营业时间、id；路线：多远多久、前 6 步、高德导航链接），不含坐标。`details` 与交接说明一致：`ok, source:"amap", datum:"gcj02", from:"here|named|none|unknown", anchor, city, center, missing, places[], route{id, mode, metres, seconds, from, to, steps[], line, open}`，另加 `via`（`relay` | `direct`）和 `ms`（工具内耗时）。`line` 是 Google encoded polyline（精度 5，先纬度后经度，GCJ-02），抽稀到 300 点以内。失败时 `{ok:false, error:<短代码>}`，工具从不抛错。
+返回 `{content, details}`。`content` 是给模型的几行字（每家一行：名字、距离、评分、人均、今天营业时间、id；路线：多远多久、前 6 步、对应的导航链接），不含坐标。`details` 与交接说明一致：`ok, source:"amap"|"google", datum:"gcj02"|"wgs84", from:"here|named|none|unknown", anchor, city, center, missing, places[], route{id, mode, metres, seconds, from, to, steps[], line, open}`，另加 `via`（`relay` | `direct`）和 `ms`（工具内耗时）。`line` 是 Google encoded polyline（精度 5，先纬度后经度，坐标系见 datum），抽稀到 300 点以内。失败时 `{ok:false, error:<短代码>}`，工具从不抛错。
 
 ## 位置 `at`
 
-- 调用方在 `args.at = {lat, lng}`（WGS84）里传用户位置，工具换算成 GCJ-02。
+- 调用方在 `args.at = {lat, lng}`（WGS84）里传用户位置，仅高德路径换算成 GCJ-02。
 - **只有 Gateway 直调才认 `at`**：`tools.invoke` 的 toolCallId 是 `rpc-…`（HTTP 是 `http-…`），这是 Gateway 自己生成的；模型回合里的 toolCallId 来自模型服务商（`call_…`、`toolu_…`）或 MCP（`mcp-<uuid>`），模型改不了。`tools.invoke` 要有 operator 权限的 Gateway 连接，语音服务就是这种调用方。
 - 模型看到的参数里没有 `at`，而且 schema 是封闭的；模型硬传也会被忽略（单测覆盖）。
 - 文字 V 拿不到位置：「我附近」回 `missing:"location"`，`content` 让模型请用户说个地名。以后飞书的位置消息可以接上。
-- 位置只用于这一次查询：不缓存、不写日志、不进错误文字、不进导航链接（从「我的位置」出发时链接只带终点，高德 App 自己从手机位置出发）。
+- 位置只用于这一次查询：不缓存、不写日志、不进错误文字、不进导航链接（从「我的位置」出发时链接只带终点，地图 App 自己从手机位置出发）。
 - 谁都能用（Tianyi 2026-12-07 定）：群里其他人、Public 语音访客（会话键里带 `ou_voicepublic`）都可以，不看发起人。唯一的规则是上面那条：位置只能由 `tools.invoke` 直调传入。插件形态要关掉 Public 访客可以配 `allowPublic: false`。语音那边 Public 访客能用哪些工具由 `lib/public-voice-gateway.mjs` 的 `PUBLIC_SEARCH_TOOLS` 决定，要给访客用得在那里加上 `v_map`（语音侧的改动，不在本 PR）。
 
 ## 隐私核对：来电者的位置不会落盘

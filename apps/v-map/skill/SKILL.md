@@ -1,6 +1,6 @@
 ---
 name: v-map-maintainer
-description: Change and ship V's own map tool (v_map lookups and map_card cards, Amap/高德) without restarting the Gateway — stage, check, switch, verify, roll back. Use when asked to fix or improve the map tool, its wording, the data it returns, or how the map cards look.
+description: Change and ship V's own map tool (v_map lookups and map_card cards, Amap/高德 and Google Maps) without restarting the Gateway — stage, check, switch, verify, roll back. Use when asked to fix or improve the map tool, its wording, the data it returns, or how the map cards look.
 ---
 
 # 改地图工具并自己发布
@@ -9,17 +9,19 @@ description: Change and ship V's own map tool (v_map lookups and map_card cards,
 
 | | 是什么 | 跑在哪 | 发布根目录 |
 |---|---|---|---|
-| `v_map` | 高德查询：find / locate / route，给模型文字 + 结构化数据 | 本机工具节点的 MCP server（`server.mjs`，releases 模式） | `~/.openclaw/v-map/`（`V_MAP_ROOT`） |
+| `v_map` | 高德与 Google Maps 查询：find / locate / route，给模型文字 + 结构化数据 | 本机工具节点的 MCP server（`server.mjs`，releases 模式） | `~/.openclaw/v-map/`（`V_MAP_ROOT`） |
 | `map_card` | 把 v_map 的地点发成飞书卡片（地图卡 / 目的地卡） | Gateway 插件 `v-map-cards`（热换外壳） | 插件目录（`V_MAP_CARDS_ROOT`） |
 
-源码在 v-openclaw-platform 的 `apps/v-map/`：`impl/*.mjs` 是全部实现（`impl.mjs` 查询与文字、`cards.mjs` 卡片样子、`card-tool.mjs` 发卡片、`amap.mjs` 高德、`relay.mjs` 上海转发）。
+源码在 v-openclaw-platform 的 `apps/v-map/`：`impl/*.mjs` 是全部实现（`impl.mjs` 查询与文字、`cards.mjs` 卡片样子、`card-tool.mjs` 发卡片、`providers.mjs` 与 `mainland.mjs` 选地区、`google.mjs` 境外、`amap.mjs` 高德、`relay.mjs` 上海转发）。
 
 ## 能改什么
 
 - 可以改：`impl/*.mjs` 里的查询、文字、结构化数据、卡片布局和文案。
-- 不能改（检查会拒绝）：工具名 `map`；把 `at` 放进模型能看到的参数；让来电者的位置出现在给模型的内容、结构化数据、日志或状态文件里；往 stdout/stderr 打印；卡片上的地点缺「打车过去」或「导航」，或者有电话却没有「打电话」。
+- 不能改（检查会拒绝）：工具名 `map`；把 `at` 放进模型能看到的参数；让来电者的位置出现在给模型的内容、结构化数据、日志或状态文件里；往 stdout/stderr 打印；大陆门店缺「打车过去」、卡片上的地点缺「导航」，或者有电话却没有「打电话」。
 - 改 `plugin/surface.json`（工具说明、参数）可以，但 `switch` 会提示「要重启节点」——只重启节点（几秒），不重启 Gateway。`cards-plugin/surface.json` 改了要重启 Gateway，先问 Tianyi。
 - 隐私规则本身不在这里：Gateway 的守卫只允许 `tools.invoke` 直调带 `at`，发布改不了它。
+
+境外地点须保留同一个 Google Place ID 对应的详情和导航，使用 Google 底图，不提供滴滴或点评。只把 Place ID 写入共享地点文件。不得将 Google 服务端密钥发给页面或打印到日志。新版卡片发布工具会一并打包 `google.mjs`，不要用缺少该文件的旧版发布工具重新打包。跨两个组件的升级先准备卡片读取器，再切换查询端。
 
 ## 步骤
 

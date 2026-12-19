@@ -119,7 +119,7 @@ test("a changed description is allowed but switch says the node needs a restart"
   const d = variant((s) => s);
   const f = path.join(d, "plugin", "surface.json");
   const j = JSON.parse(fs.readFileSync(f, "utf8"));
-  j.tools[0].description = j.tools[0].description.replace("高德地图", "高德");
+  j.tools[0].description = "地图说明的新版本";
   fs.writeFileSync(f, JSON.stringify(j));
   const rev = cli("stage", d, "--root", root).out.rev;
   const sw = cli("switch", rev, "--root", root, "--no-live");
