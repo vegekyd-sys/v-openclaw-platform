@@ -225,13 +225,67 @@ export function createGoogleMaps({ key, now = Date.now, fetchImpl = globalThis.f
   return { resolve, details, find, route };
 }
 
+// On a 600×304 map, shops in one station can cover one another. If they
+// overlap, fan the labels out and draw a short leader back to each real
+// position. Do not move the places, change links, or include the caller.
+function labelPositions(places, query) {
+  if (places.length < 2) return places;
+  const rad = Math.PI / 180;
+  const x0 = places[0].lng / 360;
+  const points = places.map(({ lat, lng }) => ({
+    x: lng / 360 - Math.round(lng / 360 - x0), // also across the date line
+    y: -Math.asinh(Math.tan(Math.max(-85.051129, Math.min(85.051129, lat)) * rad)) / (2 * Math.PI),
+  }));
+  const xs = points.map(p => p.x), ys = points.map(p => p.y);
+  const left = Math.min(...xs), right = Math.max(...xs), top = Math.min(...ys), bottom = Math.max(...ys);
+  const zoom = Math.max(0, Math.min(18, Math.floor(Math.log2(Math.min(480 / (right - left), 176 / (bottom - top)) / 256))));
+  const unit = 256 * 2 ** zoom;
+  const cx = (left + right) / 2, cy = (top + bottom) / 2;
+  const geo = ({ x, y }) => ({
+    lat: -Math.atan(Math.sinh((cy + y / unit) * 2 * Math.PI)) / rad,
+    lng: ((cx + x / unit) * 360 + 540) % 360 - 180,
+  });
+  const pins = points.map(p => ({ x: (p.x - cx) * unit, y: (p.y - cy) * unit }));
+  const overlaps = (a, b) => Math.abs(a.x - b.x) < 37 && Math.abs(a.y - b.y) < 47;
+  const crowded = pins.map(p => pins.some(q => p !== q && overlaps(p, q)));
+  if (!crowded.some(Boolean)) return places;
+
+  query.set("center", latLng(geo({ x: 0, y: 0 })));
+  query.set("zoom", String(zoom));
+  const used = pins.filter((_, i) => !crowded[i]);
+  return pins.map((p, i) => {
+    if (!crowded[i]) return places[i];
+    // A Google marker stands above its tip. Leave clear space for the
+    // shops underneath, neighboring numbers and the map credits.
+    const direction = pins.some(q => q.x > p.x && overlaps(p, q)) ? -1 : 1;
+    for (let r = 26; r <= 170; r += 6) {
+      for (let step = 0; step < 24; step++) {
+        const angle = (step % 2 ? -1 : 1) * Math.ceil(step / 2) * Math.PI / 12;
+        const tip = { x: p.x + direction * r * Math.cos(angle), y: p.y + r * Math.sin(angle) };
+        if (Math.abs(tip.x) > 276 || tip.y < -106 || tip.y > 112 || used.some(q => overlaps(tip, q))) continue;
+        if (pins.some(q => Math.abs(q.x - tip.x) < 21 && q.y > tip.y - 46 && q.y < tip.y + 12)) continue;
+        used.push(tip);
+        const label = geo(tip);
+        const line = `${latLng(places[i])}|${latLng(label)}`;
+        query.append("path", `color:0xffffff|weight:5|${line}`);
+        query.append("path", `color:0xad3929ff|weight:2|${line}`);
+        // A cap shows the precise end of the leader, even at phone size.
+        const cap = geo({ x: p.x + (tip.x - p.x) / r, y: p.y + (tip.y - p.y) / r });
+        query.append("path", `color:0xad3929ff|weight:7|${latLng(places[i])}|${latLng(cap)}`);
+        return label;
+      }
+    }
+    return places[i];
+  });
+}
+
 /** Mark only public destinations. Return bytes, never the key-bearing URL. */
 export async function googleCardImage(places, { key, fetchImpl = globalThis.fetch, timeoutMs = 6000 } = {}) {
   if (!key) throw new MapError("google-not-configured");
   if (!places.length || !places.every(p => isGoogle(p) && validPoint(p))) throw new MapError("no-map");
   const query = new URLSearchParams({ size: "600x304", scale: "2", language: "zh-CN", key });
   if (places.length === 1) { query.set("center", latLng(places[0])); query.set("zoom", "16"); }
-  places.forEach((p, i) => query.append("markers", `color:0xdc432e|label:${i + 1}|${latLng(p)}`));
+  labelPositions(places, query).forEach((p, i) => query.append("markers", `color:0xdc432e|label:${i + 1}|${latLng(p)}`));
   const response = await fetchImpl(`https://maps.googleapis.com/maps/api/staticmap?${query}`,
     { signal: AbortSignal.timeout(timeoutMs), redirect: "error" });
   if (!response.ok) throw new MapError(`google-http-${response.status}`);
