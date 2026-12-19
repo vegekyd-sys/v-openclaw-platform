@@ -22,6 +22,41 @@ spec.loader.exec_module(mod)
 REAL_NOTIFY = mod.notify
 
 
+class FeishuGapTests(unittest.TestCase):
+    journal = ("2026-12-20T00:25:18.789+08:00 [feishu] feishu[default]: starting WebSocket connection...\n"
+               "2026-12-20T00:25:46.006+08:00 [gateway] ready\n"
+               "2026-12-20T00:26:02.111+08:00 [feishu] feishu[default]: starting WebSocket connection...")
+    invocation = "a" * 32
+    stopped = 1797697308000
+
+    def test_publish_only_first_socket_after_confirmed_stop(self):
+        with tempfile.TemporaryDirectory() as tmp, mock.patch.object(mod, "FEISHU_RECEIPT", os.path.join(tmp, "receipt")), \
+                mock.patch.object(mod.time, "time", return_value=1797697550):
+            for invocation, stopped, journal in [
+                ("", self.stopped, self.journal), (self.invocation, None, self.journal),
+                (self.invocation, self.stopped - 720000, self.journal),
+                (self.invocation, self.stopped + 300000, self.journal),
+                (self.invocation, self.stopped, self.journal.replace("default", "other"))]:
+                mod.publish_feishu_gap(invocation, stopped, journal)
+                self.assertFalse(os.path.exists(mod.FEISHU_RECEIPT))
+            mod.publish_feishu_gap(self.invocation, self.stopped, self.journal)
+            with open(mod.FEISHU_RECEIPT) as f:
+                self.assertEqual(json.load(f), dict(invocation=self.invocation, stopped=self.stopped,
+                                                   connecting=1797697518789))
+
+    def test_ready_without_receipt_on_restart_or_write_failure(self):
+        with mock.patch.object(mod, "unit_active", return_value="active"), \
+                mock.patch.object(mod, "journal_since_invocation", return_value=self.journal), \
+                mock.patch.object(mod, "log"), mock.patch.object(mod, "publish_feishu_gap", side_effect=OSError) as publish:
+            for current, count, stopped in [("b" * 32, "0", self.stopped),
+                                            (self.invocation, "1", self.stopped),
+                                            (self.invocation, "0", None),
+                                            (self.invocation, "0", self.stopped)]:
+                with mock.patch.object(mod, "unit_prop", side_effect=[self.invocation, count, current]):
+                    self.assertEqual(mod.wait_ready(120, count, stopped), (True, "ready"))
+            publish.assert_called_once_with(self.invocation, self.stopped, self.journal)
+
+
 class FakeClock:
     """time.sleep advances the clock, so waits with deadlines finish at once."""
 
@@ -306,7 +341,7 @@ class Execute(Base):
             ok, _ = mod.start_unit(rec, "start")
         self.assertTrue(ok)
         self.assertIn(["systemctl", "start", "--no-block", mod.UNIT], h.calls)
-        wait.assert_called_once_with(1200, "0")
+        wait.assert_called_once_with(1200, "0", None)
 
     def test_ready_wait_allows_queued_start_then_activation(self):
         h = self.host()

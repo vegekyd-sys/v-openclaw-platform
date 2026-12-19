@@ -1,6 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
+import { createHash } from 'node:crypto';
 import vm from 'node:vm';
 import { CATCHUP_MODULE, MARKER, patchFeishuMonitor } from './patch-feishu-ingress-catchup.mjs';
 
@@ -23,6 +24,23 @@ test('release file is V\'s Feishu monitor plus only this patch', () => {
   assert.equal(patched.split('vFeishuIngressCatchups.get(accountId)?.connectionUp()').length, 2);
   assert.equal(patched.split('vIngressCatchup?.start();').length, 2);
   assert.equal(patched.split('vIngressCatchup?.stop();').length, 2);
+});
+
+test('planned restart changes only the catch-up module on the #824 monitor', () => {
+  const previous = read('./release-files/feishu-reply-backoff/monitor.account-WFdlCDhR.js');
+  const combined = read('./release-files/feishu-restart-gap/monitor.account-WFdlCDhR.js');
+  const sha = text => createHash('sha256').update(text).digest('hex');
+  assert.equal(sha(previous), '71ac5b5b3ac4ceb2fa7bb3175f30e0b09a4ff30e7696f55a98cc000a83d011af');
+  const rest = (source, marker) => {
+    const start = source.indexOf(marker);
+    const end = source.indexOf('// v-feishu-inter-session-bridge-v1');
+    assert(start >= 0 && end > start);
+    return [sha(source.slice(0, start)), sha(source.slice(end))];
+  };
+  assert.deepEqual(rest(previous, '// v-feishu-ingress-catchup-v1'), rest(combined, '// v-feishu-restart-gap-v1'));
+  const mapped = JSON.parse(read('../release/source-map.json')).entries.find(row =>
+    row.layer === 'feishu' && row.path === 'dist/monitor.account-WFdlCDhR.js' && row.sha256 === sha(combined));
+  assert.match(mapped.source, /^versa:[a-f0-9]{40}$/);
 });
 
 // Run the real catch-up module against a fake clock, fake timers, a fake Feishu message list and

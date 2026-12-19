@@ -13,6 +13,7 @@
 //   stall     patched: SIGSTOP 22 s with the socket up → pull once; buffered push not doubled
 //   restart   patched: pulled message re-pushed after a Gateway restart → persistent marker drops it;
 //             a message sent while the Gateway was down is NOT pulled (documented limit)
+//   gap       current plugin, planned restart receipt, loopback provider, original push + restart
 //   load      patched: 200 chats × 150 listed items over a 2-minute gap; API calls and main thread
 import assert from "node:assert/strict";
 import { spawn, spawnSync } from "node:child_process";
@@ -59,12 +60,22 @@ const feishuDir = config0.plugins.load.paths.find((p) => p.endsWith("/@openclaw/
 assert(feishuDir?.startsWith(runtime), "must only patch the private candidate runtime");
 const monitorFile = path.join(feishuDir, "dist", "monitor.account-WFdlCDhR.js");
 const original = fs.readFileSync(monitorFile);
+const gapTest = PHASE === "gap";
+const receipt = path.join(stateDir, "v-self-restart-feishu.json");
+if (gapTest) {
+  assert.equal(sha256(original),"71ac5b5b3ac4ceb2fa7bb3175f30e0b09a4ff30e7696f55a98cc000a83d011af");
+  const built = fs.readFileSync(new URL("../release-files/feishu-restart-gap/monitor.account-WFdlCDhR.js",import.meta.url),"utf8");
+  evidence.built = sha256(built);
+  // Only redirect the root receipt into the disposable candidate state.
+  fs.writeFileSync(monitorFile,built.replace("/run/v-self-restart-feishu.json",receipt));
+} else {
 assert.equal(sha256(original), BASE_SHA, "candidate Feishu monitor must be V's bytes");
 if (PHASE !== "baseline") {
   const patched = patchFeishuMonitor(original.toString("utf8"));
   assert.equal(sha256(patched), PATCHED_SHA, "rebuilt patch must equal the release file");
   fs.writeFileSync(monitorFile, patched);
   assert.equal(spawnSync(process.execPath, ["--check", monitorFile]).status, 0);
+}
 }
 evidence.monitorSha = sha256(fs.readFileSync(monitorFile));
 // Candidate-only (as in feishu-dm-approvals.mjs): the private runtime has no official install record
@@ -150,11 +161,23 @@ const server = https.createServer({ cert: fs.readFileSync(certFile), key: fs.rea
   let body = "";
   for await (const chunk of req) body += chunk;
   const p = url.pathname;
+  if (gapTest && p === "/v1/chat/completions") {
+    evidence.modelCalls=(evidence.modelCalls??0)+1;
+    res.writeHead(200, {"content-type":"text/event-stream"});
+    for (const [delta,finish_reason] of [[{role:"assistant",content:"GAP_OK"},null],[{},"stop"]]) {
+      res.write("data: "+JSON.stringify({id:"chatcmpl-gap",object:"chat.completion.chunk",created:Math.floor(Date.now()/1000), model:"local",choices:[{index:0,delta,finish_reason}]})+"\n\n");
+    }
+    return res.end("data: [DONE]\n\n");
+  }
   let m;
   if (p.endsWith("/tenant_access_token/internal") || p.endsWith("/app_access_token/internal")) return json(res, { code: 0, msg: "ok", tenant_access_token: "t-fake", app_access_token: "a-fake", expire: 7200 });
   if (p === "/callback/ws/endpoint") {
     const port = server.address().port;
     return json(res, { code: 0, msg: "ok", data: { URL: `wss://127.0.0.1:${port}/ws?fpid=1&device_id=fake-device&service_id=1`, ClientConfig: { PingInterval: 120, ReconnectCount: -1, ReconnectInterval: 2, ReconnectNonce: 0 } } });
+  }
+  if (gapTest && p === "/open-apis/application/v6/scopes") {
+    evidence.scopeChecks=(evidence.scopeChecks??0)+1;
+    return json(res,{code:0,data:{scopes:["p2p_msg:readonly","group_msg"].map(name=>({scope_name:"im:message."+name,scope_type:"tenant",grant_status:1}))}});
   }
   if (p === "/open-apis/bot/v3/info") return json(res, { code: 0, msg: "ok", bot: { open_id: BOT, app_name: "V", activate_status: 2 } });
   if (p === "/open-apis/im/v1/messages" && req.method === "GET") {
@@ -265,11 +288,26 @@ const repliesTo = (id) => lines.filter((l) => l.includes("[firsttext-e2e.1]") &&
 const reactionsTo = (id) => fake.reactions.filter((r) => r.to === id).length;
 
 // ---------------------------------------------------------------- config: one fake Feishu app, nothing else outbound
-const secrets = readSecretsEnv();
+const secrets = gapTest ? {DEEPSEEK_API_KEY:"unused"} : readSecretsEnv();
 assert(secrets.DEEPSEEK_API_KEY, "DEEPSEEK_API_KEY missing from shared secrets.env");
 const config = JSON.parse(JSON.stringify(config0));
 const port = Number(config.gateway?.port);
 assert(Number.isInteger(port) && port > 0, "candidate Gateway port is missing");
+if (gapTest) {
+  const feishu = {enabled:true,appId:APP_ID,appSecret:"fake",domain:FAKE_URL,connectionMode:"websocket",dmPolicy:"open",allowFrom:["*"],groupPolicy:"open",requireMention:true,streaming:false,resolveSenderNames:false};
+  const api="openai-completions";
+  const model={id:"local",name:"local",api,reasoning:false,input:["text"],contextWindow:128000,maxTokens:2048};
+  const local={
+    gateway:{mode:"local",port,bind:"loopback",auth:{mode:"token",token:randomUUID()}},
+    models:{mode:"replace",providers:{standin:{baseUrl:FAKE_URL+"/v1",api,apiKey:"fake",models:[model]}}},
+    agents:{defaults:{workspace:path.join(stateDir,"gap-workspace"),model:{primary:"standin/local",fallbacks:[]},heartbeat:{every:"0m"}},entries:{makaron:{default:true}}},
+    plugins:{allow:["feishu"],load:{paths:[feishuDir]},entries:{feishu:{enabled:true}}},
+    channels:{feishu},cron:{enabled:false},browser:{enabled:false},tools:{profile:"minimal"},
+    bindings:[{agentId:"makaron",match:{channel:"feishu"}}]
+  };
+  fs.writeFileSync(configPath,JSON.stringify(local),{mode:0o600});
+  evidence.config={domain:"loopback",provider:"loopback"};
+} else {
 const { appId: _a, appSecret: _s, ...feishuShape } = config.channels.feishu;
 config.channels = {
   feishu: {
@@ -304,6 +342,7 @@ if (config.agents.entries.makaron?.model) config.agents.entries.makaron.model = 
 fs.writeFileSync(configPath, `${JSON.stringify(config, null, 2)}\n`, { mode: 0o600 });
 evidence.config = { channels: Object.keys(config.channels), plugins: Object.keys(config.plugins.entries), requireMention: config.channels.feishu.requireMention, domain: "fake (127.0.0.1)" };
 
+}
 // ---------------------------------------------------------------- Gateway, with an event-loop delay sampler
 const scratch = process.env.VLAB_CANDIDATE_DATA ?? stateDir;
 const tmpDir = path.join(scratch, "tmp");
@@ -311,7 +350,7 @@ const cacheDir = path.join(scratch, "cache");
 for (const d of [tmpDir, cacheDir]) fs.mkdirSync(d, { recursive: true, mode: 0o700 });
 const eldFile = path.join(scratch, "eld.jsonl");
 const eldPreload = path.join(scratch, "eld-preload.mjs");
-fs.writeFileSync(eldPreload, `import { monitorEventLoopDelay, performance } from "node:perf_hooks";
+if (!gapTest) fs.writeFileSync(eldPreload, `import { monitorEventLoopDelay, performance } from "node:perf_hooks";
 import fs from "node:fs";
 if (process.argv.includes("gateway")) {
   const h = monitorEventLoopDelay({ resolution: 10 }); h.enable();
@@ -326,11 +365,12 @@ if (process.argv.includes("gateway")) {
 const env = {
   ...process.env, DEEPSEEK_API_KEY: secrets.DEEPSEEK_API_KEY, OPENCLAW_GATEWAY_PORT: String(port),
   TMPDIR: tmpDir, XDG_CACHE_HOME: cacheDir, npm_config_cache: path.join(cacheDir, "npm"),
-  NODE_OPTIONS: `${process.env.NODE_OPTIONS ?? ""} --import=${eldPreload}`.trim(), NODE_EXTRA_CA_CERTS: certFile,
+  NODE_OPTIONS: gapTest ? "" : `${process.env.NODE_OPTIONS ?? ""} --import=${eldPreload}`.trim(), NODE_EXTRA_CA_CERTS: certFile,
 };
 const lines = [];
 let gateway;
 function startGateway() {
+  if (gapTest) env.INVOCATION_ID = randomUUID().replaceAll("-","");
   gateway = spawn(process.execPath, ["--max-old-space-size=4096", `${runtime}/openclaw/dist/index.js`, "gateway", "--port", String(port)], { env, stdio: ["ignore", "pipe", "pipe"] });
   for (const s of [gateway.stdout, gateway.stderr]) {
     s.setEncoding("utf8");
@@ -354,6 +394,7 @@ async function waitFor(what, predicate, timeoutMs) {
 }
 const logMatches = (re) => lines.filter((l) => re.test(l));
 async function bootGateway(label) {
+  const initialLog = lines.length;
   const before = fake.connections;
   const t0 = Date.now();
   startGateway();
@@ -362,7 +403,7 @@ async function bootGateway(label) {
     ok = await waitFor("Feishu WebSocket", () => fake.connections > before && fake.sockets.size > 0, 180_000);
   } catch (err) {
     // first start on a fresh candidate state can stop once after doctor's convergence; start again
-    if (!logMatches(/migration inputs changed during startup convergence/u).length) throw err;
+    if (!lines.slice(initialLog).some(l=>l.includes("migration inputs changed during startup convergence"))) throw err;
     step("Gateway asked for a restart after startup convergence");
     startGateway();
     ok = await waitFor("Feishu WebSocket", () => fake.connections > before && fake.sockets.size > 0, 180_000);
@@ -551,11 +592,77 @@ async function scenarioLoad() {
   check("Feishu list rate under 50/s", evidence.load.peakCallsPerSecond <= 50, { peak: evidence.load.peakCallsPerSecond });
 }
 
+async function scenarioGap() {
+  const quiet="oc_quiet", disabled="oc_disabled", denied="oc_denied";
+  const msg=(id,chat=DM,mentionBot=false,text=id,sender="user")=>addMessage({id:"om_"+id,chat,chatType:chat===DM?"p2p":"group",text,mentionBot,sender});
+  const warm=[msg("seed",DM,false,""),msg("seed_mention",G_MENTION,true),msg("seed_all",G_ALL),msg("seed_quiet",quiet),msg("seed_disabled",disabled),msg("seed_denied",denied)];
+  const frames=warm.map(push);
+  assert(await waitFor("warm pushes",()=>frames.every(f=>fake.acks.get(f)?.code===200),20000));
+  assert(await waitReplies(["om_seed_mention"],60000));
+  await sleep(2500);
+  await stopGateway();
+  const stopped=Date.now();
+  const local=JSON.parse(fs.readFileSync(configPath,"utf8"));
+  local.channels.feishu.groups={
+    [G_ALL]:{requireMention:false}, [G_MENTION]:{requireMention:false},
+    [disabled]:{enabled:false}, [denied]:{allowFrom:["ou_other"]}
+  };
+  fs.writeFileSync(configPath,JSON.stringify(local));
+  const before=evidence.modelCalls;
+  fake.lists.length=0;
+  step("stopped, changed group access",{before});
+  await sleep(6200);
+  const lost=[msg("late"),msg("mention",G_MENTION,true),msg("all",G_ALL)];
+  msg("withdrawn");
+  fake.history.get(DM).at(-1).deleted=true;
+  msg("unmentioned",G_MENTION);
+  msg("quiet",quiet);
+  msg("disabled",disabled,true);
+  msg("denied",denied,true);
+  msg("app",G_ALL,false,"app","app");
+  msg("command",G_MENTION,true,"/reset");
+  msg("edited",G_ALL);
+  fake.history.get(G_ALL).at(-1).updated=true;
+  msg("topic",G_ALL);
+  fake.history.get(G_ALL).at(-1).thread_id="omt_topic";
+  await sleep(65000);
+  const connecting=Date.now();
+  await bootGateway("no post-start push");
+  const producer = spawnSync("python3", ["-c", `
+import runpy,sys
+publish=runpy.run_path("scripts/v-self-restart.py")["publish_feishu_gap"]
+publish.__globals__["FEISHU_RECEIPT"]=sys.argv[1]
+publish(sys.argv[2],int(sys.argv[3]),sys.argv[4])
+`, receipt,env.INVOCATION_ID,String(stopped),new Date(connecting).toISOString()+" [feishu] feishu[default]: starting WebSocket connection..."],{encoding:"utf8"});
+  assert.equal(producer.status,0,producer.stderr);
+  assert(fs.existsSync(receipt));
+  assert(await waitFor("restart catch-up",()=>logMatches(/ingress catch-up \(planned restart/u).length,85000));
+  step("restart pass",{lists:fake.lists,log:logMatches(/ingress catch-up|recent chat store|restart catch-up/u)});
+  assert.equal(evidence.scopeChecks,1);
+  assert.deepEqual(fake.lists.map(l=>l.chat).sort(),[DM,G_MENTION,G_ALL,quiet,denied].sort());
+  assert.equal(logMatches(/injected message om_/u).length,3);
+  assert(await waitReplies(lost.map(m=>m.id),60000));
+  check("DM, mention and full group visible with zero new pushes",lost.every(m=>visible(m.id)===1) && evidence.modelCalls===before+3);
+  check("other messages silent",["unmentioned","quiet","disabled","denied","app","command","edited","topic","withdrawn"].every(id=>!repliesTo("om_"+id)&&!reactionsTo("om_"+id)));
+  const retry=async()=>{
+    const ids=lost.map(m=>push({...m,content:JSON.stringify(JSON.parse(m.content),null,1),eventId:randomUUID()}));
+    assert(await waitFor("retry ack",()=>ids.every(f=>fake.acks.get(f)?.code===200),10000));
+    await sleep(4500);
+    assert(lost.every(m=>repliesTo(m.id)===1));
+    assert.equal(evidence.modelCalls,before+3);
+  };
+  await retry();
+  await stopGateway();
+  await bootGateway("retry across process");
+  await retry();
+  check("re-push ACK across processes with changed event IDs and JSON, one turn per message",true);
+}
 // ---------------------------------------------------------------- run
 let failure;
 try {
   await bootGateway("first start");
-  if (PHASE === "baseline") await scenarioReconnect({ patched: false });
+  if (gapTest) await scenarioGap();
+  else if (PHASE === "baseline") await scenarioReconnect({ patched: false });
   else if (PHASE === "reconnect") await scenarioReconnect({ patched: true });
   else if (PHASE === "stall") await scenarioStall();
   else if (PHASE === "restart") await scenarioRestart();
@@ -573,6 +680,7 @@ evidence.replies = Object.fromEntries([...new Set(fake.replies.map((r) => r.to))
 evidence.catchupLog = logMatches(/ingress catch-up|dropping Feishu re-push/u).slice(0, 40).map((l) => redact(l.slice(14)));
 evidence.errorsLog = logMatches(/feishu.*(error|failed)/iu).slice(-15).map((l) => redact(l.slice(14)));
 evidence.turnErrorLog = logMatches(/outcome=error|FailoverError|No API key|api key|401|403|rate limit|model.*(error|failed)|embedded.*(error|failed)/iu).filter((l) => !/card-phase/u.test(l)).slice(0, 12).map((l) => redact(l.slice(14)).slice(0, 600));
+if(gapTest) evidence.trace=logMatches(/firsttext-e2e|feishu\[|standin|admission|ingress|chat.completions/iu).slice(-28).map(l=>redact(l).slice(0,340));
 evidence.failure = failure ?? null;
 evidence.ok = !failure && evidence.checks.length > 0 && evidence.checks.every((c) => c.ok);
 console.log(JSON.stringify(evidence, null, 1));
