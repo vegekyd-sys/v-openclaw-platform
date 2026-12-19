@@ -1,0 +1,24 @@
+{
+  "tools": [
+    {
+      "name": "map",
+      "label": "Map",
+      "description": "高德地图（中国大陆）。find：找地方（餐厅、咖啡、酒店）；locate：认一个地名；route：查路线。用户说“我附近”就不填 near/from；不知道位置时会返回 missing:location，请用户说个地名。地名带城市。结果里的 id 可直接当 route 的 to。",
+      "parameters": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": ["action"],
+        "properties": {
+          "action": { "type": "string", "enum": ["find", "locate", "route"] },
+          "query": { "type": "string", "description": "find：找什么，如 川菜、咖啡" },
+          "near": { "type": "string", "description": "find：在哪附近（带城市）；“我附近”就不填" },
+          "name": { "type": "string", "description": "locate：地名" },
+          "from": { "type": "string", "description": "route：起点；不填是用户现在的位置" },
+          "to": { "type": "string", "description": "route：终点地名，或 find 结果的 id" },
+          "mode": { "type": "string", "enum": ["walking", "bicycling", "driving", "transit"], "description": "route：不填按距离选" },
+          "region": { "type": "string", "description": "城市，可不填" }
+        }
+      }
+    }
+  ]
+}
