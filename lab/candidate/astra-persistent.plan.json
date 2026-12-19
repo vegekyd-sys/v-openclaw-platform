@@ -1,0 +1,22 @@
+{
+  "support": [
+    "lab/candidate/astra-persistent.mjs",
+    "lab/candidate/inter-session-support.mjs",
+    "lab/candidate/inter-session-workspace.mjs",
+    "lab/candidate/lark-cli-shim/lark-cli",
+    "lab/candidate/feishu-fake-open-api.mjs",
+    "lab/candidate/feishu-no-live.cjs",
+    "lab/release-files/astra-persistent/patch.mjs",
+    "lab/candidate/astra-fixture.mjs"
+  ],
+  "command": [
+    "/opt/vlab/node-v22.23.1-linux-x64/bin/node",
+    "lab/candidate/astra-persistent.mjs"
+  ],
+  "env": {
+    "ISC_FEISHU_MODE": "mock",
+    "ASTRA_FIXTURE": "1"
+  },
+  "timeoutSeconds": 330,
+  "user": "lab-db91-parity"
+}
