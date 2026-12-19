@@ -147,9 +147,27 @@ test("a personal phone task reads the facts without speaking Poki's protocol hea
   text = "answer (action): 还未完成。无法确认重新锁屏。";
   const incomplete = await check();
   assert.equal(incomplete.structuredContent.state, "not_done");
-  assert.equal(incomplete.structuredContent.text, "还未完成。无法确认重新锁屏。");
+  assert.equal(incomplete.structuredContent.text, "部分操作可能已生效，请先核对，避免重复执行。还未完成。无法确认重新锁屏。");
   state = "working";
   assert.equal((await check()).structuredContent.text, text);
   state = "done";
   assert.equal((await mcp.call("ask_poki", {check:true,details:true})).structuredContent.text, text);
+});
+
+test("partial device effects keep the negative verdict, preserve the facts and never cause a second write", async t => {
+  let text;
+  const e = await entry(t, ({operation}) => ({version: 1, operation, status: "ok", result: {taskId: "sample", state: "not_done", text}}));
+  const mcp = await mcpFrom(APP, {env: e.env});
+  t.after(() => mcp.close());
+  const run = async value => {
+    text = value;
+    return (await mcp.call("ask_poki", {holder: "voice", details: true, check: true, taskId: "sample"})).structuredContent;
+  };
+  for (const facts of ["新备忘录: 测试笔记", "进度: 00:08，已暂停"]) {
+    const reply = await run("answer (action): " + facts);
+    assert.equal(reply.state, "not_done");
+    assert.equal(reply.text, "部分操作可能已生效，请先核对，避免重复执行。" + facts);
+  }
+  assert.equal((await run("屏幕锁定，尚未开始。")).text, "屏幕锁定，尚未开始。");
+  assert.deepEqual(e.seen.map(a => a.operation), Array(3).fill("iphone.taskStatus"));
 });

@@ -39,6 +39,9 @@ function decodeTaskReply(body) {
     text = snapshot.state === "done" ? "手机已完成操作，未返回具体读数。" : "手机任务未完成。";
   }
   if (text === snapshot.text) return body;
+  // A title or progress can accompany a negative verdict even after a write
+  // or playback. Preserve that verdict and never imply that a retry is safe.
+  if (snapshot.state === "not_done") text = "部分操作可能已生效，请先核对，避免重复执行。" + text;
   return { ...body, result: { ...snapshot, text } };
 }
 
