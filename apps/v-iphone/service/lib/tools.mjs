@@ -40,6 +40,11 @@ export function iphoneOperation(operation, args = {}) {
     if (!Array.isArray(args.actions) || args.actions.length > 20 || (!args.actions.length && args.finish !== true) || typeof args.intent !== 'string' || !args.intent.trim() || args.intent.length > 200) throw Error('iphone.do takes actions (1 to 20, or none with finish) and an intent');
     return ['do', {actions: args.actions, intent: args.intent.trim(), finish: args.finish === true}];
   }
+  if (operation === 'iphone.delegate') {
+    if (Object.keys(args).length !== 1 || typeof args.task !== 'string' || !args.task.trim() || args.task.length > 1000)
+      throw Error('iphone.delegate requires one complete task');
+    return ['delegate', {task: args.task.trim()}];
+  }
   if (operation === 'iphone.ask') {
     if (args.check === true) return ['ask', {check: true}];
     if (typeof args.task !== 'string' || !args.task.trim() || args.task.length > 1000) throw Error('iphone.ask takes a task (at most 1000 characters) or check: true');

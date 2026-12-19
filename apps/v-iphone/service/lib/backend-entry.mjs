@@ -88,6 +88,17 @@ export function createIphoneBackendEntry({operator, token, maxBody = 32_000} = {
       if (callOnly.includes(operation) && holder !== 'voice') return reply(res, 400, {error: `${operation} is for a live call (holder "voice"); text V uses iphone.ask`});
       let parsed;
       try { parsed = iphoneOperation(operation, args); } catch (error) { return reply(res, 400, {error: String(error?.message ?? error)}); }
+      if (parsed[0] === 'delegate') {
+        if (holder !== undefined) return reply(res, 400, {error: 'Use iphone.task for a live call'});
+        // One bounded operation owns the phone through the terminal answer.
+        // Losing a chat connection cannot release the lock on a running action.
+        // No taskId, approval ID, polling API or two-minute gesture lease for chat.
+        const outcome = await operator.run('task', parsed[1], {});
+        if (res.destroyed) return;
+        const status = outcome.status === 'done' ? 'ok' : outcome.status;
+        const result = {state: outcome.status, text: outcome.result ?? outcome.message ?? '', ms: outcome.ms};
+        return reply(res, 200, {version: 1, operation, status, result});
+      }
       // A live call's task: answered at once (working + taskId), then polled; never waits on the phone here.
       if (parsed[0] === 'task') {
         const started = operator.startTask(parsed[1].task);

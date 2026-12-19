@@ -44,6 +44,11 @@ async function loadCore(version) {
 }
 
 export async function createIphoneMcp({ env = process.env, clientFactory = null, notify = () => {}, watchMs = 1000 } = {}) {
+  // A personal chat agent only needs to hand over a whole task. No raw screen,
+  // gesture or skill tools in this profile, even for tools/call by name.
+  const profile = env.V_IPHONE_TOOL_PROFILE ?? "full";
+  if (!["full", "handoff"].includes(profile)) throw Error("Unknown V_IPHONE_TOOL_PROFILE");
+  const handoff = profile === "handoff";
   let core = await loadCore(stamp());
   let client = null;
   const config = { endpoint: env.V_IPHONE_ENDPOINT || "", tokenFile: env.V_IPHONE_TOKEN_FILE || "", timeoutMs: Number(env.V_IPHONE_TIMEOUT_MS) > 0 ? Number(env.V_IPHONE_TIMEOUT_MS) : 330_000 };
@@ -60,8 +65,9 @@ export async function createIphoneMcp({ env = process.env, clientFactory = null,
   const timer = watchMs > 0 ? setInterval(() => void reloadIfChanged(), watchMs) : null;
   timer?.unref?.();
 
-  const toolList = () => core.tools.TOOL_NAMES.map((name) => {
-    const def = core.tools.TOOL_DEFINITIONS[name];
+  const names = () => handoff ? ["iphone_ask_poki"] : core.tools.TOOL_NAMES;
+  const toolList = () => names().map((name) => {
+    const def = handoff ? core.tools.HANDOFF_TOOL : core.tools.TOOL_DEFINITIONS[name];
     return { name: name.slice(PREFIX.length), title: def.label, description: def.description, inputSchema: def.parameters };
   });
 
@@ -71,10 +77,16 @@ export async function createIphoneMcp({ env = process.env, clientFactory = null,
     const holder = params.holder === "voice" ? "voice" : null;
     const wantDetails = params.details === true;
     for (const k of DIRECT_ONLY) delete params[k];
-    if (!core.tools.TOOL_NAMES.includes(full)) return { content: [{ type: "text", text: `没有这个工具：${String(name).slice(0, 40)}` }], isError: true };
+    if (!names().includes(full)) return { content: [{ type: "text", text: `没有这个工具：${String(name).slice(0, 40)}` }], isError: true };
     let operation, opArgs;
     try {
-      [operation, opArgs] = core.tools.operationFor(full, holder ? { ...params, holder } : params);
+      if (handoff && !holder) {
+        if (Object.keys(params).some(key => key !== "task")) throw Error("Expected only a single phone task.");
+        [, opArgs] = core.tools.operationFor(full, params);
+        operation = "iphone.delegate";
+      } else {
+        [operation, opArgs] = core.tools.operationFor(full, holder ? { ...params, holder } : params);
+      }
     } catch (error) {
       return { content: [{ type: "text", text: String(error?.message ?? error) }], isError: true };
     }
@@ -83,7 +95,7 @@ export async function createIphoneMcp({ env = process.env, clientFactory = null,
       body = await getClient().request(operation, opArgs, holder ? { holder } : {});
     } catch (error) {
       if (!(error instanceof core.client.IphoneEntryError)) return { content: [{ type: "text", text: "status: failed\nThe iPhone tool failed." }], isError: true };
-      body = { status: error.code, result: { message: error.message } };
+      body = { operation, status: error.code, result: { message: error.message } };
     }
     const text = core.tools.formatAnswer(body);
     const out = { content: [{ type: "text", text }] };

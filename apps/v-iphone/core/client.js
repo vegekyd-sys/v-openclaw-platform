@@ -32,7 +32,9 @@ function readToken(file) {
 // boundary, leaving the status, raw backend tools and user-provided facts alone.
 function decodeTaskReply(body) {
   const snapshot = body.result;
-  if (body.status !== "ok" || !["done", "not_done"].includes(snapshot?.state) || typeof snapshot.text !== "string") return body;
+  const partial = body.operation === "iphone.delegate" && body.status === "not_done";
+  if (body.status !== "ok" && !partial) return body;
+  if (!["done", "not_done"].includes(snapshot?.state) || typeof snapshot.text !== "string") return body;
   const prefix = /^(?:answer \((?:action|field|list)\)|details):[ \t]+/u;
   let text = snapshot.text.replace(prefix, "");
   if ((text !== snapshot.text && !text.trim()) || /^answer \((?:action|field|list)\)$/u.test(snapshot.text)) {
@@ -83,7 +85,8 @@ export function createIphoneClient({ endpoint, tokenFile, timeoutMs = 90_000, fe
       if (res.status === 401 || res.status === 403) throw new IphoneEntryError("unauthorized", "The v-iphone service refused this host's token.");
       if (res.status === 400) throw new IphoneEntryError("invalid", String(body?.error ?? "Invalid iPhone request"));
       if (!res.ok || !body || typeof body !== "object") throw new IphoneEntryError("failed", `The v-iphone service answered HTTP ${res.status}.`);
-      return holder === "voice" && operation === "iphone.taskStatus" ? decodeTaskReply(body) : body;
+      const voiceStatus = holder === "voice" && operation === "iphone.taskStatus";
+      return voiceStatus || operation === "iphone.delegate" ? decodeTaskReply(body) : body;
     },
   };
 }

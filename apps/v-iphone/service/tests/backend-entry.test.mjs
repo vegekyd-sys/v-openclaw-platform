@@ -299,3 +299,21 @@ test('a polled task says when an approval waits on the phone, with ids and count
   operator.cancelTask(third.taskId);
   await until(s => s.taskId === third.taskId && s.state !== 'working');
 });
+
+test('one delegated chat task waits for the phone, checks once and immediately frees the phone for voice',async t=>{
+  const h=await setup(t);
+  const request={operation:'iphone.delegate',args:{task:'读出亮度'}};
+  assert.equal((await h.post({...request,holder:'voice'})).status,400);
+  for(const args of [{},{task:'  '},{task:'x',check:true},{task:'z'.repeat(1001)}]){
+    assert.equal((await h.post({...request,args})).status,400);
+  }
+  assert.equal(h.calls.length,0);
+  const response=await h.post(request);
+  assert.equal(response.body.status,'ok');
+  assert.equal(response.body.result.state,'done');
+  assert.equal(response.body.result.text,'亮度 40%');
+  assert.equal(response.body.result.taskId,undefined);
+  assert.deepEqual(h.calls.filter(c=>c.name==='ask_poki').map(c=>c.arguments),[request.args,{check:true}]);
+  const voice=await h.post({operation:'iphone.task',holder:'voice',args:{task:'接着看'}});
+  assert.equal(voice.body.status,'working');
+});

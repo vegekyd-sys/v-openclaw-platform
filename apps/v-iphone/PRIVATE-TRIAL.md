@@ -33,3 +33,24 @@ node --test lab/candidate/iphone-owner-dm.test.mjs apps/v-iphone/service/tests/*
 分别记录飞书发出、候选收到、工具提交、Poki 执行、原私聊可见回执。语音另记语音结束、任务接受、手机终态与语音播报。绑定成功只证明身份和连通性。单测、合成通话、本人 iPhone 实际通话需要分开记录。
 
 锁屏任务须有独立的 iOS 状态读回、真实操作证据与最终锁定状态。若系统未确认解锁，停止测试，保留设备保护。不得把收到任务、模型回复、手动亮屏或手动重发记作锁屏完成。
+
+## 让一轮飞书对话只产生一个回答
+
+独立试用期间，共享机器人与私有收件进程会分别处理同一条消息。私有收件只保证自己不重复派单，无法阻止共享机器人单独回复。下面的方案把手机工具直接提供给处理消息的那个 VLab 会话。只在隔离环境演练，不能和原收件进程同时向同一部手机下发。
+
+- 给专用节点的 iPhone MCP 进程设置 `V_IPHONE_TOOL_PROFILE=handoff`。模型只看到 `iphone_ask_poki({task})`，无需用户输入前缀或模型查询进度。工具内部的 `iphone.delegate` 等待手机答复，保留未完成状态。飞书任务结束后语音可以立即接手。默认的四工具模式不变。
+- 在 Gateway 和 Worker 的 `v-node-tool-guard` 中指定本人、`ownerOnly` 的 `iphone_*`、`sessionLimits` 的精确本人私聊键和 `directOnlyArgs` 的 `holder`、`details`。每条匹配的会话限制都要满足，操作者凭据也不能跨会话调用。模型调用仍须通过本人校验。语音服务在同一个私聊身份下用直接调用取得任务编号和状态。
+- 可选地用 `lab/patch-feishu-iphone-reply.mjs` 的 `patchFeishuIphoneReply` 处理对应版本的飞书 dispatcher，并在私有环境设置 `OPENCLAW_FEISHU_IPHONE_DM` 为上面同一个完整会话键。只在该私聊实际开始手机工具且没有发出预览时，使用普通飞书消息。保留已开始的卡片、其他人的聊天和普通问答。此选项只管展示，不授予任何权限。
+- 在本人手机确认过结果之前，不要自动重发未完成的记录、播放等操作。已有卡片时沿用原来的完结逻辑，以免多出第二条回复。
+
+在本任务 worktree 中可运行以下隔离测试。它用真实 VLab 对话模型、独立 Gateway、模拟飞书和模拟手机，既不登录真实机器人也不连接本人的 iPhone。
+
+```sh
+node --test apps/v-iphone/service/tests/*.test.mjs apps/v-iphone/tests/*.test.mjs \
+  apps/v-node-tool-guard/plugin/tests/*.test.* lab/candidate/iphone-owner-dm.test.mjs \
+  lab/feishu-iphone-reply.test.mjs
+node /Users/tianyicai/vlab-dev/lab/vlab.mjs candidate --repo "$PWD" \
+  --owner "$THREAD_ID" --plan "$PWD/lab/candidate/v-iphone-natural-vds.plan.json"
+```
+
+共享环境接入还要单独验收。先确认负责人和授权，保留私有语音服务和已绑定设备，暂停独立收件并排空在途任务。复用同一部手机、同一个任务锁，避免再建手机连接。先验证本人、群聊、普通对话和语音间的隔离，再按授权做真实私聊的收件、手机执行和可见回复验证。回退时确认共享路径不再派单，原收件进程必须从当前时间开始，不追补停用期间的消息。

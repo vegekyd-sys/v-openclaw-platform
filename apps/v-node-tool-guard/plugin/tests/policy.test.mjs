@@ -84,3 +84,27 @@ test("Public voice visitors get no node tool, direct or not, unless publicVisito
   // Not a node tool: not the guard's business.
   assert.equal(decideCall({ toolName: "read", toolCallId: "call_1", sessionKey: visitor }, policy, nodes), null);
 });
+
+test("a phone can be restricted to one authenticated owner DM for both model and direct calls", () => {
+  const sessionKey="agent:makaron:feishu:direct:ou_owner";
+  const policy=mergePolicy({owners,ownerOnly:["iphone_*"],sessionLimits:{"iphone_*":[sessionKey]}},
+    {directOnlyArgs:{"iphone_*":["holder","details"]}});
+  const base={toolName:"iphone_ask_poki",toolCallId:"call_1",requester:owner,sessionKey};
+  const decide=(p,config=policy)=>decideCall({...base,...p},config,nodes);
+  assert.equal(decide({}).allowed,true);
+  assert.equal(decide({requester:stranger}).allowed,false);
+  assert.equal(decide({params:{holder:"voice"}}).allowed,false);
+  assert.equal(decide({toolCallId:"rpc-agent-1",params:{holder:"voice"}}).allowed,true);
+  for(const key of [undefined,"","agent:makaron:feishu:group:chat","agent:makaron:feishu:direct:ou_other",sessionKey+":thread:x"]){
+    for(const toolCallId of ["call_1","rpc-agent-1"])assert.equal(decide({sessionKey:key,toolCallId}).allowed,false);
+  }
+  for(const invalid of [null,[],[""],"bogus",["*"]]){
+    const narrow=mergePolicy({owners,sessionLimits:{"iphone_*":[sessionKey]}},{sessionLimits:{"iphone_*":invalid}});
+    assert.equal(decide({},narrow).allowed,false);
+  }
+  const publicFile=mergePolicy({owners,sessionLimits:{"iphone_*":[sessionKey]}},{public:["*"]});
+  assert.equal(decide({requester:stranger},publicFile).allowed,false);
+  assert.equal(decide({requester:null},publicFile).allowed,false);
+  assert.equal(decide({sessionKey:sessionKey+":other"},publicFile).allowed,false);
+  assert.equal(decide({toolName:"v_map",sessionKey:"elsewhere"}).allowed,true);
+});

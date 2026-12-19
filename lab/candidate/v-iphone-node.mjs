@@ -31,8 +31,10 @@ const { OWNER, ROOMS, SECOND_USER, dmKey, groupKey, sleep, redact } = S;
 const HARNESS = process.env.IPH_HARNESS ?? "worker";
 assert(["worker", "vds", "vcodex"].includes(HARNESS), `unknown IPH_HARNESS ${HARNESS}`);
 const PROBE = process.env.IPH_PROBE === "1";
+const NATURAL = process.env.IPH_NATURAL === "1";
+if (NATURAL) assert(!PROBE && HARNESS === "vds" && process.env.ISC_FEISHU_MODE === "mock");
 const SERVER = "iphone";
-const TOOLS = ["look", "do", "skills", "ask_poki"].map((t) => `${SERVER}_${t}`);
+const TOOLS = (NATURAL ? ["ask_poki"] : ["look", "do", "skills", "ask_poki"]).map((t) => `${SERVER}_${t}`);
 const summary = { kind: "v-iphone-node", harness: HARNESS, probe: PROBE, startedAt: new Date().toISOString(), notes: [], turns: {} };
 const sha = (b) => crypto.createHash("sha256").update(b).digest("hex");
 
@@ -63,6 +65,13 @@ const policyFile = path.join(zr, "node-tool-policy.json");
 // Owner only is the default for node tools; the voice service's own arguments are direct-only.
 fs.writeFileSync(policyFile, JSON.stringify({ directOnlyArgs: { "iphone_*": ["holder", "details"] } }, null, 2));
 const guardEntry = { enabled: true, config: { owners: [`feishu:${OWNER}`], policyFile, allNodeTools: true } };
+if (NATURAL) {
+  Object.assign(guardEntry.config, {
+    ownerOnly: ["iphone_*"],
+    directOnlyArgs: { "iphone_*": ["holder", "details"] },
+    sessionLimits: { "iphone_*": [dmKey()] },
+  });
+}
 function wire(cfg) {
   cfg.plugins ??= {};
   cfg.plugins.load ??= {};
@@ -73,6 +82,20 @@ function wire(cfg) {
 }
 const config = JSON.parse(fs.readFileSync(cand.configPath, "utf8"));
 wire(config);
+// Use the regular account settings. Apply the presentation change only to
+// the test runtime's private monitor copy and precisely one direct session.
+if (NATURAL) {
+  assert(cand.fake, "Natural chat must stay on the isolated Feishu simulator");
+  const { patchFeishuIphoneReply } = await import("../patch-feishu-iphone-reply.mjs");
+  const dir = config.plugins.load.paths.find(p => p.endsWith("/@openclaw/feishu"));
+  const monitor = fs.realpathSync(path.join(dir, "dist", "monitor.account-WFdlCDhR.js"));
+  assert(monitor.startsWith(fs.realpathSync(runtime) + path.sep), "monitor escaped private copy");
+  const source = patchFeishuIphoneReply(fs.readFileSync(monitor, "utf8"));
+  fs.writeFileSync(monitor + ".iphone", source, { flag: "wx" });
+  fs.renameSync(monitor + ".iphone", monitor);
+  summary.files.phonePresentation = sha(source).slice(0, 16);
+  cand.env.OPENCLAW_FEISHU_IPHONE_DM = dmKey();
+}
 config.gateway.nodes = { ...(config.gateway.nodes ?? {}), pairing: { ...(config.gateway.nodes?.pairing ?? {}), sshVerify: false, autoApproveCidrs: ["127.0.0.1/32", "::1/128"] } };
 let modelOverride = null;
 if (HARNESS === "vcodex") {
@@ -171,6 +194,10 @@ function answer({ name, arguments: args = {} }) {
   }
   if (name === "ask_poki") {
     if (!args.check) { lastTask = String(args.task ?? ""); voiceStatusReads = 0; return "working: started"; }
+    if (NATURAL && lastTask.includes("备忘录")) {
+      return "result: not done: 保存结果未知\nanswer (field): 已出现标题「明天九点去跑步」，未确认保存。";
+    }
+    if (NATURAL) return 'result: done: 正在播放\nanswer (field): 歌名: 星光'+N.ask+'; 歌手: 周杰伦; 状态: 正在播放';
     if (voiceTask && voiceStatusReads < 4) { return new Promise((r) => setTimeout(() => r("working: still"), 1000)); }
     return voiceTask ? `result: done: 调好了\n答案 ${N.voice}\nPoki said: 好了` : `result: done: 读完了\n答案 ${N.ask}\nPoki said: 今天的待办已读出`;
   }
@@ -220,7 +247,7 @@ async function redial() {
 const nodeConfigPath = path.join(zr, "node-openclaw.json");
 const iphoneServer = {
   enabled: true, transport: "stdio", command: process.execPath, args: [path.join(app, "mcp", "server.mjs")],
-  env: { V_IPHONE_ENDPOINT: endpoint, V_IPHONE_TOKEN_FILE: tokenFile },
+  env: { V_IPHONE_ENDPOINT: endpoint, V_IPHONE_TOKEN_FILE: tokenFile, ...(NATURAL ? { V_IPHONE_TOOL_PROFILE: "handoff" } : {}) },
   connectionTimeoutMs: 10_000, requestTimeoutMs: 330_000,
 };
 fs.writeFileSync(nodeConfigPath, JSON.stringify({ browser: { enabled: false }, nodeHost: { browserProxy: { enabled: false }, mcp: { servers: { [SERVER]: iphoneServer } } } }, null, 2), { mode: 0o600 });
@@ -297,23 +324,8 @@ async function invoke(name, args, { sessionKey = dmKey(), timeoutMs = 120_000 } 
 const samePid = (pid) => cand.gateway.pid === pid && cand.gateway.exitCode === null;
 
 let gatewayPid = null;
-try {
-  startService();
-  await S.until(async () => serviceLines.some((l) => l.includes("iphone.listen")), { timeoutMs: 15_000, intervalMs: 100, label: "v-iphone service listening" });
-  await redial();
-  assert.equal(phoneConnects, 1, "the fake phone did not reach the service");
-
-  const started = await cand.start();
-  gatewayPid = started.pid;
-  summary.gateway = { readyMs: started.readyMs, pid: started.pid };
-  summary.guardLoaded = cand.logSince(0, /v-node-tool-guard: registered/u, 4);
-  const model = modelOverride ?? cand.model;
-  for (const key of [dmKey(), groupKey(ROOMS[0])]) summary.notes.push(JSON.stringify(await cand.ensureSession(key, { model })));
-
-  let t0 = Date.now();
-  startNode();
-  summary.nodeUp = await waitTools((t) => TOOLS.every((n) => t.has(n)), t0, "node start", 240_000);
-
+async function testFullToolSet() {
+  let t0;
   // ---------------------------------------------------------------- owner, DM
   {
     const mark = cand.mark();
@@ -495,6 +507,30 @@ try {
   const s = summary.turns.stranger;
   assert.equal(s.phoneCallsDuringTurn, 0, "stranger: the phone was reached");
   assert(s.guardRefused.length > 0, `stranger: the guard did not refuse: ${s.reply} ${JSON.stringify(s.toolResults)}`);
+}
+
+try {
+  startService();
+  await S.until(async () => serviceLines.some((l) => l.includes("iphone.listen")), { timeoutMs: 15_000, intervalMs: 100, label: "v-iphone service listening" });
+  await redial();
+  assert.equal(phoneConnects, 1, "the fake phone did not reach the service");
+
+  const started = await cand.start();
+  gatewayPid = started.pid;
+  summary.gateway = { readyMs: started.readyMs, pid: started.pid };
+  summary.guardLoaded = cand.logSince(0, /v-node-tool-guard: registered/u, 4);
+  const model = modelOverride ?? cand.model;
+  for (const key of [dmKey(), groupKey(ROOMS[0])]) summary.notes.push(JSON.stringify(await cand.ensureSession(key, { model })));
+
+  const t0 = Date.now();
+  startNode();
+  summary.nodeUp = await waitTools((t) => TOOLS.every((n) => t.has(n)), t0, "node start", 240_000);
+
+  if (NATURAL) {
+    assert(cand.fake, "Never run this scenario with a real bot");
+    const {testNaturalChat} = await import("./iphone-natural-chat.mjs");
+    await testNaturalChat({cand, summary, phoneCalls, answer: N.ask, waitReply, invoke});
+  } else await testFullToolSet();
   summary.gatewayPidSameThroughout = samePid(gatewayPid);
   assert.ok(summary.gatewayPidSameThroughout, "the Gateway restarted during the run");
   summary.verdict = "pass";

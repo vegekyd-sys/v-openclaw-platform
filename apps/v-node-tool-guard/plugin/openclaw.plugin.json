@@ -11,6 +11,7 @@
     "required": ["owners"],
     "properties": {
       "owners": { "type": "array", "minItems": 1, "items": { "type": "string" } },
+      "sessionLimits": { "type": "object", "additionalProperties": { "type": "array", "items": { "type": "string" } } },
       "policyFile": { "type": "string" },
       "allNodeTools": { "type": "boolean" },
       "ownerOnly": { "type": "array", "items": { "type": "string" } },

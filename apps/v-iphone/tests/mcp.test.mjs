@@ -171,3 +171,44 @@ test("partial device effects keep the negative verdict, preserve the facts and n
   assert.equal((await run("屏幕锁定，尚未开始。")).text, "屏幕锁定，尚未开始。");
   assert.deepEqual(e.seen.map(a => a.operation), Array(3).fill("iphone.taskStatus"));
 });
+
+test("chat handoff exposes just one task, raw tools fail even when invoked directly; voice still polls by ID", async t => {
+  const e=await entry(t,b=>({version:1,operation:b.operation,status:"ok",
+    result:{state:"done",text:"answer (field): 5,551",ms:100,taskId:"t123"}}));
+  const mcp=await mcpFrom(APP,{env:{...e.env,V_IPHONE_TOOL_PROFILE:"handoff"}});
+  t.after(()=>mcp.close());
+  const list=await mcp.handle({jsonrpc:"2.0",id:1,method:"tools/list",params:{}});
+  assert.deepEqual(list.result.tools.map(t=>t.name),["ask_poki"]);
+  assert.deepEqual(Object.keys(list.result.tools[0].inputSchema.properties),["task"]);
+  for(const [name,params] of [["look",{}],["skills",{action:"list"}],["do",{actions:[{tap:2}],intent:"play"}],
+    ["ask_poki",{check:true}],["ask_poki",{task:"x",cancel:true}],["ask_poki",{task:""}]]){
+    assert.equal((await mcp.call(name,params)).isError,true);
+  }
+  assert.equal(e.seen.length,0);
+  const done=await mcp.call("ask_poki",{task:"打开计算器"});
+  assert.match(done.content[0].text,/5,551/);
+  assert.doesNotMatch(done.content[0].text,/answer \(field\)|t123/u);
+  assert.deepEqual(e.seen[0],{operation:"iphone.delegate",args:{task:"打开计算器"}});
+  const status=await mcp.call("ask_poki",{holder:"voice",details:true,check:true,taskId:"t123"});
+  assert.equal(status.structuredContent.state,"done");
+  assert.equal(e.seen[1].operation,"iphone.taskStatus");
+  await assert.rejects(mcpFrom(APP,{env:{...e.env,V_IPHONE_TOOL_PROFILE:"typo"}}),/Unknown V_IPHONE_TOOL_PROFILE/);
+});
+
+test("chat avoids replay or raw control hints on partial outcomes or a lost phone", async t => {
+  let status = "not_done";
+  const e = await entry(t, b => ({
+    version: 1, operation: b.operation, status,
+    result: { state: status, text: status === "not_done" ? "answer (field): 新备忘录已出现" : "连接中断" },
+  }));
+  const mcp = await mcpFrom(APP, { env: { ...e.env, V_IPHONE_TOOL_PROFILE: "handoff" } });
+  t.after(() => mcp.close());
+  for (status of ["not_done", "unknown", "still_working", "busy"]) {
+    const answer = (await mcp.call("ask_poki", {task:"帮我记下明早开会"})).content[0].text;
+    assert.ok(answer.includes("status: " + status));
+    assert.match(answer, /不要再次提交/u);
+    assert.doesNotMatch(answer, /iphone_look|check|answer \(field\)/u);
+    if (status === "not_done") assert.match(answer, /部分操作可能已生效.*新备忘录已出现/u);
+  }
+  assert.deepEqual(e.seen.map(b => b.operation), Array(4).fill("iphone.delegate"));
+});

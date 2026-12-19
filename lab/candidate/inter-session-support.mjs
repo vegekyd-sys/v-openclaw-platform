@@ -537,7 +537,8 @@ export class Candidate {
    * chatType "p2p" | "group". Without messageId a made-up om_ id is used (fine in a DM: replies there
    * never quote the message).
    */
-  async inject({ chatId, chatType, sender = OWNER, text, messageId, mentionBot = false }) {
+  async inject({ chatId, chatType, sender = OWNER, text, messageId, mentionBot = false, post }) {
+    if (post) assert(this.fake && !mentionBot && !text, "post fixtures require the local mock");
     this.eventSeq += 1;
     const id = messageId ?? `om_isce2e_${Date.now().toString(36)}_${this.eventSeq}_${crypto.randomBytes(3).toString("hex")}`;
     const mentions = [];
@@ -553,7 +554,7 @@ export class Candidate {
       header: { event_id: crypto.randomUUID().replaceAll("-", ""), token: this.webhook.token, create_time: String(now), event_type: "im.message.receive_v1", tenant_key: TENANT_KEY, app_id: this.feishu.appId },
       event: {
         sender: { sender_id: { open_id: sender }, sender_type: "user", tenant_key: TENANT_KEY },
-        message: { message_id: id, chat_id: chatId, chat_type: chatType, message_type: "text", content: JSON.stringify({ text: content }), create_time: String(now), ...(mentions.length ? { mentions } : {}) },
+        message: { message_id: id, chat_id: chatId, chat_type: chatType, message_type: post ? "post" : "text", content: JSON.stringify(post ?? { text: content }), create_time: String(now), ...(mentions.length ? { mentions } : {}) },
       },
     };
     const iv = crypto.randomBytes(16);
