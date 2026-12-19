@@ -122,3 +122,34 @@ test("updating the tool definitions takes effect without a restart and tells the
   // Calls after the update still work (the client was rebuilt from the new core).
   assert.match((await mcp.call("look", {})).content[0].text, /^status: ok/u);
 });
+
+test("a personal phone task reads the facts without speaking Poki's protocol heading", async (t) => {
+  let text, state = "done";
+  const e = await entry(t, ({operation}) => ({version: 1, operation, status: "ok", result: {taskId: "test", state, text, steps: 4}}));
+  const mcp = await mcpFrom(APP, {env: e.env});
+  t.after(() => mcp.close());
+  const check = () => mcp.call("ask_poki", {holder: "voice", details: true, check: true, taskId: "test"});
+  for (const [raw, expected] of [
+    ["answer (action): 温度: 2°C; 计算器: 2 × 2 = 4", "温度: 2°C; 计算器: 2 × 2 = 4"],
+    ["answer (field): 屏幕显示: 97", "屏幕显示: 97"],
+    ["answer (list): 标题: A; 第二行: answer (list): B", "标题: A; 第二行: answer (list): B"],
+    ["details: 播放中: 示例歌曲", "播放中: 示例歌曲"],
+    ["answer (action)", "手机已完成操作，未返回具体读数。"],
+    ["answer (unknown): 文本", "answer (unknown): 文本"],
+    ["备注: answer (field): 原文", "备注: answer (field): 原文"],
+  ]) {
+    text = raw;
+    const answer = await check();
+    assert.deepEqual([answer.structuredContent.text,answer.structuredContent.state,answer.structuredContent.steps], [expected,"done",4]);
+    assert.equal(answer.content[0].text, "status: ok\n" + expected);
+  }
+  state = "not_done";
+  text = "answer (action): 还未完成。无法确认重新锁屏。";
+  const incomplete = await check();
+  assert.equal(incomplete.structuredContent.state, "not_done");
+  assert.equal(incomplete.structuredContent.text, "还未完成。无法确认重新锁屏。");
+  state = "working";
+  assert.equal((await check()).structuredContent.text, text);
+  state = "done";
+  assert.equal((await mcp.call("ask_poki", {check:true,details:true})).structuredContent.text, text);
+});

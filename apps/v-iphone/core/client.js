@@ -26,6 +26,22 @@ function readToken(file) {
   return token;
 }
 
+// Poki emits a machine-readable heading on the second line of a handoff.
+// Task snapshots reuse that line as text. The voice caller reads it aloud and
+// the owner's DM adapter prints it verbatim. Decode the heading at the client
+// boundary, leaving the status, raw backend tools and user-provided facts alone.
+function decodeTaskReply(body) {
+  const snapshot = body.result;
+  if (body.status !== "ok" || !["done", "not_done"].includes(snapshot?.state) || typeof snapshot.text !== "string") return body;
+  const prefix = /^(?:answer \((?:action|field|list)\)|details):[ \t]+/u;
+  let text = snapshot.text.replace(prefix, "");
+  if ((text !== snapshot.text && !text.trim()) || /^answer \((?:action|field|list)\)$/u.test(snapshot.text)) {
+    text = snapshot.state === "done" ? "手机已完成操作，未返回具体读数。" : "手机任务未完成。";
+  }
+  if (text === snapshot.text) return body;
+  return { ...body, result: { ...snapshot, text } };
+}
+
 /**
  * endpoint: http://127.0.0.1:<v-iphone port>/internal/iphone-request; tokenFile: the same private file the
  * service reads (read on every call, so rotation needs no restart). fetchImpl for tests.
@@ -64,7 +80,7 @@ export function createIphoneClient({ endpoint, tokenFile, timeoutMs = 90_000, fe
       if (res.status === 401 || res.status === 403) throw new IphoneEntryError("unauthorized", "The v-iphone service refused this host's token.");
       if (res.status === 400) throw new IphoneEntryError("invalid", String(body?.error ?? "Invalid iPhone request"));
       if (!res.ok || !body || typeof body !== "object") throw new IphoneEntryError("failed", `The v-iphone service answered HTTP ${res.status}.`);
-      return body;
+      return holder === "voice" && operation === "iphone.taskStatus" ? decodeTaskReply(body) : body;
     },
   };
 }
