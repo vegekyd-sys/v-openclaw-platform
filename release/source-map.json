@@ -3001,6 +3001,48 @@
       "sha256": "0443954ddf2f8df1e498e1e0a8c6c3d872525f88fd5b4dd910abff7ae8196f91",
       "source": "versa:a23505716c16de39ecf90fe83cf6b906d39b5180",
       "note": "cron-turn-20261218 (platform #816): key each new cron recorder once so a fallback Worker recognizes the existing CLI user row. Tianyi explicitly approved deploying these bytes while deferring the merge of openclaw-versa PR #3. The mapped commit is on the source PR branch."
+    },
+    {
+      "layer": "core",
+      "path": "directive-handling.impl-CoR1-5xR.js",
+      "sha256": "81f141dd16fcf8ad757f3d53fc72e9d466a2d145895358d1115bffa12bbdbaf6",
+      "source": "versa:81ac1380c0e33a0edc86ed89e4bfddfc0ecc11d4",
+      "note": "astra-persistent-20261220: Astra 6.3 chat commands, one-turn isolation and Codex sleep progress. Shared VLab astra-persistent-1219, dev 25e2376a."
+    },
+    {
+      "layer": "core",
+      "path": "get-reply-CqW1y05D.js",
+      "sha256": "23246a7d86d5a14513da2b8ed375f1a3931514c519611fe77053135c6113db15",
+      "source": "versa:81ac1380c0e33a0edc86ed89e4bfddfc0ecc11d4",
+      "note": "astra-persistent-20261220: Astra 6.3 chat commands, one-turn isolation and Codex sleep progress. Shared VLab astra-persistent-1219, dev 25e2376a."
+    },
+    {
+      "layer": "core",
+      "path": "thinking-DxxV8Ztb.js",
+      "sha256": "88cf3a69051d945c644f224bd9c142117c16bbfa6fa8295db630a6c37b68db41",
+      "source": "versa:81ac1380c0e33a0edc86ed89e4bfddfc0ecc11d4",
+      "note": "astra-persistent-20261220: Astra 6.3 chat commands, one-turn isolation and Codex sleep progress. Shared VLab astra-persistent-1219, dev 25e2376a."
+    },
+    {
+      "layer": "core",
+      "path": "thinking.shared-bHYuuc1L.js",
+      "sha256": "3a1bc75dbade0a0e7813729298c79ae4de9b73253c9ef3541dbab650e9acfa68",
+      "source": "versa:81ac1380c0e33a0edc86ed89e4bfddfc0ecc11d4",
+      "note": "astra-persistent-20261220: Astra 6.3 chat commands, one-turn isolation and Codex sleep progress. Shared VLab astra-persistent-1219, dev 25e2376a."
+    },
+    {
+      "layer": "codex",
+      "path": "dist/run-attempt-D1hJO4fX.js",
+      "sha256": "afa303d5897515ee65c8a42c3c5c12bf547b95eba7c305ef9863e41443eaeb72",
+      "source": "versa:81ac1380c0e33a0edc86ed89e4bfddfc0ecc11d4",
+      "note": "astra-persistent-20261220: Astra 6.3 chat commands, one-turn isolation and Codex sleep progress. Shared VLab astra-persistent-1219, dev 25e2376a."
+    },
+    {
+      "layer": "codex",
+      "path": "dist/thread-lifecycle-DAcEJ_Om.js",
+      "sha256": "b6be5bdaf8ba6a418a2213395c48c9baf927b4b4a19ebe2caa6e3af02f13892e",
+      "source": "versa:81ac1380c0e33a0edc86ed89e4bfddfc0ecc11d4",
+      "note": "astra-persistent-20261220: Astra 6.3 chat commands, one-turn isolation and Codex sleep progress. Shared VLab astra-persistent-1219, dev 25e2376a."
     }
   ]
 }
