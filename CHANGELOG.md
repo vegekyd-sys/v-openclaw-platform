@@ -9,6 +9,25 @@
 
 流程见 `docs/vlab-v-sync-flow.md`。
 
+## astra-persistent-20261220
+
+2026-12-20 CST。Astra 6.3 可在聊天中使用 Codex Persistent。发 `/astrap` 或 `/persistent` 选择当前会话，指令后带任务时只影响当轮。`/astra` 与 `/persistent off` 选择 High。`/stop` 中止当前任务。休眠时展示北京时间，提前唤醒沿用 V 的飞书插话机制。运行中的等待依赖 Gateway 在线。
+
+- 共享 VLab 的真实飞书群验收覆盖模式切换、单轮隔离、原生休眠与中断。默认 VLab 的插话排队，单群开启 V 已使用的即时插话机制后，45 秒等待在 3.395 秒时被新消息中断，原回合更新既有卡片。
+- 生产使用相同验收包 `de9ce7f15e25a8eda7f618d0184510660de2972470defbe1c8c6e9cf3b25a9ff`。未改全局模型或登录。受控重启 `20261220-002144-3c5a`，回滚目录 `/opt/v-release-backups/astra-persistent-20261220-20261219T162028`。
+- 来源为 openclaw-versa `81ac1380c0e`，平台 35 项回归、Versa 3 项专项测试通过。运行文件存档为 captured-store `42238d645ce1`。
+
+相对上一版 `cron-turn-20261218`，11 份运行目录清单中有 6 个文件变化。
+
+**经 VLab 发版 `astra-persistent-1219`**（dev `25e2376a`）
+
+- `core` directive-handling.impl-CoR1-5xR.js  6523693e → 81f141dd
+- `core` get-reply-CqW1y05D.js  d7f3d744 → 23246a7d
+- `core` thinking-DxxV8Ztb.js  128a10c2 → 88cf3a69
+- `core` thinking.shared-bHYuuc1L.js  c8d0e569 → 3a1bc75d
+- `codex` dist/run-attempt-D1hJO4fX.js  84513c81 → afa303d5
+- `codex` dist/thread-lifecycle-DAcEJ_Om.js  9a85767c → b6be5bda
+
 ## cron-turn-20261218
 
 2026-12-18 CST。Tianyi 授权发布平台 #818 和 #816，暂缓 #817 和源码仓库的合并。#816 的源码仍在 openclaw-versa #3，source-map 保留提交 `a23505716c16`。
