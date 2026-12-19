@@ -1,0 +1,14 @@
+{
+  "rev": "0.1.0-0714592e",
+  "stagedAt": "2026-12-07T19:05:07.114Z",
+  "source": "/tmp/v-map-src-a201cf3ed04d5f91aa01e431c1d7c28600a8c337/v-map",
+  "files": {
+    "impl/amap.mjs": "7bd381af0df57293ef7236817cbf0b0f017bc2c531f1e26af700731faeff398d",
+    "impl/card-tool.mjs": "507d452ec4499f43a0e357c2b2448327c6f0ed4305be19e634355154634340c1",
+    "impl/cards.mjs": "ca2072fc86b2808e16aab7cf48dcb94e1a7a662dbe0bfb2ae4f39bce7d97412c",
+    "impl/feishu.mjs": "20671c3b714f8fc063de3202a8f090acff349c61ed2f915084d63e2319c785d3",
+    "impl/impl.mjs": "683410b6a47e438be8cbda9a005fa93b21214e7fc576daf2b21e7e8e4ba97ebb",
+    "impl/relay.mjs": "cbe99e80c45490e10f3ecb8410441e6d27a505b8814faa4dadf62cda7dc4685a",
+    "surface.json": "dffdc13ccd57923c6e78926634efd1d11e2e1718df705b02c8ef6622d8d3a224"
+  }
+}
