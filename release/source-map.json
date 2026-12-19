@@ -2403,9 +2403,9 @@
     {
       "layer": "feishu",
       "path": "dist/monitor.account-WFdlCDhR.js",
-      "sha256": "262821e83803ed0d66b1c7bcbc290ba53fd3c2b6e7ef392d9fd6f415a58c4fcc",
-      "source": "versa:557c7593ff37192c7081655db781c36135735760",
-      "note": "feishu-restart-gap-v1 (2026-12-20 candidate, not on V). Rebuild only the #415 catch-up module over 7bcef043 with lab/patch-feishu-restart-gap.mjs. Verified private text during this planned restart only. openclaw-versa#7 includes the port of #415 missing on versa/main."
+      "sha256": "ac5550813ce20a3cab207abfe0403d990e9543a9cd11b5243decb463a9f89eb2",
+      "source": "versa:683426bdee5e7fe7dae357b3ce7b81c5a1552e5f",
+      "note": "feishu-restart-gap-v1 (2026-12-20 candidate, not on V). lab/patch-feishu-restart-gap.mjs rebuilds only the #415 module with openclaw-versa#7 over the #824 production monitor 71ac5b5b (versa:7583008ac4f02de197579467f470bf78b9f3d5f9). Bounded recovery of eligible recent group and DM text after a verified planned restart."
     },
     {
       "layer": "core",

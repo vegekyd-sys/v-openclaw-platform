@@ -2422,7 +2422,7 @@ var FeishuStreamingSession = class {
 				...sendOptions.taskUuid ? {uuid:sendOptions.taskUuid} : {}
 			}
 		}), "Send card failed");
-		if (sendRes.code !== 0) throw new Error(`Send card failed: ${sendRes.msg}`);
+		if (sendRes.code !== 0) throw new Error(`Send card failed: ${sendRes.msg}`, { cause: { code: sendRes.code } });
 		messageId = sendRes.data?.message_id?.trim();
 		} catch (error) {
 			if (this.state?.cardId === cardId) this.state = null;
@@ -2907,6 +2907,17 @@ const TYPING_INDICATOR_MAX_AGE_MS = 12e4;
 const MS_EPOCH_MIN = 0xe8d4a51000;
 const STREAMING_START_FAILURE_BACKOFF_MS = 6e4;
 const NO_VISIBLE_REPLY_FALLBACK_TEXT = "⚠️ This reply completed without visible content. The turn may have been interrupted; please retry or ask me to recover from recent context.";
+// send.ts helper inlined for the 9.1 chunk boundary. Reuse the monitor's identical code set.
+function isWithdrawnReplyError(err) {
+	if (typeof err !== "object" || err === null) return false;
+	const code = err.code;
+	if (typeof code === "number" && V_INTER_SESSION_WITHDRAWN_CODES.has(code)) return true;
+	const response = err.response;
+	if (typeof response?.data?.code === "number" && V_INTER_SESSION_WITHDRAWN_CODES.has(response.data.code)) return true;
+	const cause = err.cause;
+	if (cause && cause !== err) return isWithdrawnReplyError(cause);
+	return false;
+}
 function isStreamingStartBackedOff(accountId, now = Date.now()) {
 	const backoffUntil = streamingStartBackoffUntilByAccount.get(accountId);
 	if (backoffUntil === void 0) return false;
@@ -3227,8 +3238,9 @@ function createFeishuReplyDispatcher(params) {
 		const cardId = await entry.cardId;
 		return cardId ? { cardId, note: entry.note, sequence: entry.sequence } : null;
 	};
+	let unavailableStreamingReply;
 	const startStreaming = () => {
-		if (!streamingEnabled || streamingStartPromise || streaming || isStreamingStartBackedOff(account.accountId)) return;
+		if (unavailableStreamingReply || !streamingEnabled || streamingStartPromise || streaming || isStreamingStartBackedOff(account.accountId)) return;
 		streamingStartPromise = (async () => {
 			vFirsttextMark("cardStartAtMs");
 			const creds = account.appId && account.appSecret ? {
@@ -3277,8 +3289,13 @@ function createFeishuReplyDispatcher(params) {
 				streamingStartBackoffUntilByAccount.delete(account.accountId);
 				if (!['cron-continuation','subagent-announce','queued-followup','desktop-handback'].includes(params.boundTaskPresentation?.source)) vTaskStatusAttach(params.sessionKey, session, (message) => params.runtime.log?.(`feishu[${account.accountId}] ${message}`));
 			} catch (error) {
-				rememberStreamingStartFailure(account.accountId);
-				params.runtime.error?.(`feishu[${account.accountId}]: streaming start failed; using non-streaming card fallback for ${STREAMING_START_FAILURE_BACKOFF_MS / 1e3}s: ${String(error)}`);
+				if (sendReplyToMessageId && isWithdrawnReplyError(error)) {
+					unavailableStreamingReply = new Error("Feishu streaming reply target unavailable", { cause: error });
+					params.runtime.error?.(`feishu[${account.accountId}]: streaming reply target unavailable: ${String(error)}`);
+				} else {
+					rememberStreamingStartFailure(account.accountId);
+					params.runtime.error?.(`feishu[${account.accountId}]: streaming start failed; using non-streaming card fallback for ${STREAMING_START_FAILURE_BACKOFF_MS / 1e3}s: ${String(error)}`);
+				}
 				if (streaming === session) {
 					streaming = null;
 					streamingStartPromise = null;
@@ -4002,6 +4019,7 @@ function createFeishuReplyDispatcher(params) {
 						}
 						return deferStreamingDelivery(mergeFeishuReplyDeliveryResults(deliveredResults, text), info?.kind, ownerGeneration);
 					}
+					if (unavailableStreamingReply) throw unavailableStreamingReply;
 					if (useCard) {
             if (params.boundTaskPresentation?.state?.stream?.cardId) throw Error("Owned task card is awaiting retry; refusing duplicate static fallback");
 						const cardHeader = resolveCardHeader(agentId, identity);
@@ -8871,6 +8889,7 @@ function readPushedFeishuMessage(data, encryptKey) {
       appId: text(header.app_id),
       sender: sender?.sender_type === "user" && isRecord(sender.sender_id) ? text(sender.sender_id.open_id) : void 0,
       envelope,
+      message,
       mentionOpenIds: mentions.map(
         (mention) => isRecord(mention) && isRecord(mention.id) ? text(mention.id.open_id) : void 0
       ).filter((id) => Boolean(id))
@@ -8936,15 +8955,98 @@ function restartWindow(now) {
   }
 }
 const restartKey = (id) => `v-restart:${id}`;
+const MAX_RESTART_CHATS = 32;
+function recentChats() {
+  return getFeishuRuntime().state.openKeyedStore({
+    namespace: "feishu.ingress-recent-v1",
+    maxEntries: MAX_RESTART_CHATS,
+    defaultTtlMs: CHAT_TTL_MS
+  });
+}
+function plainText(content) {
+  if (typeof content === "string")
+    try {
+      const body = JSON.parse(content);
+      if (isRecord(body) && typeof body.text === "string") return body.text.trim();
+    } catch {
+    }
+  return void 0;
+}
 function restartText(item, chat) {
-  if (!chat.peer || item.chat_id !== chat.chatId || item.sender?.id !== chat.peer || item.sender?.id_type !== "open_id" || !item.message_id?.startsWith("om_") || item.msg_type !== "text" || item.deleted !== false || item.updated !== false || item.thread_id || item.root_id || item.parent_id || item.mentions?.length)
-    return false;
-  try {
-    const body = JSON.parse(String(item.body?.content));
-    return isRecord(body) && typeof body.text === "string" && !!body.text.trim() && !body.text.trimStart().startsWith("/");
-  } catch {
-    return false;
+  if (item.chat_id !== chat.chatId || !item.sender?.id?.startsWith("ou_") || chat.chatType === "p2p" && item.sender.id !== chat.peer || item.sender.id_type !== "open_id" || !item.message_id?.startsWith("om_") || !Number.isSafeInteger(Number(item.create_time)) || item.msg_type !== "text" || item.deleted !== false || item.updated !== false || item.thread_id || item.root_id || item.parent_id || item.mentions !== void 0 && !Array.isArray(item.mentions))
+    return;
+  let body = plainText(item.body?.content);
+  if (!body) return;
+  const mentions = item.mentions ?? [];
+  if (mentions.length) {
+    const m = mentions[0];
+    if (chat.chatType !== "group" || mentions.length !== 1 || m?.id_type !== "open_id" || m.id !== chat.bot || !m.key || !/^@_user_[0-9]+$/.test(m.key) || !body.includes(m.key))
+      return;
+    body = body.replace(m.key, "").trim();
   }
+  if (!body || /@|<at\b|^[/!！／]/iu.test(body)) return;
+  return body;
+}
+async function allowed(account, accountId, chat, item) {
+  const core = getFeishuRuntime();
+  const cfg = core.config.current();
+  const live = resolveFeishuRuntimeAccount({ cfg, accountId });
+  if (!live.enabled || !live.configured || live.accountId !== accountId || live.appId !== account.appId || live.domain !== account.domain || botOpenIds.get(accountId) !== chat.bot)
+    return false;
+  const fc = live.config;
+  if (item) {
+    const body = restartText(item, chat);
+    if (!body || core.channel.commands.shouldComputeCommandAuthorized(body, cfg)) return false;
+  }
+  if (chat.chatType === "p2p") {
+    if (!chat.peer) return false;
+    const access = await resolveFeishuDmIngressAccess({
+      cfg,
+      accountId,
+      dmPolicy: fc.dmPolicy ?? "pairing",
+      allowFrom: fc.allowFrom ?? [],
+      senderOpenId: chat.peer,
+      conversationId: chat.peer,
+      mayPair: false
+    });
+    return access.ingress.admission === "dispatch";
+  }
+  const chatId = chat.chatId;
+  const group = resolveFeishuGroupConfig({ cfg: fc, groupId: chatId });
+  if (group?.enabled === false) return false;
+  const { groupPolicy } = resolveOpenProviderRuntimeGroupPolicy({
+    providerConfigPresent: cfg.channels?.feishu !== void 0,
+    groupPolicy: fc.groupPolicy,
+    defaultGroupPolicy: resolveDefaultGroupPolicy(cfg)
+  });
+  const conversation = await resolveFeishuGroupConversationIngressAccess({
+    cfg,
+    accountId,
+    chatId,
+    groupPolicy,
+    groupAllowFrom: fc.groupAllowFrom,
+    groupExplicitlyConfigured: hasExplicitFeishuGroupConfig({ cfg: fc, groupId: chatId })
+  });
+  if (conversation.ingress.admission !== "dispatch") return false;
+  if (!item) return true;
+  if (!item.sender?.id) return false;
+  const { requireMention } = resolveFeishuReplyPolicy({
+    isDirectMessage: false,
+    cfg,
+    accountId,
+    groupId: chatId,
+    groupPolicy
+  });
+  const activation = await resolveFeishuGroupSenderActivationIngressAccess({
+    cfg,
+    accountId,
+    chatId,
+    allowFrom: group?.allowFrom?.length ? group.allowFrom : fc.groupSenderAllowFrom,
+    senderOpenId: item.sender.id,
+    requireMention,
+    mentionedBot: !!item.mentions?.length
+  });
+  return activation.senderAccess.decision === "allow" && activation.ingress.admission === "dispatch";
 }
 function createFeishuIngressCatchup(params) {
   const { account, accountId, runtime, invoke } = params;
@@ -8983,18 +9085,76 @@ function createFeishuIngressCatchup(params) {
   const noteChat = (facts) => {
     const botOpenId = botOpenIds.get(accountId)?.trim();
     const previous = chats.get(facts.chatId);
-    const confirmed = facts.chatType === "p2p" && account.appId && facts.appId === account.appId && facts.sender?.startsWith("ou_") && facts.chatId.startsWith("oc_") && facts.createdAt <= now();
+    const empty = facts.message.message_type === "text" && plainText(facts.message.content) === "";
     chats.delete(facts.chatId);
     chats.set(facts.chatId, {
       chatId: facts.chatId,
       chatType: facts.chatType,
       lastSeenAt: now(),
-      peer: confirmed ? facts.sender : void 0,
-      confirmedAt: confirmed ? facts.createdAt : void 0,
+      confirmedAt: facts.createdAt,
+      newest: facts.sender && !empty ? Math.max(previous?.newest ?? 0, facts.createdAt || now()) : previous?.newest,
       // A group that pushes messages without a mention pushes everything.
       pushesAll: Boolean(previous?.pushesAll) || facts.chatType !== "p2p" && Boolean(botOpenId) && !facts.mentionOpenIds.includes(botOpenId)
     });
   };
+  const identity = (bot) => [accountId, account.appId, bot, ""].join(":");
+  const persist = async (f) => {
+    const bot = botOpenIds.get(accountId);
+    const at = now();
+    const m = f.message;
+    if (accountId !== "default" || !process.env.INVOCATION_ID || !account.appId || !bot?.startsWith("ou_") || f.appId !== account.appId || !f.sender?.startsWith("ou_") || !f.chatId.startsWith("oc_") || !f.messageId.startsWith("om_") || !Number.isSafeInteger(f.createdAt) || f.createdAt > at || at - f.createdAt >= MARGIN_MS || m.chat_type !== "group" && m.chat_type !== "p2p" || m.root_id || m.parent_id || m.thread_id)
+      return;
+    const dm = m.chat_type === "p2p";
+    const body = m.message_type === "text" ? plainText(m.content) : void 0;
+    const ordinary = !!body && !/@|<at\b/iu.test(body) && (m.mentions === void 0 || Array.isArray(m.mentions) && !m.mentions.length);
+    if (!dm && !ordinary && !f.mentionOpenIds.includes(bot)) return;
+    const key = identity(bot) + f.chatId;
+    const row = {
+      chatId: f.chatId,
+      chatType: m.chat_type,
+      at,
+      ...dm ? { peer: f.sender } : {}
+    };
+    const store = recentChats();
+    const merge = (prev) => ({
+      ...row,
+      ...!dm && (ordinary || prev?.allAt) ? { allAt: ordinary ? at : prev?.allAt } : {}
+    });
+    if (store.update) await store.update(key, merge);
+    else await store.register(key, merge(await store.lookup(key)));
+  };
+  const restartTargets = async (stoppedAt, connecting) => {
+    const bot = botOpenIds.get(accountId);
+    const result = [];
+    if (!bot?.startsWith("ou_") || !account.appId) return result;
+    const rows = await recentChats().entries();
+    for (const { key, value: r } of rows) {
+      if (!r || typeof r.chatId !== "string" || !/^oc_[a-zA-Z0-9_-]+$/.test(r.chatId) || key !== identity(bot) + r.chatId || !Number.isSafeInteger(r.at) || r.at < now() - CHAT_TTL_MS || r.at > now() || r.at > stoppedAt && (r.chatType !== "p2p" || r.at < connecting || (chats.get(r.chatId)?.confirmedAt ?? 0) < connecting) || r.chatType !== "group" && r.chatType !== "p2p" || r.chatType === "p2p" && !r.peer?.startsWith("ou_"))
+        continue;
+      result.push({
+        chatId: r.chatId,
+        chatType: r.chatType,
+        peer: r.peer,
+        lastSeenAt: r.at,
+        bot,
+        pushesAll: !!r.allAt && Number.isSafeInteger(r.allAt) && r.allAt >= now() - CHAT_TTL_MS && r.allAt <= r.at
+      });
+    }
+    if (!result.length) return result;
+    const scopes = await createFeishuClient(account).application.scope.list({});
+    if (scopes.code !== 0) throw new Error("cannot verify Feishu receive scopes");
+    const granted = new Set(
+      scopes.data?.scopes?.filter((s) => s.grant_status === 1 && s.scope_type === "tenant").map((s) => s.scope_name)
+    );
+    const all = granted.has("im:message.group_msg");
+    const canReceive = (kind) => granted.has("im:message." + kind) || granted.has("im:message." + kind + ":readonly");
+    return result.filter((chat) => {
+      if (chat.chatType === "p2p") return canReceive("p2p_msg");
+      chat.pushesAll &&= all;
+      return all || canReceive("group_at_msg");
+    }).sort((a, b) => b.lastSeenAt - a.lastSeenAt).slice(0, MAX_RESTART_CHATS);
+  };
+  const superseded = (chat, id, created) => stopped || seen.has(id) || injected.has(id) || botOpenIds.get(accountId) !== chat.bot || (chats.get(chat.chatId)?.newest ?? 0) >= created;
   const schedule = (from, reason, delayMs = SETTLE_MS) => {
     if (stopped) {
       return;
@@ -9041,7 +9201,7 @@ function createFeishuIngressCatchup(params) {
         return "seen";
       }
       if (restart) {
-        if (stopped || seen.has(messageId) || injected.has(messageId)) return "seen";
+        if (superseded(chat, messageId, Number(item.create_time))) return "seen";
         restartIds.add(messageId);
         let failed = false;
         const committed = await finalizeFeishuMessageProcessing({
@@ -9052,7 +9212,8 @@ function createFeishuIngressCatchup(params) {
             log(...args);
           }
         });
-        if (failed || !committed || stopped) return "seen";
+        if (failed || !committed) throw new Error("restart routing marker unavailable");
+        if (superseded(chat, messageId, Number(item.create_time))) return "seen";
       } else {
         await finalizeFeishuMessageProcessing({ messageId: marker, namespace: accountId, log });
       }
@@ -9071,7 +9232,9 @@ function createFeishuIngressCatchup(params) {
   };
   const pullChat = async (chat, from, until, counts, restart) => {
     let pageToken;
-    for (let page = 0; page < MAX_PAGES; page += 1) {
+    let last = from;
+    for (let page = 0; page < (restart ? 2 : MAX_PAGES); page += 1) {
+      if (stopped || restart && (!await allowed(account, accountId, chat) || stopped)) return;
       const response = await list({
         container_id_type: "chat",
         container_id: chat.chatId,
@@ -9088,8 +9251,12 @@ function createFeishuIngressCatchup(params) {
       }
       for (const item of response.data?.items ?? []) {
         counts.listed += 1;
-        if (stopped || !shouldPull(item, chat, from, until) || restart && !restartText(item, chat)) {
+        if (stopped || !shouldPull(item, chat, from, until) || restart && !await allowed(account, accountId, chat, item)) {
           continue;
+        }
+        if (restart) {
+          if (Number(item.create_time) < last) return;
+          last = Number(item.create_time);
         }
         counts[await inject(item, chat, restart)] += 1;
       }
@@ -9102,9 +9269,7 @@ function createFeishuIngressCatchup(params) {
   };
   const pass = async (from, until, reason, connecting) => {
     const cutoff = until - CHAT_TTL_MS;
-    const targets = [...chats.values()].filter(
-      (chat) => connecting === void 0 ? chat.lastSeenAt >= cutoff : chat.chatType === "p2p" && chat.peer && (chat.confirmedAt ?? 0) >= connecting
-    ).slice(connecting === void 0 ? -MAX_CHATS : -8);
+    const targets = connecting === void 0 ? [...chats.values()].filter((chat) => chat.lastSeenAt >= cutoff).slice(-MAX_CHATS) : await restartTargets(from - SETTLE_MS, connecting);
     const counts = { listed: 0, injected: 0, seen: 0, errors: 0 };
     let next = 0;
     const worker = async () => {
@@ -9161,7 +9326,7 @@ function createFeishuIngressCatchup(params) {
       if (facts) {
         noteChat(facts);
         remember(facts.messageId);
-        if (facts.chatType === "p2p" && (restartIds.has(facts.messageId) || now() - facts.createdAt >= MARGIN_MS && await hasProcessedFeishuMessage(restartKey(facts.messageId), accountId, log))) {
+        if ((facts.chatType === "p2p" || facts.chatType === "group") && (restartIds.has(facts.messageId) || now() - facts.createdAt >= MARGIN_MS && await hasProcessedFeishuMessage(restartKey(facts.messageId), accountId, log))) {
           const header = isRecord(facts.envelope.header) ? facts.envelope.header : {};
           return await target(
             {
@@ -9184,7 +9349,10 @@ function createFeishuIngressCatchup(params) {
           return void 0;
         }
       }
-      return await target(data, invokeParams);
+      const response = await target(data, invokeParams);
+      if (facts && !stopped)
+        void persist(facts).catch(() => error("feishu: recent chat store unavailable"));
+      return response;
     },
     connectionDown: () => {
       if (downSince === null) {

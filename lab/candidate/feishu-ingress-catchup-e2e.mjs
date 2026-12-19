@@ -63,7 +63,7 @@ const original = fs.readFileSync(monitorFile);
 const gapTest = PHASE === "gap";
 const receipt = path.join(stateDir, "v-self-restart-feishu.json");
 if (gapTest) {
-  assert.equal(sha256(original),"7bcef0431a595ff8251437320a38827435f96162a6e5868c38de68fb59895ab9");
+  assert.equal(sha256(original),"71ac5b5b3ac4ceb2fa7bb3175f30e0b09a4ff30e7696f55a98cc000a83d011af");
   const built = fs.readFileSync(new URL("../release-files/feishu-restart-gap/monitor.account-WFdlCDhR.js",import.meta.url),"utf8");
   evidence.built = sha256(built);
   // Only redirect the root receipt into the disposable candidate state.
@@ -174,6 +174,10 @@ const server = https.createServer({ cert: fs.readFileSync(certFile), key: fs.rea
   if (p === "/callback/ws/endpoint") {
     const port = server.address().port;
     return json(res, { code: 0, msg: "ok", data: { URL: `wss://127.0.0.1:${port}/ws?fpid=1&device_id=fake-device&service_id=1`, ClientConfig: { PingInterval: 120, ReconnectCount: -1, ReconnectInterval: 2, ReconnectNonce: 0 } } });
+  }
+  if (gapTest && p === "/open-apis/application/v6/scopes") {
+    evidence.scopeChecks=(evidence.scopeChecks??0)+1;
+    return json(res,{code:0,data:{scopes:["p2p_msg:readonly","group_msg"].map(name=>({scope_name:"im:message."+name,scope_type:"tenant",grant_status:1}))}});
   }
   if (p === "/open-apis/bot/v3/info") return json(res, { code: 0, msg: "ok", bot: { open_id: BOT, app_name: "V", activate_status: 2 } });
   if (p === "/open-apis/im/v1/messages" && req.method === "GET") {
@@ -589,45 +593,69 @@ async function scenarioLoad() {
 }
 
 async function scenarioGap() {
-  const at=Date.now();
-  const msg=(id,when,chat=DM)=>addMessage({id:"om_"+id,at:when,chat,chatType:chat===DM?"p2p":"group",text:id});
-  msg("old",at-230000);
-  const lost=msg("late",at-81000);
-  msg("withdrawn",at-84000);
+  const quiet="oc_quiet", disabled="oc_disabled", denied="oc_denied";
+  const msg=(id,chat=DM,mentionBot=false,text=id,sender="user")=>addMessage({id:"om_"+id,chat,chatType:chat===DM?"p2p":"group",text,mentionBot,sender});
+  const warm=[msg("seed",DM,false,""),msg("seed_mention",G_MENTION,true),msg("seed_all",G_ALL),msg("seed_quiet",quiet),msg("seed_disabled",disabled),msg("seed_denied",denied)];
+  const frames=warm.map(push);
+  assert(await waitFor("warm pushes",()=>frames.every(f=>fake.acks.get(f)?.code===200),20000));
+  assert(await waitReplies(["om_seed_mention"],60000));
+  await sleep(2500);
+  await stopGateway();
+  const stopped=Date.now();
+  const local=JSON.parse(fs.readFileSync(configPath,"utf8"));
+  local.channels.feishu.groups={
+    [G_ALL]:{requireMention:false}, [G_MENTION]:{requireMention:false},
+    [disabled]:{enabled:false}, [denied]:{allowFrom:["ou_other"]}
+  };
+  fs.writeFileSync(configPath,JSON.stringify(local));
+  const before=evidence.modelCalls;
+  fake.lists.length=0;
+  step("stopped, changed group access",{before});
+  await sleep(6200);
+  const lost=[msg("late"),msg("mention",G_MENTION,true),msg("all",G_ALL)];
+  msg("withdrawn");
   fake.history.get(DM).at(-1).deleted=true;
-  msg("unmentioned",at-80000,G_MENTION);
-  const ping=msg("ping",at);
-  ping.content='{"text":""}';
-  const pingFrame=push(ping);
-  const groupFrame=push(msg("group",at,G_MENTION));
+  msg("unmentioned",G_MENTION);
+  msg("quiet",quiet);
+  msg("disabled",disabled,true);
+  msg("denied",denied,true);
+  msg("app",G_ALL,false,"app","app");
+  msg("command",G_MENTION,true,"/reset");
+  msg("edited",G_ALL);
+  fake.history.get(G_ALL).at(-1).updated=true;
+  msg("topic",G_ALL);
+  fake.history.get(G_ALL).at(-1).thread_id="omt_topic";
+  await sleep(65000);
+  const connecting=Date.now();
+  await bootGateway("no post-start push");
   const producer = spawnSync("python3", ["-c", `
 import runpy,sys
 publish=runpy.run_path("scripts/v-self-restart.py")["publish_feishu_gap"]
 publish.__globals__["FEISHU_RECEIPT"]=sys.argv[1]
 publish(sys.argv[2],int(sys.argv[3]),sys.argv[4])
-`, receipt,env.INVOCATION_ID,String(at-210000),new Date(at-4000).toISOString()+" [feishu] feishu[default]: starting WebSocket connection..."],{encoding:"utf8"});
+`, receipt,env.INVOCATION_ID,String(stopped),new Date(connecting).toISOString()+" [feishu] feishu[default]: starting WebSocket connection..."],{encoding:"utf8"});
   assert.equal(producer.status,0,producer.stderr);
   assert(fs.existsSync(receipt));
-  assert(await waitFor("push confirmations",()=>[pingFrame,groupFrame].every(f=>fake.acks.get(f)?.code===200),15000));
   assert(await waitFor("restart catch-up",()=>logMatches(/ingress catch-up \(planned restart/u).length,85000));
-  step("restart pass",{lists:fake.lists,log:logMatches(/ingress catch-up/u)});
-  assert.deepEqual(fake.lists.map(l=>l.chat),[DM]);
-  assert.equal(logMatches(/injected message om_late /u).length,1);
-  assert.equal(logMatches(/injected message om_(old|withdrawn|unmentioned)/u).length,0);
-  assert(await waitReplies([lost.id],60000));
-  check("first text visible via loopback",visible(lost.id)===1 && fake.replies.length>0 && evidence.modelCalls===1);
+  step("restart pass",{lists:fake.lists,log:logMatches(/ingress catch-up|recent chat store|restart catch-up/u)});
+  assert.equal(evidence.scopeChecks,1);
+  assert.deepEqual(fake.lists.map(l=>l.chat).sort(),[DM,G_MENTION,G_ALL,quiet,denied].sort());
+  assert.equal(logMatches(/injected message om_/u).length,3);
+  assert(await waitReplies(lost.map(m=>m.id),60000));
+  check("DM, mention and full group visible with zero new pushes",lost.every(m=>visible(m.id)===1) && evidence.modelCalls===before+3);
+  check("other messages silent",["unmentioned","quiet","disabled","denied","app","command","edited","topic","withdrawn"].every(id=>!repliesTo("om_"+id)&&!reactionsTo("om_"+id)));
   const retry=async()=>{
-    const frame=push({...lost,content:'{ "text" : "late" }',eventId:randomUUID()});
-    assert(await waitFor("retry ack",()=>fake.acks.get(frame)?.code===200,10000));
+    const ids=lost.map(m=>push({...m,content:JSON.stringify(JSON.parse(m.content),null,1),eventId:randomUUID()}));
+    assert(await waitFor("retry ack",()=>ids.every(f=>fake.acks.get(f)?.code===200),10000));
     await sleep(4500);
-    assert.equal(repliesTo(lost.id),1);
-    assert.equal(evidence.modelCalls,1);
+    assert(lost.every(m=>repliesTo(m.id)===1));
+    assert.equal(evidence.modelCalls,before+3);
   };
   await retry();
   await stopGateway();
   await bootGateway("retry across process");
   await retry();
-  check("re-push ACK across processes with changed JSON, single turn",true);
+  check("re-push ACK across processes with changed event IDs and JSON, one turn per message",true);
 }
 // ---------------------------------------------------------------- run
 let failure;

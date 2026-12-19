@@ -1,5 +1,6 @@
 // Regenerate from the Feishu lineage, preserving unrelated monitor edits.
 import assert from "node:assert/strict";
+import {createHash} from "node:crypto";
 import fs from "node:fs";
 import { createRequire } from "node:module";
 import path from "node:path";
@@ -12,6 +13,7 @@ const {code} = transformSync(source.slice(source.indexOf("export const feishuIng
 const tag = "// v-feishu-ingress-catchup-v1";
 const end = "// v-feishu-inter-session-bridge-v1";
 const orig = fs.readFileSync(before,"utf8");
+assert.equal(createHash("sha256").update(orig).digest("hex"),"71ac5b5b3ac4ceb2fa7bb3175f30e0b09a4ff30e7696f55a98cc000a83d011af", "require #824 monitor");
 assert.equal(orig.split(tag).length,3);
 assert.equal(orig.split(end).length,2);
 assert(!orig.includes("v-feishu-restart-gap-v1"));
