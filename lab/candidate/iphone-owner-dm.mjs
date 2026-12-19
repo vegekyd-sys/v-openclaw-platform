@@ -1,34 +1,32 @@
 // Temporary VLab candidate ingress. It never registers a second Feishu receiver,
 // changes the shared bot, or trusts a sender / destination supplied by a model.
 import assert from 'node:assert/strict';
-import {createHash} from 'node:crypto';
+import {createIntake,createSelector,digest} from './iphone-owner-intent.mjs';
 import fs from 'node:fs';
 import path from 'node:path';
 import {pathToFileURL} from 'node:url';
 import {setTimeout as delay} from 'node:timers/promises';
 
-const digest=value=>createHash('sha256').update(value).digest('hex');
-export function readCommand(message,{owner,chat,since,now=Date.now()}){
-  if (!owner || !chat || !Number.isFinite(since) || !message || message.chat_id!==chat ||
-      message.sender?.id!==owner || message.sender?.sender_type!=='user' || message.msg_type!=='text' ||
-      !/^om_[A-Za-z0-9_]{8,100}$/.test(message.message_id) || message.deleted || message.updated ||
-      message.parent_id || message.root_id || message.thread_id || message.mentions?.length) return null;
-  const stamp=Number(message.create_time);
-  if (!Number.isFinite(stamp)||stamp<since||now-stamp>60_000||stamp-now>3000) return null;
-  let text;
-  try{text=JSON.parse(message.body.content).text}catch{return null}
-  if(typeof text!=='string'||text.length>480)return null;
-  const task=/^(?:手机测试|\/poki)(?:[ \t]+|[：:])[ \t]*(.+)$/iu.exec(text)?.[1]?.trim();
-  if(!task||task.length>430||/[\u0000-\u001f\u007f]/u.test(task))return null;
-  return {task,id:message.message_id,hash:digest(message.message_id),stamp};
-}
-
-export function receipt(outcome,elapsed){
-  const tag=outcome.status==='done'?'已完成':outcome.status==='offline'?'未连接':outcome.status==='busy'?'忙碌，未提交':'未确认完成';
-  const summary=String(outcome.result||outcome.message||'暂未收到结果，请勿重复提交。')
+export function receipt(outcome) {
+  const detail = String(outcome.result || outcome.message || '')
+    .replace(/^answer \([a-z_]+\):\s*/iu,'')
+    .replace(/^部分操作可能已生效，请先核对，避免重复执行。/u,'')
+    .replace(/^Poki 未确认任务完成。/u,'')
     .replace(/https?:\/\/\S+|(?:ou|oc|om|cli)_[A-Za-z0-9_-]+|[A-Za-z0-9_-]{34,}/giu,'[隐藏]')
-    .replace(/\s+/gu,' ').trim().slice(0,290);
-  return 'Poki 真机测试 · '+tag+' · '+(elapsed/1000).toFixed(1)+' 秒\n'+summary;
+    .replace(/[\u0000-\u001f\u007f\u202a-\u202e\u2066-\u2069]+/gu,' ')
+    .replace(/\s+/gu,' ').trim().slice(0,360);
+  switch (outcome.status) {
+    case 'done': return detail || '手机上做好了。';
+    case 'busy': return '手机还在处理上一件事，这次没开始。';
+    case 'offline': return '没连上你的 iPhone。打开 Poki 连上后，再告诉我一次。';
+    case 'unavailable': return '手机暂时不能接任务，这次没有开始。';
+    case 'cancelled': return '已停止等待，之前的操作可能仍然有效。';
+    case 'still_working': return '手机还在处理，先别重复提交。';
+    case 'not_done':
+    case 'failed':
+      return detail ? detail+'\n还没确认全部完成，先别重复操作。' : '手机没有确认操作完成，请先看一下手机。';
+    default: return '手机暂时没有回音，可能已经操作过了。先别重复提交。';
+  }
 }
 
 async function main(){
@@ -37,6 +35,7 @@ async function main(){
   assert(probe || process.argv[2]==='--serve'&&env.IPH_OWNER_INBOX==='1');
   const rules=JSON.parse(fs.readFileSync(env.IPH_DM_RULES));
   const {owner,chat}=rules;
+  const select=createSelector({apiKey:env.DEEPSEEK_API_KEY});
   assert(/^ou_[a-z0-9]+$/iu.test(owner)&&/^oc_[a-z0-9]+$/iu.test(chat));
   const root=env.IPH_CONTROL_DIR;
   const read=name=>JSON.parse(fs.readFileSync(path.join(root,name)));
@@ -84,23 +83,25 @@ async function main(){
     log('owner.dm.ready',{probe,confirmedGateway:true,botVerified:true});
     if(probe)return;
     for(const sig of ['SIGTERM','SIGINT'])process.on(sig,()=>{stopping=true;});
+    const intake=createIntake({
+      rules:{owner,chat,since}, fetchOne, select,
+      claimed:hash=>fs.existsSync(path.join(marker,hash)), live:()=>!stopping&&safe()
+    });
     const run=async cmd=>{
       const mark=path.join(marker,cmd.hash);
-      if(fs.existsSync(mark))return;
-      const message=await fetchOne(cmd.id);
-      const verified=readCommand(message,{owner,chat,since});
-      if(!verified||verified.id!==cmd.id||verified.task!==cmd.task||!safe())return;
-      fs.writeFileSync(mark,String(Date.now()),{flag:'wx',mode:0o600});
+      if(stopping||!safe())return;
+      // Only claim after the re-read. Another process may have won since then.
+      try{fs.writeFileSync(mark,String(Date.now()),{flag:'wx',mode:0o600});}
+      catch(error){if(error.code==='EEXIST')return;throw error}
       const trace=cmd.hash.slice(0,10);
       log('owner.dm.receive',{trace,lag:Date.now()-cmd.stamp});
-      const before=Date.now();
       const caller=createIphoneCaller({checkEveryMs:1300,record:event=>log('owner.dm.dispatch',{trace,status:event.status,...event.timing})});
       const outcome=await caller.run({task:cmd.task},{invoke});
-      const text=receipt(outcome,Date.now()-before);
+      const text=receipt(outcome);
       if(!safe()||stopping)return;
       await auth();
       const again=await fetchOne(cmd.id);
-      if(again?.chat_id!==chat||again?.sender?.id!==owner||again.deleted||again.updated||again.body?.content!==message.body.content)return;
+      if(again?.chat_id!==chat||again?.sender?.id!==owner||again.deleted||again.updated||again.message_id!==cmd.id||again.sender?.sender_type!=='user'||digest(JSON.stringify([again.msg_type,again.body?.content,Number(again.create_time)]))!==cmd.fingerprint)return;
       const sent=(await call('im/v1/messages/'+cmd.id+'/reply',{msg_type:'text',content:JSON.stringify({text}),uuid:digest('poki-private-reply-'+cmd.id).slice(0,40)})).data;
       const visible=await fetchOne(sent.message_id);
       assert(visible.chat_id===chat && visible.sender?.sender_type==='app' && visible.parent_id===cmd.id && JSON.parse(visible.body.content).text===text);
@@ -110,12 +111,13 @@ async function main(){
       try{
         const rows=await list();
         for(const m of rows.reverse()){
-          const cmd=readCommand(m,{owner,chat,since});
-          if(!cmd||fs.existsSync(path.join(marker,cmd.hash))||stopping)continue;
-          await run(cmd);
+          try{
+            const cmd=await intake(m);
+            if(cmd&&!stopping)await run(cmd);
+          }catch(err){log('owner.dm.skipped',{code:err.code??err.name})}
         }
       }catch(err){log('owner.dm.error',{code:err.code??err.name});await delay(8000)}
-      if(!stopping)await delay(read('status.json').phone.connected?4300:22000);
+      if(!stopping)await delay(read('status.json').phone.connected?2400:14000);
     }
   }finally{gateway.stop()}
 }
