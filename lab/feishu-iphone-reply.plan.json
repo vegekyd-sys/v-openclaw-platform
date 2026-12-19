@@ -1,0 +1,25 @@
+{
+  "baseRelease": "feishu-820-824-1220",
+  "files": [
+    {
+      "source": "lab/release-files/feishu-iphone-reply/monitor.account-WFdlCDhR.js",
+      "target": "npm/projects/openclaw-feishu-dc69f44688__openclaw-generation__g-f7df18f5e5ab9a05/node_modules/@openclaw/feishu/dist/monitor.account-WFdlCDhR.js",
+      "before": "71ac5b5b3ac4ceb2fa7bb3175f30e0b09a4ff30e7696f55a98cc000a83d011af"
+    },
+    {
+      "source": "apps/v-node-tool-guard/plugin/index.js",
+      "target": "extensions/v-node-tool-guard/index.js",
+      "before": "401e07f173e597c76632d98904c9649337b9d290528c088f3f3cea635f85ede8"
+    },
+    {
+      "source": "apps/v-node-tool-guard/plugin/core/policy.js",
+      "target": "extensions/v-node-tool-guard/core/policy.js",
+      "before": "cd55db0a07d25910791891ce43b31cfe0c0084053413f22e9956a50c45f296b3"
+    },
+    {
+      "source": "apps/v-node-tool-guard/plugin/openclaw.plugin.json",
+      "target": "extensions/v-node-tool-guard/openclaw.plugin.json",
+      "before": "faed1dd6bda1e90e16c6d24efecce69e6912adfa9bc6b548edade34abe09c128"
+    }
+  ]
+}
