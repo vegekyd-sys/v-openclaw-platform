@@ -586,6 +586,7 @@
         "lab/session-id-lookup-exact.test.mjs",
         "lab/cli-yield-echo.test.mjs",
         "lab/recovery-alias-narrow.test.mjs",
+        "lab/startup-status-prewarm.test.mjs",
         "lab/cli-progress-card-prompt.test.mjs",
         "lab/relay-cron-requester.test.mjs",
         "lab/warm-exact-in-transaction.test.mjs",
