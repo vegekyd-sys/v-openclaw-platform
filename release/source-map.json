@@ -3057,6 +3057,13 @@
       "sha256": "328955c8d14ee172616af9bf8c61e33a033c7349d3f647ef67450f5a8996ee67",
       "source": "versa:368a107ee51b4f4801c32c4c281f5cb2bf625e31",
       "note": "Shipped in feishu-820-824-20261220. Read the active message page for delivery deduplication. Source PR #5 remains a draft by request."
+    },
+    {
+      "layer": "feishu",
+      "path": "dist/monitor.account-WFdlCDhR.js",
+      "sha256": "1d9c53e8bcca6c4aa488f46381803c87b5a8e8b83c8e029b2053298524cc889b",
+      "source": "versa:769eecaaf814aea366cdbe19eb0b5ab58987ac53",
+      "note": "Shipped in v-iphone-owner-20261220. Single regular handoff reply only for the configured owner DM. Source PR #8."
     }
   ]
 }

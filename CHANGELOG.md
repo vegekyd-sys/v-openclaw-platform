@@ -9,6 +9,19 @@
 
 流程见 `docs/vlab-v-sync-flow.md`。
 
+## v-iphone-owner-20261220
+
+2026-12-20 CST。本人可以在飞书私聊或 V Voice 里把手机任务交给绑定的 iPhone。飞书只保留一次回复。群聊、其他账号和未确认身份无权调用。个人机不可用时不会改派给 V 的专用机。
+
+- 平台 #828，飞书源码 openclaw-versa #8。生产使用共享 VLab 的 `poki-owner-dm-1220-live1`，dev `78c42be8`，验收包 SHA256 为 `9fde0ef8109a9fbb4037348b696bbdf4c6bd9e7dee7d6741c956753f5a7e2465`。
+- Gateway 在空闲时重启一次。已验证正式本人私聊、重新登录的 Voice 身份可查询手机状态，其他私聊、群聊与访客被拒绝。真机操作要求手机端另行确认正式连接。
+- 常驻中继单独安装，语音服务另行发布。以下仅覆盖平台 11 个组件，相对上一版 `feishu-820-824-20261220` 只有四处变化。
+
+- `feishu` dist/monitor.account-WFdlCDhR.js  71ac5b5b → 1d9c53e8
+- `node-tool-guard` core/policy.js  cd55db0a → e86b484c
+- `node-tool-guard` index.js  401e07f1 → 3c14fd2a
+- `node-tool-guard` openclaw.plugin.json  faed1dd6 → 97342aa4
+
 ## feishu-820-824-20261220
 
 2026-12-20 CST。#824 把飞书原消息撤回或不存在的错误限制在当前回复，其他消息仍能流式更新。网络或账号故障保留 60 秒退避。#820 在检查重复投递时只读当前会话末尾，减少长会话的历史解析开销。
