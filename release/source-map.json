@@ -3064,6 +3064,20 @@
       "sha256": "1d9c53e8bcca6c4aa488f46381803c87b5a8e8b83c8e029b2053298524cc889b",
       "source": "versa:769eecaaf814aea366cdbe19eb0b5ab58987ac53",
       "note": "Shipped in v-iphone-owner-20261220. Single regular handoff reply only for the configured owner DM. Source PR #8."
+    },
+    {
+      "layer": "core",
+      "path": "session-accessor.sqlite-entry-store-VfW3gyuj.js",
+      "sha256": "0c5fdf256cbd0c50d4780f0fe0848499311b56a4eca022277c9b12c1f01a7e66",
+      "source": "versa:eae4c4d6beabcd63a9160d940871ca4731593904",
+      "note": "startup-status-prewarm candidate only (codex/gateway-start-gap-1220 on 546611196b9). Exact running status projection skips deletion index prewarm when maintenance is skipped. Pending source integration into versa/main."
+    },
+    {
+      "layer": "core",
+      "path": "session-accessor-K0XuW6ln.js",
+      "sha256": "3810ae2354620136daf7dc090a8ccc3deb82f06e27607a4e5c648980f0d8dd7e",
+      "source": "versa:eae4c4d6beabcd63a9160d940871ca4731593904",
+      "note": "startup-status-prewarm candidate only (codex/gateway-start-gap-1220 on 546611196b9). Exact running status projection skips deletion index prewarm when maintenance is skipped. Pending source integration into versa/main."
     }
   ]
 }
