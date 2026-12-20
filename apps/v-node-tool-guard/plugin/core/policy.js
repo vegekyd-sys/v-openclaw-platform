@@ -18,6 +18,9 @@
 // caller's position for the map tool: the node passes only arguments to its MCP server, so this is
 // where "a model cannot send a position" is enforced. Applies to every tool, guarded or not.
 //
+// sessionLimits restricts tools to exact host session keys, even for direct calls.
+// Matching patterns are cumulative. The owner check still applies to model calls.
+//
 // Public voice visitors (session keys with ":ou_voicepublic<hex>" or "voice:guest:") get no node
 // tool, direct or not, unless it matches a publicVisitors glob.
 
@@ -52,6 +55,9 @@ export function normalizePolicy(raw = {}) {
         .filter(([glob, args]) => glob && args.length),
     ),
     publicVisitors: list(raw.publicVisitors),
+    // These are additional restrictions. A bad or empty allowlist grants nothing.
+    sessionLimits: Object.entries(raw.sessionLimits ?? {}).map(([pattern, sessions]) =>
+      [pattern.trim(), list(sessions)]).filter(([pattern]) => pattern),
   };
 }
 
@@ -67,6 +73,7 @@ export function mergePolicy(config = {}, file = {}) {
     directInvoke: file && Object.hasOwn(file, "directInvoke") ? b.directInvoke : a.directInvoke,
     directOnlyArgs: { ...a.directOnlyArgs, ...b.directOnlyArgs },
     publicVisitors: [...new Set([...a.publicVisitors, ...b.publicVisitors])],
+    sessionLimits: [...a.sessionLimits, ...b.sessionLimits],
   };
 }
 
@@ -90,6 +97,12 @@ export function forbiddenArgs(toolName, params, policy) {
  * the session key and requester it passed; arguments only to refuse.
  */
 export function decideCall({ toolName, params, toolCallId, sessionKey, requester }, policy, nodeToolNames) {
+  // Session match can never authorize a caller. The usual owner, visitor and
+  // direct argument checks still apply after all matching restrictions pass.
+  for (const [pattern, sessions] of policy.sessionLimits ?? []) {
+    if (matchesAny(toolName, [pattern]) && (!sessionKey || !sessions.includes(sessionKey)))
+      return { allowed: false, guarded: true, why: "session-limit", basis: "session", actor: null };
+  }
   const direct = isDirectInvoke(toolCallId);
   if (!direct) {
     const bad = forbiddenArgs(toolName, params, policy);
@@ -106,7 +119,12 @@ export function decideCall({ toolName, params, toolCallId, sessionKey, requester
 }
 
 export function isGuarded(toolName, policy, nodeToolNames) {
-  if (!toolName || matchesAny(toolName, policy.public)) return { guarded: false };
+  if (!toolName) return { guarded: false };
+  // A hot public wildcard must not turn an owner-bound tool into a public one.
+  if (policy.sessionLimits?.some(([pattern]) => matchesAny(toolName, [pattern]))) {
+    return { guarded: true, why: "owner-session" };
+  }
+  if (matchesAny(toolName, policy.public)) return { guarded: false };
   if (matchesAny(toolName, policy.ownerOnly)) return { guarded: true, why: "ownerOnly" };
   if (policy.allNodeTools && nodeToolNames?.has(toolName.toLowerCase())) return { guarded: true, why: "node-tool" };
   return { guarded: false };

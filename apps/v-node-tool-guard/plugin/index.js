@@ -134,6 +134,9 @@ export default definePluginEntry({
           return undefined;
         }
         logger?.warn?.(line);
+        if (decision.why === "session-limit") {
+          return { block: true, blockReason: "This tool is unavailable in this session. 请在已绑定的本人私聊里使用。" };
+        }
         const blockReason =
           decision.why === "direct-only-args"
             ? `${toolName}: ${decision.basis.slice(5)} may only come from a direct Gateway call, not from a model; the tool was not called. 这个参数只能由调用方直接传，模型不能传。`

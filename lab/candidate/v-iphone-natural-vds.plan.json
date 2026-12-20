@@ -1,0 +1,81 @@
+{
+  "support": [
+    "lab/candidate/v-iphone-node.mjs",
+    "lab/candidate/inter-session-support.mjs",
+    "lab/candidate/inter-session-workspace.mjs",
+    "lab/candidate/lark-cli-shim/lark-cli",
+    "lab/candidate/feishu-fake-open-api.mjs",
+    "lab/candidate/feishu-no-live.cjs",
+    "lab/candidate/iphone-natural-chat.mjs",
+    "lab/patch-feishu-iphone-reply.mjs"
+  ],
+  "files": [
+    {
+      "source": "apps/v-iphone/core/tools.js",
+      "target": "v-iphone/core/tools.js"
+    },
+    {
+      "source": "apps/v-iphone/core/client.js",
+      "target": "v-iphone/core/client.js"
+    },
+    {
+      "source": "apps/v-iphone/mcp/server.mjs",
+      "target": "v-iphone/mcp/server.mjs"
+    },
+    {
+      "source": "apps/v-iphone/service/server.mjs",
+      "target": "v-iphone/service/server.mjs"
+    },
+    {
+      "source": "apps/v-iphone/service/package.json",
+      "target": "v-iphone/service/package.json"
+    },
+    {
+      "source": "apps/v-iphone/service/lib/poki-relay.mjs",
+      "target": "v-iphone/service/lib/poki-relay.mjs"
+    },
+    {
+      "source": "apps/v-iphone/service/lib/worker.mjs",
+      "target": "v-iphone/service/lib/worker.mjs"
+    },
+    {
+      "source": "apps/v-iphone/service/lib/screen.mjs",
+      "target": "v-iphone/service/lib/screen.mjs"
+    },
+    {
+      "source": "apps/v-iphone/service/lib/tools.mjs",
+      "target": "v-iphone/service/lib/tools.mjs"
+    },
+    {
+      "source": "apps/v-iphone/service/lib/backend-entry.mjs",
+      "target": "v-iphone/service/lib/backend-entry.mjs"
+    },
+    {
+      "source": "apps/v-iphone/service/lib/personal-request.mjs",
+      "target": "v-iphone/service/lib/personal-request.mjs"
+    },
+    {
+      "source": "apps/v-node-tool-guard/plugin/core/policy.js",
+      "target": "extensions/v-node-tool-guard/core/policy.js"
+    },
+    {
+      "source": "apps/v-node-tool-guard/plugin/openclaw.plugin.json",
+      "target": "extensions/v-node-tool-guard/openclaw.plugin.json"
+    },
+    {
+      "source": "apps/v-node-tool-guard/plugin/index.js",
+      "target": "extensions/v-node-tool-guard/index.js"
+    }
+  ],
+  "command": [
+    "/opt/vlab/node-v22.23.1-linux-x64/bin/node",
+    "lab/candidate/v-iphone-node.mjs"
+  ],
+  "env": {
+    "IPH_HARNESS": "vds",
+    "ISC_FEISHU_MODE": "mock",
+    "IPH_NATURAL": "1"
+  },
+  "timeoutSeconds": 680,
+  "user": "lab-db91-parity"
+}
