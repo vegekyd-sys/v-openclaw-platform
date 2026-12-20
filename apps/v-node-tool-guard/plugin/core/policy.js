@@ -19,6 +19,7 @@
 // where "a model cannot send a position" is enforced. Applies to every tool, guarded or not.
 //
 // sessionLimits restricts tools to exact host session keys, even for direct calls.
+// An opt-in account also admits owner-authored group turns to the single handoff tool.
 // Matching patterns are cumulative. The owner check still applies to model calls.
 //
 // Public voice visitors (session keys with ":ou_voicepublic<hex>" or "voice:guest:") get no node
@@ -45,6 +46,7 @@ export function normalizePolicy(raw = {}) {
   const list = (v) => (Array.isArray(v) ? v.filter((x) => typeof x === "string" && x.trim()).map((x) => x.trim()) : []);
   return {
     owners: list(raw.owners),
+    iphoneGroupAccount: typeof raw.iphoneGroupAccount === "string" ? raw.iphoneGroupAccount.trim() : "",
     ownerOnly: list(raw.ownerOnly),
     public: list(raw.public),
     allNodeTools: raw.allNodeTools !== false,
@@ -67,6 +69,7 @@ export function mergePolicy(config = {}, file = {}) {
   const b = normalizePolicy(file);
   return {
     owners: [...new Set([...a.owners, ...b.owners])],
+    iphoneGroupAccount: file && Object.hasOwn(file, "iphoneGroupAccount") ? b.iphoneGroupAccount : a.iphoneGroupAccount,
     ownerOnly: [...new Set([...a.ownerOnly, ...b.ownerOnly])],
     public: [...new Set([...a.public, ...b.public])],
     allNodeTools: file && Object.hasOwn(file, "allNodeTools") ? b.allNodeTools : a.allNodeTools,
@@ -91,6 +94,19 @@ export function forbiddenArgs(toolName, params, policy) {
   return [...found];
 }
 
+// The sender belongs to this turn, never to the chat. The DM pinned by
+// each matching policy must name this same actor. No operator RPC, fallback
+// owner flag, other logged-in owner or caller-supplied argument can satisfy it.
+function ownerGroupTurn(requester, sessionKey, policy, sessions) {
+  const account = policy.iphoneGroupAccount;
+  if (!account || requester?.accountId !== account || requester.channel !== "feishu") return false;
+  const sender = requester.senderId;
+  if (typeof sender !== "string" || !/^ou_[a-zA-Z0-9]+$/u.test(sender) ||
+      !sessions.includes("agent:makaron:feishu:direct:" + sender)) return false;
+  const group = /^agent:makaron:feishu:group:oc_[a-zA-Z0-9]+(?::topic:[a-zA-Z0-9_-]+)?(?::sender:(ou_[a-zA-Z0-9]+))?$/u.exec(sessionKey);
+  return Boolean(group && (!group[1] || group[1] === sender) && decideRequester(requester, policy.owners).allowed);
+}
+
 /**
  * The whole decision for one call. Returns null (no opinion) or
  * {allowed, guarded, why, basis, actor}. Only host facts are used: the toolCallId the host made,
@@ -99,11 +115,15 @@ export function forbiddenArgs(toolName, params, policy) {
 export function decideCall({ toolName, params, toolCallId, sessionKey, requester }, policy, nodeToolNames) {
   // Session match can never authorize a caller. The usual owner, visitor and
   // direct argument checks still apply after all matching restrictions pass.
+  const direct = isDirectInvoke(toolCallId);
   for (const [pattern, sessions] of policy.sessionLimits ?? []) {
-    if (matchesAny(toolName, [pattern]) && (!sessionKey || !sessions.includes(sessionKey)))
+    if (!matchesAny(toolName, [pattern])) continue;
+    const groupPhone = toolName === "iphone_ask_poki" && typeof sessionKey === "string" &&
+      sessionKey.startsWith("agent:makaron:feishu:group:");
+    if (groupPhone ? direct || !ownerGroupTurn(requester, sessionKey, policy, sessions)
+                   : !sessionKey || !sessions.includes(sessionKey))
       return { allowed: false, guarded: true, why: "session-limit", basis: "session", actor: null };
   }
-  const direct = isDirectInvoke(toolCallId);
   if (!direct) {
     const bad = forbiddenArgs(toolName, params, policy);
     if (bad.length) return { allowed: false, guarded: true, why: "direct-only-args", basis: `args=${bad.join("+")}`, actor: null };
