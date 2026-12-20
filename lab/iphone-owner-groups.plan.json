@@ -1,0 +1,20 @@
+{
+  "baseRelease": "poki-owner-dm-1220-live1",
+  "files": [
+    {
+      "source": "apps/v-node-tool-guard/plugin/index.js",
+      "target": "extensions/v-node-tool-guard/index.js",
+      "before": "3c14fd2a89de7f3b17509605c43c64d8eaf5caa3cd11685c0acad2df4c8f0deb"
+    },
+    {
+      "source": "apps/v-node-tool-guard/plugin/core/policy.js",
+      "target": "extensions/v-node-tool-guard/core/policy.js",
+      "before": "e86b484c22e1049d331b1aa0159c69426a633951f05b6ef2a9692ff136dedada"
+    },
+    {
+      "source": "apps/v-node-tool-guard/plugin/openclaw.plugin.json",
+      "target": "extensions/v-node-tool-guard/openclaw.plugin.json",
+      "before": "97342aa4fb7cc6c1a3a7f93bdac1258d4520768499fdbd3746bf3fbd9ee2d6b1"
+    }
+  ]
+}
