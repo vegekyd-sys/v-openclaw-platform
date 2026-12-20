@@ -1,0 +1,58 @@
+{
+  "release": "v-iphone-owner-20261220.node-tool-guard",
+  "capturedAt": "2026-12-20T08:55:42.132Z",
+  "capturedFrom": {
+    "host": "v",
+    "runtimeDir": "/home/openclaw/.openclaw/extensions/v-node-tool-guard",
+    "baseDir": "none"
+  },
+  "upstream": null,
+  "platformCommit": null,
+  "note": "Point-in-time capture of how the live runtime diverges from its upstream base. These bytes are the existing production state, not a reviewed source build. Entries with alsoInRepo=null had no copy anywhere except the server.",
+  "counts": {
+    "runtimeFiles": 4,
+    "baseFiles": 0,
+    "modified": 0,
+    "added": 4,
+    "removedFromBase": 0,
+    "alreadyInRepo": 0,
+    "capturedOnly": 4,
+    "residue": 0
+  },
+  "removedFromBase": [],
+  "files": [
+    {
+      "path": "./core/policy.js",
+      "sha256": "e86b484c22e1049d331b1aa0159c69426a633951f05b6ef2a9692ff136dedada",
+      "kind": "added",
+      "bytes": 8052,
+      "hostMtime": "2026-12-20T08:36:09.000Z",
+      "alsoInRepo": null
+    },
+    {
+      "path": "./index.js",
+      "sha256": "3c14fd2a89de7f3b17509605c43c64d8eaf5caa3cd11685c0acad2df4c8f0deb",
+      "kind": "added",
+      "bytes": 7193,
+      "hostMtime": "2026-12-20T08:36:09.000Z",
+      "alsoInRepo": null
+    },
+    {
+      "path": "./openclaw.plugin.json",
+      "sha256": "97342aa4fb7cc6c1a3a7f93bdac1258d4520768499fdbd3746bf3fbd9ee2d6b1",
+      "kind": "added",
+      "bytes": 1058,
+      "hostMtime": "2026-12-20T08:36:09.000Z",
+      "alsoInRepo": null
+    },
+    {
+      "path": "./package.json",
+      "sha256": "8cf9ee5ba85f287e1247520c9414e886d34d4f13a373580e1a14f92dc8311527",
+      "kind": "added",
+      "bytes": 403,
+      "hostMtime": "2026-12-07T14:06:10.000Z",
+      "alsoInRepo": null
+    }
+  ],
+  "residue": []
+}
