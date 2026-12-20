@@ -9,6 +9,18 @@
 
 流程见 `docs/vlab-v-sync-flow.md`。
 
+## v-iphone-groups-20261220
+
+2026-12-20 CST。Tianyi 可以在已接入 V 的飞书群聊和群话题里请求操作自己的 iPhone。每次按当前发送者和飞书账号核验。其他群成员、缺少身份的请求、群聊直接 RPC 和其他手机工具不获得此权限。
+
+- 平台 #830，使用共享 VLab 验收包 `iphone-groups-1220-live1`，dev `cacea5e59a51`，SHA256 为 `b6e75b144270e649638d3ead67015da7a29d4c00bc962376777770905f5219cc`。
+- Gateway 空闲时重启一次。使用正式 Gateway 和 Worker 的配置及插件对已登记的群会话模拟验证本人和其他人权限。未代发群消息，未代拨通话。
+- 群聊账号策略单独启用，手机工具描述按热加载机制更新，V Voice 服务另行发布。以下是 11 个平台组件相对上一版 `v-iphone-owner-20261220` 的全部变化。
+
+- `node-tool-guard` core/policy.js  e86b484c → f970eeb9
+- `node-tool-guard` index.js  3c14fd2a → 2f2bc08a
+- `node-tool-guard` openclaw.plugin.json  97342aa4 → 0f6cf599
+
 ## v-iphone-owner-20261220
 
 2026-12-20 CST。本人可以在飞书私聊或 V Voice 里把手机任务交给绑定的 iPhone。飞书只保留一次回复。群聊、其他账号和未确认身份无权调用。个人机不可用时不会改派给 V 的专用机。
