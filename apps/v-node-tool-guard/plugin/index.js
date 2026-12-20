@@ -135,6 +135,9 @@ export default definePluginEntry({
         }
         logger?.warn?.(line);
         if (decision.why === "session-limit") {
+          if (toolName === "iphone_ask_poki" && current.iphoneGroupAccount) {
+            return { block: true, blockReason: "未能核实这条请求来自手机本人，未执行。不要转交其他设备或会话。" };
+          }
           return { block: true, blockReason: "This tool is unavailable in this session. 请在已绑定的本人私聊里使用。" };
         }
         const blockReason =
