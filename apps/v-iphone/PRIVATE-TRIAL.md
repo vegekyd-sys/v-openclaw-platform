@@ -49,7 +49,7 @@ node --test lab/candidate/iphone-owner-dm.test.mjs apps/v-iphone/service/tests/*
 node --test apps/v-iphone/service/tests/*.test.mjs apps/v-iphone/tests/*.test.mjs \
   apps/v-node-tool-guard/plugin/tests/*.test.* lab/candidate/iphone-owner-dm.test.mjs \
   lab/feishu-iphone-reply.test.mjs
-node /Users/tianyicai/vlab-dev/lab/vlab.mjs candidate --repo "$PWD" \
+node ./lab/vlab.mjs candidate --repo "$PWD" \
   --owner "$THREAD_ID" --plan "$PWD/lab/candidate/v-iphone-natural-vds.plan.json"
 ```
 

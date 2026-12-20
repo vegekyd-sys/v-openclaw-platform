@@ -16,6 +16,7 @@
 //
 // Every task records its status, how long it took and how many relay calls it made, never what
 // was asked or answered.
+import {setTimeout as sleep} from 'node:timers/promises';
 import {pokiText, readScreen} from './screen.mjs';
 
 const UNAVAILABLE = '手机上的 Poki 没有开放「ask_poki 工具」或还没设置模型：请在 Poki 的「设置 › 高级 › 调试 › 测试选项」里打开「ask_poki 工具」，在「设置 › 模型」里选好模型，然后重启 Poki。';
@@ -54,7 +55,7 @@ export function readPokiAnswer(text) {
  * relay: createPokiRelay(); label: the owner's phone (or a function giving it); record(event) gets
  * timing events without content. maxMs bounds how long one hand-off is followed.
  */
-export function createPokiWorker({relay, label, record = () => {}, now = () => performance.now(), maxMs = 300_000, callTimeoutMs = 60_000, statusEveryMs = 5000, backendHoldMs = 120_000} = {}) {
+export function createPokiWorker({relay, label, record = () => {}, now = () => performance.now(), maxMs = 300_000, callTimeoutMs = 60_000, statusEveryMs = undefined, backendHoldMs = 120_000} = {}) {
   const labelNow = typeof label === 'function' ? label : () => label;
   let busy = false;
   // The backend V (holder 'backend') works the screen step by step; a voice task in between would
@@ -92,15 +93,21 @@ export function createPokiWorker({relay, label, record = () => {}, now = () => p
     const steps = () => seen.steps ? {detail: `已做 ${seen.steps} 步`} : {};
     const loop = (async () => {
       while (!both.aborted) {
-        await new Promise(resolve => { const timer = setTimeout(resolve, statusEveryMs); both.addEventListener('abort', () => { clearTimeout(timer); resolve(); }, {once: true}); });
+        // Bounded early observation, then back off. A status read is not a physical action.
+        const elapsed = now() - trace.started;
+        const delay = statusEveryMs ?? (approvalId ? 1000 : last || elapsed > 25000 ? 5000 : elapsed < 3000 ? 450 : 1500);
+        try { await sleep(delay, undefined, {signal: both}); } catch { break; }
         if (both.aborted) break;
         let status;
         try { status = readPokiStatus(pokiText(await relay.callTool(labelNow(), 'status', {}, {signal: both, timeoutMs: 8000}))); seen.reads++; }
         catch { continue; }
+        if (both.aborted) break;
         const stepped = Boolean(status.running && status.running !== last);
         if (stepped) { seen.steps++; seen.firstStepMs ??= Math.round(now() - trace.started); }
+        const changed = stepped || (status.approval?.id ?? null) !== live.approvalId;
         live.steps = seen.steps;
         live.approvalId = status.approval?.id ?? null;
+        if (changed) live.notify?.();
         last = status.running;
         // A change of state is a new stage; a step within one only updates its count.
         if (status.approval && status.approval.id !== approvalId) {
@@ -192,7 +199,7 @@ export function createPokiWorker({relay, label, record = () => {}, now = () => p
   function snapshot(entry) {
     if (!entry) return {taskId: null, state: 'lost', approvalWaiting: false, approvalId: null, steps: 0, ms: null, text: '没有这件任务（服务重启过或已经过期），手机上可能已经做了。'};
     const working = entry.state === 'working';
-    return {taskId: entry.id, state: entry.state, approvalWaiting: working && Boolean(entry.live.approvalId), approvalId: working ? entry.live.approvalId : null,
+    return {taskId: entry.id, revision: entry.revision, state: entry.state, approvalWaiting: working && Boolean(entry.live.approvalId), approvalId: working ? entry.live.approvalId : null,
       steps: entry.live.steps, ms: entry.outcome?.ms ?? Math.round(now() - entry.started), text: entry.outcome ? String(entry.outcome.result ?? entry.outcome.message ?? '') : ''};
   }
   function startTask(task, {keepMs = 600_000} = {}) {
@@ -200,16 +207,42 @@ export function createPokiWorker({relay, label, record = () => {}, now = () => p
     if (now() < backendUntil) return {status: 'busy', message: '后台的 V 正在用手机，这件没有开始。'};
     if (!relay.connected(labelNow())) return {status: 'offline', message: '手机上的 Poki 没有连到 V（Poki 需要开着，并已设置 V 的连接）。'};
     const entry = {id: `t${Date.now().toString(36)}${(++sequence).toString(36)}`, started: now(), state: 'working', outcome: null, live: {approvalId: null, steps: 0}, controller: new AbortController()};
+    entry.revision = 0;
+    entry.listeners = new Set();
+    entry.live.notify = () => {
+      entry.revision++;
+      for (const wake of entry.listeners) wake();
+    };
     tasks.set(entry.id, entry);
     latest = entry.id;
     void run('task', {task}, {signal: entry.controller.signal, live: entry.live}).then(outcome => {
       entry.outcome = outcome;
       entry.state = stateOf(outcome);
+      entry.live.notify();
       setTimeout(() => tasks.delete(entry.id), keepMs).unref?.();
     });
     return {status: 'working', ...snapshot(entry)};
   }
   const taskStatus = id => snapshot(tasks.get(id ?? latest));
+  // Register atomically with the revision comparison. No additional phone calls,
+  // even when approval, progress and completion race the next status request.
+  async function waitTask(id, afterRevision, waitMs, signal) {
+    const entry = tasks.get(id);
+    if (!entry || signal?.aborted || entry.state !== 'working' || entry.revision !== afterRevision) return snapshot(entry);
+    if (entry.listeners.size >= 8) return null;
+    await new Promise(resolve => {
+      const wake = () => {
+        clearTimeout(timer);
+        signal?.removeEventListener('abort', wake);
+        entry.listeners.delete(wake);
+        resolve();
+      };
+      const timer = setTimeout(wake, waitMs);
+      entry.listeners.add(wake);
+      signal?.addEventListener('abort', wake, {once: true});
+    });
+    return snapshot(entry);
+  }
   function cancelTask(id) {
     const entry = tasks.get(id);
     if (entry?.state === 'working') entry.controller.abort();
@@ -217,5 +250,5 @@ export function createPokiWorker({relay, label, record = () => {}, now = () => p
   }
 
   // configured: the owner's phone is in the connector file (it may still be offline).
-  return {run, startTask, taskStatus, cancelTask, connected: () => relay.connected(labelNow()), configured: () => Boolean(labelNow())};
+  return {run, startTask, taskStatus, waitTask, cancelTask, connected: () => relay.connected(labelNow()), configured: () => Boolean(labelNow())};
 }

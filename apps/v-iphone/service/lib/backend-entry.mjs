@@ -105,7 +105,15 @@ export function createIphoneBackendEntry({operator, token, maxBody = 32_000} = {
         return reply(res, 200, {version: 1, operation, status: started.status, result: started});
       }
       if (parsed[0] === 'taskStatus' || parsed[0] === 'taskCancel') {
-        const snap = parsed[0] === 'taskStatus' ? operator.taskStatus(parsed[1].taskId) : operator.cancelTask(parsed[1].taskId);
+        const {taskId, afterRevision, waitMs} = parsed[1];
+        const controller = new AbortController();
+        // A disconnected listener must never cancel the handset task.
+        res.once('close', () => controller.abort());
+        const snap = parsed[0] === 'taskCancel' ? operator.cancelTask(taskId)
+          : waitMs ? await operator.waitTask(taskId, afterRevision, waitMs, controller.signal)
+          : operator.taskStatus(taskId);
+        if (!snap) return reply(res, 429, {error: "Too many task listeners"});
+        if (res.destroyed) return;
         return reply(res, 200, {version: 1, operation, status: 'ok', result: snap});
       }
       // The caller hung up (its own timeout or the turn was stopped): stop following the phone.

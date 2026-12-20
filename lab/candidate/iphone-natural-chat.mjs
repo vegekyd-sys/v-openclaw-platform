@@ -41,7 +41,7 @@ export async function testNaturalChat({ cand, summary, phoneCalls, answer, waitR
   assert(denied.length && !phoneCalls.length, "group refusal must come from the session rule");
 
   const before = snapshot();
-  const segments = ["手机做个 打开QQ音乐，放一首周杰伦的歌", " 希望新一点的歌，告诉我在放的完整歌名"];
+  const segments = ["请用手机在 QQ音乐 播放林俊杰的歌曲", " 优先选近期发行的，回报曲名"];
   const ev = await cand.inject({
     chatId: S.DM_CHAT, chatType: "p2p", sender: S.OWNER,
     post: { title: "", content: [segments.map(text => ({ tag: "text", text, style: [] }))] },
@@ -53,7 +53,7 @@ export async function testNaturalChat({ cand, summary, phoneCalls, answer, waitR
   const report = summary.turns.natural = {
     ...music.stats, groupBlocked: true, replyMatches: !!reply?.includes(answer),
     toolCalls: S.toolCalls(transcript).map(t => t.name),
-    app: /QQ\s*音乐/iu.test(task), singer: task.includes("周杰伦"),
+    app: /QQ\s*音乐/iu.test(task), singer: task.includes("林俊杰"),
     preference: /较新|更新|稍新|新一|尽量新|最新|近期|最近|较晚|近年|新歌|时间.*新|新点|偏新|新近/u.test(task),
     evidence: music.visible.filter(m => m.text.includes(answer)).length,
     ms: Date.now() - ev.at,

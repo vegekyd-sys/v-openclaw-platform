@@ -134,3 +134,11 @@ Gateway 卡住的时候（以前出现过 50–90 s），交出和查进度都�
 - 候选：
   - 脚本 `lab/candidate/v-iphone-node.mjs`，plan 是 `lab/candidate/v-iphone-node-{worker,vds,vcodex}.plan.json`。
   - worker 那个 plan 还带探针：Voice 那条路、互斥、Public 访客、三种更新，每一步都核对 Gateway pid 没变。
+
+### 语音通话等待手机进展
+
+当任务快照中有非负整数 `revision` 时，Voice 可以立即带上 `{check:true, taskId, afterRevision:revision, waitMs:2000}`。只有通话服务的直接调用能使用这个接口。版本不同、任务结束或任务已过期时立即返回。若版本相同，最多等 2 秒。进度变化、审批出现或撤回、收到终态都会唤醒等待者。旧客户端和无版本的服务继续用普通查询。
+
+等待只读内存，每个任务最多同时有 8 个等待者，超出会收到 HTTP 429。断开等待不会撤销任务。工具超时或丢失结果时不重新提交。只有用户明确取消时才使用取消接口。
+
+计时从服务收到请求开始。`firstStepMs` 记录首次观察到 Poki 报告正在执行某一步的时刻。手机报告状态存在采样间隔，不能用这个数推断屏幕首次变化的确切时间。验收要另记说话结束、工具调用、手机端动作开始、手机终态与通话收到回执的时刻。

@@ -212,3 +212,14 @@ test("chat avoids replay or raw control hints on partial outcomes or a lost phon
   }
   assert.deepEqual(e.seen.map(b => b.operation), Array(4).fill("iphone.delegate"));
 });
+
+test("only the live caller receives and forwards optional status revisions", async t => {
+  const e=await entry(t,b=>({version:1,operation:b.operation,status:"ok",result:{taskId:"tab1",revision:4,state:"working"}}));
+  const mcp=await mcpFrom(APP,{env:{...e.env,V_IPHONE_TOOL_PROFILE:"handoff"}});
+  t.after(()=>mcp.close());
+  const args={taskId:"tab1",afterRevision:3,waitMs:2000};
+  assert.equal((await mcp.call("ask_poki",{check:true,...args})).isError,true);
+  const r=await mcp.call("ask_poki",{holder:"voice",check:true,...args,details:true});
+  assert.equal(r.structuredContent.revision,4);
+  assert.deepEqual(e.seen,[{operation:"iphone.taskStatus",holder:"voice",args}]);
+});

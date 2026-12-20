@@ -59,6 +59,12 @@ export function iphoneOperation(operation, args = {}) {
   if (operation === 'iphone.taskStatus' || operation === 'iphone.taskCancel') {
     if (args.taskId !== undefined && (typeof args.taskId !== 'string' || !/^t[0-9a-z]{1,24}$/u.test(args.taskId))) throw Error(`${operation} takes a taskId from iphone.task`);
     if (operation === 'iphone.taskCancel' && !args.taskId) throw Error('iphone.taskCancel needs the taskId');
+    if (args.afterRevision !== undefined || args.waitMs !== undefined) {
+      const {taskId, afterRevision, waitMs} = args;
+      if (operation !== 'iphone.taskStatus' || !taskId || !Number.isSafeInteger(afterRevision) || afterRevision < 0 ||
+          !Number.isInteger(waitMs) || waitMs < 1 || waitMs > 2000) throw Error('Expected taskId, nonnegative revision and waitMs in 1..2000');
+      return ['taskStatus', {taskId, afterRevision, waitMs}];
+    }
     return [operation === 'iphone.taskStatus' ? 'taskStatus' : 'taskCancel', args.taskId ? {taskId: args.taskId} : {}];
   }
   throw Error('Unknown iPhone operation');

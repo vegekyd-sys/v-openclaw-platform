@@ -106,7 +106,7 @@ export async function createIphoneMcp({ env = process.env, clientFactory = null,
       const ms = Number.isFinite(r.ms) ? r.ms : null;
       // A live call's task (iphone.task / taskStatus / taskCancel): the fields the voice service polls.
       out.structuredContent = operation.startsWith("iphone.task")
-        ? { status, taskId: r.taskId ?? null, state: r.state ?? status, approvalWaiting: r.approvalWaiting === true, approvalId: r.approvalId ?? null, steps: Number.isFinite(r.steps) ? r.steps : 0, ms, text }
+        ? { status, ...(Number.isSafeInteger(r.revision) ? { revision: r.revision } : {}), taskId: r.taskId ?? null, state: r.state ?? status, approvalWaiting: r.approvalWaiting === true, approvalId: r.approvalId ?? null, steps: Number.isFinite(r.steps) ? r.steps : 0, ms, text }
         : { status, front: r.front ?? null, ms, state: r.status ?? null, text };
     }
     return out;

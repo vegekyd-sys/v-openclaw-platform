@@ -9,14 +9,14 @@ const body=value=>({content:JSON.stringify(value)});
 const msg={sender,chat_id:'direct',msg_type:'text',message_id:'om_testing123',create_time:'1234567',body:body({text:'打开计算器'})};
 const cell=text=>({tag:'text',text,style:[]});
 const post=(content,more={})=>({...msg,msg_type:'post',body:body({title:'',content,content_v2:content,...more})});
-const original=post([[cell('手机做个 打开QQ音乐，放一首周杰伦的歌'),cell(' 希望新一点的歌')]]);
+const original=post([[cell('请用手机在 QQ音乐 播放林俊杰的歌曲'),cell(' 优先选近期发行的')]]);
 const options=(overrides={})=>({rules,select:async()=>true,fetchOne:async()=>original,claimed:()=>false,live:()=>true,now:()=>rules.now,...overrides});
 
 test('a Feishu post with two runs is one instruction with the owner’s qualifier intact',async()=>{
  const received=[];
  const intake=createIntake(options({select:async text=>{received.push(text);return true}}));
  const cmd=await intake(original);
- assert.equal(cmd.task,'手机做个 打开QQ音乐，放一首周杰伦的歌 希望新一点的歌');
+ assert.equal(cmd.task,'请用手机在 QQ音乐 播放林俊杰的歌曲 优先选近期发行的');
  assert.deepEqual(received,[cmd.task]);assert.equal(cmd.explicit,false);
  assert.equal(await intake(original),null);
  assert.equal(received.length,1);

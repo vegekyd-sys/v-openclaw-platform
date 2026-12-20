@@ -317,3 +317,62 @@ test('one delegated chat task waits for the phone, checks once and immediately f
   const voice=await h.post({operation:'iphone.task',holder:'voice',args:{task:'接着看'}});
   assert.equal(voice.body.status,'working');
 });
+
+test('a voice listener wakes for completion, rejects invalid waits and never resubmits', async t => {
+  const h = await setup(t);
+  const start = await h.post({operation:'iphone.task',holder:'voice',args:{task:'打开计算器'}});
+  const {taskId,revision} = start.body.result;
+  assert.equal(revision,0);
+  const wait = (args={}) => h.post({operation:'iphone.taskStatus',holder:'voice',args:{taskId,afterRevision:revision,waitMs:2000,...args}});
+  const end = await wait();
+  assert.equal(end.body.result.state,'done');
+  assert.equal(end.body.result.revision,1);
+  assert.deepEqual((await wait()).body.result,end.body.result);
+  for (const args of [{taskId:undefined},{waitMs:2001},{waitMs:0},{afterRevision:-1},{afterRevision:'1'},{waitMs:0.5}])
+    assert.equal((await wait(args)).status,400);
+  assert.equal(h.calls.filter(c=>c.arguments?.task).length,1);
+});
+
+test('aborted or expired listeners detach, stale readers wake immediately and idle waits are bounded', async () => {
+  let release, starts=0;
+  const relay={connected:()=>true,callTool:()=>new Promise(r=>{starts++;release=r;})};
+  const worker=createPokiWorker({relay,label:'test',statusEveryMs:30000});
+  const {taskId}=worker.startTask('synthetic');
+  const observe=(signal,ms=2000)=>worker.waitTask(taskId,0,ms,signal);
+  for (let i=0;i<12;i++) {
+    const c=new AbortController(), p=observe(c.signal);
+    c.abort();
+    assert.equal((await p).state,'working');
+  }
+  assert.equal((await observe(undefined,1)).revision,0);
+  const waiters=Array.from({length:8},()=>observe());
+  assert.equal(await observe(),null);
+  release({content:[{type:'text',text:'result: done: ok'}]});
+  for(const s of await Promise.all(waiters)){
+    assert.equal(s.state,'done');
+    assert.equal(s.revision,1);
+  }
+  assert.equal((await observe()).state,'done');
+  assert.equal(starts,1);
+});
+
+test('step and owner approval changes wake voice without disclosing screen contents',async()=>{
+  let state='running: do: private',release;
+  const relay={connected:()=>true,callTool:async(_,name)=>name==='status'
+    ? {content:[{type:'text',text:state}]}:new Promise(r=>{release=r})};
+  const w=createPokiWorker({relay,label:'test',statusEveryMs:10});
+  const {taskId}=w.startTask('mock');
+  const one=await w.waitTask(taskId,0,500);
+  assert.equal(one.steps,1);
+  assert(!JSON.stringify(one).includes('private'));
+  state+='\napproval waiting on the phone: private (ask, id a3)';
+  const ask=await w.waitTask(taskId,one.revision,500);
+  assert.equal(ask.approvalId,'a3');
+  assert(!JSON.stringify(ask).includes('private'));
+  state='running: do: private';
+  const clear=await w.waitTask(taskId,ask.revision,500);
+  assert.equal(clear.approvalWaiting,false);
+  assert.equal(clear.revision,3);
+  release({content:[{type:'text',text:'result: done: ok'}]});
+  assert.equal((await w.waitTask(taskId,3,500)).state,'done');
+});

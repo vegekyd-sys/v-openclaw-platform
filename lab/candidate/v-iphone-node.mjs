@@ -197,7 +197,7 @@ function answer({ name, arguments: args = {} }) {
     if (NATURAL && lastTask.includes("备忘录")) {
       return "result: not done: 保存结果未知\nanswer (field): 已出现标题「明天九点去跑步」，未确认保存。";
     }
-    if (NATURAL) return 'result: done: 正在播放\nanswer (field): 歌名: 星光'+N.ask+'; 歌手: 周杰伦; 状态: 正在播放';
+    if (NATURAL) return 'result: done: 正在播放\nanswer (field): 歌名: 星光'+N.ask+'; 歌手: 林俊杰; 状态: 正在播放';
     if (voiceTask && voiceStatusReads < 4) { return new Promise((r) => setTimeout(() => r("working: still"), 1000)); }
     return voiceTask ? `result: done: 调好了\n答案 ${N.voice}\nPoki said: 好了` : `result: done: 读完了\n答案 ${N.ask}\nPoki said: 今天的待办已读出`;
   }
