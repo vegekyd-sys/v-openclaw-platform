@@ -1,0 +1,13 @@
+{
+  "baseRelease": "iphone-groups-1220-live1",
+  "tests": ["lab/candidate/grok-weekly-usage.test.mjs"],
+  "user": "lab-db91-parity",
+  "timeoutSeconds": 120,
+  "files": [
+    {
+      "source": "lab/release-files/grok-weekly-usage/usage-u2sfe_-H.js",
+      "target": "openclaw/dist/usage-u2sfe_-H.js",
+      "before": "1bd5b3745f44b7a4b869f2af0e65428878f516bc6fb1be822d816c96a70f3014"
+    }
+  ]
+}

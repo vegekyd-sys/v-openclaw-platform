@@ -701,6 +701,10 @@
       "reason": "需要 VLab 候选运行时（VLAB_CANDIDATE_RUNTIME 等），只能在 vlab.mjs candidate 里跑，离线入口不应把它当通过。"
     },
     {
+      "file": "lab/candidate/grok-weekly-usage.test.mjs",
+      "reason": "依赖 VLAB_CANDIDATE_RUNTIME 中的 xAI 插件和状态格式化模块，通过 vlab.mjs candidate 和 lab/grok-weekly-usage.plan.json 验证。"
+    },
+    {
       "file": "lab/candidate/x-search-effort.test.mjs",
       "reason": "需要 VLab 候选运行时（VLAB_CANDIDATE_RUNTIME 等），只能在 vlab.mjs candidate 里跑，离线入口不应把它当通过。"
     },
