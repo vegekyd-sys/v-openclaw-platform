@@ -560,7 +560,8 @@ def journal_recent(seconds):
 # ------------------------------------------------------------------- idle gate
 
 DISPATCH_RE = re.compile(r"dispatching to agent")
-COMPLETE_RE = re.compile(r"dispatch complete(?!d)")  # not the [diagnostic] "dispatch completed:"
+DISPATCH_SESSION_RE = re.compile(r"dispatching to agent \(session=([^)]+)\)")
+E2E_RE = re.compile(r"\[firsttext-e2e\.1\] (\{.*\})")
 INBOUND_RE = re.compile(r"received message|dispatching to agent")
 NO_METHOD_RE = re.compile(r"unknown method|method not found|no handler", re.I)
 # vrelay.list belongs to the v-session-relay plugin (docs/inter-session/design.md
@@ -601,7 +602,53 @@ def relay_running(relay, own_key):
     return max(0, n - own, len(running) - own)
 
 
-def busy_reasons(rec, query, journal, now_s):
+class DispatchTracker:
+    """Keep in-flight dispatches across overlapping journal polls for one restart only."""
+
+    def __init__(self):
+        self.pending = {}
+        self.seen = set()
+        self.receipts = set()
+
+    def update(self, journal, since, own):
+        # Keep seen starts through the end of their journal window. A receipt
+        # must never discharge a second turn when journalctl repeats a line.
+        self.seen = {start for start in self.seen if start[0] >= since}
+        self.receipts = {item for item in self.receipts if item[0] >= since}
+        for ts, line in journal:
+            if ts < since:
+                continue
+            if DISPATCH_RE.search(line):
+                match = DISPATCH_SESSION_RE.search(line)
+                start = (ts, match.group(1) if match else None)
+                if start not in self.seen:
+                    self.seen.add(start)
+                    self.pending[start] = own(ts, line)
+                continue
+            receipt = E2E_RE.search(line)
+            if not receipt:
+                continue
+            try:
+                record = json.loads(receipt.group(1))
+            except (ValueError, RecursionError):
+                continue
+            key, at = record.get("sessionKey"), record.get("dispatcherAtMs")
+            if not isinstance(key, str) or type(at) is not int:
+                continue
+            receipt_id = (ts, key, at)
+            if receipt_id in self.receipts:
+                continue
+            self.receipts.add(receipt_id)
+            # Feishu timestamps the dispatcher immediately before logging
+            # the session. Allow up to one second of journal delivery lag.
+            matches = [start for start in self.pending
+                       if start[1] == key and 0 <= round(start[0] * 1000) - at <= 1000]
+            if len(matches) == 1:
+                del self.pending[matches[0]]
+        return sum(not requester for requester in self.pending.values())
+
+
+def busy_reasons(rec, query, journal, now_s, tracker=None):
     """Why V is not idle right now; [] means idle. The requester's own turn is
     not a reason: the delay is there for it, and it ends with the Gateway. Its
     chat's messages from before the request are not either; later ones are."""
@@ -653,16 +700,9 @@ def busy_reasons(rec, query, journal, now_s):
     def own(ts, msg):
         return bool(token) and ts < requested and token in msg
 
-    window = [(ts, m) for ts, m in journal if ts >= now_s - DISPATCH_WINDOW_S]
-    disp_own = sum(1 for ts, m in window if DISPATCH_RE.search(m) and own(ts, m))
-    disp_others = sum(1 for ts, m in window if DISPATCH_RE.search(m) and not own(ts, m))
-    completes = sum(1 for _, m in window if COMPLETE_RE.search(m))
-    # "dispatch complete" carries no session: assume every finished own
-    # dispatch is among the completes, so others are never under-counted.
-    own_done = max(0, disp_own - (1 if own_active else 0))
-    inflight = disp_others - max(0, completes - own_done)
-    if inflight > 0:
-        reasons.append("最近 %d 分钟有 %d 条消息分发后还没完成" % (DISPATCH_WINDOW_S // 60, inflight))
+    inflight = (tracker or DispatchTracker()).update(journal, now_s - DISPATCH_WINDOW_S, own)
+    if inflight:
+        reasons.append("有 %d 条消息分发后还没确认完成" % inflight)
     inbound = [ts for ts, m in journal if INBOUND_RE.search(m) and not own(ts, m)]
     if inbound and now_s - max(inbound) < INBOUND_QUIET_S:
         reasons.append("%d 秒内有新消息进来" % INBOUND_QUIET_S)
@@ -676,7 +716,7 @@ def running_streams(query):
     return [j["id"] for j in jobs if j.get("kind") == "stream" and j.get("enabled") and j.get("streamStatus") == "running"]
 
 
-def check_idle(rec):
+def check_idle(rec, tracker):
     state = unit_active()
     if state != "active":
         return [], {"unit": state}
@@ -684,11 +724,12 @@ def check_idle(rec):
     streams = running_streams(query)
     if streams is not None:
         rec["streamsBefore"] = streams
-    reasons, own_active = busy_reasons(rec, query, journal_recent(DISPATCH_WINDOW_S), time.time())
+    now_s = time.time()
+    reasons, own_active = busy_reasons(rec, query, journal_recent(DISPATCH_WINDOW_S), now_s, tracker)
     return reasons, {"ownTurnActive": own_active}
 
 
-def idle_gate(rec, t0, deadline):
+def idle_gate(rec, t0, deadline, tracker):
     """Return once V is idle, or once the deadline passes with
     --if-busy wait-then-proceed; raise BusyAbort with --if-busy abort."""
     mode = rec.get("ifBusy") or "wait-then-proceed"
@@ -703,7 +744,7 @@ def idle_gate(rec, t0, deadline):
     rec["phase"] = "waiting-idle"
     checks, last = 0, None
     while True:
-        reasons, detail = check_idle(rec)
+        reasons, detail = check_idle(rec, tracker)
         checks += 1
         waited = round(time.monotonic() - t0)
         if not reasons:
@@ -731,15 +772,16 @@ def gate_and_revalidate(rec):
     timeout = rec.get("idleTimeoutS") if rec.get("idleTimeoutS") is not None else DEFAULT_IDLE_TIMEOUT_S
     t0 = time.monotonic()
     deadline = t0 + max(0, timeout)
+    tracker = DispatchTracker()
     while True:
-        idle_gate(rec, t0, deadline)
+        idle_gate(rec, t0, deadline, tracker)
         for s in rec["sets"]:
             ok, out = config_set(s["path"], s["value"], dry_run=True)
             if not ok:
                 raise RuntimeError("dry-run no longer passes for %s: %s" % (s["path"], out))
         if not rec["sets"] or rec["idleGate"]["result"] != "idle":
             return
-        reasons, _ = check_idle(rec)
+        reasons, _ = check_idle(rec, tracker)
         if not reasons:
             return
         step(rec, "busy-again", reasons=reasons)

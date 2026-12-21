@@ -63,8 +63,10 @@ sudo v-self-restart --reason "激活 DeepSeek web search" --requested-by "releas
 | worker 池没有在跑或排队的回合 | RPC `vlab.workers.status`：各 worker 的 `active`（不含发起方自己的会话）、`queued`，加上池子的 `pending` |
 | 没有在跑的 cron 回合 | RPC `cron.list`（分页拿全）：`state.runningAtMs` 有值的任务。stream 型任务的常驻 watcher 只有 `streamStatus: running`，不算忙；它随重启自动拉起，重启后单独核对 |
 | 没有在跑的会话协作回合 | RPC `vrelay.list({active: true})`（v-session-relay 插件，见 `docs/inter-session/design.md` §2.b、§6.6）：`counts.running`，即目标回合正在开跑或在跑的请求；目标就是发起方自己会话的那一项不计入，但扣掉它之后不会少于列表里其他会话处于 `starting`/`running` 的项数。排队中、等子请求或后台收尾的不算忙，重启后插件会重新排队。忙时原因写「会话协作有 N 个回合在跑」 |
-| 最近 4 分钟没有分发到一半的消息 | journal 里 `dispatching to agent` 的条数不多于 `dispatch complete (`（`[diagnostic] ... dispatch completed:` 是另一类事件，不算） |
+| 已观察到的飞书分发均已完成 | 每轮读取最近 4 分钟的 `dispatching to agent`，用 `[firsttext-e2e.1]` 的 `sessionKey` 和 `dispatcherAtMs` 配对。只认同会话且日志在分发时间后 1 秒内的唯一匹配。无会话标识的 `dispatch complete` 不抵消其他回合 |
 | 最后一条入站消息已超过 90 秒 | journal 里最后一条 `received message` / `dispatching to agent` |
+
+同一次等待中，已看到的未完成分发即使滑出 4 分钟窗口也继续算忙，包括配置复验期间。记录只存在重启工具内存里。缺少完成记录、时间差过大或匹配不唯一时可能多等，超时沿用下方策略。首次检查前就已滑出窗口的分发仍需依赖 Worker 等其他信号。发版请用 `--if-busy abort`。
 
 查询用 `scripts/v-self-restart-gateway.mjs`（装在 `/opt/v-sentinel/self-restart-gateway.mjs`）：只读，用正在运行的 Gateway 自己的 `dist/plugin-sdk/gateway-runtime.js` 里的 GatewayClient，以 `operator.read` 连接；node、core 目录、端口都从 Gateway 主进程的命令行取，token 是配置里的 `gateway.auth.token`，其中的 `${VAR}` 用 Gateway 进程环境展开。这和 2026-10-17 V 上手写的 busy-probe 是同一套做法。
 
