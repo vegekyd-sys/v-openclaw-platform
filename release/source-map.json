@@ -3064,6 +3064,13 @@
       "sha256": "1d9c53e8bcca6c4aa488f46381803c87b5a8e8b83c8e029b2053298524cc889b",
       "source": "versa:769eecaaf814aea366cdbe19eb0b5ab58987ac53",
       "note": "Shipped in v-iphone-owner-20261220. Single regular handoff reply only for the configured owner DM. Source PR #8."
+    },
+    {
+      "layer": "core",
+      "path": "usage-u2sfe_-H.js",
+      "sha256": "314357bb191c516b53a888cfe087b1b27c405a5900a038c513e05e32e5d85054",
+      "source": "versa:459f9acab047dba3cd50131633a9ee829caa3942",
+      "note": "Shipped in grok-weekly-20261221. Recognize an unused SuperGrok week only with complete billing evidence. Source PR #10."
     }
   ]
 }
