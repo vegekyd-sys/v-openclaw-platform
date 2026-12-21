@@ -43,6 +43,10 @@ function parsePercent(value) {
 }
 function isUnusedUnifiedWeek(config, period) {
     if (config.isUnifiedBillingUser !== true || period?.type !== "USAGE_PERIOD_TYPE_WEEKLY" || typeof period.start !== "string" || typeof period.end !== "string" || period.start !== config.billingPeriodStart || period.end !== config.billingPeriodEnd || [
+        "onDemandCap",
+        "onDemandUsed",
+        "prepaidBalance"
+    ].some((key)=>asOptionalRecord(config[key])?.val !== 0) || [
         "creditUsagePercent",
         "credit_usage_percent",
         "used",

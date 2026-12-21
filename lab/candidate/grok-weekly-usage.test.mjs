@@ -67,6 +67,9 @@ test('reported percentages take precedence, including exhaustion', async () => {
 test('incomplete, malformed and rejected responses never turn into full quota', async () => {
   for (const config of [{}, { ...weekly, isUnifiedBillingUser: false },
     { ...weekly, creditUsagePercent: null }, { ...weekly, creditUsagePercent: -1 },
+    { ...weekly, onDemandCap: undefined },
+    { ...weekly, onDemandUsed: { val: 2 } },
+    { ...weekly, prepaidBalance: {} },
     { ...weekly, currentPeriod: { ...weekly.currentPeriod, type: 'USAGE_PERIOD_TYPE_MONTHLY' } },
     { ...weekly, billingPeriodEnd: start }, { ...weekly, productUsage: [{ usagePercent: 7 }] },
     { ...weekly, includedUsed: 10 }, { ...weekly, totalUsed: 1 },
