@@ -1,0 +1,5 @@
+{
+  "support": ["scripts/v-agent-shell-cgroup.py", "tests/v-agent-shell-cgroup.test.py", "lab/candidate/agent-db-tmp-copy.py"],
+  "command": ["sh", "-ec", "python3 -B tests/v-agent-shell-cgroup.test.py && python3 -B lab/candidate/agent-db-tmp-copy.py"],
+  "user": "lab-db91-parity"
+}
