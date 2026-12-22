@@ -309,3 +309,15 @@ scripts/install-v-storage-governance.sh v --apply
 
 第 3 步之后，`grep -c '^# v-bind-move:' /etc/fstab` 应为 13；`/var/lib/v-bind-move/fstab.<名字>.<时间>` 是每次改动前的 fstab 备份。
 
+
+## 12/22 补充：整库复制保护候选（未启用）
+
+第 6 节的单独 timer 方案可缩小到现有 `v-agent-shell-cgroup` 每秒一次的检查。
+实际写入进程在 Gateway 的 `agent-shell` 子组，命令可能在迁组后才派生。沿用现有组成员，
+从进程打开的文件核对来源与目标，避免扫描整个临时目录。直接分析库优先使用小范围只读查询。
+系统临时目录的三天过期策略不能防住几分钟内的写满。
+
+- 原 unit 保持默认 `--tmp-db-copy off`。部署前检查服务用户能读取同用户的 proc fd、fdinfo 和 cgroup，Python 支持 pidfd。经授权更新脚本后，给现有 ExecStart 末尾追加 `--tmp-db-copy report`，保留其他参数，重载 systemd 后只重启这个辅助服务。核对 journal 的 `agent-shell-cgroup.tmp-db-copy` 事件和原有资源限制。report 只写本地日志。
+- 经单独授权才把 report 改为 stop。仅针对该组的 /usr/bin/cp，同时只读打开 agent 主库、只写打开根盘 /tmp 普通文件，源库实际占用至少 4 GiB 且估计剩余写入超过可用空间。只通过 pidfd 向这一进程发送 SIGTERM，不删除、搬移或自动重试。中止可能留下半截文件，需重新核实占用并获准后处理。
+- 按秒检查有时间窗口，文件稀疏度、共享块、并发写入和命名空间可影响判断。其他复制程序、无权检查的进程、数据盘、非临时路径不覆盖。回退先移除新参数并恢复原 unit 和脚本，只重启辅助服务，已中断的命令不会自动恢复。
+- 在独立 Candidate 运行 `lab/candidate/agent-db-tmp-copy.plan.json`，使用合成数据、真实子进程及 pidfd，模拟路径及容量。上线前还需按实际 unit 验证 PrivateTmp 和用户权限。
