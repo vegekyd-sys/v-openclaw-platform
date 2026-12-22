@@ -12,6 +12,9 @@ import os
 import sys
 import tempfile
 import unittest
+from pathlib import Path
+from types import SimpleNamespace
+from unittest import mock
 from io import StringIO
 
 HERE = os.path.dirname(os.path.abspath(__file__))
@@ -235,6 +238,82 @@ class AgentShellTest(unittest.TestCase):
         service = fake_cgroup(os.path.join(self.tmp.name, "cg"), [100, 220])
         group = FakeCgroupFs(service, proc=self.proc)
         self.assertEqual(group.tick(), [])
+
+    def test_copy_requires_real_writer_and_insufficient_root_space(self):
+        pid = 12345
+        fake_proc(self.proc_root, {pid: (110, ["cp"])}, cgroup=AGENT_SHELL)
+        base = Path(self.proc_root, str(pid))
+        (base / "exe").symlink_to("/usr/bin/cp")
+        (base / "fd").mkdir()
+        (base / "fdinfo").mkdir()
+        src = base / "fd" / "4"
+        dst = base / "fd" / "5"
+        src.symlink_to("/home/openclaw/.openclaw/agents/a/agent/openclaw-agent.sqlite")
+        dst.symlink_to("/tmp/nested/partial.sqlite")
+        (base / "fdinfo" / "4").write_text("flags: 0100000\n")
+        flags = base / "fdinfo" / "5"
+        flags.write_text("flags: 0100001\n")
+        gb = 1024**3
+        def info(ino, size):
+            return SimpleNamespace(st_ino=ino, st_dev=1, st_mode=0o100600,
+                                   st_size=size, st_blocks=size // 512)
+        stats = {str(src): info(11, 72 * gb), str(dst): info(22, 2 * gb), "/": info(1, 0)}
+        space = SimpleNamespace(f_bavail=25, f_frsize=gb)
+        def matched():
+            with mock.patch("os.stat", side_effect=stats.__getitem__), mock.patch("os.statvfs", return_value=space):
+                return agentshell.oversized_copy(self.proc, pid, AGENT_SHELL)
+        self.assertTrue(matched())
+        space.f_bavail = 71
+        self.assertFalse(matched())
+        space.f_bavail = 25
+        stats[str(dst)].st_dev = 2
+        self.assertFalse(matched())
+        stats[str(dst)].st_dev = 1
+        flags.write_text("flags: 0100000\n")
+        self.assertFalse(matched())
+        flags.write_text("flags: 0100001\n")
+        stats[str(src)].st_blocks = gb // 512
+        self.assertFalse(matched())
+        stats[str(src)] = info(11, 72 * gb)
+        dst.unlink()
+        dst.symlink_to("/tmp/nested/partial.sqlite (deleted)")
+        self.assertTrue(matched())
+        dst.unlink()
+        dst.symlink_to("/tmp-archive/partial.sqlite")
+        self.assertFalse(matched())
+        (base / "cgroup").write_text("0::" + FG + "\n")
+        self.assertFalse(matched())
+
+    def test_inherited_cp_requires_opt_in_and_pidfd(self):
+        service = fake_cgroup(os.path.join(self.tmp.name, "cg"), [])
+        group = FakeCgroupFs(service, proc=self.proc)
+        group.prepare()
+        Path(group.group_dir, "cgroup.procs").write_text("150\n151\n")
+        Path(self.proc_root, "150", "exe").symlink_to("/usr/bin/bash")
+        Path(self.proc_root, "151", "exe").symlink_to("/usr/bin/cp")
+        with mock.patch.object(os, "pidfd_open", return_value=678, create=True) as pin, \
+                mock.patch.object(os, "close") as close, \
+                mock.patch.object(agentshell, "oversized_copy", return_value=True) as check, \
+                mock.patch.object(agentshell.signal, "pidfd_send_signal", create=True) as send:
+            group.tick()
+            pin.assert_not_called()
+            for mode, dry in [("report", False), ("stop", True), ("stop", False)]:
+                group.reported_copies.clear()
+                group.tmp_db_copy, group.dry_run = mode, dry
+                group.tick()
+                group.tick()
+                if mode != "stop" or dry:
+                    send.assert_not_called()
+            send.assert_called_once_with(678, agentshell.signal.SIGTERM)
+            self.assertEqual(pin.call_count, 3)
+            pin.assert_called_with(151)
+            self.assertEqual(close.call_count, 3)
+            check.assert_called_with(self.proc, 151, group.group_path)
+            group.reported_copies.clear()
+            check.side_effect = ProcessLookupError(3, "gone")
+            group.tick()
+            self.assertEqual(close.call_count, 4)
+            self.assertEqual(send.call_count, 1)
 
     def test_parse_size(self):
         self.assertEqual(agentshell.parse_size("4G"), 4 * 1024**3)

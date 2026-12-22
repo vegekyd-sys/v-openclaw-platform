@@ -42,7 +42,8 @@ Limits on agent-shell:
                spawn and exited. With a cap here an agent that leaks hits it first: its own next
                fork fails with EAGAIN while the Gateway keeps the rest of the unit's budget.
 
-Nothing is killed; commands that stay under the limits run as before. Above pids.max new processes
+By default nothing is killed. --tmp-db-copy stop opts into stopping only a verified
+cp writing a live agent database to root-backed /tmp without room to finish. Above pids.max new processes
 and threads in agent-shell are refused.
 
 Usage (systemd: systemd/v-agent-shell-cgroup.service):
@@ -59,6 +60,7 @@ import errno
 import json
 import os
 import signal
+import stat
 import sys
 import time
 
@@ -199,12 +201,47 @@ def disk_of(path: str, sysfs: str = "/sys") -> str | None:
         return None
 
 
+def oversized_copy(proc: Proc, pid: int, group_path: str) -> bool:
+    """Match actual open files, not shell text. PrivateTmp hides the destination
+    from this sidecar, so use the writer's fds for both name and device."""
+    base = f"{proc.root}/{pid}"
+    if proc.cgroup(pid) != group_path or os.readlink(f"{base}/exe") != "/usr/bin/cp":
+        return False
+    source = dest = None
+    for fd in os.listdir(f"{base}/fd"):
+        path = f"{base}/fd/{fd}"
+        name = os.readlink(path).removesuffix(" (deleted)")
+        if not (name.startswith("/tmp/") or name.startswith("/home/openclaw/.openclaw/agents/")):
+            continue
+        info = os.stat(path)
+        if not stat.S_ISREG(info.st_mode):
+            continue
+        with open(f"{base}/fdinfo/{fd}") as fh:
+            flags = next((int(line.split()[1], 8) for line in fh if line.startswith("flags:")), None)
+        if flags is None or flags & getattr(os, "O_PATH", 0):
+            continue
+        mode = flags & os.O_ACCMODE
+        if name.startswith("/tmp/") and mode == os.O_WRONLY and info.st_dev == os.stat("/").st_dev:
+            if dest is not None:
+                return False
+            dest = info
+        elif (name.startswith("/home/openclaw/.openclaw/agents/")
+              and name.endswith("/agent/openclaw-agent.sqlite") and mode == os.O_RDONLY):
+            source = info
+    if source is None or dest is None or os.path.samestat(source, dest):
+        return False
+    space = os.statvfs("/")
+    # Discount holes in the source and any already allocated destination blocks.
+    size = min(source.st_size, source.st_blocks * 512)
+    return size >= 4 * 1024**3 and size - dest.st_blocks * 512 > space.f_bavail * space.f_frsize
+
+
 class AgentShellCgroup:
     def __init__(self, service: str, group: str = DEFAULT_GROUP, source: str = DEFAULT_SOURCE,
                  memory_high: int | None = 12 * 1024**3, memory_max: int | None = None,
                  pids_max: int | None = None, io_read_bps: int | None = None, io_write_bps: int | None = None,
                  io_paths: list[str] | None = None, dry_run: bool = False, proc: Proc | None = None,
-                 sysfs: str = "/sys", cgroup_root: str = "/sys/fs/cgroup"):
+                 sysfs: str = "/sys", cgroup_root: str = "/sys/fs/cgroup", tmp_db_copy: str = "off"):
         self.service = service.rstrip("/")
         self.group_dir = os.path.join(self.service, group)
         self.source_dir = os.path.join(self.service, source)
@@ -218,6 +255,8 @@ class AgentShellCgroup:
         self.io_paths = io_paths or []
         self.dry_run = dry_run
         self.proc = proc or Proc()
+        self.tmp_db_copy = tmp_db_copy
+        self.reported_copies: set[int] = set()
         self.sysfs = sysfs
         self.prepared_inode: int | None = None
 
@@ -281,6 +320,34 @@ class AgentShellCgroup:
         except OSError:
             return []
 
+    def check_tmp_copies(self) -> None:
+        # Children of already moved shells can inherit the cgroup between ticks.
+        # Look at this group only, not every process or file on the host.
+        if self.tmp_db_copy == "off" or not os.path.isdir(self.group_dir):
+            return
+        members = {int(p) for p in self._read("cgroup.procs", self.group_dir).split()}
+        self.reported_copies.intersection_update(members)
+        for pid in members - self.reported_copies:
+            try:
+                if os.readlink(f"{self.proc.root}/{pid}/exe") != "/usr/bin/cp":
+                    continue
+                # Pin identity before checking membership and descriptors. Never
+                # fall back to signalling a numeric PID that may have been reused.
+                handle = os.pidfd_open(pid)
+                try:
+                    if not oversized_copy(self.proc, pid, self.group_path):
+                        continue
+                    stop = self.tmp_db_copy == "stop" and not self.dry_run
+                    if stop:
+                        signal.pidfd_send_signal(handle, signal.SIGTERM)
+                    self.reported_copies.add(pid)
+                    log("tmp-db-copy", pid=pid, action="term-sent" if stop else "report")
+                finally:
+                    os.close(handle)
+            except OSError as error:
+                if error.errno not in (errno.ENOENT, errno.ESRCH, errno.EACCES):
+                    log("tmp-db-copy-check-failed", pid=pid, errno=error.errno)
+
     def tick(self) -> list[int]:
         if not self.prepare():
             return []
@@ -304,6 +371,7 @@ class AgentShellCgroup:
             moved += this_pass
             if not this_pass or self.dry_run:
                 break
+        self.check_tmp_copies()
         return moved
 
 
@@ -322,12 +390,16 @@ def main(argv: list[str] | None = None) -> int:
     ap.add_argument("--interval", type=float, default=1.0)
     ap.add_argument("--once", action="store_true")
     ap.add_argument("--dry-run", action="store_true")
+    ap.add_argument("--tmp-db-copy", choices=("off", "report", "stop"), default="off",
+                    help="root-backed /tmp agent DB copies that cannot fit (default: off)")
     args = ap.parse_args(argv)
+    if args.tmp_db_copy != "off" and not (hasattr(os, "pidfd_open") and hasattr(signal, "pidfd_send_signal")):
+        ap.error("--tmp-db-copy requires Linux pidfd support")
     group = AgentShellCgroup(
         args.service_cgroup, group=args.group, source=args.source,
         memory_high=parse_size(args.memory_high), memory_max=parse_size(args.memory_max),
         pids_max=args.pids_max, io_read_bps=parse_size(args.io_read_bps), io_write_bps=parse_size(args.io_write_bps),
-        io_paths=args.io_path, dry_run=args.dry_run)
+        io_paths=args.io_path, dry_run=args.dry_run, tmp_db_copy=args.tmp_db_copy)
     stop = {"now": False}
     signal.signal(signal.SIGTERM, lambda *_: stop.__setitem__("now", True))
     while True:
