@@ -85,11 +85,52 @@ class Rules(unittest.TestCase):
                 mock.patch.object(mod, "load_state", return_value=st), \
                 mock.patch.object(mod, "save_state", side_effect=lambda s: state.update(s)), \
                 mock.patch.object(mod, "feishu", side_effect=lambda text: sent.append(text) or True), \
+                mock.patch.object(mod, "find_big_new_files", return_value=[]), \
+                mock.patch.object(mod, "count_unarchived_sessions", return_value=[]), \
                 mock.patch.object(mod, "measure_session_budgets", return_value=budgets or []), \
                 mock.patch.object(mod.time, "time", return_value=now), \
                 mock.patch("builtins.print"):
             mod.main()
         return sent
+
+    def test_full_root_after_low_alert_does_not_abort_or_report_recovery(self):
+        state = {"disk": True, "disk_low_root": True, "disk_hist": {"/": [[T0 - 7200, 27000]]}}
+        def full():
+            return quiet_sample(disk_mb=0, disks={"/": [0, 544149]})
+        sent = self.tick(state, T0, full())
+        self.assertTrue(state["disk"])
+        self.assertEqual(state["last_sample"]["disk_full_h"]["/"], 0)
+        self.assertEqual(len(sent), 1)
+        self.assertIn("可用空间已耗尽", sent[0])
+        self.assertEqual(self.tick(state, T0 + 120, full()), [])
+        self.assertEqual(state["last_run"], T0 + 120)
+        # A failed df must not clear either the legacy or the full alarm.
+        self.assertEqual(self.tick(state, T0 + 240, quiet_sample(disk_mb=0, disks={"/": None})), [])
+        self.assertTrue(state["disk"])
+        sent = self.tick(state, T0 + 360, quiet_sample(disk_mb=1024, disks={"/": [1024, 544149]}))
+        self.assertTrue(state["disk"])
+        self.assertTrue(any("重新有可用空间" in m for m in sent))
+
+    def test_full_data_disk_without_history_keeps_root_forecast(self):
+        data = "/srv/openclaw-data/disk1"
+        state = {"disk_hist": {"/": [[T0 - 7200, 102400]]}}
+        sent = self.tick(state, T0, quiet_sample(disk_mb=81920, disks={
+            "/": [81920, 544149], data: [0, 1209321]}))
+        self.assertEqual(state["last_sample"]["disk_full_h"], {"/": 8.0, data: 0})
+        self.assertTrue(any("数据盘" in m and "可用空间已耗尽" in m for m in sent))
+
+    def test_first_sample_full_root_fires_only_once(self):
+        state = {}
+        sent = self.tick(state, T0, quiet_sample(disk_mb=0, disks={"/": [0, 544149]}))
+        self.assertEqual(len(sent), 1)
+        self.assertIn("可用空间已耗尽", sent[0])
+        self.assertTrue(state["disk"])
+        self.assertTrue(state["disk_low_root"])
+
+    def test_unknown_root_is_not_a_full_disk(self):
+        state = {}
+        self.assertEqual(self.tick(state, T0, quiet_sample(disk_mb=0, disks={"/": None})), [])
+        self.assertFalse(state.get("disk"))
 
     def test_budget_headroom_warns_days_before_the_stall(self):
         state = {}
