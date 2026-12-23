@@ -3,16 +3,12 @@ import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import { join } from "node:path";
 import { createHash } from "node:crypto";
-import { patchCompletion } from "./patch-feishu-completion.mjs";
+import { buildBaseline, patchCompletion } from "./patch-feishu-completion.mjs";
 const read = (path) => readFileSync(path, "utf8");
 const [file] = JSON.parse(read("lab/feishu-completion.plan.json")).files;
 const overlay = JSON.parse(read("lab/feishu-completion.overlay.json"));
-const before = read(
-  process.env.VLAB_CANDIDATE_RUNTIME
-    ? join(process.env.VLAB_CANDIDATE_RUNTIME, file.target)
-    : file.source.replace("/feishu-completion/", "/feishu-iphone-reply/"),
-);
-const src = patchCompletion(before, overlay.policy);
+const runtime = process.env.VLAB_CANDIDATE_RUNTIME;
+const src = read(runtime ? join(runtime, file.target) : file.source);
 function section(a, b) {
   const i = src.indexOf(a),
     j = src.indexOf(b, i + a.length);
@@ -20,9 +16,18 @@ function section(a, b) {
   return src.slice(i, j);
 }
 test("baseline, overlay and owned-task protections", () => {
-  assert.equal(createHash("sha256").update(before).digest("hex"), file.before);
   assert.equal(createHash("sha256").update(src).digest("hex"), overlay.sha256);
-  if (!process.env.VLAB_CANDIDATE_RUNTIME) assert.equal(read(file.source), src);
+  if (!runtime) {
+    const before = read(file.source.replace("/feishu-completion/", "/feishu-iphone-reply/"));
+    assert.equal(createHash("sha256").update(before).digest("hex"), buildBaseline);
+    assert.equal(patchCompletion(before, overlay.policy), src);
+    const candidate = JSON.parse(read("lab/feishu-completion.candidate.json"));
+    assert.deepEqual(candidate.files, [file]);
+    assert.equal(
+      candidate.baseRelease,
+      JSON.parse(read("lab/feishu-completion.plan.json")).baseRelease,
+    );
+  }
   assert.throws(() => patchCompletion(src, ""));
   assert(src.includes("!interSession && !ctx.suppressReplyTarget && defaultReplyTargetMessageId"));
   assert(src.includes("Owned task card is awaiting retry"));
@@ -115,7 +120,11 @@ function harness({ reply, history, foldFailure, closeFailure, agentRuntime = "co
     }),
     normalizeEpochMs: noop,
     createChannelMessageReplyPipeline: () => ({
-      responsePrefixContextProvider: () => ({ agentRuntime }),
+      responsePrefixContextProvider: () => ({
+        agentRuntime,
+        model: "fixture-model",
+        provider: "fixture-provider",
+      }),
     }),
     resolveChannelPreviewStreamMode: () => "partial",
     getGlobalHookRunner: noop,
@@ -133,7 +142,6 @@ function harness({ reply, history, foldFailure, closeFailure, agentRuntime = "co
     resolveConfiguredHttpTimeoutMs: noop,
     createFeishuClient: () => client,
     resolveCardHeader: noop,
-    resolveCardNote: noop,
     resolveReceiveIdType: noop,
     isStreamingStartBackedOff: () => false,
     streamingStartBackoffUntilByAccount: new Map(),
@@ -171,6 +179,7 @@ function harness({ reply, history, foldFailure, closeFailure, agentRuntime = "co
         "async closeWithResult(finalText, options)",
       ),
       "}",
+      section("function resolveCardNote(", "\n}") + "\n}",
       section("function mergeStreamingText(", "/** Streaming card session manager"),
       section("function mergeStreamingFinalText(", "/** Maximum age"),
       section("function createPublicCommentaryState(", "const latestRequest ="),
@@ -186,6 +195,7 @@ function harness({ reply, history, foldFailure, closeFailure, agentRuntime = "co
           throw Error(e);
         },
       },
+      agentId: "test",
       sendTarget: "oc_chat",
       chatId: "oc_chat",
       sessionKey: "chat",
@@ -663,6 +673,14 @@ for (const agentRuntime of ["claude-cli", "codex", "antigravity-cli", "vlab-work
           assert.equal(panel.expanded, false);
           assert.match(panel.elements[0].content, /核对可用窗口/);
           assert.match(panel.elements[0].content, /核验/);
+          const result = JSON.parse(ops[2][1].data.content);
+          const note = `Agent: test | Model: fixture-model | Provider: fixture-provider | Runtime: ${agentRuntime}`;
+          assert.equal(result.config.summary.content, "独立答案");
+          assert.deepEqual(result.body.elements.slice(1), [
+            { tag: "hr" },
+            { tag: "markdown", element_id: "note", content: `<font color='grey'>${note}</font>` },
+          ]);
+          assert(!ops[1][1].data.card.data.includes("Agent: "));
           assert(!JSON.stringify(h.calls.filter(([k]) => k !== "reply")).includes("独立答案"));
         }
       }

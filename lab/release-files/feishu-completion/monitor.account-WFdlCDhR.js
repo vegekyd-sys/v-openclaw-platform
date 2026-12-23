@@ -3128,6 +3128,15 @@ async function deliverFeishuCompletion(args) {
   const mention = d.sender && /^ou_[\w-]+$/u.test(d.sender) ? '<at id="' + d.sender + '"></at> ' : "";
   const uuid = "vf_" + createHash("sha256").update(JSON.stringify([d.account, d.conversation, d.inbound])).digest("hex").slice(0, 40);
   const receiptTag = "vf" + uuid.slice(3, 19);
+  const note = d.note?.trim();
+  const footer = note ? [
+    { tag: "hr" },
+    {
+      tag: "markdown",
+      element_id: "note",
+      content: `<font color='grey'>${note.replaceAll("&", "&amp;").replaceAll("<", "&lt;").replaceAll(">", "&gt;")}</font>`
+    }
+  ] : [];
   const card = d.nativeCard ?? {
     schema: "2.0",
     config: { summary: { content: summary || "任务回复" } },
@@ -3137,7 +3146,8 @@ async function deliverFeishuCompletion(args) {
           tag: "markdown",
           element_id: receiptTag,
           content: mention + answer.replace(/<at(?=[\s>])/giu, "&lt;at")
-        }
+        },
+        ...footer
       ]
     }
   };
@@ -3196,7 +3206,7 @@ async function deliverFeishuCompletion(args) {
     }
     const recoveredCard = d.nativeCard ?? {
       ...card,
-      body: { elements: [{ tag: "markdown", content: safe(answer) }] }
+      body: { elements: [{ tag: "markdown", content: safe(answer) }, ...footer] }
     };
     rememberRecovery(recoveryKey(d.account, state.messageId, owner), recoveredCard);
     return {
@@ -3253,7 +3263,7 @@ async function deliverFeishuCompletion(args) {
   } catch {
     args.log?.("task preview close failed; attempting whole card update");
   }
-  if (!closed || work && !d.preserveLayout) {
+  if (!closed || (work || state.hasNote && note) && !d.preserveLayout) {
     const body = work ? panel(label + " · 查看过程", work) : { tag: "markdown", element_id: "content", content: label };
     try {
       await replaceCard(preview(body, label), "fold");
@@ -3724,7 +3734,7 @@ function createFeishuReplyDispatcher(params) {
 					else {
 						const finalNote = resolveCardNote(agentId, identity, responsePrefixContextProvider());
 						vTaskStatusClosing(streamingToClose);
-						closed = (vFinalDelivery ? await streamingToClose.deliverCompletion(vFinalDelivery,cardImageLinks(finalizedAnswerText)) : undefined)
+						closed = (vFinalDelivery ? await streamingToClose.deliverCompletion({...vFinalDelivery,note:finalNote},cardImageLinks(finalizedAnswerText)) : undefined)
               ?? await streamingToClose.closeWithResult(text, { note: finalNote });
 					}
 				} catch (error) {
