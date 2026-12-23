@@ -31,7 +31,7 @@ test("baseline, overlay and owned-task protections", () => {
   assert.equal(src.split("completionRequest: vCompletionRequest,").length, 3);
   assert(src.includes("v-feishu-iphone-reply-v1"));
 });
-function harness({ reply, foldFailure, closeFailure, agentRuntime = "codex" } = {}) {
+function harness({ reply, history, foldFailure, closeFailure, agentRuntime = "codex" } = {}) {
   let clock = 10000,
     progress;
   const calls = [];
@@ -40,6 +40,7 @@ function harness({ reply, foldFailure, closeFailure, agentRuntime = "codex" } = 
   const client = {
     im: {
       message: {
+        ...history,
         reply: async (req) => {
           calls.push(["reply", req]);
           return reply ? reply(req) : { code: 0, data: { message_id: "om_report" } };
@@ -455,6 +456,48 @@ test("a failed fresh reply restores the full report over the collapsed panel", a
   assert.equal(JSON.parse(h.calls.at(-1)[1].data.card.data).body.elements[0].content, "恢复报告");
 });
 
+test("an accepted reply to a non-root topic message is not offered for recovery", async () => {
+  const preview = {
+    chat_id: "oc_chat",
+    thread_id: "omt_current",
+    message_id: "om_preview",
+    root_id: "om_root",
+    sender: { id: "cli_mine", sender_type: "app" },
+  };
+  let sent, queried;
+  const h = harness({
+    reply(req) {
+      sent = req.data.content;
+      throw Error("lost");
+    },
+    history: {
+      get: async () => ({ code: 0, data: { items: [preview] } }),
+      list: async ({ params }) => {
+        queried = params.container_id;
+        const actual = {
+          ...preview,
+          parent_id: "om_root",
+          message_id: "om_found",
+          msg_type: "interactive",
+          body: { content: sent },
+          create_time: "103000",
+        };
+        return {
+          code: 0,
+          data: { items: [{ ...actual, message_id: "om_stale", create_time: "2000" }, actual] },
+        };
+      },
+    },
+  });
+  const finish = await h.start({ replyInThread: true });
+  h.advance(93000);
+  assert.equal((await finish()).messageId, "om_found");
+  assert.equal(queried, "omt_current");
+  assert.deepEqual(
+    h.calls.filter(([k]) => k !== "stream").map(([k]) => k),
+    ["close", "reply", "reply"],
+  );
+});
 test("a lost reply receipt reuses its UUID before touching the preview", async () => {
   let accepted;
   const h = harness({
