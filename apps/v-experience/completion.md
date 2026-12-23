@@ -5,7 +5,7 @@ This candidate keeps short answers in their usual delivery path. After 90 second
 | Channel | Preview and result |
 | --- | --- |
 | DingTalk | Close the AI card with elapsed time, then send Markdown. Only the requester is mentioned in a group. Expired session webhooks and oversize answers keep the original delivery path. |
-| WeCom | Close a live stream with elapsed time, then send the result once as Markdown. Reuse the existing proactive route if the stream expired. |
+| WeCom | Show elapsed time in the live stream and send one Markdown reply. Keep the stream open until delivery is confirmed so it can show the result after a rejection. A lost receipt gets a visible warning without another send. Oversize answers stay inline. Expired streams use the existing proactive route. |
 | Telegram | Replace the visible work preview with a compact record and an expandable quotation when public work is available. Use the native durable reply route for the result, preserving the target. |
 | Teams | For a personal stream with progress, close the informative update before queuing the answer. Once answer text has been appended the connector keeps the answer inline. Channels without streaming retain native delivery. |
 

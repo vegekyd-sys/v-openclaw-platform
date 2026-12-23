@@ -19,6 +19,14 @@ export function patchChannelCompletion(channel, input) {
   if (channel === "dingtalk") {
     insert("function createDingtalkReplyDispatcher(params) {", policy);
     once(
+      "onPartialReply: async (payload) => {",
+      "onPartialReply: async (payload) => { if (payload?.isReasoning) return;",
+    );
+    once(
+      "deliver: async (payload, info) => {",
+      "deliver: async (payload, info) => { if (payload?.isReasoning) return;",
+    );
+    once(
       "vSessionKey: sessionKey\n",
       "vSessionKey: sessionKey, vCompletionText: rawText, vInboundId: data.msgId, vWebhookExpires: data.sessionWebhookExpiredTime\n",
     );
@@ -88,8 +96,12 @@ export function patchChannelCompletion(channel, input) {
       `
     const vSessionKey = ctxPayload.SessionKey ?? route.sessionKey;
     const vDone=vBeginCompletion({session:vSessionKey,account:account.accountId,inbound:ctxPayload.MessageSid,
-      text:ctxPayload.RawBody,enabled:!frame.body?.vFromCardEvent && !!state.streamId});
+      text:ctxPayload.RawBody,enabled:!frame.body?.vFromCardEvent && frame.body?.msgtype!=="event" && !!state.streamId});
     `,
+    );
+    once(
+      "if (!payload?.text) return;\n                    vPartial = payload.text;",
+      "if (!payload?.text || payload.isReasoning) return;\n                    vPartial = payload.text;",
     );
     once(
       "const text = vWork.compose(answer);",
@@ -115,26 +127,55 @@ export function patchChannelCompletion(channel, input) {
           state.vSplit ||= vDone.seal(state.vFinalPayload);
         }`,
     );
+    // A WeCom stream cannot be edited after finish=true. Put the elapsed
+    // time on it first, then finish the same stream once we know whether the
+    // proactive send worked. Never retry a request whose receipt was lost.
     once(
       "const visibleText = state.accumulatedText;",
-      `
-    // The error handler can reenter finishThinkingStream.
-    if(state.vCompletionAttempted) return;\n    if (state.vSplit) state.vCompletionAttempted = true;
-    const visibleText = state.accumulatedText;`,
-    );
-    once(
-      "text: finishText,\n                    runtime,",
-      "text: state.vSplit?.title ?? finishText,\n                    runtime,",
-    );
-    once(
-      "else {\n                    throw err;\n                }\n            }\n        }\n        if (expired) {",
-      "else if (!state.vSplit) {throw err;}\n            }\n        }\n        if (expired) {",
+      `if (state.vCompletionAttempted) return;
+    const visibleText = state.accumulatedText;
+    if (state.vSplit && !state.streamExpired && Buffer.byteLength(visibleText, "utf8") <= 20480) {
+        state.vCompletionAttempted = true;
+        const update = (text,finish) => sendWeComReply({wsClient, frame, runtime,
+            streamId:state.streamId, text, finish});
+        let expired=false;
+        try { await update(state.vSplit.title,false); }
+        catch(err) {
+            expired=err instanceof StreamExpiredError;
+            if(!expired) runtime.error?.("[wecom] completion preview could not be updated");
+        }
+        const codeOf = (value) => {
+            const code=value?.errcode ?? value?.response?.data?.errcode;
+            return typeof code==="number" && Number.isInteger(code) && code!==0;
+        };
+        let rejected=false;
+        let receiptLost=false;
+        try {
+            const receipt=await wsClient.sendMessage(chatId, {
+                msgtype: "markdown", markdown: { content:visibleText }
+            });
+            rejected=codeOf(receipt);
+        } catch(err) {
+            rejected=codeOf(err);
+            receiptLost=!rejected;
+        }
+        if (expired) {
+            if (rejected || receiptLost) runtime.error?.("[wecom] completion not confirmed on expired stream");
+            return;
+        }
+        const closeText=rejected ? visibleText : receiptLost ?
+            "暂未确认送达。如未收到，请回复“重发结果”。" : state.vSplit.title;
+        try { await update(closeText,true); }
+        catch(err) {
+            // A retry here could send another result on the expired stream path.
+            runtime.error?.(rejected ? "[wecom] result fallback failed" : "[wecom] could not close work preview");
+        }
+        return;
+    }`,
     );
     once(
       "if (expired) {\n            runtime.log?.(`[wecom] Stream expired, sending final text via sendMessage (proactive)`);",
-      `
-        if (expired || state.vSplit) {
-            state.vCompletionAttempted = true;`,
+      "if (expired) {\n            state.vCompletionAttempted = true;",
     );
   } else if (channel === "telegram") {
     insert("const vRenderWork = async (turn) => {", policy);
@@ -259,7 +300,7 @@ export function patchChannelCompletion(channel, input) {
       async onReplyStart() {},
       vPreamble(payload){
         if (!stream || wasCanceled() || streamMode!=="partial" || tokensEmitted || streamFinalizationPending ||
-          payload?.kind!=="preamble" || typeof payload.progressText!=="string" || !payload.progressText.trim()) return;
+          payload?.isReasoning || payload?.kind!=="preamble" || typeof payload.progressText!=="string" || !payload.progressText.trim()) return;
         const text=Array.from(payload.progressText.trim()).slice(0,800).join("");
         try { stream.update(text); lastInformativeText=text; }
         catch(err){ if(isStreamCancelledError(err)) canceledLocally=true; }

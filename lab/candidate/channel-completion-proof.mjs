@@ -166,6 +166,8 @@ async function wecom({
   alreadySent = false,
   ask = false,
   explicit = false,
+  body = final,
+  event = false,
 } = {}) {
   const t = tracker(),
     events = [],
@@ -182,7 +184,11 @@ async function wecom({
   const wsClient = {
     async sendMessage(id, body) {
       events.push(["reply", id, body.markdown.content]);
+      if (fault === "rejected") throw Object.assign(Error("rejected"), { errcode: 40058 });
+      if (fault === "response") return { errcode: 40058 };
+      if (fault === "http") throw { response: { data: { errcode: 40058 } } };
       if (fault) throw Error("response lost");
+      return { errcode: 0 };
     },
   };
   const vExperience = {
@@ -196,7 +202,7 @@ async function wecom({
     await deliver({ isReasoning: true, text: "PRIVATE" }, { kind: "block" });
     if (ask) await deliver({ text: "?" }, { kind: "tool" });
     replyOptions.onPartialReply({ text: "发布会" });
-    await deliver(final, { kind: "final" });
+    await deliver(body, { kind: "final" });
   };
   const run = adapt(
     slice(
@@ -230,7 +236,7 @@ async function wecom({
     account: { accountId: "one" },
     ctxPayload: { RawBody: explicit ? "做完后提醒我" : req.text, MessageSid: "id" },
     config: {},
-    frame: { body: { chatid: "room", from: { userid: "u" } } },
+    frame: { body: { chatid: "room", msgtype: event ? "event" : "text", from: { userid: "u" } } },
     wsClient,
     runtime: { error: (s) => logs.push(s) },
     chatId: "room",
@@ -241,11 +247,12 @@ async function wecom({
   if (!fault && !closeFault) assert.deepEqual(logs, []);
   return events;
 }
-test("WeCom finishes a long stream with a status and sends just one result", async () => {
+test("WeCom shows status, delivers one answer and closes only after its receipt", async () => {
   for (const args of [{}, { isLong: false, explicit: true }]) {
     assert.deepEqual(await wecom(args), [
-      ["close", "✓ 已工作 " + (args.explicit ? "0 秒" : "1 分 30 秒")],
+      ["frame", "✓ 已工作 " + (args.explicit ? "0 秒" : "1 分 30 秒")],
       ["reply", "room", final.text],
+      ["close", "✓ 已工作 " + (args.explicit ? "0 秒" : "1 分 30 秒")],
     ]);
   }
 });
@@ -255,11 +262,31 @@ test("WeCom leaves short, attachment, template and previous-send routes intact",
     { hasMedia: true },
     { card: true },
     { alreadySent: true },
+    { event: true },
   ]) {
     const events = await wecom(opts);
     assert.deepEqual(events.at(-1), ["close", final.text]);
     assert(!events.some(([kind]) => kind === "reply"));
   }
+});
+test("WeCom keeps the result in the open stream on a confirmed rejection", async () => {
+  for (const fault of ["rejected", "response", "http"]) {
+    assert.deepEqual(await wecom({ fault }), [
+      ["frame", "✓ 已工作 1 分 30 秒"],
+      ["reply", "room", final.text],
+      ["close", final.text],
+    ]);
+  }
+  const uncertain = await wecom({ fault: true });
+  assert.equal(uncertain.filter(([k]) => k === "reply").length, 1);
+  assert.match(uncertain.at(-1)[1], /未确认送达/);
+  assert(!uncertain.at(-1)[1].includes(final.text));
+});
+test("WeCom checks the entire UTF-8 result before switching from a live stream", async () => {
+  const text = "雪".repeat(6826) + "12";
+  const fit = await wecom({ body: { text } });
+  assert.equal(fit.filter(([k]) => k === "reply").length, 1);
+  assert.deepEqual(await wecom({ body: { text: text + "3" } }), [["close", text + "3"]]);
 });
 test("WeCom handles expiry and failed closes, avoids duplicate proactive messages on uncertain replies", async () => {
   for (const opts of [
@@ -426,6 +453,7 @@ for (const mode of ["partial", "progress"])
       async () => {
         const { ctl, events, long } = teams({ mode, fault });
         ctl.vPreamble({ kind: "analysis", progressText: "NOT_PUBLIC" });
+        ctl.vPreamble({ kind: "preamble", progressText: "NOT_PUBLIC", isReasoning: true });
         if (mode === "progress") await ctl.noteProgressWork({});
         else ctl.vPreamble({ kind: "preamble", progressText: work });
         long();
