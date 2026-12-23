@@ -3020,8 +3020,8 @@ function wantsFeishuCompletion(text) {
     previousEnd = match.index + match[0].length;
     const clause = before.split(/[，,。！？.!?；;：:\n]/u).at(-1) ?? "";
     if (/(?:不用|不要|不必|无需|不需要|别(?:再|在|等|$))/u.test(clause)) {
-      const suffix = text.slice(previousEnd, previousEnd + 4);
-      if (/^(?:了|啦|吧|哦)?(?:[\s,，。！？.!?；;~～]|$)/u.test(suffix)) {
+      const otherContent = match[0].endsWith("告诉我") && new RegExp("^\\p{L}{2}", "u").test(text.slice(previousEnd, previousEnd + 4));
+      if (!otherContent) {
         requested = false;
       }
     } else if (/(?:完成|结束|做完|好了|跑完)(?:后|以后|了|时|之后)?$/u.test(clause)) {
