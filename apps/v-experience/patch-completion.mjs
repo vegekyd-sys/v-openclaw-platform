@@ -127,9 +127,37 @@ export function patchChannelCompletion(channel, input) {
       "const vSessionKey = ctxPayload.SessionKey ?? route.sessionKey;",
       `
     const vSessionKey = ctxPayload.SessionKey ?? route.sessionKey;
+    const vCanStream = !frame.body?.vFromCardEvent && frame.body?.msgtype!=="event" && !!state.streamId;
     const vDone=vBeginCompletion({session:vSessionKey,account:account.accountId,inbound:ctxPayload.MessageSid,
-      text:ctxPayload.RawBody,enabled:!frame.body?.vFromCardEvent && frame.body?.msgtype!=="event" && !!state.streamId});
+      text:ctxPayload.RawBody,enabled:vCanStream});
     `,
+    );
+    // WeCom rejects stream edits after six minutes (846608). End only
+    // the existing preview, in order with outstanding frames. The task keeps
+    // running and its result follows the connector's normal expired-stream path.
+    once(
+      "const vStop = async () => {",
+      `const vCloseTimer = vCanStream && !state.streamExpired ? setTimeout(() => {
+        if (state.vFinished || state.streamExpired || !vDone.due() || state.vFinalPayload ||
+            state.hasMedia || state.hasTemplateCard || vWork.waitingForAnswer?.() ||
+            (!state.vLastSent && !(isShowThink && account.sendThinkingMessage !== false))) return;
+        state.streamExpired = true;
+        if (vTimer) clearTimeout(vTimer);
+        vTimer = null;
+        vSending = vSending.then(() => sendWeComReply({
+            wsClient, frame, runtime, streamId:state.streamId,
+            text:"已工作超过 5 分钟，结果另发", finish:true,
+        })).catch((err) => {
+            if (!(err instanceof StreamExpiredError)) runtime.error?.("[wecom] could not close work preview before expiry");
+        });
+    }, Math.max(0, 320_000 - (Date.now() - (state.vTurnStartedAt ?? Date.now())))) : undefined;
+    vCloseTimer?.unref?.();
+    const vStop = async () => {
+        if (vCloseTimer) clearTimeout(vCloseTimer);`,
+    );
+    once(
+      "if (!isShowThink && state.streamId && !state.accumulatedText) {",
+      "if (!isShowThink && state.streamId && !state.streamExpired && !state.accumulatedText) {",
     );
     once(
       "if (!payload?.text) return;\n                    vPartial = payload.text;",

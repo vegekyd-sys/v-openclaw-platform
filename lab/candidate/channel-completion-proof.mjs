@@ -71,8 +71,8 @@ function tracker() {
   let time = 0;
   return {
     begin: createCompletionTracker(() => time),
-    long: () => {
-      time = 90_000;
+    long: (ms = 90_000) => {
+      time = ms;
     },
   };
 }
@@ -218,6 +218,9 @@ async function wecom({
   expired = false,
   fault = false,
   closeFault = false,
+  crossWindow = false,
+  noPreview = false,
+  awaitingInput = false,
   hasMedia = false,
   card = false,
   alreadySent = false,
@@ -230,6 +233,19 @@ async function wecom({
     events = [],
     logs = [];
   class StreamExpiredError extends Error {}
+  const timers = new Set();
+  let clock = 0;
+  // Advance only the adapter clock. Flush one real queued work frame and
+  // race a late partial plus the final against the preview shutdown.
+  const advance = (ms) => {
+    clock = ms;
+    t.long(ms);
+    for (const timer of timers) {
+      if (timer.at > ms) continue;
+      timers.delete(timer);
+      timer.fn();
+    }
+  };
   const state = {
     streamId: "draft",
     accumulatedText: "",
@@ -253,13 +269,26 @@ async function wecom({
     SENT_SEPARATELY_TEXT: "✅ 已发送",
     currentBackgroundLine: noop,
     onQuestionRequested: () => noop,
-    createWorkView: () => ({ compose: (x) => x || work, finalText: (x) => x, dispose: noop }),
+    createWorkView: () => ({
+      compose: (x) => x || work,
+      finalText: (x) => x,
+      waitingForAnswer: () => awaitingInput,
+      dispose: noop,
+    }),
   };
   const dispatch = async ({ dispatcherOptions: { deliver }, replyOptions }) => {
     if (isLong) t.long();
     await deliver({ isReasoning: true, text: "PRIVATE" }, { kind: "block" });
     if (ask) await deliver({ text: "?" }, { kind: "tool" });
-    replyOptions.onPartialReply({ text: "发布会" });
+    if (!noPreview) replyOptions.onPartialReply({ text: "发布会" });
+    if (crossWindow) {
+      advance(300_000);
+      await Promise.resolve();
+      assert(!events.some(([k]) => k === "close"));
+      advance(330_000);
+      if (!noPreview) replyOptions.onPartialReply({ text: "发布会 14:00" });
+      advance(900_000);
+    }
     await deliver(body, { kind: "final" });
   };
   const run = adapt(
@@ -271,6 +300,13 @@ async function wecom({
     {
       vBeginCompletion: t.begin,
       StreamExpiredError,
+      Date: { now: () => 123 + clock },
+      setTimeout: (fn, delay) => {
+        const timer = { fn, at: clock + delay, unref: noop };
+        timers.add(timer);
+        return timer;
+      },
+      clearTimeout: (timer) => timers.delete(timer),
       CHANNEL_ID: "wecom",
       vExperience,
       maskTemplateCardBlocks: (s) => s,
@@ -302,9 +338,44 @@ async function wecom({
     state,
     onCleanup: noop,
   });
+  assert.equal(timers.size, 0, "no preview timers may outlive a turn");
   if (!fault && !closeFault) assert.deepEqual(logs, []);
   return events;
 }
+test("WeCom ends a live preview before six minutes without declaring success, then sends one result", async () => {
+  const record = "已工作超过 5 分钟，结果另发";
+  assert.deepEqual(await wecom({ crossWindow: true }), [
+    ["frame", work],
+    ["close", record],
+    ["reply", "room", final.text],
+  ]);
+  for (const options of [
+    { fault: true },
+    { closeFault: "expiry" },
+    { closeFault: true },
+  ]) {
+    const events = await wecom({ crossWindow: true, ...options });
+    assert.deepEqual(events.filter(([type]) => type === "reply"), [["reply", "room", final.text]]);
+    assert(!events.some(([type, text]) => type !== "reply" && text === final.text));
+  }
+  assert.deepEqual(await wecom({ crossWindow: true, alreadySent: true, body: {} }), [
+    ["frame", work],
+    ["close", record],
+  ]);
+});
+test("WeCom skips advance closure for silent, event, interactive and media turns", async () => {
+  for (const options of [
+    { noPreview: true },
+    { awaitingInput: true },
+    { card: true },
+    { hasMedia: true },
+    { event: true },
+    { expired: true },
+  ]) {
+    const events = await wecom({ crossWindow: true, ...options });
+    assert(!events.some(([, text]) => text === "已工作超过 5 分钟，结果另发"));
+  }
+});
 test("WeCom shows status, delivers one answer and closes only after its receipt", async () => {
   for (const args of [{}, { isLong: false, explicit: true }]) {
     assert.deepEqual(await wecom(args), [
