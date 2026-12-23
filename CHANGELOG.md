@@ -9,6 +9,14 @@
 
 流程见 `docs/vlab-v-sync-flow.md`。
 
+## feishu-bplus-20261223
+
+2026-12-23 CST。飞书短任务继续在原卡片中完成。长任务保留实时正文和工作进度，完成时折叠过程，将完整结果作为一条新回复发送。群聊只提醒发起人。
+
+- 平台 #838，源码 openclaw-versa #11。
+- 与上一版 `grok-weekly-20261221` 的 11 份组件清单相比，仅飞书插件有变化。
+- `feishu` dist/monitor.account-WFdlCDhR.js  1d9c53e8 → 88cfbd20
+
 ## grok-weekly-20261221
 
 2026-12-21 CST。修复 SuperGrok 周额度在尚未使用时显示无数据的问题。仅当当前完整周周期和零值计费字段一致时才补齐省略的使用率。已有使用率优先，证据不足仍显示未知。
