@@ -1,0 +1,463 @@
+// Contract tests for the exact connector builds installed in VLab. Exercise
+// their dispatch code with in-process transports. No channel network or tokens.
+import assert from "node:assert/strict";
+import { test } from "node:test";
+import fs from "node:fs";
+import path from "node:path";
+import { createHash } from "node:crypto";
+import { spawnSync } from "node:child_process";
+import { patchChannelCompletion as patch } from "../../apps/v-experience/patch-completion.mjs";
+import { createCompletionTracker } from "../../apps/v-experience/completion-policy.mjs";
+
+const frozen = {
+  dingtalk: {
+    installed: true,
+    file: "@dingtalk-real-ai/dingtalk-connector/dist/message-handler-BUoLSylZ.mjs",
+    sha256: "5cd4d5d761641f8dd2809163ab5a00e55817f47e7b8c125f5533147e1db0ee23",
+  },
+  wecom: {
+    file: "extensions/wecom-openclaw-plugin/dist/src/monitor.js",
+    sha256: "f015717ebe8bd9371d37a252341c4e8a8089a32285997182d82e9886e6bd075c",
+  },
+  telegram: {
+    file: "openclaw/dist/bot-message-DC6p8sB3.js",
+    sha256: "f37781c45189f3fbff5c18bddd80f6a4d3b816a46e0865530f9d7545894d8c5e",
+  },
+  msteams: {
+    installed: true,
+    file: "@openclaw/msteams/dist/src-DZFs5XtZ.js",
+    sha256: "652091b200d250dbc3287d715e31c8277928ce5700b02aa50c9f028cf2da17db",
+  },
+};
+const runtime = process.env.VLAB_CANDIDATE_RUNTIME;
+const source = {};
+for (const [name, { file, sha256, installed }] of Object.entries(frozen)) {
+  const projects = path.join(runtime, "npm", "projects");
+  const candidates = installed
+    ? fs
+        .readdirSync(projects)
+        .map((project) => path.join(projects, project, "node_modules", file))
+        .filter((location) => fs.existsSync(location))
+    : [path.join(runtime, file)];
+  assert.equal(candidates.length, 1, name + " needs one unambiguous connector build");
+  const bytes = fs.readFileSync(candidates[0]);
+  assert.equal(createHash("sha256").update(bytes).digest("hex"), sha256, name + " build changed");
+  source[name] = patch(name, bytes.toString("utf8"));
+  const result = spawnSync(process.execPath, ["--input-type=module", "--check"], {
+    input: source[name],
+    encoding: "utf8",
+  });
+  assert.equal(result.status, 0, result.stderr);
+  assert.throws(() => patch(name, source[name]), /already applied/);
+}
+function slice(str, from, to) {
+  const i = str.indexOf(from);
+  const j = str.indexOf(to, i + from.length);
+  assert(i >= 0 && j > i, "connector boundary changed: " + from + ".." + to);
+  return str.slice(i, j);
+}
+function adapt(code, deps, expression) {
+  return new Function(
+    ...Object.keys(deps),
+    '"use strict";\n' + code + "\nreturn " + expression + ";",
+  )(...Object.values(deps));
+}
+const noop = () => {};
+const silent = { info: noop, debug: noop, log: noop, error: noop, warn: noop };
+const final = { text: "发布会 14:00 开始。" };
+const req = { account: "one", session: "demo", inbound: "id", text: "帮我整理" };
+const work = "核对会议时间\n🗸 日历确认";
+function tracker() {
+  let time = 0;
+  return {
+    begin: createCompletionTracker(() => time),
+    long: () => {
+      time = 90_000;
+    },
+  };
+}
+
+async function ding({
+  isLong = true,
+  dm = false,
+  expired = false,
+  response = { errcode: 0 },
+  throwReply = false,
+  backgroundError = false,
+  body = final,
+} = {}) {
+  const t = tracker(),
+    events = [];
+  const vDone = t.begin(req);
+  if (isLong) t.long();
+  const deps = {
+    clearCardWatchdog: noop,
+    cardCreationPromise: null,
+    currentCardTarget: { cardInstanceId: "card" },
+    log: silent,
+    params: { vWebhookExpires: expired ? 1 : undefined, runtime: silent },
+    isDirect: dm,
+    senderId: "staff",
+    conversationId: "thread",
+    sessionWebhook: "local",
+    account: { config: {} },
+    getOapiAccessToken: noop,
+    detectedDwsProducts: new Set(),
+    vWork: { finalText: (x) => x },
+    vStartBackground: () => {
+      if (backgroundError) throw Error("watch unavailable");
+    },
+    vDone,
+    vFinalPayload: vDone.eligible(body, "final") ? body : undefined,
+    accumulatedText: body.text,
+    outboundUserVisibleThisTurn: false,
+    finishCardOnce: async (card, text) => events.push(["close", text]),
+    finishAICard: async (card, text) => events.push(["replace", text]),
+    sendMarkdownMessage: async (cfg, url, title, text, options) => {
+      events.push(["reply", text, options.atUserId]);
+      if (throwReply) throw Error("timeout");
+      return response;
+    },
+  };
+  const close = adapt(
+    slice(
+      source.dingtalk,
+      "const closeStreaming = async () => {",
+      "const maybeSendGroupVisibleRepliesIdleNudge",
+    ),
+    deps,
+    "closeStreaming",
+  );
+  await Promise.all([close(), close()]);
+  return events;
+}
+test("DingTalk closes once and mentions just the group requester, never in a DM", async () => {
+  for (const dm of [true, false])
+    assert.deepEqual(await ding({ dm, backgroundError: true }), [
+      ["close", "✓ 已工作 1 分 30 秒"],
+      ["reply", final.text, dm ? undefined : "staff"],
+    ]);
+});
+test("DingTalk keeps short/expired/attachment/oversize requests on their existing route", async () => {
+  for (const opts of [
+    { isLong: false },
+    { expired: true },
+    { body: { ...final, mediaUrls: ["media"] } },
+    { body: { text: "中".repeat(6050) } },
+  ])
+    assert.deepEqual(await ding(opts), [["close", opts.body?.text ?? final.text]]);
+});
+test("DingTalk restores on confirmed rejection and never duplicates a POST after lost response", async () => {
+  const denied = await ding({ response: { errcode: 40001 } });
+  assert.deepEqual(denied.at(-1), ["replace", final.text]);
+  const lost = await ding({ throwReply: true });
+  assert.equal(lost.filter(([k]) => k === "reply").length, 1);
+  assert.match(lost.at(-1)[1], /未确认送达/);
+  assert(!lost.at(-1)[1].includes(final.text));
+});
+
+async function wecom({
+  isLong = true,
+  expired = false,
+  fault = false,
+  closeFault = false,
+  hasMedia = false,
+  card = false,
+  alreadySent = false,
+  ask = false,
+  explicit = false,
+} = {}) {
+  const t = tracker(),
+    events = [],
+    logs = [];
+  class StreamExpiredError extends Error {}
+  const state = {
+    streamId: "draft",
+    accumulatedText: "",
+    hasMedia,
+    hasTemplateCard: card,
+    streamExpired: expired,
+    vTurnStartedAt: 123,
+  };
+  const wsClient = {
+    async sendMessage(id, body) {
+      events.push(["reply", id, body.markdown.content]);
+      if (fault) throw Error("response lost");
+    },
+  };
+  const vExperience = {
+    channelSentSince: () => alreadySent,
+    currentBackgroundLine: noop,
+    onQuestionRequested: () => noop,
+    createWorkView: () => ({ compose: (x) => x || work, finalText: (x) => x, dispose: noop }),
+  };
+  const dispatch = async ({ dispatcherOptions: { deliver }, replyOptions }) => {
+    if (isLong) t.long();
+    await deliver({ isReasoning: true, text: "PRIVATE" }, { kind: "block" });
+    if (ask) await deliver({ text: "?" }, { kind: "tool" });
+    replyOptions.onPartialReply({ text: "发布会" });
+    await deliver(final, { kind: "final" });
+  };
+  const run = adapt(
+    slice(
+      source.wecom,
+      "async function finishThinkingStream(ctx) {",
+      "async function prepareWeComMessage(params)",
+    ),
+    {
+      vBeginCompletion: t.begin,
+      StreamExpiredError,
+      CHANNEL_ID: "wecom",
+      vExperience,
+      maskTemplateCardBlocks: (s) => s,
+      getWeComRuntime: () => ({
+        channel: {
+          session: { recordInboundSession: noop },
+          reply: { dispatchReplyWithBufferedBlockDispatcher: dispatch },
+        },
+      }),
+      sendWeComReply: async ({ finish, text }) => {
+        if (finish && closeFault)
+          throw closeFault === "expiry" ? new StreamExpiredError() : Error("stream finish failed");
+        events.push([finish ? "close" : "frame", text]);
+      },
+      processTemplateCardsIfNeeded: noop,
+    },
+    "routeAndDispatchMessage",
+  );
+  await run({
+    route: { sessionKey: "session" },
+    account: { accountId: "one" },
+    ctxPayload: { RawBody: explicit ? "做完后提醒我" : req.text, MessageSid: "id" },
+    config: {},
+    frame: { body: { chatid: "room", from: { userid: "u" } } },
+    wsClient,
+    runtime: { error: (s) => logs.push(s) },
+    chatId: "room",
+    chatType: "group",
+    state,
+    onCleanup: noop,
+  });
+  if (!fault && !closeFault) assert.deepEqual(logs, []);
+  return events;
+}
+test("WeCom finishes a long stream with a status and sends just one result", async () => {
+  for (const args of [{}, { isLong: false, explicit: true }]) {
+    assert.deepEqual(await wecom(args), [
+      ["close", "✓ 已工作 " + (args.explicit ? "0 秒" : "1 分 30 秒")],
+      ["reply", "room", final.text],
+    ]);
+  }
+});
+test("WeCom leaves short, attachment, template and previous-send routes intact", async () => {
+  for (const opts of [
+    { isLong: false },
+    { hasMedia: true },
+    { card: true },
+    { alreadySent: true },
+  ]) {
+    const events = await wecom(opts);
+    assert.deepEqual(events.at(-1), ["close", final.text]);
+    assert(!events.some(([kind]) => kind === "reply"));
+  }
+});
+test("WeCom handles expiry and failed closes, avoids duplicate proactive messages on uncertain replies", async () => {
+  for (const opts of [
+    { expired: true },
+    { closeFault: "expiry" },
+    { closeFault: true },
+    { fault: true },
+    { expired: true, fault: true },
+  ]) {
+    const events = await wecom(opts);
+    assert.deepEqual(
+      events.filter(([k]) => k === "reply"),
+      [["reply", "room", final.text]],
+    );
+    assert.equal(events.filter(([k]) => k === "close").length, opts.fault && !opts.expired ? 1 : 0);
+  }
+});
+
+async function telegram({
+  mode = "partial",
+  isLong = true,
+  hasDraft = true,
+  fault = false,
+  noWork = false,
+  payload = final,
+} = {}) {
+  const t = tracker(),
+    events = [];
+  const stream = {
+    messageId: () => (hasDraft ? 12 : undefined),
+    hasConsumedReplyTarget: () => true,
+    waitForInFlight: async () => {},
+    updatePreview: (content) => events.push(["archive", content]),
+    flush: async () => {
+      if (fault) throw Error("expired");
+    },
+    stop: async () => events.push(["stop"]),
+    clear: async () => events.push(["clear"]),
+  };
+  const turn = {
+    answerLane: { stream, hasStreamedMessage: hasDraft },
+    vWork: { compose: () => (noWork ? "" : work + "<b>&") },
+    streamMode: mode,
+    progressCompositor: { suppress: noop },
+    vDone: t.begin(req),
+    resolveCurrentTurnTranscriptFinal: noop,
+    deliverLaneText: async (args) => {
+      events.push(["inline", args.text]);
+      return { kind: "sent" };
+    },
+  };
+  const run = adapt(
+    slice(
+      source.telegram,
+      "async function teardownProgressWindow(turn)",
+      "async function handleToolStart(turn, payload)",
+    ) +
+      slice(
+        source.telegram,
+        "async function vArchiveTelegramWork",
+        "async function finalizePendingAnswerBlockDraft",
+      ),
+    {
+      resolveTranscriptBackedChannelFinalText: ({ finalText }) => finalText,
+      resolvePromptContextSource: noop,
+      createPromptContextSequence: noop,
+      rotateAnswerLaneAfterToolProgress: noop,
+      rotateAnswerLaneAfterQueuedBlocksSettle: noop,
+      usesNativeTelegramQuote: () => false,
+      handlePreviewFinalizedResult: noop,
+      applyTextToPayload: (a, text) => ({ ...a, text }),
+      resetLaneState: noop,
+      markFinalDelivered: (t) => {
+        t.finalAnswerDelivered = true;
+      },
+      sendPayload: async (t, p, options) => {
+        events.push(["reply", p.text, options.afterAcceptedDraft, options.durable]);
+        return true;
+      },
+    },
+    "deliverFinalAnswerText",
+  );
+  if (isLong) t.long();
+  const result = await run(turn, payload, payload.text);
+  assert.equal(result.kind, "sent");
+  assert(turn.finalAnswerDelivered);
+  return events;
+}
+test("Telegram replaces just work, escapes expandable quotes and issues the native durable reply with its target", async () => {
+  for (const mode of ["partial", "progress"]) {
+    const frames = await telegram({ mode });
+    assert.deepEqual(frames, [
+      [
+        "archive",
+        {
+          text:
+            "✓ 已工作 1 分 30 秒\n<blockquote expandable>" + work + "&lt;b&gt;&amp;</blockquote>",
+          parseMode: "HTML",
+        },
+      ],
+      ["stop"],
+      ["reply", final.text, false, true],
+    ]);
+  }
+});
+test("Telegram avoids a second short answer and cleans up stale previews before the durable send", async () => {
+  assert.deepEqual(await telegram({ isLong: false }), [["inline", final.text]]);
+  assert.deepEqual(await telegram({ hasDraft: false }), [["reply", final.text, false, true]]);
+  assert.deepEqual((await telegram({ fault: true })).slice(-2), [
+    ["clear"],
+    ["reply", final.text, false, true],
+  ]);
+  assert.deepEqual(await telegram({ payload: { ...final, mediaUrl: "file" } }), [
+    ["inline", final.text],
+  ]);
+});
+
+function teams({ type = "personal", mode = "partial", fault } = {}) {
+  const { begin, long } = tracker();
+  const events = [];
+  const stream = {
+    update(text) {
+      events.push(["progress", text]);
+    },
+    emit(value) {
+      if (typeof value === "string") events.push(["emit", value]);
+    },
+    async close() {
+      events.push(["close"]);
+      if (fault) throw Error("not ready");
+      return { id: "preview" };
+    },
+  };
+  const create = adapt(
+    slice(source.msteams, "function createTeamsReplyStreamController(params) {", "//#endregion"),
+    {
+      normalizeOptionalLowercaseString: (s) => s,
+      resolveChannelPreviewStreamMode: () => mode,
+      resolveChannelStreamingPreviewToolProgress: () => false,
+      isStreamCancelledError: () => false,
+      formatChannelProgressDraftText: () => work,
+      createChannelProgressDraftGate: () => ({ hasStarted: true, noteWork: async () => true }),
+      vBeginCompletion: begin,
+    },
+    "createTeamsReplyStreamController",
+  );
+  const ctl = create({ conversationType: type, context: { stream }, vSource: req });
+  return { ctl, stream, events, long };
+}
+test("Teams personal partial preserves the original short answer without another send", async () => {
+  const { ctl, events } = teams();
+  ctl.onPartialReply(final);
+  assert(!ctl.preparePayload(final, "final"));
+  assert(!(await ctl.finalize()));
+  assert.deepEqual(events, [["emit", final.text], ["close"]]);
+});
+for (const mode of ["partial", "progress"])
+  for (const fault of [false, true])
+    test(
+      "Teams " +
+        mode +
+        " queues one reply after closing an informative stream, close error " +
+        fault,
+      async () => {
+        const { ctl, events, long } = teams({ mode, fault });
+        ctl.vPreamble({ kind: "analysis", progressText: "NOT_PUBLIC" });
+        if (mode === "progress") await ctl.noteProgressWork({});
+        else ctl.vPreamble({ kind: "preamble", progressText: work });
+        long();
+        ctl.onPartialReply(final);
+        assert(!ctl.preparePayload(final, "final"));
+        assert.deepEqual(await ctl.finalize(), final);
+        assert(!(await ctl.finalize()));
+        assert.deepEqual(events, [["progress", work], ["emit", "✓ 已工作 1 分 30 秒"], ["close"]]);
+      },
+    );
+test("Teams keeps existing append-only answers inline, leaves groups native, respects cancel", async () => {
+  const { ctl, long, events } = teams();
+  ctl.onPartialReply({ text: "发布会" });
+  long();
+  ctl.onPartialReply(final);
+  ctl.preparePayload(final, "final");
+  assert(!(await ctl.finalize()));
+  assert.equal(
+    events
+      .filter(([k]) => k === "emit")
+      .map(([, t]) => t)
+      .join(""),
+    final.text,
+  );
+  const group = teams({ type: "channel" });
+  group.long();
+  assert.deepEqual(group.ctl.preparePayload(final, "final"), final);
+  assert.deepEqual(group.events, []);
+  const t = teams();
+  t.long();
+  t.stream.canceled = true;
+  assert(!t.ctl.preparePayload(final, "final"));
+  assert(!(await t.ctl.finalize()));
+  assert.deepEqual(t.events, []);
+});

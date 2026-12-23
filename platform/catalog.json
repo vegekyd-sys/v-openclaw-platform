@@ -280,6 +280,7 @@
         "tests/patch-openclaw91-session-races.test.mjs",
         "tests/model-command-roles.test.mjs",
         "tests/v-experience.test.mjs",
+        "apps/v-experience/completion-policy.test.mjs",
         "lab/agent-db-process-coordinator.test.mjs",
         "lab/candidate/candidate.test.mjs",
         "lab/candidate/deepseek-budget-image.test.mjs",
