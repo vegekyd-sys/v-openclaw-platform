@@ -84,6 +84,7 @@ async function ding({
   response = { errcode: 0 },
   throwReply = false,
   backgroundError = false,
+  sends = [],
   alreadySent = false,
   body = final,
 } = {}) {
@@ -120,7 +121,14 @@ async function ding({
     outboundUserVisibleThisTurn: false,
     finishCardOnce: async (card, text) => events.push(["close", text]),
     finishAICard: async (card, text) => events.push(["replace", text]),
+    sendTextMessage: async (cfg, url, text, options) => {
+      sends.push(["text"]);
+      events.push(["reply", text, options.atUserId]);
+      if (throwReply) throw Error("timeout");
+      return response;
+    },
     sendMarkdownMessage: async (cfg, url, title, text, options) => {
+      sends.push(["markdown", title]);
       events.push(["reply", text, options.atUserId]);
       if (throwReply) throw Error("timeout");
       return response;
@@ -163,6 +171,28 @@ test("DingTalk sends a distinct final after a tool update, but never repeats a t
   assert.deepEqual(await ding({ alreadySent: true, body: {} }), [["close", "✅ 已发送"]]);
   assert.deepEqual(await ding({ alreadySent: true, isLong: false }), [["close", final.text]]);
 });
+test("DingTalk uses native text for a simple DM and a clean list preview for Markdown", async () => {
+  const sends = [];
+  for (const [dm, text] of [
+    [true, "校验通过 601"],
+    [false, "校验通过 601"],
+    [true, "**复核结果**\n510 + 19 = 529"],
+    [true, "## **报告**\n[查看正文](https://example.com)"],
+    [true, "## " + "测".repeat(31) + "🐳文"],
+    [true, "文".repeat(1334)],
+  ]) {
+    const events = await ding({ dm, body: { text }, sends });
+    assert.deepEqual(events.at(-1), ["reply", text, dm ? undefined : "staff"]);
+  }
+  assert.deepEqual(sends, [
+    ["text"],
+    ["markdown", "校验通过 601"],
+    ["markdown", "复核结果 510 + 19 = 529"],
+    ["markdown", "报告 查看正文"],
+    ["markdown", "测".repeat(31) + "🐳"],
+    ["markdown", "文".repeat(32)],
+  ]);
+});
 test("DingTalk keeps short/expired/attachment/oversize requests on their existing route", async () => {
   for (const opts of [
     { isLong: false },
@@ -175,10 +205,12 @@ test("DingTalk keeps short/expired/attachment/oversize requests on their existin
 test("DingTalk restores on confirmed rejection and never duplicates a POST after lost response", async () => {
   const denied = await ding({ response: { errcode: 40001 } });
   assert.deepEqual(denied.at(-1), ["replace", final.text]);
-  const lost = await ding({ throwReply: true });
-  assert.equal(lost.filter(([k]) => k === "reply").length, 1);
-  assert.match(lost.at(-1)[1], /未确认送达/);
-  assert(!lost.at(-1)[1].includes(final.text));
+  for (const dm of [true, false]) {
+    const lost = await ding({ dm, throwReply: true });
+    assert.equal(lost.filter(([k]) => k === "reply").length, 1);
+    assert.match(lost.at(-1)[1], /未确认送达/);
+    assert(!lost.at(-1)[1].includes(final.text));
+  }
 });
 
 async function wecom({

@@ -3,6 +3,34 @@
 import assert from "node:assert/strict";
 import { createCompletionTracker } from "./completion-policy.mjs";
 
+// DingTalk shows Markdown's title verbatim in the chat list. Keep direct
+// plain replies in its native text bubble and keep the full Markdown in the
+// body when formatting or a group mention is needed.
+function prepareDingTalkCompletion(text, isDirect) {
+  if (
+    isDirect &&
+    Buffer.byteLength(text) <= 4000 &&
+    !/[\r\n*_`#\[\]<>~|]|^[-+]\s/u.test(text)
+  ) {
+    return { plain: true };
+  }
+  const title = text
+    .slice(0, 512)
+    .split(/\r?\n/u)
+    .map((line) =>
+      line
+        .trim()
+        .replace(/^(?:#{1,6}\s+|>+\s*|[-+*]\s+)/u, "")
+        .replace(/!?\[([^\]]+)\]\([^)]+\)/gu, "$1")
+        .replace(/(\*\*|__|~~|`)(.+?)\1/gu, "$2")
+        .trim(),
+    )
+    .filter(Boolean)
+    .slice(0, 2)
+    .join(" ");
+  return { plain: false, title: Array.from(title).slice(0, 32).join("") || "任务回复" };
+}
+
 const marker = "// v-completion-delivery-v1";
 export function patchChannelCompletion(channel, input) {
   assert(!input.includes(marker), "completion policy already applied");
@@ -65,7 +93,7 @@ export function patchChannelCompletion(channel, input) {
       "if(!vDone.hideAnswer() || payload.isCommentary) await streamAICard(currentCardTarget, text, false, account.config, log);",
     );
     // AI cards do not support Feishu's panel. Leave a single status line and
-    // send one native Markdown reply with only the requesting staff ID.
+    // send one native reply with only the requesting staff ID in a group.
     once(
       "await finishCardOnce(cardSnapshot, finalText);\n\t\t\tvStartBackground(cardSnapshot, finalText);",
       `
@@ -76,9 +104,11 @@ export function patchChannelCompletion(channel, input) {
     if (vSplit) {
       let response;
       try {
-        response = await sendMarkdownMessage(account.config,sessionWebhook,
-          finalText.split("\\n")[0].replace(/^[#*\\s>]+/u,"").slice(0,32)||"任务回复",
-          finalText,{atUserId:isDirect?undefined:senderId,log:params.runtime.log});
+        const presentation = (${prepareDingTalkCompletion.toString()})(finalText,isDirect);
+        const options = {atUserId:isDirect?undefined:senderId,log:params.runtime.log};
+        response = presentation.plain
+          ? await sendTextMessage(account.config,sessionWebhook,finalText,options)
+          : await sendMarkdownMessage(account.config,sessionWebhook,presentation.title,finalText,options);
       } catch (error) {
         // A response may be lost after acceptance. Never repeat that POST.
         response = error?.response?.data;
