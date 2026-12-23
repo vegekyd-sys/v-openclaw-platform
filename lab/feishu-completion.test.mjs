@@ -512,6 +512,18 @@ test("direct cancellations with stacked particles and unrelated objects are dist
     }
   }
 });
+test("do not mistake a reminder to remember for a cancellation", async () => {
+  const h = harness();
+  const finish = await h.start({
+    completionRequest: {
+      inbound: "om_please",
+      text: "任务完成后告诉我；不要忘记告诉我结果",
+      initiator: "ou_owner",
+    },
+  });
+  await finish("已完成");
+  assert.equal(h.calls.filter(([kind]) => kind === "reply").length, 1);
+});
 test("an unrelated negation preserves opt-in and a sequence conflict cannot bypass restore", async () => {
   const h = harness({ foldFailure: "conflict", reply: () => ({ code: 230011 }) });
   const finish = await h.start({
