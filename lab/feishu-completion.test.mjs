@@ -490,6 +490,28 @@ for (const text of [
     await finish("已完成");
     assert(!h.calls.some(([k]) => k === "reply"));
   });
+test("direct cancellations with stacked particles and unrelated objects are distinct for every reminder verb", async () => {
+  for (const verb of ["通知", "提醒", "告诉", "推给"]) {
+    for (const [ending, expects] of [
+      ["了吧🙏", false],
+      ["了哈", false],
+      ["好吗", false],
+      ["呀！", false],
+      ["结果", false],
+      ["广告", true],
+      ["怎么做", true],
+      ["喝水", true],
+    ]) {
+      const text = "任务完成后通知我；不要" + verb + "我" + ending;
+      const h = harness();
+      const finish = await h.start({
+        completionRequest: { inbound: "om_request", text, initiator: "ou_owner" },
+      });
+      await finish("已完成");
+      assert.equal(h.calls.filter(([kind]) => kind === "reply").length, expects ? 1 : 0, text);
+    }
+  }
+});
 test("an unrelated negation preserves opt-in and a sequence conflict cannot bypass restore", async () => {
   const h = harness({ foldFailure: "conflict", reply: () => ({ code: 230011 }) });
   const finish = await h.start({
