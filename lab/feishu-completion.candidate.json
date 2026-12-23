@@ -1,0 +1,13 @@
+{
+  "baseRelease": "grok-weekly-1221-v1",
+  "files": [],
+  "tests": [
+    "lab/feishu-completion.test.mjs"
+  ],
+  "support": [
+    "lab/feishu-completion.plan.json",
+    "lab/patch-feishu-completion.mjs",
+    "lab/feishu-completion.overlay.json"
+  ],
+  "timeoutSeconds": 90
+}
