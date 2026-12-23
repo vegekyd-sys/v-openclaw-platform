@@ -84,6 +84,7 @@ async function ding({
   response = { errcode: 0 },
   throwReply = false,
   backgroundError = false,
+  alreadySent = false,
   body = final,
 } = {}) {
   const t = tracker(),
@@ -108,8 +109,14 @@ async function ding({
       if (backgroundError) throw Error("watch unavailable");
     },
     vDone,
-    vFinalPayload: vDone.eligible(body, "final") ? body : undefined,
-    accumulatedText: body.text,
+    vFinalPayload: undefined,
+    accumulatedText: "",
+    vSentSeparately: () => alreadySent,
+    vEmptyReplyText: () => (alreadySent ? "✅ 已发送" : "无回复"),
+    asyncMode: false,
+    streamingEnabled: true,
+    startStreaming: noop,
+    deliveredFinalTexts: new Set(),
     outboundUserVisibleThisTurn: false,
     finishCardOnce: async (card, text) => events.push(["close", text]),
     finishAICard: async (card, text) => events.push(["replace", text]),
@@ -119,16 +126,26 @@ async function ding({
       return response;
     },
   };
-  const close = adapt(
-    slice(
-      source.dingtalk,
-      "const closeStreaming = async () => {",
-      "const maybeSendGroupVisibleRepliesIdleNudge",
-    ),
-    deps,
-    "closeStreaming",
+  // Exercise the installed dispatcher's final selection too. Seeding the
+  // closer with a preselected final hid the real failure after a message tool.
+  const closeCode = slice(
+    source.dingtalk,
+    "const closeStreaming = async () => {",
+    "const maybeSendGroupVisibleRepliesIdleNudge",
   );
-  await Promise.all([close(), close()]);
+  const deliverCode = slice(
+    source.dingtalk,
+    "deliver: async (payload, info) => {",
+    "onError: async (error, info) => {",
+  );
+  const { deliver, closeStreaming } = adapt(
+    closeCode,
+    deps,
+    "{closeStreaming, " + deliverCode + "}",
+  );
+  await deliver(body, { kind: "final" });
+  if (body.text) await deliver(body, { kind: "final" });
+  await Promise.all([closeStreaming(), closeStreaming()]);
   return events;
 }
 test("DingTalk closes once and mentions just the group requester, never in a DM", async () => {
@@ -137,6 +154,14 @@ test("DingTalk closes once and mentions just the group requester, never in a DM"
       ["close", "✓ 已工作 1 分 30 秒"],
       ["reply", final.text, dm ? undefined : "staff"],
     ]);
+});
+test("DingTalk sends a distinct final after a tool update, but never repeats a tool-only send", async () => {
+  assert.deepEqual(await ding({ alreadySent: true, dm: true }), [
+    ["close", "✓ 已工作 1 分 30 秒"],
+    ["reply", final.text, undefined],
+  ]);
+  assert.deepEqual(await ding({ alreadySent: true, body: {} }), [["close", "✅ 已发送"]]);
+  assert.deepEqual(await ding({ alreadySent: true, isLong: false }), [["close", final.text]]);
 });
 test("DingTalk keeps short/expired/attachment/oversize requests on their existing route", async () => {
   for (const opts of [
@@ -193,6 +218,7 @@ async function wecom({
   };
   const vExperience = {
     channelSentSince: () => alreadySent,
+    SENT_SEPARATELY_TEXT: "✅ 已发送",
     currentBackgroundLine: noop,
     onQuestionRequested: () => noop,
     createWorkView: () => ({ compose: (x) => x || work, finalText: (x) => x, dispose: noop }),
@@ -256,12 +282,20 @@ test("WeCom shows status, delivers one answer and closes only after its receipt"
     ]);
   }
 });
-test("WeCom leaves short, attachment, template and previous-send routes intact", async () => {
+test("WeCom sends a distinct final after a tool update, but never repeats a tool-only send", async () => {
+  assert.deepEqual(await wecom({ alreadySent: true }), [
+    ["frame", "✓ 已工作 1 分 30 秒"],
+    ["reply", "room", final.text],
+    ["close", "✓ 已工作 1 分 30 秒"],
+  ]);
+  assert.deepEqual(await wecom({ alreadySent: true, body: {} }), [["close", "✅ 已发送"]]);
+});
+test("WeCom leaves short, attachment, template and event routes intact", async () => {
   for (const opts of [
     { isLong: false },
     { hasMedia: true },
     { card: true },
-    { alreadySent: true },
+    { alreadySent: true, isLong: false },
     { event: true },
   ]) {
     const events = await wecom(opts);

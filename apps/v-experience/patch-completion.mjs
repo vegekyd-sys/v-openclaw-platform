@@ -44,10 +44,12 @@ export function patchChannelCompletion(channel, input) {
       'if (await vDeliverToolPayload(payload) || info?.kind === "tool") return;',
       'if (await vDeliverToolPayload(payload)) { vDone.disable(); return; } if (info?.kind === "tool") return;',
     );
+    // Core already deduplicates message-tool text per route. A prior send
+    // may be a progress update. Only use it for the native empty-reply case.
     once(
       "accumulatedText = text;",
       `
-            if (vDone.eligible(payload,info.kind) && !vSentSeparately()) vFinalPayload=payload;
+            if (vDone.eligible(payload,info.kind)) vFinalPayload=payload;
             accumulatedText = text;`,
     );
     once(
@@ -123,7 +125,7 @@ export function patchChannelCompletion(channel, input) {
       `
         state.accumulatedText = vWork.finalText(state.accumulatedText);
         if (state.vFinalPayload && !state.hasMedia && !state.hasTemplateCard && !state.streamExpired &&
-            state.accumulatedText.trim() && !vExperience.channelSentSince(CHANNEL_ID, [chatId], state.vTurnStartedAt ?? Infinity)) {
+            state.accumulatedText.trim()) {
           state.vSplit ||= vDone.seal(state.vFinalPayload);
         }`,
     );
