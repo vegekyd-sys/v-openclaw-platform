@@ -3020,8 +3020,11 @@ function wantsFeishuCompletion(text) {
     previousEnd = match.index + match[0].length;
     const clause = before.split(/[，,。！？.!?；;：:\n]/u).at(-1) ?? "";
     if (/(?:不用|不要|不必|无需|不需要|别(?:再|在|等|$))/u.test(clause)) {
-      const otherContent = match[0].endsWith("告诉我") && new RegExp("^\\p{L}{2}", "u").test(text.slice(previousEnd, previousEnd + 4));
-      if (!otherContent) {
+      const object = text.slice(previousEnd, previousEnd + 64).trimStart().match(/^[\p{L}\p{N}]+/u)?.[0] ?? "";
+      const topic = object.replace(/[了啦吧哈呀啊哦喔哟耶诶呢嘛哇吗噢嘞呗咯唉]+$/u, "").replace(/(?:好不好|好|行不行|行|可不可以|可以)$/u, "");
+      if (/^(?:(?:(?:任务|工作)的?)?(?:完成情况|运行结果|最终结果|结果|进度|状态|完成时间))?了?$/u.test(
+        topic
+      )) {
         requested = false;
       }
     } else if (/(?:完成|结束|做完|好了|跑完)(?:后|以后|了|时|之后)?$/u.test(clause)) {
