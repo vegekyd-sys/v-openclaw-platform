@@ -26,9 +26,12 @@ test("baseline, overlay and owned-task protections", () => {
   assert.throws(() => patchCompletion(src, ""));
   assert(src.includes("!interSession && !ctx.suppressReplyTarget && defaultReplyTargetMessageId"));
   assert(src.includes("Owned task card is awaiting retry"));
+  assert(src.includes("recoverFeishuCompletion(data,accountId)"));
+  assert(src.includes("initiator: ctx.senderOpenId"));
+  assert.equal(src.split("completionRequest: vCompletionRequest,").length, 3);
   assert(src.includes("v-feishu-iphone-reply-v1"));
 });
-function harness({ reply, foldFailure, closeFailure } = {}) {
+function harness({ reply, foldFailure, closeFailure, agentRuntime = "codex" } = {}) {
   let clock = 10000,
     progress;
   const calls = [];
@@ -48,7 +51,8 @@ function harness({ reply, foldFailure, closeFailure } = {}) {
         card: {
           update: async (req) => {
             calls.push(["panel", req]);
-            if (foldFailure) throw Error("offline");
+            if (foldFailure === true || (foldFailure === "first" && req.data.sequence === 7))
+              throw Error("offline");
             return { code: 0 };
           },
         },
@@ -103,12 +107,12 @@ function harness({ reply, foldFailure, closeFailure } = {}) {
     }),
     normalizeEpochMs: noop,
     createChannelMessageReplyPipeline: () => ({
-      responsePrefixContextProvider: () => ({ agentRuntime: "codex" }),
+      responsePrefixContextProvider: () => ({ agentRuntime }),
     }),
     resolveChannelPreviewStreamMode: () => "partial",
     getGlobalHookRunner: noop,
     resolveChannelStreamingBlockEnabled: noop,
-    resolveVisibleProgressRuntimes: () => ["codex"],
+    resolveVisibleProgressRuntimes: () => ["codex", "vlab-worker", "claude-cli", "antigravity-cli"],
     stripReasoningTagsFromText: (s) => s,
 
     vFeishuAsk: { payload: noop, bindStream: () => noop },
@@ -164,7 +168,7 @@ function harness({ reply, foldFailure, closeFailure } = {}) {
       section("function createPublicCommentaryState(", "const latestRequest ="),
       section("const V_PROGRESS_MAX_VISIBLE_STEPS", "function renderFeishuProgressMarkdown("),
       section("const latestRequest =", "//#endregion"),
-      "return createFeishuReplyDispatcher;",
+      "return Object.assign(createFeishuReplyDispatcher,{recoverFeishuCompletion});",
     ].join("\n"),
   )(...Object.values(deps));
   const start = async (extra = {}) => {
@@ -183,8 +187,9 @@ function harness({ reply, foldFailure, closeFailure } = {}) {
     active = d;
     await d.dispatcherOptions.onReplyStart();
     await d.flushTaskPresentation();
-    return async (text = "分析完成，留存上升。", kind = "final", payload = {}) => {
+    return async (text = "分析完成，留存上升。", kind = "final", payload = {}, afterFinal) => {
       const sent = await d.delivery.deliver({ text, ...payload }, { kind });
+      if (afterFinal) await afterFinal();
       await d.dispatcherOptions.onIdle();
       d.dispatcherOptions.onCleanup();
       return (await sent?.finalization) ?? sent;
@@ -192,6 +197,7 @@ function harness({ reply, foldFailure, closeFailure } = {}) {
   };
   return {
     start,
+    recover: make.recoverFeishuCompletion,
     calls,
     say: async (itemId, progressText) => {
       active.replyOptions.onItemEvent({ kind: "preamble", progressText, itemId });
@@ -253,15 +259,57 @@ for (const reply of [
     throw Error("timeout");
   },
 ]) {
-  test("unconfirmed reply retains full original report", async () => {
+  test("only a confirmed rejection restores the report in place", async () => {
     const h = harness({ reply }),
       finish = await h.start();
     h.advance(900000);
     const receipt = await finish("完整报告");
     assert.equal(receipt.messageId, "om_preview");
-    assert.equal(JSON.parse(h.calls.at(-1)[1].data.card.data).body.elements[0].content, "完整报告");
+    const fallback = JSON.parse(h.calls.at(-1)[1].data.card.data).body.elements[0];
+    const attempts = h.calls.filter(([k]) => k === "reply");
+    if (attempts.length === 1) assert.equal(fallback.content, "完整报告");
+    else {
+      assert.equal(attempts.length, 2);
+      assert.deepEqual(attempts[0], attempts[1]);
+      assert.match(fallback.content, /未能确认送达/);
+      assert(!JSON.stringify(fallback).includes("完整报告"));
+      // Logical payloads retain their own content in the dispatcher. Inspect
+      // actual writes to the preview card, including every intermediate frame.
+      assert(!JSON.stringify(h.calls.filter(([kind]) => kind !== "reply")).includes("完整报告"));
+    }
   });
 }
+test("a lost response can be recovered in place only by the initiating user", async () => {
+  const h = harness({
+    reply: () => {
+      throw Error("timeout");
+    },
+  });
+  const finish = await h.start({
+    completionRequest: {
+      inbound: "om_input",
+      text: "做好",
+      sender: "ou_alex",
+      initiator: "ou_alex",
+    },
+  });
+  h.advance(120000);
+  await h.say("one", "工作记录");
+  await finish("核验报告");
+  const frames = h.calls.filter(([kind]) => kind !== "reply");
+  assert(!JSON.stringify(frames).includes("核验报告"));
+  const card = JSON.parse(frames.at(-1)[1].data.card.data);
+  assert(JSON.stringify(card).includes("工作记录"));
+  const button = card.body.elements.at(-1);
+  const event = {
+    action: { value: button.behaviors[0].value },
+    operator: { open_id: "ou_alex" },
+    context: { open_message_id: "om_preview" },
+  };
+  assert.equal(h.recover({ ...event, operator: { open_id: "ou_bob" } }, "account").card, undefined);
+  assert.equal(h.recover(event, "account").card.data.body.elements[0].content, "核验报告");
+  assert.equal(h.calls.filter(([kind]) => kind === "reply").length, 2);
+});
 test("explicit DM reminder, stable retry UUID, no mention, no duplicate on fold failure", async () => {
   const ids = [];
   for (const options of [{ foldFailure: true }, { closeFailure: true }]) {
@@ -367,6 +415,33 @@ test("public text without a checklist remains expandable; short answers still st
     assert.equal(h.calls.filter(([k]) => k === "panel").length, split ? 1 : 0);
   }
 });
+test("a progress or preamble update during idle finalization cannot reveal or replace the separate answer", async () => {
+  const h = harness(),
+    finish = await h.start();
+  await h.say("first", "规划");
+  h.advance(94000);
+  await finish("完成报告", "final", {}, async () => {
+    h.progress("✓ 最新进度");
+    await h.say("late", "过迟的说明");
+    await h.partial("过迟的片段");
+  });
+  assert(!/完成报告|过迟/.test(JSON.stringify(h.calls.filter(([k]) => k !== "reply"))));
+  assert.match(h.calls.at(-1)[1].data.content, /完成报告/);
+});
+test("an early preview cannot disable a later long-task notification", async () => {
+  const h = harness(),
+    finish = await h.start();
+  h.advance(85000);
+  await h.partial("摘要初稿");
+  assert(JSON.stringify(h.calls).includes("摘要初稿"));
+  h.advance(8000);
+  await h.partial("摘要初稿与后续细节");
+  await finish("摘要初稿与后续细节");
+  const writes = h.calls.filter(([k]) => k !== "reply");
+  assert(!JSON.stringify(writes).includes("后续细节"));
+  assert(!JSON.stringify(writes.at(-1)).includes("摘要初稿"));
+  assert.match(h.calls.at(-1)[1].data.content, /摘要初稿与后续细节/);
+});
 test("a failed fresh reply restores the full report over the collapsed panel", async () => {
   const h = harness({ reply: () => ({ code: 230011 }) }),
     finish = await h.start();
@@ -379,3 +454,76 @@ test("a failed fresh reply restores the full report over the collapsed panel", a
   );
   assert.equal(JSON.parse(h.calls.at(-1)[1].data.card.data).body.elements[0].content, "恢复报告");
 });
+
+test("a lost reply receipt reuses its UUID before touching the preview", async () => {
+  let accepted;
+  const h = harness({
+    reply: (req) => {
+      if (!accepted) {
+        accepted = req;
+        throw Error("response lost");
+      }
+      assert.deepEqual(req, accepted);
+      return { code: 0, data: { message_id: "om_first" } };
+    },
+  });
+  const finish = await h.start();
+  h.advance(93000);
+  assert.equal((await finish()).messageId, "om_first");
+  assert.deepEqual(
+    h.calls.filter(([k]) => k !== "stream").map(([k]) => k),
+    ["close", "reply", "reply"],
+  );
+});
+test("repair of an unclosed preview without a plan precedes a separate reply", async () => {
+  const h = harness({ closeFailure: true }),
+    finish = await h.start();
+  h.advance(93000);
+  await h.partial("答案预览");
+  await h.partial("答案预览及");
+  assert(!JSON.stringify(h.calls).includes("答案预览"));
+  assert.equal(h.calls.filter(([k, t]) => k === "stream" && t.includes("正在整理结果")).length, 1);
+  await finish("答案预览及正文");
+  const events = h.calls.filter(([k]) => k !== "stream");
+  assert.deepEqual(
+    events.map(([k]) => k),
+    ["close", "panel", "reply"],
+  );
+  assert.match(JSON.parse(events[1][1].data.card.data).body.elements[0].content, /已工作/);
+});
+test("a preview that cannot close or fold keeps the answer in place", async () => {
+  const h = harness({ closeFailure: true, foldFailure: "first" }),
+    finish = await h.start();
+  h.advance(93000);
+  assert.equal((await finish("报告")).messageId, "om_preview");
+  assert.equal(h.calls.filter(([k]) => k === "reply").length, 0);
+  assert.equal(JSON.parse(h.calls.at(-1)[1].data.card.data).body.elements[0].content, "报告");
+});
+for (const agentRuntime of ["claude-cli", "codex", "antigravity-cli", "vlab-worker"]) {
+  test(
+    agentRuntime + " keeps short results inline and archives public text only on long completions",
+    async () => {
+      for (const split of [false, true]) {
+        const h = harness({ agentRuntime }),
+          finish = await h.start();
+        await h.say("one", "核对可用窗口");
+        h.progress({ steps: [{ step: "核验", status: "completed" }] });
+        h.advance(split ? 90000 : 8000);
+        await h.partial("独立答案");
+        await finish("独立答案");
+        const ops = h.calls.filter(([k]) => k !== "stream");
+        assert.deepEqual(
+          ops.map(([k]) => k),
+          split ? ["close", "panel", "reply"] : ["close"],
+        );
+        if (split) {
+          const panel = JSON.parse(ops[1][1].data.card.data).body.elements[0];
+          assert.equal(panel.expanded, false);
+          assert.match(panel.elements[0].content, /核对可用窗口/);
+          assert.match(panel.elements[0].content, /核验/);
+          assert(!JSON.stringify(h.calls.filter(([k]) => k !== "reply")).includes("独立答案"));
+        }
+      }
+    },
+  );
+}

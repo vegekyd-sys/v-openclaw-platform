@@ -15,22 +15,33 @@ export function patchCompletion(source, policy) {
   const dispatcher = "function createFeishuReplyDispatcher(params) {";
   once(dispatcher, policy + "\n" + dispatcher);
   once(
-    "vInterSession: interSession,",
-    `vInterSession: interSession,
-        completionRequest: !interSession && !ctx.suppressReplyTarget && defaultReplyTargetMessageId ? {
-          inbound: defaultReplyTargetMessageId, text: commandFacingContent,
-          sender: isGroup ? ctx.senderOpenId : undefined
-        } : undefined,`,
+    '"card.action.trigger": async (data) => {',
+    '"card.action.trigger": async (data) => {\n      const recovery = recoverFeishuCompletion(data,accountId); if (recovery) return recovery;',
   );
+  once(
+    "if (broadcastAgents) {",
+    `const vCompletionRequest = !interSession && !ctx.suppressReplyTarget && defaultReplyTargetMessageId ? {
+          inbound: defaultReplyTargetMessageId, text: commandFacingContent,
+          initiator: ctx.senderOpenId, sender: isGroup ? ctx.senderOpenId : undefined
+        } : undefined;
+    if (broadcastAgents) {`,
+  );
+  // Observer agents do not own an outbound dispatcher.
+  for (const anchor of [
+    "vInterSession: interSession,",
+    "dispatcher: createFeishuReplyDispatcher({",
+  ]) {
+    once(anchor, anchor + "\n        completionRequest: vCompletionRequest,");
+  }
   once(
     "let hasStreamingFinalText = false;",
     `let hasStreamingFinalText = false;
   const vRequest = !params.boundTaskPresentation && !params.vInterSession && params.completionRequest;
   const vDue = trackFeishuCompletion(vRequest ? {
     inbound:vRequest.inbound,account:account.accountId,conversation:params.sessionKey ?? chatId,
-    sender:vRequest.sender,requested:wantsFeishuCompletion(vRequest.text)
+    initiator:vRequest.initiator,sender:vRequest.sender,requested:wantsFeishuCompletion(vRequest.text)
   } : undefined);
-  let vCompletion, vLastChecklist = "", vPublicWork = "";
+  let vCompletion, vLastChecklist = "", vPublicWork = "", vShowingCompletionStatus = false;
   const vResultDelivery = (payload, hasMedia, nativeCard) => {
     if (hasMedia || payload.isReasoning || streaming?.vAskAttached) return;
     const due = vDue?.();
@@ -41,7 +52,7 @@ export function patchCompletion(source, policy) {
   // Preserve the public cumulative work text independently of the final answer.
   once(
     "const text = vlab91Commentary.push(responsePrefixContextProvider().agentRuntime, payload);",
-    "const text = vlab91Commentary.push(responsePrefixContextProvider().agentRuntime, payload); if(text) vPublicWork = text;",
+    "if (vCompletion) return false; const text = vlab91Commentary.push(responsePrefixContextProvider().agentRuntime, payload); if(text) vPublicWork = text;",
   );
   once(
     "if (next === vProgressText) return;",
@@ -49,17 +60,16 @@ export function patchCompletion(source, policy) {
   );
   once(
     'if (cleaned.trimStart().startsWith("{")) {',
-    'if ((vPublicWork || vLastChecklist) && vDue?.() && !streaming?.vAskAttached) return false;\n\t\t\t\tif (cleaned.trimStart().startsWith("{")) {',
+    'if (vCompletion) return false; if (vDue?.() && !streaming?.vAskAttached) {\n              if (!vPublicWork && !vLastChecklist && !vShowingCompletionStatus) {\n                startStreaming();\n                vShowingCompletionStatus = true;\n                flushStreamingCardUpdate(buildCombinedStreamText("", "正在整理结果…"));\n              }\n              return false;\n            }\n\t\t\t\tif (cleaned.trimStart().startsWith("{")) {',
   );
-  const finalFlush =
-    "lastSnapshotTextLength = text.length;\n\t\t\t\t\t\t\t\tflushStreamingCardUpdate(";
+  // Idle closes may race a progress/status update. Guard every preview write.
   once(
-    finalFlush,
-    finalFlush.replace("flushStreamingCardUpdate(", "if(!vCompletion) flushStreamingCardUpdate("),
+    "const flushStreamingCardUpdate = (combined) => {",
+    "const flushStreamingCardUpdate = (combined) => { if (vCompletion) return;",
   );
   once(
     "\n\t\thasStreamingFinalText = false;",
-    '\n\t\thasStreamingFinalText = false; vCompletion = undefined; vLastChecklist = ""; vPublicWork = "";',
+    '\n\t\thasStreamingFinalText = false; vCompletion = undefined; vLastChecklist = ""; vPublicWork = ""; vShowingCompletionStatus = false;',
   );
   once(
     "hasStreamingFinalText = true;",
@@ -91,7 +101,7 @@ export function patchCompletion(source, policy) {
   );
   once(
     "const closed = await session.vCloseWithModelCard(vModelCard);",
-    `const due = info?.kind === "final" && vResultDelivery(payload,hasMedia,vModelCard);
+    `const due = info?.kind === "final" && vResultDelivery(payload,hasMedia,vModelCard); if(due) vCompletion=due;
             const closed = (due ? await session.deliverCompletion(due,resolvedText ?? "") : undefined)
               ?? await session.vCloseWithModelCard(vModelCard);`,
   );
