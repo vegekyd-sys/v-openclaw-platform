@@ -3019,7 +3019,9 @@ function wantsFeishuCompletion(text) {
     const before = text.slice(previousEnd, match.index).trimEnd().replace(/[，,]$/u, "").trimEnd();
     previousEnd = match.index + match[0].length;
     const clause = before.split(/[，,。！？.!?；;：:\n]/u).at(-1) ?? "";
-    if (/(?:不用|不要|不必|无需|不需要|别(?:再|在|等|$))/u.test(clause)) {
+    const afterWork = /(?:完成|结束|做完|好了|跑完)(?:后|以后|了|时|之后)?$/u.test(clause);
+    const cancel = /(?:不用|不要|不必|无需|不需要|别)(?:再|另行|专门|单独)?$/u.test(clause) || afterWork && /(?:不用|不要|不必|无需|不需要|别(?:再|在|等|$))(?!忘)/u.test(clause);
+    if (cancel) {
       const object = text.slice(previousEnd, previousEnd + 64).trimStart().match(/^[\p{L}\p{N}]+/u)?.[0] ?? "";
       const topic = object.replace(/[了啦吧哈呀啊哦喔哟耶诶呢嘛哇吗噢嘞呗咯唉]+$/u, "").replace(/(?:好不好|好|行不行|行|可不可以|可以)$/u, "");
       if (/^(?:(?:(?:任务|工作)的?)?(?:完成情况|运行结果|最终结果|结果|进度|状态|完成时间))?了?$/u.test(
@@ -3027,7 +3029,7 @@ function wantsFeishuCompletion(text) {
       )) {
         requested = false;
       }
-    } else if (/(?:完成|结束|做完|好了|跑完)(?:后|以后|了|时|之后)?$/u.test(clause)) {
+    } else if (afterWork) {
       requested = true;
     }
   }
