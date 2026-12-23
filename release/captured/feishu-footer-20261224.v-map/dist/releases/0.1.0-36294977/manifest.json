@@ -1,0 +1,14 @@
+{
+  "rev": "0.1.0-36294977",
+  "stagedAt": "2026-12-07T17:55:38.724Z",
+  "source": "/home/openclaw/.openclaw/node-map/src-96d3c541/apps/v-map",
+  "files": {
+    "impl/amap.mjs": "7bd381af0df57293ef7236817cbf0b0f017bc2c531f1e26af700731faeff398d",
+    "impl/card-tool.mjs": "440dc8ff7b7cee6fbd58c26bfeff33f6dc6dde7411d983c488101176de1b7348",
+    "impl/cards.mjs": "ca2072fc86b2808e16aab7cf48dcb94e1a7a662dbe0bfb2ae4f39bce7d97412c",
+    "impl/feishu.mjs": "20671c3b714f8fc063de3202a8f090acff349c61ed2f915084d63e2319c785d3",
+    "impl/impl.mjs": "b11924e93d47ec7bd5ab8a29c65f825d89111471f9250708ed457c08e8fdafb2",
+    "impl/relay.mjs": "cbe99e80c45490e10f3ecb8410441e6d27a505b8814faa4dadf62cda7dc4685a",
+    "surface.json": "dffdc13ccd57923c6e78926634efd1d11e2e1718df705b02c8ef6622d8d3a224"
+  }
+}
