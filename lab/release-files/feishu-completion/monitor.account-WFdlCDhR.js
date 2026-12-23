@@ -3074,56 +3074,64 @@ async function deliverFeishuCompletion(args) {
     );
     if (updated.code !== 0) throw new Error("Task card update rejected");
   }
+  const panel = (title, body) => ({
+    tag: "collapsible_panel",
+    element_id: "content",
+    expanded: false,
+    header: { title: { tag: "plain_text", content: title } },
+    elements: [{ tag: "markdown", content: body }]
+  });
+  const preview = (body, title) => ({
+    schema: "2.0",
+    config: { streaming_mode: false, summary: { content: title } },
+    body: { elements: [body] }
+  });
+  async function restore(value = card) {
+    await replaceCard(value, "restore");
+    return { visibleReplySent: true, messageId: state.messageId, content: answer };
+  }
+  let closed = false;
   try {
-    await args.close(work || label);
+    const result = await args.close(work || label);
+    closed = result?.visibleReplySent !== false;
   } catch {
     args.log?.("task preview close failed; attempting whole card update");
   }
-  if (work && !d.preserveLayout) {
-    const panel = {
-      schema: "2.0",
-      config: { streaming_mode: false, summary: { content: label } },
-      body: {
-        elements: [
-          {
-            tag: "collapsible_panel",
-            element_id: "content",
-            expanded: false,
-            header: { title: { tag: "plain_text", content: label + " · 查看过程" } },
-            elements: [{ tag: "markdown", content: work }]
-          }
-        ]
-      }
-    };
+  if (!closed || work && !d.preserveLayout) {
+    const body = work ? panel(label + " · 查看过程", work) : { tag: "markdown", element_id: "content", content: label };
     try {
-      await replaceCard(panel, "fold");
+      await replaceCard(preview(body, label), "fold");
     } catch {
-      args.log?.("could not fold work record; proceeding with final reply");
+      if (!closed) return restore();
+      args.log?.("could not fold work record; keeping the closed work snapshot");
     }
   }
-  let messageId;
-  try {
-    const reply = await requestFeishuApi(
-      () => client.im.message.reply({
-        path: { message_id: d.inbound },
-        data: {
-          uuid,
-          msg_type: "interactive",
-          content,
-          ...d.inThread ? { reply_in_thread: true } : {}
-        }
-      }),
-      "Send task reply failed"
-    );
-    messageId = reply.data?.message_id?.trim();
-    if (reply.code !== 0 || !messageId || messageId === state.messageId)
-      throw new Error("unconfirmed");
-  } catch {
-    args.log?.("task reply unconfirmed; restoring answer on original card");
-    await replaceCard(card, "restore");
-    return { visibleReplySent: true, messageId: state.messageId, content: answer };
+  const send = () => requestFeishuApi(
+    () => client.im.message.reply({
+      path: { message_id: d.inbound },
+      data: {
+        uuid,
+        msg_type: "interactive",
+        content,
+        ...d.inThread ? { reply_in_thread: true } : {}
+      }
+    }),
+    "Send task reply failed"
+  );
+  for (let attempt = 0; attempt < 2; attempt++) {
+    const reply = await send().catch(() => void 0);
+    if (attempt === 0 && typeof reply?.code === "number" && reply.code !== 0) {
+      return restore();
+    }
+    const messageId = reply?.data?.message_id?.trim();
+    if (reply?.code === 0 && messageId && messageId !== state.messageId) {
+      return { visibleReplySent: true, messageId, content: answer };
+    }
   }
-  return { visibleReplySent: true, messageId, content: answer };
+  args.log?.("task reply still unconfirmed after idempotent retry");
+  if (d.nativeCard) return restore();
+  const pending = "回复发送状态未确认 · 查看结果";
+  return restore(preview(panel(pending, safe(answer)), pending));
 }
 
 function createFeishuReplyDispatcher(params) {

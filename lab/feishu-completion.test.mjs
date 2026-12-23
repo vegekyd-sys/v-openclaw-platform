@@ -28,7 +28,7 @@ test("baseline, overlay and owned-task protections", () => {
   assert(src.includes("Owned task card is awaiting retry"));
   assert(src.includes("v-feishu-iphone-reply-v1"));
 });
-function harness({ reply, foldFailure, closeFailure } = {}) {
+function harness({ reply, foldFailure, closeFailure, agentRuntime = "codex" } = {}) {
   let clock = 10000,
     progress;
   const calls = [];
@@ -48,7 +48,8 @@ function harness({ reply, foldFailure, closeFailure } = {}) {
         card: {
           update: async (req) => {
             calls.push(["panel", req]);
-            if (foldFailure) throw Error("offline");
+            if (foldFailure === true || (foldFailure === "first" && req.data.sequence === 7))
+              throw Error("offline");
             return { code: 0 };
           },
         },
@@ -103,12 +104,12 @@ function harness({ reply, foldFailure, closeFailure } = {}) {
     }),
     normalizeEpochMs: noop,
     createChannelMessageReplyPipeline: () => ({
-      responsePrefixContextProvider: () => ({ agentRuntime: "codex" }),
+      responsePrefixContextProvider: () => ({ agentRuntime }),
     }),
     resolveChannelPreviewStreamMode: () => "partial",
     getGlobalHookRunner: noop,
     resolveChannelStreamingBlockEnabled: noop,
-    resolveVisibleProgressRuntimes: () => ["codex"],
+    resolveVisibleProgressRuntimes: () => ["codex", "vlab-worker", "claude-cli", "antigravity-cli"],
     stripReasoningTagsFromText: (s) => s,
 
     vFeishuAsk: { payload: noop, bindStream: () => noop },
@@ -259,7 +260,15 @@ for (const reply of [
     h.advance(900000);
     const receipt = await finish("完整报告");
     assert.equal(receipt.messageId, "om_preview");
-    assert.equal(JSON.parse(h.calls.at(-1)[1].data.card.data).body.elements[0].content, "完整报告");
+    const fallback = JSON.parse(h.calls.at(-1)[1].data.card.data).body.elements[0];
+    const attempts = h.calls.filter(([k]) => k === "reply");
+    if (attempts.length === 1) assert.equal(fallback.content, "完整报告");
+    else {
+      assert.equal(attempts.length, 2);
+      assert.deepEqual(attempts[0], attempts[1]);
+      assert.equal(fallback.expanded, false);
+      assert.equal(fallback.elements[0].content, "完整报告");
+    }
   });
 }
 test("explicit DM reminder, stable retry UUID, no mention, no duplicate on fold failure", async () => {
@@ -379,3 +388,73 @@ test("a failed fresh reply restores the full report over the collapsed panel", a
   );
   assert.equal(JSON.parse(h.calls.at(-1)[1].data.card.data).body.elements[0].content, "恢复报告");
 });
+
+test("a lost reply receipt reuses its UUID before touching the preview", async () => {
+  let accepted;
+  const h = harness({
+    reply: (req) => {
+      if (!accepted) {
+        accepted = req;
+        throw Error("response lost");
+      }
+      assert.deepEqual(req, accepted);
+      return { code: 0, data: { message_id: "om_first" } };
+    },
+  });
+  const finish = await h.start();
+  h.advance(93000);
+  assert.equal((await finish()).messageId, "om_first");
+  assert.deepEqual(
+    h.calls.filter(([k]) => k !== "stream").map(([k]) => k),
+    ["close", "reply", "reply"],
+  );
+});
+test("repair of an unclosed preview without a plan precedes a separate reply", async () => {
+  const h = harness({ closeFailure: true }),
+    finish = await h.start();
+  h.advance(93000);
+  await h.partial("答案预览");
+  await finish("答案预览及正文");
+  const events = h.calls.filter(([k]) => k !== "stream");
+  assert.deepEqual(
+    events.map(([k]) => k),
+    ["close", "panel", "reply"],
+  );
+  assert.match(JSON.parse(events[1][1].data.card.data).body.elements[0].content, /已工作/);
+});
+test("a preview that cannot close or fold keeps the answer in place", async () => {
+  const h = harness({ closeFailure: true, foldFailure: "first" }),
+    finish = await h.start();
+  h.advance(93000);
+  assert.equal((await finish("报告")).messageId, "om_preview");
+  assert.equal(h.calls.filter(([k]) => k === "reply").length, 0);
+  assert.equal(JSON.parse(h.calls.at(-1)[1].data.card.data).body.elements[0].content, "报告");
+});
+for (const agentRuntime of ["claude-cli", "codex", "antigravity-cli", "vlab-worker"]) {
+  test(
+    agentRuntime + " keeps short results inline and archives public text only on long completions",
+    async () => {
+      for (const split of [false, true]) {
+        const h = harness({ agentRuntime }),
+          finish = await h.start();
+        await h.say("one", "核对可用窗口");
+        h.progress({ steps: [{ step: "核验", status: "completed" }] });
+        h.advance(split ? 90000 : 8000);
+        await h.partial("独立答案");
+        await finish("独立答案");
+        const ops = h.calls.filter(([k]) => k !== "stream");
+        assert.deepEqual(
+          ops.map(([k]) => k),
+          split ? ["close", "panel", "reply"] : ["close"],
+        );
+        if (split) {
+          const panel = JSON.parse(ops[1][1].data.card.data).body.elements[0];
+          assert.equal(panel.expanded, false);
+          assert.match(panel.elements[0].content, /核对可用窗口/);
+          assert.match(panel.elements[0].content, /核验/);
+          assert(!JSON.stringify(h.calls.filter(([k]) => k !== "reply")).includes("独立答案"));
+        }
+      }
+    },
+  );
+}
