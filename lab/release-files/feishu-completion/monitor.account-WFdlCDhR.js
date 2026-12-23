@@ -3013,11 +3013,18 @@ function createPublicCommentaryState(allowedRuntimes) {
 const latestRequest = /* @__PURE__ */ new Map();
 function wantsFeishuCompletion(text) {
   let requested = false;
-  const phrase = /(?:(不用|不要|不必|无需|不需要)(?:等到|等|在)? *)?(?:(完成|结束|做完|好了|跑完)(?:后|以后|了|时|之后)?[，, ]*)?(?:请|记得|再|另行|专门|单独)?(?:通知|提醒|告诉|推给)我/gu;
-  for (const [, negated, completion] of text.matchAll(phrase)) {
-    if (negated) {
-      requested = false;
-    } else if (completion) {
+  let previousEnd = 0;
+  const request = /(?:请|记得|再|另行|专门|单独)?(?:通知|提醒|告诉|推给)我/gu;
+  for (const match of text.matchAll(request)) {
+    const before = text.slice(previousEnd, match.index).trimEnd().replace(/[，,]$/u, "").trimEnd();
+    previousEnd = match.index + match[0].length;
+    const clause = before.split(/[，,。！？.!?；;：:\n]/u).at(-1) ?? "";
+    if (/(?:不用|不要|不必|无需|不需要|别(?:再|在|等|$))/u.test(clause)) {
+      const suffix = text.slice(previousEnd, previousEnd + 4);
+      if (/^(?:了|啦|吧|哦)?(?:[\s,，。！？.!?；;~～]|$)/u.test(suffix)) {
+        requested = false;
+      }
+    } else if (/(?:完成|结束|做完|好了|跑完)(?:后|以后|了|时|之后)?$/u.test(clause)) {
       requested = true;
     }
   }
