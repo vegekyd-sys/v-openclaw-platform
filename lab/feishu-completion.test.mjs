@@ -49,6 +49,12 @@ function harness({ reply, history, foldFailure, closeFailure, agentRuntime = "co
     },
     cardkit: {
       v1: {
+        cardElement: {
+          create: async (req) => {
+            calls.push(["insert", req]);
+            return { code: 0 };
+          },
+        },
         card: {
           update: async (req) => {
             calls.push(["panel", req]);
@@ -280,6 +286,29 @@ for (const reply of [
     }
   });
 }
+test("an uncertain restore can only add a recovery action, never replace the answer with status", async () => {
+  const h = harness({ reply: () => ({ code: 230011 }), foldFailure: true });
+  const finish = await h.start({
+    completionRequest: {
+      inbound: "om_first",
+      sender: "ou_owner",
+      initiator: "ou_owner",
+      text: "提交报告",
+    },
+  });
+  h.advance(90000);
+  await finish("报告已生成");
+  assert.equal(h.calls.filter(([kind]) => kind === "reply").length, 1);
+  const writes = h.calls.filter(([kind]) => kind === "panel");
+  assert.equal(writes.length, 3);
+  assert(writes.every(([, req]) => req.data.card.data.includes("报告已生成")));
+  const [kind, { data }] = h.calls.at(-1);
+  assert.equal(kind, "insert");
+  assert.equal(data.type, "insert_after");
+  assert.equal(data.target_element_id, "content");
+  assert.equal(JSON.parse(data.elements)[0].tag, "button");
+  assert(!data.elements.includes("报告已生成"));
+});
 test("a lost response can be recovered in place only by the initiating user", async () => {
   const h = harness({
     reply: () => {
