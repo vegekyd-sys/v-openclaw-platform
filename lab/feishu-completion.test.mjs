@@ -473,6 +473,18 @@ test("an early preview cannot disable a later long-task notification", async () 
   assert(!JSON.stringify(writes.at(-1)).includes("摘要初稿"));
   assert.match(h.calls.at(-1)[1].data.content, /摘要初稿与后续细节/);
 });
+test("a negated notification after a task subject stays inline", async () => {
+  const h = harness();
+  const finish = await h.start({
+    completionRequest: {
+      inbound: "om_negative",
+      text: "不要在任务完成后通知我",
+      initiator: "ou_owner",
+    },
+  });
+  await finish("已完成");
+  assert(!h.calls.some(([k]) => k === "reply"));
+});
 test("an unrelated negation preserves opt-in and a sequence conflict cannot bypass restore", async () => {
   const h = harness({ foldFailure: "conflict", reply: () => ({ code: 230011 }) });
   const finish = await h.start({
