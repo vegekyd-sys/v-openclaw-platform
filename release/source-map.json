@@ -3078,6 +3078,13 @@
       "sha256": "88cfbd2049ca12d8a23444299559464f4c7dd370161a76b3a9a5a276c5a0d7f2",
       "source": "versa:731e21d6c1444a80da1bad5d39b27c789814ceaa",
       "note": "Shipped in feishu-bplus-20261223. Fold completed work before sending the final answer as a native reply. Source PR #11."
+    },
+    {
+      "layer": "feishu",
+      "path": "dist/monitor.account-WFdlCDhR.js",
+      "sha256": "1c3c1e0d612abad8c8a9122f8d909e4897283956319283b2c8d991a098f260c6",
+      "source": "versa:ef953c887adcaf06b2bab24c70b9bea48610960e",
+      "note": "Shipped in feishu-footer-20261224. Preserve the final runtime footer on split results and recovery. Source PR #12."
     }
   ]
 }
