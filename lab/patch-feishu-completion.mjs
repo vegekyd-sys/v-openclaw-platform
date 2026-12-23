@@ -7,6 +7,10 @@ import { createHash } from "node:crypto";
 import { resolve, dirname } from "node:path";
 import { pathToFileURL } from "node:url";
 
+// The reproducible build starts from the pre-completion iPhone artifact.
+// The release plan separately pins the installed version we may upgrade.
+export const buildBaseline = "1d9c53e8bcca6c4aa488f46381803c87b5a8e8b83c8e029b2053298524cc889b";
+
 export function patchCompletion(source, policy) {
   const once = (anchor, replacement) => {
     assert.equal(source.split(anchor).length, 2, "Feishu build drift: " + anchor);
@@ -82,7 +86,7 @@ export function patchCompletion(source, policy) {
   );
   once(
     "closed = await streamingToClose.closeWithResult(text, { note: finalNote });",
-    `closed = (vFinalDelivery ? await streamingToClose.deliverCompletion(vFinalDelivery,cardImageLinks(finalizedAnswerText)) : undefined)
+    `closed = (vFinalDelivery ? await streamingToClose.deliverCompletion({...vFinalDelivery,note:finalNote},cardImageLinks(finalizedAnswerText)) : undefined)
               ?? await streamingToClose.closeWithResult(text, { note: finalNote });`,
   );
   once(
@@ -118,7 +122,7 @@ if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) 
     file.source.replace("/feishu-completion/", "/feishu-iphone-reply/"),
     "utf8",
   );
-  assert.equal(createHash("sha256").update(before).digest("hex"), file.before);
+  assert.equal(createHash("sha256").update(before).digest("hex"), buildBaseline);
   const policy = execFileSync(
     "node_modules/.bin/esbuild",
     ["extensions/feishu/src/task-completion.ts", "--target=node22", "--charset=utf8"],
