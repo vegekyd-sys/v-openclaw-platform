@@ -3071,6 +3071,13 @@
       "sha256": "314357bb191c516b53a888cfe087b1b27c405a5900a038c513e05e32e5d85054",
       "source": "versa:459f9acab047dba3cd50131633a9ee829caa3942",
       "note": "Shipped in grok-weekly-20261221. Recognize an unused SuperGrok week only with complete billing evidence. Source PR #10."
+    },
+    {
+      "layer": "feishu",
+      "path": "dist/monitor.account-WFdlCDhR.js",
+      "sha256": "88cfbd2049ca12d8a23444299559464f4c7dd370161a76b3a9a5a276c5a0d7f2",
+      "source": "versa:731e21d6c1444a80da1bad5d39b27c789814ceaa",
+      "note": "Shipped in feishu-bplus-20261223. Fold completed work before sending the final answer as a native reply. Source PR #11."
     }
   ]
 }
