@@ -3073,7 +3073,7 @@ function recoverFeishuCompletion(input, account) {
     card: { type: "raw", data: found.card }
   };
 }
-async function findAcceptedReply(client, previewId, inbound, content, since) {
+async function findAcceptedReply(client, previewId, inbound, content, since, tagged) {
   const current = await client.im.message.get({ path: { message_id: previewId } });
   const preview = current.data?.items?.find((item) => item.message_id === previewId);
   if (current.code !== 0 || !preview?.chat_id || !preview.sender?.id) {
@@ -3095,7 +3095,7 @@ async function findAcceptedReply(client, previewId, inbound, content, since) {
   }
   const root = preview.root_id;
   return history.data?.items?.find(
-    (item) => item.message_id && item.message_id !== previewId && (item.parent_id === inbound || thread && root && item.thread_id === thread && item.root_id === root && item.parent_id === root && Number(item.create_time) >= since - 2e3) && item.sender?.id === preview.sender?.id && item.sender?.sender_type === "app" && !item.deleted && item.msg_type === "interactive" && item.body?.content === content
+    (item) => item.message_id && item.message_id !== previewId && (item.parent_id === inbound || tagged && thread && root && item.thread_id === thread && item.root_id === root && item.parent_id === root && Number(item.create_time) >= since - 2e3) && item.sender?.id === preview.sender?.id && item.sender?.sender_type === "app" && !item.deleted && item.msg_type === "interactive" && item.body?.content === content
   )?.message_id;
 }
 async function deliverFeishuCompletion(args) {
@@ -3107,12 +3107,18 @@ async function deliverFeishuCompletion(args) {
     answer.replace(/!?\[([^\]]*)\]\([^)]*\)/gu, "$1").replace(/<[^>]*>|[*#_~\x60]/gu, "").replace(/\s+/gu, " ").trim()
   ).slice(0, 50).join("");
   const mention = d.sender && /^ou_[\w-]+$/u.test(d.sender) ? '<at id="' + d.sender + '"></at> ' : "";
+  const uuid = "vf_" + createHash("sha256").update(JSON.stringify([d.account, d.conversation, d.inbound])).digest("hex").slice(0, 40);
+  const receiptTag = "vf" + uuid.slice(3, 19);
   const card = d.nativeCard ?? {
     schema: "2.0",
     config: { summary: { content: summary || "任务回复" } },
     body: {
       elements: [
-        { tag: "markdown", content: mention + answer.replace(/<at(?=[\s>])/giu, "&lt;at") }
+        {
+          tag: "markdown",
+          element_id: receiptTag,
+          content: mention + answer.replace(/<at(?=[\s>])/giu, "&lt;at")
+        }
       ]
     }
   };
@@ -3120,7 +3126,6 @@ async function deliverFeishuCompletion(args) {
   if (Buffer.byteLength(content) > 3e4) {
     return;
   }
-  const uuid = "vf_" + createHash("sha256").update(JSON.stringify([d.account, d.conversation, d.inbound])).digest("hex").slice(0, 40);
   const seconds = Math.floor(d.elapsed / 1e3);
   const duration = [
     seconds >= 60 ? Math.floor(seconds / 60) + " 分" : "",
@@ -3147,7 +3152,7 @@ async function deliverFeishuCompletion(args) {
     if (result?.code === 0) {
       return true;
     }
-    if (action === "restore" && typeof result?.code !== "number") {
+    if ((action === "restore" || action === "pending") && typeof result?.code !== "number") {
       const replay = await update().catch(() => void 0);
       return replay?.code === 0;
     }
@@ -3167,7 +3172,12 @@ async function deliverFeishuCompletion(args) {
   });
   async function restore() {
     if (!await replaceCard(card, "restore")) {
-      return pendingDelivery();
+      try {
+        await replaceCard(card, "reconcile-restore");
+      } catch {
+        args.log?.("task answer restore unconfirmed; not creating a duplicate");
+        return { visibleReplySent: true, messageId: state.messageId, content: work || label };
+      }
     }
     return { visibleReplySent: true, messageId: state.messageId, content: answer };
   }
@@ -3226,7 +3236,8 @@ async function deliverFeishuCompletion(args) {
     state.messageId,
     d.inbound,
     content,
-    sentAfter
+    sentAfter,
+    !d.nativeCard
   ).catch(() => void 0);
   if (recoveredId) {
     return { visibleReplySent: true, messageId: recoveredId, content: answer };
@@ -3252,7 +3263,9 @@ async function deliverFeishuCompletion(args) {
       });
     }
     try {
-      await replaceCard(recovery, "pending");
+      if (!await replaceCard(recovery, "pending")) {
+        await replaceCard(recovery, "reconcile-pending");
+      }
       return { visibleReplySent: true, messageId: state.messageId, content: pending };
     } catch {
       args.log?.("task delivery status update failed; keeping the closed work card");
