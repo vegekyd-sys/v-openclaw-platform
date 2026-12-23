@@ -3012,9 +3012,16 @@ function createPublicCommentaryState(allowedRuntimes) {
 
 const latestRequest = /* @__PURE__ */ new Map();
 function wantsFeishuCompletion(text) {
-  return /(?:完成|结束|做完|好了|跑完)(?:后|以后|了|时|之后)?[，, ]*(?:请|记得|再)?(?:通知|提醒|告诉|推给)我/u.test(
-    text
-  ) && !/(?:不用|不要|不必|无需).{0,10}(?:通知|提醒|告诉|推给)我/u.test(text);
+  let requested = false;
+  const phrase = /(?:(不用|不要|不必|无需|不需要)(?:等到|等|在)? *)?(?:(完成|结束|做完|好了|跑完)(?:后|以后|了|时|之后)?[，, ]*)?(?:请|记得|再|另行|专门|单独)?(?:通知|提醒|告诉|推给)我/gu;
+  for (const [, negated, completion] of text.matchAll(phrase)) {
+    if (negated) {
+      requested = false;
+    } else if (completion) {
+      requested = true;
+    }
+  }
+  return requested;
 }
 function trackFeishuCompletion(target) {
   if (!target?.inbound.startsWith("om_")) {
@@ -3216,7 +3223,7 @@ async function deliverFeishuCompletion(args) {
     args.log?.("could not confirm attachment of the recovery action");
   }
   async function restore() {
-    if (!await replaceCard(card, "restore")) {
+    if (!await replaceCard(card, "restore").catch(() => false)) {
       try {
         await replaceCard(card, "reconcile-restore");
       } catch {
@@ -3300,7 +3307,7 @@ async function deliverFeishuCompletion(args) {
       recovery.body.elements.push(button);
     }
     try {
-      if (!await replaceCard(recovery, "pending")) {
+      if (!await replaceCard(recovery, "pending").catch(() => false)) {
         await replaceCard(recovery, "reconcile-pending");
       }
       return { visibleReplySent: true, messageId: state.messageId, content: pending };

@@ -58,6 +58,7 @@ function harness({ reply, history, foldFailure, closeFailure, agentRuntime = "co
         card: {
           update: async (req) => {
             calls.push(["panel", req]);
+            if (foldFailure === "conflict" && req.data.sequence === 7) return { code: 230002 };
             if (foldFailure === true || (foldFailure === "first" && req.data.sequence === 7))
               throw Error("offline");
             return { code: 0 };
@@ -471,6 +472,24 @@ test("an early preview cannot disable a later long-task notification", async () 
   assert(!JSON.stringify(writes).includes("后续细节"));
   assert(!JSON.stringify(writes.at(-1)).includes("摘要初稿"));
   assert.match(h.calls.at(-1)[1].data.content, /摘要初稿与后续细节/);
+});
+test("an unrelated negation preserves opt-in and a sequence conflict cannot bypass restore", async () => {
+  const h = harness({ foldFailure: "conflict", reply: () => ({ code: 230011 }) });
+  const finish = await h.start({
+    completionRequest: {
+      inbound: "om_input",
+      text: "不用着急，做完后通知我",
+      initiator: "ou_owner",
+    },
+  });
+  assert.equal((await finish("恢复报告")).messageId, "om_preview");
+  assert.equal(h.calls.filter(([k]) => k === "reply").length, 1);
+  const cards = h.calls.filter(([k]) => k === "panel").map(([, req]) => req.data);
+  assert.deepEqual(
+    cards.map((c) => c.sequence),
+    [7, 8],
+  );
+  assert(cards.every((c) => c.card.data.includes("恢复报告")));
 });
 test("a failed fresh reply restores the full report over the collapsed panel", async () => {
   const h = harness({ reply: () => ({ code: 230011 }) }),
