@@ -545,10 +545,17 @@ def gateway_query():
         return {"error": "Gateway query rc %d: %s" % (p.returncode, (p.stderr or p.stdout)[-300:])}
 
 
-def journal_recent(seconds):
-    """[(epoch, message)] the Gateway unit logged in the last `seconds`."""
-    p = sh(["journalctl", "-u", UNIT, "--since", "@%d" % int(time.time() - seconds), "-o", "short-unix",
-            "--no-pager"], timeout=60)
+def dispatch_journal(invocation, since):
+    """Bootstrap from this process only, then read overlapping incremental windows."""
+    args = ["journalctl", "-u", UNIT, "_SYSTEMD_INVOCATION_ID=" + invocation,
+            "--no-pager", "-q", "-o", "short-unix",
+            "--grep", r"dispatching to agent|firsttext-e2e\.1|received message"]
+    if since:
+        args.extend(["--since", "@%d" % int(since)])
+    p = sh(args, timeout=60)
+    # journalctl --grep exits 1 when a quiet window contains no matches.
+    if p.returncode and not (p.returncode == 1 and not p.stdout and not p.stderr):
+        raise BusyAbort("Cannot verify Gateway dispatch history")
     lines = []
     for line in ANSI_RE.sub("", p.stdout).splitlines():
         m = re.match(r"^(\d+(?:\.\d+)?) (.*)$", line)
@@ -609,6 +616,8 @@ class DispatchTracker:
         self.pending = {}
         self.seen = set()
         self.receipts = set()
+        self.invocation = None
+        self.last_poll = None
 
     def update(self, journal, since, own):
         # Keep seen starts through the end of their journal window. A receipt
@@ -648,7 +657,7 @@ class DispatchTracker:
         return sum(not requester for requester in self.pending.values())
 
 
-def busy_reasons(rec, query, journal, now_s, tracker=None):
+def busy_reasons(rec, query, journal, now_s, tracker=None, since=None):
     """Why V is not idle right now; [] means idle. The requester's own turn is
     not a reason: the delay is there for it, and it ends with the Gateway. Its
     chat's messages from before the request are not either; later ones are."""
@@ -700,7 +709,9 @@ def busy_reasons(rec, query, journal, now_s, tracker=None):
     def own(ts, msg):
         return bool(token) and ts < requested and token in msg
 
-    inflight = (tracker or DispatchTracker()).update(journal, now_s - DISPATCH_WINDOW_S, own)
+    if since is None:
+        since = now_s - DISPATCH_WINDOW_S
+    inflight = (tracker or DispatchTracker()).update(journal, since, own)
     if inflight:
         reasons.append("有 %d 条消息分发后还没确认完成" % inflight)
     inbound = [ts for ts, m in journal if INBOUND_RE.search(m) and not own(ts, m)]
@@ -720,12 +731,23 @@ def check_idle(rec, tracker):
     state = unit_active()
     if state != "active":
         return [], {"unit": state}
+    invocation = unit_prop("InvocationID")
+    if not invocation or tracker.invocation not in (None, invocation):
+        raise BusyAbort("Gateway invocation unavailable or changed while checking idle")
     query = gateway_query()
     streams = running_streams(query)
     if streams is not None:
         rec["streamsBefore"] = streams
     now_s = time.time()
-    reasons, own_active = busy_reasons(rec, query, journal_recent(DISPATCH_WINDOW_S), now_s, tracker)
+    # A Feishu turn can predate the restart request by much more than 4 min.
+    # Never charge this process for unfinished dispatches from an earlier one.
+    since = 0 if tracker.last_poll is None else min(tracker.last_poll, now_s - DISPATCH_WINDOW_S)
+    journal = dispatch_journal(invocation, since)
+    if unit_prop("InvocationID") != invocation:
+        raise BusyAbort("Gateway changed during dispatch history read")
+    reasons, own_active = busy_reasons(rec, query, journal, now_s, tracker, since)
+    tracker.invocation = invocation
+    tracker.last_poll = now_s
     return reasons, {"ownTurnActive": own_active}
 
 

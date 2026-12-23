@@ -107,7 +107,8 @@ class FakeHost:
             return self.systemctl(argv[1:])
         if argv[0] == "journalctl":
             if argv[1] == "-u":
-                since = float(argv[argv.index("--since") + 1][1:])
+                assert "_SYSTEMD_INVOCATION_ID=" + self.invocation in argv
+                since = float(argv[argv.index("--since") + 1][1:]) if "--since" in argv else 0
                 return self.result("".join("%.6f host node[1]: %s\n" % (ts, m) for ts, m in self.recent if ts >= since))
             inv = argv[1].split("=", 1)[1]
             return self.result(self.journal.get(inv, ""))
@@ -570,6 +571,63 @@ class BusyReasons(unittest.TestCase):
 class IdleGate(Base):
     def stop_index(self, h):
         return h.calls.index(["systemctl", "stop", "--no-block", mod.UNIT])
+
+    def test_first_check_finds_a_six_minute_dispatch_even_after_another_chat_finished(self):
+        h = self.host()
+        t = self.clock.time()
+        h.recent = [dispatch(OTHER, t - 362), dispatch(OWN, t - 271)]
+        h.recent += finished(OWN, t - 271, t - 13)
+        self.request("--delay", "0", "--if-busy", "abort", "--idle-timeout", "900")
+        rec = self.run_last()
+        self.assertEqual(rec["outcome"], "busy-aborted")
+        self.assertNotIn(["systemctl", "stop", "--no-block", mod.UNIT], h.calls)
+        reads = [a for a in h.calls if a[:2] == ["journalctl", "-u"]]
+        self.assertGreater(len(reads), 1)
+        self.assertNotIn("--since", reads[0])
+        self.assertTrue(all("--since" in a for a in reads[1:]))
+        self.assertTrue(all("--grep" in a for a in reads))
+
+    def test_finished_old_dispatch_does_not_block_and_late_receipt_releases_the_other(self):
+        h = self.host()
+        t = self.clock.time()
+        h.recent = [dispatch(OTHER, t - 900), dispatch(OTHER, t - 362)]
+        h.recent += finished(OTHER, t - 900, t - 300)
+        query = h.gateway_query
+
+        def complete():
+            if self.clock.now == 15:
+                h.recent.extend(finished(OTHER, t - 362, t + 8))
+            return query()
+
+        with mock.patch.object(mod, "gateway_query", complete):
+            self.request("--delay", "0", "--if-busy", "abort", "--idle-timeout", "45")
+            rec = self.run_last()
+        self.assertEqual(rec["outcome"], "ok")
+        self.assertEqual(rec["idleGate"]["waitedS"], 15)
+
+    def test_invocation_change_during_read_aborts_before_stop(self):
+        h = self.host()
+        read = mod.dispatch_journal
+
+        def rotate(invocation, since):
+            lines = read(invocation, since)
+            h.invocation = "another"
+            return lines
+
+        with mock.patch.object(mod, "dispatch_journal", rotate):
+            self.request("--delay", "0", "--if-busy", "abort")
+            rec = self.run_last()
+        self.assertEqual(rec["outcome"], "busy-aborted")
+        self.assertTrue(h.active)
+        self.assertEqual(h.pid, 100)
+
+    def test_quiet_grep_is_empty_but_journal_failure_is_not_idle(self):
+        h = self.host()
+        with mock.patch.object(mod, "sh", return_value=h.result("", 1)):
+            self.assertEqual(mod.dispatch_journal("inv0", 0), [])
+        with mock.patch.object(mod, "sh", return_value=h.result("", 1, "read failed")):
+            with self.assertRaises(mod.BusyAbort):
+                mod.dispatch_journal("inv0", 0)
 
     def test_older_completion_cannot_hide_a_live_turn_even_when_it_ages_out(self):
         h = self.host()
