@@ -3073,6 +3073,31 @@ function recoverFeishuCompletion(input, account) {
     card: { type: "raw", data: found.card }
   };
 }
+async function findAcceptedReply(client, previewId, inbound, content, since) {
+  const current = await client.im.message.get({ path: { message_id: previewId } });
+  const preview = current.data?.items?.find((item) => item.message_id === previewId);
+  if (current.code !== 0 || !preview?.chat_id || !preview.sender?.id) {
+    return;
+  }
+  const thread = preview.thread_id;
+  const history = await client.im.message.list({
+    params: {
+      container_id_type: thread ? "thread" : "chat",
+      container_id: thread || preview.chat_id,
+      start_time: String(Math.max(0, Math.floor(since / 1e3) - 2)),
+      sort_type: "ByCreateTimeDesc",
+      page_size: 50,
+      card_msg_content_type: "user_card_content"
+    }
+  });
+  if (history.code !== 0) {
+    return;
+  }
+  const root = preview.root_id;
+  return history.data?.items?.find(
+    (item) => item.message_id && item.message_id !== previewId && (item.parent_id === inbound || thread && root && item.thread_id === thread && item.root_id === root && item.parent_id === root && Number(item.create_time) >= since - 2e3) && item.sender?.id === preview.sender?.id && item.sender?.sender_type === "app" && !item.deleted && item.msg_type === "interactive" && item.body?.content === content
+  )?.message_id;
+}
 async function deliverFeishuCompletion(args) {
   const { delivery: d, state, client, answer } = args;
   if (!state.messageId || !d.nativeCard && (!answer.trim() || /^(?:NO_REPLY|HEARTBEAT_OK|Turn yielded\.)$/iu.test(answer.trim()))) {
@@ -3107,7 +3132,7 @@ async function deliverFeishuCompletion(args) {
   const work = [commentary === safe(answer) ? "" : commentary, safe(d.progress)].filter(Boolean).join("\n\n---\n\n");
   async function replaceCard(value, action) {
     const sequence = ++state.sequence;
-    const updated = await requestFeishuApi(
+    const update = () => requestFeishuApi(
       () => client.cardkit.v1.card.update({
         path: { card_id: state.cardId },
         data: {
@@ -3118,37 +3143,45 @@ async function deliverFeishuCompletion(args) {
       }),
       "Update task card failed"
     );
-    if (updated.code !== 0) {
-      throw new Error("Task card update rejected");
+    const result = await update().catch(() => void 0);
+    if (result?.code === 0) {
+      return true;
     }
+    if (action === "restore" && typeof result?.code !== "number") {
+      const replay = await update().catch(() => void 0);
+      return replay?.code === 0;
+    }
+    throw new Error("Task card update rejected");
   }
-  const panel = (title, body2) => ({
+  const panel = (title, body) => ({
     tag: "collapsible_panel",
     element_id: "content",
     expanded: false,
     header: { title: { tag: "plain_text", content: title } },
-    elements: [{ tag: "markdown", content: body2 }]
+    elements: [{ tag: "markdown", content: body }]
   });
-  const preview = (body2, title) => ({
+  const preview = (body, title) => ({
     schema: "2.0",
     config: { streaming_mode: false, summary: { content: title } },
-    body: { elements: [body2] }
+    body: { elements: [body] }
   });
   async function restore() {
-    await replaceCard(card, "restore");
+    if (!await replaceCard(card, "restore")) {
+      return pendingDelivery();
+    }
     return { visibleReplySent: true, messageId: state.messageId, content: answer };
   }
   let closed = false;
   try {
     const result = await args.close(work || label);
-    closed = result?.visibleReplySent !== false;
+    closed = result?.visibleReplySent === true;
   } catch {
     args.log?.("task preview close failed; attempting whole card update");
   }
   if (!closed || work && !d.preserveLayout) {
-    const body2 = work ? panel(label + " · 查看过程", work) : { tag: "markdown", element_id: "content", content: label };
+    const body = work ? panel(label + " · 查看过程", work) : { tag: "markdown", element_id: "content", content: label };
     try {
-      await replaceCard(preview(body2, label), "fold");
+      await replaceCard(preview(body, label), "fold");
     } catch {
       if (!closed) {
         return restore();
@@ -3156,6 +3189,7 @@ async function deliverFeishuCompletion(args) {
       args.log?.("could not fold work record; keeping the closed work snapshot");
     }
   }
+  const sentAfter = Date.now();
   const send = () => requestFeishuApi(
     () => client.im.message.reply({
       path: { message_id: d.inbound },
@@ -3187,30 +3221,43 @@ async function deliverFeishuCompletion(args) {
       return { visibleReplySent: true, messageId, content: answer };
     }
   }
-  args.log?.("task reply still unconfirmed after idempotent retry");
-  const owner = d.initiator ?? d.sender;
-  const pending = owner ? "暂未确认回复是否送达" : "未能确认送达，如未收到请回复「重发结果」";
-  const body = work ? panel(pending + " · 查看过程", work) : { tag: "markdown", element_id: "content", content: pending };
-  const recovery = preview(body, pending);
-  if (owner) {
-    const recoveredCard = d.nativeCard ?? {
-      ...card,
-      body: { elements: [{ tag: "markdown", content: safe(answer) }] }
-    };
-    rememberRecovery(recoveryKey(d.account, state.messageId, owner), recoveredCard);
-    recovery.body.elements.push({
-      tag: "button",
-      type: "default",
-      text: { tag: "plain_text", content: "未收到？在本卡查看结果（1 小时内）" },
-      behaviors: [{ type: "callback", value: { v_completion: "recover" } }]
-    });
+  const recoveredId = await findAcceptedReply(
+    client,
+    state.messageId,
+    d.inbound,
+    content,
+    sentAfter
+  ).catch(() => void 0);
+  if (recoveredId) {
+    return { visibleReplySent: true, messageId: recoveredId, content: answer };
   }
-  try {
-    await replaceCard(recovery, "pending");
-    return { visibleReplySent: true, messageId: state.messageId, content: pending };
-  } catch {
-    args.log?.("task delivery status update failed; keeping the closed work card");
-    return { visibleReplySent: true, messageId: state.messageId, content: work || label };
+  return pendingDelivery();
+  async function pendingDelivery() {
+    args.log?.("task reply still unconfirmed after idempotent retry");
+    const owner = d.initiator ?? d.sender;
+    const pending = owner ? "暂未确认回复是否送达" : "未能确认送达，如未收到请回复「重发结果」";
+    const body = work ? panel(pending + " · 查看过程", work) : { tag: "markdown", element_id: "content", content: pending };
+    const recovery = preview(body, pending);
+    if (owner && state.messageId) {
+      const recoveredCard = d.nativeCard ?? {
+        ...card,
+        body: { elements: [{ tag: "markdown", content: safe(answer) }] }
+      };
+      rememberRecovery(recoveryKey(d.account, state.messageId, owner), recoveredCard);
+      recovery.body.elements.push({
+        tag: "button",
+        type: "default",
+        text: { tag: "plain_text", content: "未收到？在本卡查看结果（1 小时内）" },
+        behaviors: [{ type: "callback", value: { v_completion: "recover" } }]
+      });
+    }
+    try {
+      await replaceCard(recovery, "pending");
+      return { visibleReplySent: true, messageId: state.messageId, content: pending };
+    } catch {
+      args.log?.("task delivery status update failed; keeping the closed work card");
+      return { visibleReplySent: true, messageId: state.messageId, content: work || label };
+    }
   }
 }
 
