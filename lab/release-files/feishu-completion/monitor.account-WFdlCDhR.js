@@ -3170,12 +3170,58 @@ async function deliverFeishuCompletion(args) {
     config: { streaming_mode: false, summary: { content: title } },
     body: { elements: [body] }
   });
+  function buildRecoveryButton() {
+    const owner = d.initiator ?? d.sender;
+    if (!owner || !state.messageId) {
+      return;
+    }
+    const recoveredCard = d.nativeCard ?? {
+      ...card,
+      body: { elements: [{ tag: "markdown", content: safe(answer) }] }
+    };
+    rememberRecovery(recoveryKey(d.account, state.messageId, owner), recoveredCard);
+    return {
+      tag: "button",
+      element_id: "vf_recover",
+      type: "default",
+      text: { tag: "plain_text", content: "未收到？在本卡查看结果（1 小时内）" },
+      behaviors: [{ type: "callback", value: { v_completion: "recover" } }]
+    };
+  }
+  async function insertRecovery() {
+    const button = buildRecoveryButton();
+    if (!button) {
+      return;
+    }
+    const sequence = ++state.sequence;
+    const data = {
+      type: "insert_after",
+      target_element_id: "content",
+      sequence,
+      uuid: createHash("sha256").update(["recover", state.cardId, sequence].join(":")).digest("hex").slice(0, 40),
+      elements: JSON.stringify([button])
+    };
+    for (let attempt = 0; attempt < 2; attempt++) {
+      const result = await requestFeishuApi(
+        () => client.cardkit.v1.cardElement.create({
+          path: { card_id: state.cardId },
+          data
+        }),
+        "Insert recovery action failed"
+      ).catch(() => void 0);
+      if (typeof result?.code === "number") {
+        return;
+      }
+    }
+    args.log?.("could not confirm attachment of the recovery action");
+  }
   async function restore() {
     if (!await replaceCard(card, "restore")) {
       try {
         await replaceCard(card, "reconcile-restore");
       } catch {
         args.log?.("task answer restore unconfirmed; not creating a duplicate");
+        await insertRecovery();
         return { visibleReplySent: true, messageId: state.messageId, content: work || label };
       }
     }
@@ -3249,18 +3295,9 @@ async function deliverFeishuCompletion(args) {
     const pending = owner ? "暂未确认回复是否送达" : "未能确认送达，如未收到请回复「重发结果」";
     const body = work ? panel(pending + " · 查看过程", work) : { tag: "markdown", element_id: "content", content: pending };
     const recovery = preview(body, pending);
-    if (owner && state.messageId) {
-      const recoveredCard = d.nativeCard ?? {
-        ...card,
-        body: { elements: [{ tag: "markdown", content: safe(answer) }] }
-      };
-      rememberRecovery(recoveryKey(d.account, state.messageId, owner), recoveredCard);
-      recovery.body.elements.push({
-        tag: "button",
-        type: "default",
-        text: { tag: "plain_text", content: "未收到？在本卡查看结果（1 小时内）" },
-        behaviors: [{ type: "callback", value: { v_completion: "recover" } }]
-      });
+    const button = buildRecoveryButton();
+    if (button) {
+      recovery.body.elements.push(button);
     }
     try {
       if (!await replaceCard(recovery, "pending")) {
@@ -3269,6 +3306,7 @@ async function deliverFeishuCompletion(args) {
       return { visibleReplySent: true, messageId: state.messageId, content: pending };
     } catch {
       args.log?.("task delivery status update failed; keeping the closed work card");
+      await insertRecovery();
       return { visibleReplySent: true, messageId: state.messageId, content: work || label };
     }
   }
