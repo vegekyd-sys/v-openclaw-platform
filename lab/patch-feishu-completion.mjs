@@ -30,18 +30,36 @@ export function patchCompletion(source, policy) {
     inbound:vRequest.inbound,account:account.accountId,conversation:params.sessionKey ?? chatId,
     sender:vRequest.sender,requested:wantsFeishuCompletion(vRequest.text)
   } : undefined);
-  let vCompletion, vLastChecklist = "";
+  let vCompletion, vLastChecklist = "", vPublicWork = "";
   const vResultDelivery = (payload, hasMedia, nativeCard) => {
     if (hasMedia || payload.isReasoning || streaming?.vAskAttached) return;
     const due = vDue?.();
     return due && {...due,inThread:effectiveReplyInThread,failed:payload.isError===true,
-      progress:vLastChecklist,nativeCard};
+      progress:vLastChecklist,commentary:cardImageLinks(vPublicWork),nativeCard};
   };`,
   );
-  once("vProgressText = next;", "vProgressText = next; if (next) vLastChecklist = next;");
+  // Preserve the public cumulative work text independently of the final answer.
+  once(
+    "const text = vlab91Commentary.push(responsePrefixContextProvider().agentRuntime, payload);",
+    "const text = vlab91Commentary.push(responsePrefixContextProvider().agentRuntime, payload); if(text) vPublicWork = text;",
+  );
+  once(
+    "if (next === vProgressText) return;",
+    'if(next) vLastChecklist = card?.steps ? vProgressNormalizeSteps(card.steps).map(vProgressStepLine).join("\\n") : next;\n\t\t\tif (next === vProgressText) return;',
+  );
+  once(
+    'if (cleaned.trimStart().startsWith("{")) {',
+    'if ((vPublicWork || vLastChecklist) && vDue?.() && !streaming?.vAskAttached) return false;\n\t\t\t\tif (cleaned.trimStart().startsWith("{")) {',
+  );
+  const finalFlush =
+    "lastSnapshotTextLength = text.length;\n\t\t\t\t\t\t\t\tflushStreamingCardUpdate(";
+  once(
+    finalFlush,
+    finalFlush.replace("flushStreamingCardUpdate(", "if(!vCompletion) flushStreamingCardUpdate("),
+  );
   once(
     "\n\t\thasStreamingFinalText = false;",
-    '\n\t\thasStreamingFinalText = false; vCompletion = undefined; vLastChecklist = "";',
+    '\n\t\thasStreamingFinalText = false; vCompletion = undefined; vLastChecklist = ""; vPublicWork = "";',
   );
   once(
     "hasStreamingFinalText = true;",
@@ -62,7 +80,7 @@ export function patchCompletion(source, policy) {
     `async deliverCompletion(delivery,answer) {
     if (!this.state || this.closed || this.vAskAttached) return;
     return deliverFeishuCompletion({
-      delivery:this.vTaskStatusCard?.inserted ? {...delivery,progress:""} : delivery,answer,state:this.state,client:this.client,log:this.log,
+      delivery:this.vTaskStatusCard?.inserted ? {...delivery,preserveLayout:true} : delivery,answer,state:this.state,client:this.client,log:this.log,
       close:label=>delivery.nativeCard ? this.vCloseWithModelCard({
         schema:"2.0",config:{streaming_mode:false,summary:{content:label}},
         body:{elements:[{tag:"markdown",element_id:"content",content:label}]}

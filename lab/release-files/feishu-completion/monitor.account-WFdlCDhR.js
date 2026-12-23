@@ -2599,7 +2599,7 @@ var FeishuStreamingSession = class {
 	async deliverCompletion(delivery,answer) {
     if (!this.state || this.closed || this.vAskAttached) return;
     return deliverFeishuCompletion({
-      delivery:this.vTaskStatusCard?.inserted ? {...delivery,progress:""} : delivery,answer,state:this.state,client:this.client,log:this.log,
+      delivery:this.vTaskStatusCard?.inserted ? {...delivery,preserveLayout:true} : delivery,answer,state:this.state,client:this.client,log:this.log,
       close:label=>delivery.nativeCard ? this.vCloseWithModelCard({
         schema:"2.0",config:{streaming_mode:false,summary:{content:label}},
         body:{elements:[{tag:"markdown",element_id:"content",content:label}]}
@@ -3050,6 +3050,57 @@ async function deliverFeishuCompletion(args) {
   const content = JSON.stringify(card);
   if (Buffer.byteLength(content) > 3e4) return;
   const uuid = "vf_" + createHash("sha256").update(JSON.stringify([d.account, d.conversation, d.inbound])).digest("hex").slice(0, 40);
+  const seconds = Math.floor(d.elapsed / 1e3);
+  const duration = [
+    seconds >= 60 ? Math.floor(seconds / 60) + " 分" : "",
+    seconds % 60 || !seconds ? seconds % 60 + " 秒" : ""
+  ].filter(Boolean).join(" ");
+  const label = (d.failed ? "任务遇到问题" : "✓ 已工作") + " " + duration;
+  const safe = (value) => value.replace(/<at(?=[\s>])/giu, "&lt;at").trim();
+  const commentary = safe(d.commentary);
+  const work = [commentary === safe(answer) ? "" : commentary, safe(d.progress)].filter(Boolean).join("\n\n---\n\n");
+  async function replaceCard(value, action) {
+    const sequence = ++state.sequence;
+    const updated = await requestFeishuApi(
+      () => client.cardkit.v1.card.update({
+        path: { card_id: state.cardId },
+        data: {
+          sequence,
+          uuid: createHash("sha256").update([action, state.cardId, sequence].join(":")).digest("hex").slice(0, 40),
+          card: { type: "card_json", data: JSON.stringify(value) }
+        }
+      }),
+      "Update task card failed"
+    );
+    if (updated.code !== 0) throw new Error("Task card update rejected");
+  }
+  try {
+    await args.close(work || label);
+  } catch {
+    args.log?.("task preview close failed; attempting whole card update");
+  }
+  if (work && !d.preserveLayout) {
+    const panel = {
+      schema: "2.0",
+      config: { streaming_mode: false, summary: { content: label } },
+      body: {
+        elements: [
+          {
+            tag: "collapsible_panel",
+            element_id: "content",
+            expanded: false,
+            header: { title: { tag: "plain_text", content: label + " · 查看过程" } },
+            elements: [{ tag: "markdown", content: work }]
+          }
+        ]
+      }
+    };
+    try {
+      await replaceCard(panel, "fold");
+    } catch {
+      args.log?.("could not fold work record; proceeding with final reply");
+    }
+  }
   let messageId;
   try {
     const reply = await requestFeishuApi(
@@ -3068,47 +3119,9 @@ async function deliverFeishuCompletion(args) {
     if (reply.code !== 0 || !messageId || messageId === state.messageId)
       throw new Error("unconfirmed");
   } catch {
-    args.log?.("task reply unconfirmed; keeping original card");
-    return;
-  }
-  const seconds = Math.floor(d.elapsed / 1e3);
-  const duration = seconds >= 60 ? Math.floor(seconds / 60) + " 分 " + seconds % 60 + " 秒" : seconds + " 秒";
-  const label = (d.failed ? "任务遇到问题" : "已回复") + " · " + duration;
-  try {
-    await args.close(label);
-    if (d.progress.trim()) {
-      const panel = {
-        schema: "2.0",
-        config: { streaming_mode: false, summary: { content: label } },
-        body: {
-          elements: [
-            {
-              tag: "collapsible_panel",
-              element_id: "content",
-              expanded: false,
-              header: { title: { tag: "plain_text", content: label + " · 查看过程" } },
-              elements: [
-                {
-                  tag: "markdown",
-                  content: Array.from(d.progress.replace(/<at(?=[\s>])/giu, "&lt;at")).slice(0, 2400).join("")
-                }
-              ]
-            }
-          ]
-        }
-      };
-      const updated = await client.cardkit.v1.card.update({
-        path: { card_id: state.cardId },
-        data: {
-          sequence: ++state.sequence,
-          uuid: "fold_" + uuid,
-          card: { type: "card_json", data: JSON.stringify(panel) }
-        }
-      });
-      if (updated.code !== 0) throw new Error("panel rejected");
-    }
-  } catch {
-    args.log?.("task reply delivered; could not compact preview");
+    args.log?.("task reply unconfirmed; restoring answer on original card");
+    await replaceCard(card, "restore");
+    return { visibleReplySent: true, messageId: state.messageId, content: answer };
   }
   return { visibleReplySent: true, messageId, content: answer };
 }
@@ -3214,12 +3227,12 @@ function createFeishuReplyDispatcher(params) {
     inbound:vRequest.inbound,account:account.accountId,conversation:params.sessionKey ?? chatId,
     sender:vRequest.sender,requested:wantsFeishuCompletion(vRequest.text)
   } : undefined);
-  let vCompletion, vLastChecklist = "";
+  let vCompletion, vLastChecklist = "", vPublicWork = "";
   const vResultDelivery = (payload, hasMedia, nativeCard) => {
     if (hasMedia || payload.isReasoning || streaming?.vAskAttached) return;
     const due = vDue?.();
     return due && {...due,inThread:effectiveReplyInThread,failed:payload.isError===true,
-      progress:vLastChecklist,nativeCard};
+      progress:vLastChecklist,commentary:cardImageLinks(vPublicWork),nativeCard};
   };
 	const deliveredFinalTexts = /* @__PURE__ */ new Set();
 	const closedStreamingSettlements = /* @__PURE__ */ new Map();
@@ -3463,7 +3476,7 @@ function createFeishuReplyDispatcher(params) {
 		vProgressText = "";
 		snapshotBaseText = "";
 		lastSnapshotTextLength = 0;
-		hasStreamingFinalText = false; vCompletion = undefined; vLastChecklist = "";
+		hasStreamingFinalText = false; vCompletion = undefined; vLastChecklist = ""; vPublicWork = "";
 	};
 	const rememberClosedStreamingSettlement = (generation, content, result, error, disposition = "closed") => {
 		if (generation === void 0 || !content && disposition === "closed") return;
@@ -3610,8 +3623,9 @@ function createFeishuReplyDispatcher(params) {
 			const next = renderFeishuProgressMarkdown(card);
 			const live = Boolean(streaming?.isActive() || streamingStartPromise);
 			params.runtime.log?.(`feishu[${account.accountId}] progress-stream dispatcher=${vProgressDispatcherId} rev=${card?.revision ?? "cleared"} steps=${card?.steps?.length ?? 0} live=${live} idle=${idleRequestedForReply} changed=${next !== vProgressText}`);
+			if(next) vLastChecklist = card?.steps ? vProgressNormalizeSteps(card.steps).map(vProgressStepLine).join("\n") : next;
 			if (next === vProgressText) return;
-			vProgressText = next; if (next) vLastChecklist = next;
+			vProgressText = next;
 			// Never open a fresh card for progress once this reply has gone idle.
 			if (!live && (!next || idleRequestedForReply)) return;
 			startStreaming();
@@ -4136,7 +4150,7 @@ function createFeishuReplyDispatcher(params) {
                 vCompletion = !hasIndependentPresentation && vResultDelivery(payload,hasMedia);
 								snapshotBaseText = "";
 								lastSnapshotTextLength = text.length;
-								flushStreamingCardUpdate(buildCombinedStreamText(reasoningText, streamText));
+								if(!vCompletion) flushStreamingCardUpdate(buildCombinedStreamText(reasoningText, streamText));
 							}
 						}
 						if (hasMedia) try {
@@ -4209,7 +4223,7 @@ function createFeishuReplyDispatcher(params) {
 			suppressDefaultToolProgressMessages: previewStreamingEnabled,
 			allowToolLifecycleWhenProgressHidden: previewStreamingEnabled,
 			onItemEvent: previewStreamingEnabled ? (payload) => {
-				const text = vlab91Commentary.push(responsePrefixContextProvider().agentRuntime, payload);
+				const text = vlab91Commentary.push(responsePrefixContextProvider().agentRuntime, payload); if(text) vPublicWork = text;
 				if (!text) return false;
 				streamText = text;
 				startStreaming();
@@ -4225,6 +4239,7 @@ function createFeishuReplyDispatcher(params) {
 					trim: "both"
 				});
 				if (!cleaned) return false;
+				if ((vPublicWork || vLastChecklist) && vDue?.() && !streaming?.vAskAttached) return false;
 				if (cleaned.trimStart().startsWith("{")) {
 					vStreamModelCard(cleaned);
 					return false;

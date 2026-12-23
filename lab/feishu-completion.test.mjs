@@ -32,6 +32,7 @@ function harness({ reply, foldFailure, closeFailure } = {}) {
   let clock = 10000,
     progress;
   const calls = [];
+  let active;
   const noop = () => {};
   const client = {
     im: {
@@ -101,18 +102,22 @@ function harness({ reply, foldFailure, closeFailure } = {}) {
       config: { renderMode: "card" },
     }),
     normalizeEpochMs: noop,
-    createChannelMessageReplyPipeline: () => ({ responsePrefixContextProvider: () => ({}) }),
+    createChannelMessageReplyPipeline: () => ({
+      responsePrefixContextProvider: () => ({ agentRuntime: "codex" }),
+    }),
     resolveChannelPreviewStreamMode: () => "partial",
     getGlobalHookRunner: noop,
     resolveChannelStreamingBlockEnabled: noop,
-    resolveVisibleProgressRuntimes: () => [],
-    createPublicCommentaryState: () => ({ close: noop, isClosed: () => false }),
+    resolveVisibleProgressRuntimes: () => ["codex"],
+    stripReasoningTagsFromText: (s) => s,
+
     vFeishuAsk: { payload: noop, bindStream: () => noop },
+    LEGACY_VISIBLE_PROGRESS_RUNTIMES: ["codex", "vlab-worker"],
     vProgressSubscribe: (_, cb) => {
       progress = cb;
       return noop;
     },
-    renderFeishuProgressMarkdown: (c) => c,
+    renderFeishuProgressMarkdown: (c) => (c?.steps ? "window" : c),
     resolveConfiguredHttpTimeoutMs: noop,
     createFeishuClient: () => client,
     resolveCardHeader: noop,
@@ -156,6 +161,8 @@ function harness({ reply, foldFailure, closeFailure } = {}) {
       "}",
       section("function mergeStreamingText(", "/** Streaming card session manager"),
       section("function mergeStreamingFinalText(", "/** Maximum age"),
+      section("function createPublicCommentaryState(", "const latestRequest ="),
+      section("const V_PROGRESS_MAX_VISIBLE_STEPS", "function renderFeishuProgressMarkdown("),
       section("const latestRequest =", "//#endregion"),
       "return createFeishuReplyDispatcher;",
     ].join("\n"),
@@ -173,6 +180,7 @@ function harness({ reply, foldFailure, closeFailure } = {}) {
       completionRequest: { inbound: "om_request", text: "请分析" },
       ...extra,
     });
+    active = d;
     await d.dispatcherOptions.onReplyStart();
     await d.flushTaskPresentation();
     return async (text = "分析完成，留存上升。", kind = "final", payload = {}) => {
@@ -182,9 +190,22 @@ function harness({ reply, foldFailure, closeFailure } = {}) {
       return (await sent?.finalization) ?? sent;
     };
   };
-  return { start, calls, advance: (ms) => (clock += ms), progress: (t) => progress(t) };
+  return {
+    start,
+    calls,
+    say: async (itemId, progressText) => {
+      active.replyOptions.onItemEvent({ kind: "preamble", progressText, itemId });
+      await active.flushTaskPresentation();
+    },
+    partial: async (text) => {
+      active.replyOptions.onPartialReply({ text });
+      await active.flushTaskPresentation();
+    },
+    advance: (ms) => (clock += ms),
+    progress: (t) => progress(t),
+  };
 }
-test("90s, reply once in original thread, wait for ack then fold last checklist", async () => {
+test("90s, compact working card before sending a single new thread reply", async () => {
   const h = harness();
   const finish = await h.start({
     replyInThread: true,
@@ -195,7 +216,7 @@ test("90s, reply once in original thread, wait for ack then fold last checklist"
   h.advance(90000);
   const receipt = await finish();
   assert.equal(receipt.messageId, "om_report");
-  const [, send, close, panel] = [null, ...h.calls.filter(([k]) => k !== "stream")];
+  const [, close, panel, send] = [null, ...h.calls.filter(([k]) => k !== "stream")];
   assert.equal(send[0], "reply");
   assert.equal(send[1].path.message_id, "om_actual");
   const data = send[1].data,
@@ -204,7 +225,7 @@ test("90s, reply once in original thread, wait for ack then fold last checklist"
   assert(data.uuid.length <= 50);
   assert.match(card.body.elements[0].content, /ou_owner/);
   assert.equal(card.config.summary.content, "分析完成，留存上升。");
-  assert.deepEqual(close, ["close", "已回复 · 1 分 30 秒"]);
+  assert.deepEqual(close, ["close", "✓ 获取数据"]);
   assert.equal(panel[1].data.sequence, 7);
   const folded = JSON.parse(panel[1].data.card.data).body.elements[0];
   assert.equal(folded.expanded, false);
@@ -238,7 +259,7 @@ for (const reply of [
     h.advance(900000);
     const receipt = await finish("完整报告");
     assert.equal(receipt.messageId, "om_preview");
-    assert.deepEqual(h.calls.at(-1), ["close", "完整报告"]);
+    assert.equal(JSON.parse(h.calls.at(-1)[1].data.card.data).body.elements[0].content, "完整报告");
   });
 }
 test("explicit DM reminder, stable retry UUID, no mention, no duplicate on fold failure", async () => {
@@ -292,7 +313,7 @@ test("only the initiating user gets a mention, including on failure", async () =
   const body = JSON.parse(reply.content).body.elements[0].content;
   assert.equal(body.match(/<at /g)?.length, 1);
   assert.match(body, /ou_owner/);
-  assert.match(h.calls.at(-1)[1], /遇到问题/);
+  assert.match(h.calls.find(([k]) => k === "close")[1], /遇到问题/);
 });
 test("duplicate final after idle does not issue a second task reply", async () => {
   const h = harness(),
@@ -301,4 +322,60 @@ test("duplicate final after idle does not issue a second task reply", async () =
   await finish();
   await finish();
   assert.equal(h.calls.filter(([k]) => k === "reply").length, 1);
+});
+
+test("B+ folds every visible preamble and the unabridged plan; never renders the answer twice", async () => {
+  const h = harness(),
+    finish = await h.start();
+  await h.say("one", "梳理邮件");
+  await h.say("two", "核对");
+  await h.say("two", "核对账期");
+  h.progress({
+    steps: Array.from({ length: 10 }, (_, i) => ({ step: "步骤" + (i + 1), status: "completed" })),
+  });
+  h.progress("");
+  h.advance(136000);
+  await h.partial("预计周五");
+  await finish("预计周五到账");
+  assert(!JSON.stringify(h.calls.filter(([kind]) => kind !== "reply")).includes("预计周五"));
+  const events = h.calls.filter(([k]) => k !== "stream");
+  assert.deepEqual(
+    events.map(([k]) => k),
+    ["close", "panel", "reply"],
+  );
+  const p = JSON.parse(events[1][1].data.card.data).body.elements[0];
+  assert.equal(p.expanded, false);
+  assert.match(p.header.title.content, /2 分 16 秒/);
+  const body = p.elements[0].content;
+  assert.match(body, /梳理邮件\n\n核对账期/);
+  assert.equal(body.match(/核对/g).length, 1);
+  assert.match(body, /步骤1~~/);
+  assert.match(body, /步骤10~~/);
+});
+test("public text without a checklist remains expandable; short answers still stream", async () => {
+  for (const split of [true, false]) {
+    const h = harness(),
+      finish = await h.start();
+    await h.say("a", "我在看合同");
+    h.advance(split ? 92000 : 5000);
+    await h.partial("正文");
+    await finish("正文");
+    assert.equal(
+      h.calls.some(([k, t]) => k === "stream" && t.includes("正文")),
+      !split,
+    );
+    assert.equal(h.calls.filter(([k]) => k === "panel").length, split ? 1 : 0);
+  }
+});
+test("a failed fresh reply restores the full report over the collapsed panel", async () => {
+  const h = harness({ reply: () => ({ code: 230011 }) }),
+    finish = await h.start();
+  await h.say("one", "检查");
+  h.advance(91000);
+  assert.equal((await finish("恢复报告")).messageId, "om_preview");
+  assert.deepEqual(
+    h.calls.filter(([k]) => k !== "stream").map(([k]) => k),
+    ["close", "panel", "reply", "panel"],
+  );
+  assert.equal(JSON.parse(h.calls.at(-1)[1].data.card.data).body.elements[0].content, "恢复报告");
 });
