@@ -9,6 +9,14 @@
 
 流程见 `docs/vlab-v-sync-flow.md`。
 
+## feishu-footer-20261224
+
+2026-12-24 CST。飞书长任务完成后，独立回复在正文下方显示本轮的 Agent、Model、Provider 和 Runtime。原消息折叠为工作过程，通知摘要只保留答案。短回复沿用原卡片。
+
+- 平台 #841，源码 openclaw-versa #12。
+- 与上一版 `feishu-bplus-20261223` 的 11 份组件清单相比，仅飞书插件有变化。
+- `feishu` dist/monitor.account-WFdlCDhR.js  88cfbd20 → 1c3c1e0d
+
 ## feishu-bplus-20261223
 
 2026-12-23 CST。飞书短任务继续在原卡片中完成。长任务保留实时正文和工作进度，完成时折叠过程，将完整结果作为一条新回复发送。群聊只提醒发起人。
