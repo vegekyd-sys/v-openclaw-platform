@@ -641,6 +641,21 @@ sudo /opt/v/current/install/rollback.sh
 
 回滚最后会真跑一轮探针，输出 `rolled back to <版本>` 才算成功；以 `rollback: … probe turn failed` 结束时把输出发给 Tianyi。用快照回滚时脚本会自己把 OpenClaw 插件的 `node_modules/openclaw` 链接指回旧版本（`peer-links`），并把快照之后的探针记录移到 `/var/lib/v-distro/probes/after-snapshot/`，不用手工处理。
 
+#### 同库版本的精简升级（明确选择，不能代替整机备份）
+
+只在该版本组合已演练、没有数据迁移且本机有独立灾备时，使用新包的
+`sudo env TMPDIR=/var/tmp ./install/update.sh --compact --probe`。不要同时换环境文件或部署 kit。
+需要相同 OpenClaw 版本和完全相同的已知 state/agent schema。条件不符则拒绝，绝不自动降级为全量。
+常规 `update.sh --probe` 仍做全量快照。两种模式都在停机前检查容量和空闲；预检失败时新版本目录可能已安装，但未切换。
+精简模式另留 1 GiB 和 16 MiB，仍须单独确认系统盘、临时目录和业务增长空间。升级时暂停其他直接写主库的外部维护程序。
+
+精简检查点在 `/var/backups/v/compact/<时间>-<旧版本>/`，包括网关停下后的主库、各 agent 主库及 WAL/回滚日志、
+现有主要配置和校验清单 compact.json。按敏感备份保管。工作区仍做指纹比对，但素材、浏览器、插件缓存等不复制，
+不是完整的 state.tar，不得用于覆盖整棵状态目录。检查点失败应核实旧服务已恢复。
+切换后失败自动退代码并恢复旧网关配置；成功后手动回退用 `sudo /opt/v/current/install/rollback.sh`，不加恢复参数。
+两者都保留数据库和工作区原地的新写入，绝不自动用旧库覆盖。主库损坏时停止写入，另行核对校验清单并离线恢复，
+不要把精简检查点交给旧版 restore 或把旧全量快照当成本次检查点。验收仍按下方第 7 步及版本说明。
+
 ### 8.5a 已交付的客户升级到 2026-12-03 版（四项：/vcc、/vcodex、V Browser、老板的其他电脑）
 
 适用：客户机现在是 `2026.11.29-browser-attach.1`（`sudo v-ctl status` 的 `current`）。顺序做，每步的「通过」都看到了再往下。老板要在场的只有第 4、5、6 步。

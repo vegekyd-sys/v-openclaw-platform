@@ -1565,6 +1565,9 @@ async function cmdWaitIdle(opts) {
       let workers; let cron;
       try { workers = await gw.call('vlab.workers.status', {}, 20000); } catch (e) { workers = { error: String(e.message ?? e) }; }
       try { cron = await gw.call('cron.list', { includeDisabled: true, limit: 200 }, 20000); } catch (e) { cron = { error: String(e.message ?? e) }; }
+      if (opts.strict && (!Array.isArray(workers?.workers) || workers.error || !Array.isArray(cron?.jobs) || cron.error)) {
+        throw new Error('idle check incomplete; refusing to stop');
+      }
       reasons = busyReasons({ workers, cron });
       if (!reasons.length) break;
       waitedFor = [...new Set([...waitedFor, ...reasons])];
@@ -1727,13 +1730,22 @@ async function cmdEvidenceTrim(snapshotDir) {
 /** Workspace files (memory/ included) and agent databases, so update/rollback can prove nothing was lost. */
 export function fingerprint(workspace, stateDir, { managementWorkspace = null } = {}) {
   const files = {};
+  const buf = Buffer.allocUnsafe(1024 * 1024);
   const walk = (dir, prefix) => {
     if (!fs.existsSync(dir)) return;
     for (const ent of fs.readdirSync(dir, { withFileTypes: true })) {
       if (ent.name === '.git') continue;
       const rel = prefix ? `${prefix}/${ent.name}` : ent.name;
       if (ent.isDirectory()) walk(path.join(dir, ent.name), rel);
-      else if (ent.isFile()) files[rel] = crypto.createHash('sha256').update(fs.readFileSync(path.join(dir, ent.name))).digest('hex');
+      else if (ent.isFile()) {
+        const fd = fs.openSync(path.join(dir, ent.name), 'r');
+        const hash = crypto.createHash('sha256');
+        try {
+          let n;
+          while ((n = fs.readSync(fd, buf, 0, buf.length, null)) > 0) hash.update(buf.subarray(0, n));
+          files[rel] = hash.digest('hex');
+        } finally { fs.closeSync(fd); }
+      }
     }
   };
   walk(workspace, '');
@@ -1830,7 +1842,7 @@ function parseOpts(argv) {
   const opts = { _: [] };
   for (let i = 0; i < argv.length; i += 1) {
     const a = argv[i];
-    if (a === '--check-history' || a === '--history-only' || a === '--skip-tools' || a === '--force' || a === '--restart' || a === '--running') opts[a.slice(2).replace(/-([a-z])/g, (_, c) => c.toUpperCase())] = true;
+    if (a === '--strict' || a === '--check-history' || a === '--history-only' || a === '--skip-tools' || a === '--force' || a === '--restart' || a === '--running') opts[a.slice(2).replace(/-([a-z])/g, (_, c) => c.toUpperCase())] = true;
     else if (a === '--live' || a === '--dry-run' || a === '--write' || a === '--replace-dns' || a === '--full') opts[a.slice(2)] = true;
     else if (a.startsWith('--')) { opts[a.slice(2)] = argv[i + 1]; i += 1; }
     else opts._.push(a);
