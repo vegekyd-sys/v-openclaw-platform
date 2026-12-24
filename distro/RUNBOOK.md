@@ -1565,3 +1565,8 @@ sudo -u openclaw grep -rln "明天放假\|翻成英文" /home/openclaw/.openclaw
 
 20. **`v-capabilities.py` 退出码 3（没有能力清单）。**
     - 装的版本还没写这个文件，或者还没 configure 过：`sudo v-ctl reconfigure` 之后再跑。仍然没有，就按第 4.3 步手工核对，跟老板只说已经确认能用的。
+
+### 8.11 DB parity 候选包
+- 升级前后比对 agents.defaults 下的 model、maxConcurrent、subagents.maxConcurrent 和 modelPolicy.allow。单 Agent、主模型不变时，已支持的回退链沿用原顺序。只在已配置 Codex 且旧回退链含 openai/gpt-6.3-astra 时补该模型定义；仍需要有效的 ChatGPT 登录。多 Agent、切换预设或回退链包含未知模型时，回退链使用新预设，升级前先核对。
+- 先用对应版本在隔离测试机上运行 node distro/build/smoke/db-parity.mjs <已安装的候选版本目录>，验证 34000 键去重排序、全文索引删除、预读和配置保留。不要指向客户数据库。
+- 正式上线前仍按 8.5 验收带探针的升级和回滚。回到不保留上述字段的旧版时，重新核对并发与回退链。此次不发布命令限速服务，不包含另案的脱敏补丁。
