@@ -99,9 +99,15 @@ def manage(action):
     require(not SHELL.exists() or (read(SHELL, 'memory.high') == read(SHELL, 'pids.max') == 'max'
             and read(SHELL, 'memory.max') == 'max' and not read(SHELL, 'io.max')),
             'existing agent-shell limits')
-    PROGRAM.parent.mkdir(mode=0o755, exist_ok=True)
+    if not PROGRAM.parent.exists():
+        PROGRAM.parent.mkdir(mode=0o755)
+        # Do not inherit the SSH staging umask (often 077) for the service dir.
+        # Never relax permissions on an existing operator-owned directory.
+        PROGRAM.parent.chmod(0o755)
     require(not PROGRAM.parent.is_symlink() and PROGRAM.parent.stat().st_uid == 0
             and not PROGRAM.parent.stat().st_mode & 0o022, 'unsafe ops directory')
+    subprocess.run(['runuser', '-u', 'openclaw', '--', '/usr/bin/test', '-x',
+                    str(PROGRAM.parent)], check=True)
     try:
         for src, dst in ((SOURCE, PROGRAM), (HERE / UNIT, UNIT_FILE)):
             with dst.open('xb') as out:

@@ -50,6 +50,7 @@ systemd-run --unit="$unit" -p User=openclaw -p Delegate=memory -p DelegateSubgro
   -p MemoryMax=27G -p MemoryHigh=infinity /opt/v/node/current/bin/node "$sandbox/job.cjs"
 sleep 1
 pid=$(systemctl show "$unit" -p MainPID --value)
+umask 077
 test "$(wc -l <"$root/foreground/cgroup.procs")" -ge 3
 "${admin[@]}" enable
 "${admin[@]}" enable
