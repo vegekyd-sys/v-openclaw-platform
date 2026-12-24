@@ -12,7 +12,7 @@ RESTORE=""
 while [ $# -gt 0 ]; do
   case "$1" in
     --restore-state) RESTORE="$2"; shift 2 ;;
-    --latest-snapshot) RESTORE="$(ls -1d /var/backups/v/[0-9]*/ 2>/dev/null | sort | tail -1)"; RESTORE="${RESTORE%/}"; [ -n "$RESTORE" ] || { echo "no snapshot under /var/backups/v" >&2; exit 1; }; shift ;;
+    --latest-snapshot) RESTORE="$(find /var/backups/v -maxdepth 2 -type d -name '[0-9]*' -printf '%f %p\n' | sort | tail -1 | cut -d" " -f2-)"; RESTORE="${RESTORE%/}"; [ -n "$RESTORE" ] || { echo "no snapshot under /var/backups/v" >&2; exit 1; }; shift ;;
     -h|--help) sed -n '2,9p' "${BASH_SOURCE[0]}"; exit 0 ;;
     *) echo "unknown option $1" >&2; exit 2 ;;
   esac
@@ -30,6 +30,9 @@ PREV="$(python3 -c 'import json,sys; print(json.loads(sys.argv[1])["previous"])'
 CODE_ONLY="$(python3 -c 'import json,sys; print(int(json.loads(sys.argv[1])["codeOnly"]))' "$CHECK")"
 if [ "$CODE_ONLY" -eq 0 ] && [ -z "$RESTORE" ]; then
   die "the two releases use different OpenClaw schemas; pass --restore-state <snapshot> (see /var/backups/v)"
+fi
+if [ -n "$RESTORE" ] && [ ! -f "$RESTORE/state.tar" ]; then
+  die "not a full state snapshot; for a compact update use rollback.sh without --restore-state"
 fi
 systemctl stop v-memory-indexer.service 2>/dev/null || true
 systemctl stop openclaw-gateway.service
