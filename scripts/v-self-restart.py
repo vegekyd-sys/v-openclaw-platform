@@ -56,6 +56,7 @@ import shutil
 import subprocess
 import sys
 import time
+import tempfile
 
 # realpath: on V this runs through the /usr/local/sbin/v-self-restart symlink,
 # and sentinel.py and the Gateway helper live beside the real file.
@@ -210,7 +211,29 @@ def journal_since_invocation(invocation):
     return ANSI_RE.sub("", out)
 
 
-def wait_ready(timeout_s, start_restarts):
+FEISHU_RECEIPT = "/run/v-self-restart-feishu.json"
+FEISHU_CONNECT = re.compile(
+    r"^(\d{4}-\d\d-\d\dT\d\d:\d\d:\d\d\.\d{3}(?:Z|[+-]\d\d:\d\d)) "
+    r"\[feishu\] feishu\[default\]: starting WebSocket connection\.\.\.$", re.M)
+
+
+def publish_feishu_gap(invocation, stopped, journal):
+    """Expose only this successful restart's closed interval, never the privileged record."""
+    if not re.fullmatch(r"[0-9a-f]{32}", invocation or "") or not stopped:
+        return
+    match = FEISHU_CONNECT.search(journal)
+    if not match:
+        return
+    connecting = int(datetime.datetime.fromisoformat(match[1].replace("Z", "+00:00")).timestamp() * 1000)
+    if not 65000 < connecting - stopped <= 600000 or connecting > time.time() * 1000:
+        return
+    with tempfile.NamedTemporaryFile("w", dir=os.path.dirname(FEISHU_RECEIPT), delete=False) as f:
+        json.dump(dict(invocation=invocation, stopped=stopped, connecting=connecting), f)
+        os.fchmod(f.fileno(), 0o644)
+    os.replace(f.name, FEISHU_RECEIPT)
+
+
+def wait_ready(timeout_s, start_restarts, stopped=None):
     """Ready = this invocation logged READY_MARK. Fail fast if the unit dies or
     systemd has already restarted it (a crash loop never prints ready)."""
     deadline = time.monotonic() + timeout_s
@@ -227,8 +250,17 @@ def wait_ready(timeout_s, start_restarts):
             return False, "systemd restarted the unit (NRestarts %s -> %s)" % (start_restarts, restarts)
         current = unit_prop("InvocationID")
         if current and current != invocation:
+            if invocation:
+                stopped = None
             invocation = current
-        if state == "active" and READY_MARK in journal_since_invocation(invocation):
+        journal = journal_since_invocation(invocation) if state == "active" else ""
+        if READY_MARK in journal:
+            if stopped and current == invocation and start_restarts == restarts == "0":
+                try:
+                    publish_feishu_gap(invocation, stopped, journal)
+                except Exception as exc:
+                    # A receipt is optional; never roll a healthy Gateway back for it.
+                    log("Feishu restart gap unavailable: %s" % type(exc).__name__)
             return True, "ready"
         time.sleep(5)
     return False, "no '%s' within %ds" % (READY_MARK, timeout_s)
@@ -284,6 +316,7 @@ def stop_unit(rec):
     if state not in ("inactive", "failed") or main_pid != "0" or remaining:
         step(rec, "stop-incomplete", rc=p.returncode, state=state, mainPid=main_pid, remainingPids=remaining)
         raise StopIncomplete("Gateway has not stopped (%s, MainPID=%s); config was not changed" % (state, main_pid))
+    rec["stoppedAtMs"] = int(time.time() * 1000)
     step(rec, "stopped", rc=p.returncode, state=state, oldMainPid=rec["oldMainPid"], mainPid=main_pid)
 
 
@@ -293,7 +326,9 @@ def start_unit(rec, label):
     if p.returncode != 0:
         raise RuntimeError("Gateway start request failed: %s" % (p.stderr or p.stdout)[-500:])
     t0 = time.monotonic()
-    ok, why = wait_ready(rec["readyTimeoutS"], restarts)
+    stopped = rec.get("stoppedAtMs") if (label == "start" and rec.get("oldMainPid") not in
+                                        (None, "", "0") and UNIT == "openclaw-gateway.service") else None
+    ok, why = wait_ready(rec["readyTimeoutS"], restarts, stopped)
     step(rec, label, rc=p.returncode, ok=ok, why=why, seconds=round(time.monotonic() - t0),
          mainPid=unit_prop("MainPID"))
     return ok, why
