@@ -2401,6 +2401,13 @@
       "note": "feishu-lane-release-v1 (2026-12-14, Gateway): a message queued behind active work releases its chat lane (deferredLaneOccupancy release, as Telegram and Slack), heartbeats its adoption watchdog until its followup run adopts it, gives its dedupe claim back on abort, and gets an OnIt reaction as a receipt; on V later messages of the chat waited 3-6 min at the ingress and claims queued over 5 min were retried and dropped as in flight (lost); versa/port-feishu-lane-release-20261214 (on feishu-block-media 9d4e383b30c); on V since 2026-12-14 22:09 CST (lane-yield-20261214)"
     },
     {
+      "layer": "feishu",
+      "path": "dist/monitor.account-WFdlCDhR.js",
+      "sha256": "9e3ef844912b47e5b5bcb2b89b2ef790ebf877be9d4c9733928999358f5fd63c",
+      "source": "versa:683426bdee5e7fe7dae357b3ce7b81c5a1552e5f",
+      "note": "feishu-restart-gap-v1: rebuild #825 from owner-grant-1224 e59c83c165a3 (#851, openclaw-versa#14). lab/patch-feishu-restart-gap.mjs replaces only the #415 catch-up module with openclaw-versa#7. Preserves merged-forward identity checks and prior Feishu delivery changes."
+    },
+    {
       "layer": "core",
       "path": "cli-live-session-registry-Bux1JHPe.js",
       "sha256": "83fe2b9f43ec2d5f98e95fe00db477e4f6a22e9f94e2ab5fed12cf2b301c9a98",
