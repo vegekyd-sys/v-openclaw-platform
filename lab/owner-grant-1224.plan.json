@@ -1,0 +1,29 @@
+{
+  "baseRelease": "output-redact-1224-v1",
+  "files": [
+    {
+      "source": "lab/release-files/owner-grant-1224/get-reply-CqW1y05D.js",
+      "target": "openclaw/dist/get-reply-CqW1y05D.js",
+      "before": "23246a7d86d5a14513da2b8ed375f1a3931514c519611fe77053135c6113db15",
+      "after": "4f28a879f75a373e71e0d058f8a764a3d806217576bbfe3e05b64b4153d9ef4f"
+    },
+    {
+      "source": "lab/release-files/owner-grant-1224/inbound-meta-BpeexnbO.js",
+      "target": "openclaw/dist/inbound-meta-BpeexnbO.js",
+      "before": "0da3625d3749e5b77ab754e2634c761c09be6876823d0635a50d83fc33a46335",
+      "after": "b249790cbf20a574a830fc1f60a084259e0ac97d0a802c05ccbd5354cc22ceba"
+    },
+    {
+      "source": "lab/release-files/owner-grant-1224/tool-description-presets-C6exCTZo.js",
+      "target": "openclaw/dist/tool-description-presets-C6exCTZo.js",
+      "before": "a63b73252c2598cc925a5055e3949aec6c7bf29fe81fe8e80113316231d4565e",
+      "after": "73fb121088a6f513f0ae1f4b0975e63c80898e2864faef857d0354967c8ac209"
+    },
+    {
+      "source": "lab/release-files/owner-grant-1224/monitor.account-WFdlCDhR.js",
+      "target": "npm/projects/openclaw-feishu-dc69f44688__openclaw-generation__g-f7df18f5e5ab9a05/node_modules/@openclaw/feishu/dist/monitor.account-WFdlCDhR.js",
+      "before": "1c3c1e0d612abad8c8a9122f8d909e4897283956319283b2c8d991a098f260c6",
+      "after": "e59c83c165a3a363ad08a8db101a9ecfdf9da2e1be688b67e2923d9b5633ec3d"
+    }
+  ]
+}
