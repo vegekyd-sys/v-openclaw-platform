@@ -66,6 +66,7 @@
     ".meeting-bridge": "V's meeting bridge; needs V's own meeting service"
   },
   "ops": {
+    "scripts/v-agent-shell-cgroup.py": "Optional standalone agent-shell isolation (install/agent-shell/manage.py); never enabled by update",
     "scripts/v-memory-indexer.mjs": "real-time memory_search index sync (V: /opt/v-sentinel)",
     "scripts/v-memory-indexer-run.py": "runs the indexer with the Gateway unit's node, dist and environment",
     "scripts/v-codex-orphan-cleanup.py": "Gateway ExecStartPre: drop Codex app-server registrations whose processes are gone (V: /opt/v-ops)",
