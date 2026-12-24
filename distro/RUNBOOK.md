@@ -641,6 +641,21 @@ sudo /opt/v/current/install/rollback.sh
 
 回滚最后会真跑一轮探针，输出 `rolled back to <版本>` 才算成功；以 `rollback: … probe turn failed` 结束时把输出发给 Tianyi。用快照回滚时脚本会自己把 OpenClaw 插件的 `node_modules/openclaw` 链接指回旧版本（`peer-links`），并把快照之后的探针记录移到 `/var/lib/v-distro/probes/after-snapshot/`，不用手工处理。
 
+#### 同库版本的精简升级（明确选择，不能代替整机备份）
+
+只在该版本组合已演练、没有数据迁移且本机有独立灾备时，使用新包的
+`sudo env TMPDIR=/var/tmp ./install/update.sh --compact --probe`。不要同时换环境文件或部署 kit。
+需要相同 OpenClaw 版本和完全相同的已知 state/agent schema。条件不符则拒绝，绝不自动降级为全量。
+常规 `update.sh --probe` 仍做全量快照。两种模式都在停机前检查容量和空闲；预检失败时新版本目录可能已安装，但未切换。
+精简模式另留 1 GiB 和 16 MiB，仍须单独确认系统盘、临时目录和业务增长空间。升级时暂停其他直接写主库的外部维护程序。
+
+精简检查点在 `/var/backups/v/compact/<时间>-<旧版本>/`，包括网关停下后的主库、各 agent 主库及 WAL/回滚日志、
+现有主要配置和校验清单 compact.json。按敏感备份保管。工作区仍做指纹比对，但素材、浏览器、插件缓存等不复制，
+不是完整的 state.tar，不得用于覆盖整棵状态目录。检查点失败应核实旧服务已恢复。
+切换后失败自动退代码并恢复旧网关配置；成功后手动回退用 `sudo /opt/v/current/install/rollback.sh`，不加恢复参数。
+两者都保留数据库和工作区原地的新写入，绝不自动用旧库覆盖。主库损坏时停止写入，另行核对校验清单并离线恢复，
+不要把精简检查点交给旧版 restore 或把旧全量快照当成本次检查点。验收仍按下方第 7 步及版本说明。
+
 ### 8.5a 已交付的客户升级到 2026-12-03 版（四项：/vcc、/vcodex、V Browser、老板的其他电脑）
 
 适用：客户机现在是 `2026.11.29-browser-attach.1`（`sudo v-ctl status` 的 `current`）。顺序做，每步的「通过」都看到了再往下。老板要在场的只有第 4、5、6 步。
@@ -1565,3 +1580,16 @@ sudo -u openclaw grep -rln "明天放假\|翻成英文" /home/openclaw/.openclaw
 
 20. **`v-capabilities.py` 退出码 3（没有能力清单）。**
     - 装的版本还没写这个文件，或者还没 configure 过：`sudo v-ctl reconfigure` 之后再跑。仍然没有，就按第 4.3 步手工核对，跟老板只说已经确认能用的。
+
+### 8.11 DB parity 候选包
+- 在部署 shell 先检查 sudo 后的 umask（测试环境 0022）。过严的 0077 会把新建的版本目录变成仅 root 可进入，网关账号无法启动。只在安装命令的独立 shell 中使用正常安装权限；不放宽配置、备份目录或凭据文件权限。失败后重试前检查已有版本目录，安装器可能复用它。
+- 仅在隔离测试机上，先设主/子并发 45、支持的备用模型，运行一次 V_DISTRO_TEST_FAIL=health install/update.sh --probe。应看到注入失败、自动回到旧版、原历史可读、并发与备用模型不变。再正常升级并执行 /opt/v/current/install/rollback.sh，复核同样的项目。
+- 升级前后比对 agents.defaults 下的 model、maxConcurrent、subagents.maxConcurrent 和 modelPolicy.allow。单 Agent、主模型不变时，已支持的回退链沿用原顺序。只在已配置 Codex 且旧回退链含 openai/gpt-6.3-astra 时补该模型定义；仍需要有效的 ChatGPT 登录。多 Agent、切换预设或回退链包含未知模型时，回退链使用新预设，升级前先核对。
+- 先用对应版本在隔离测试机上运行 node distro/build/smoke/db-parity.mjs <已安装的候选版本目录>，验证 34000 键去重排序、全文索引删除、预读和配置保留。不要指向客户数据库。
+- 正式上线前仍按 8.5 验收带探针的升级和回滚。手动回滚与升级失败自动回滚均应保留上述受支持的设置，回滚后也要复核。旧版本自身的后续 reconfigure 仍可能恢复默认值。命令隔离另行启用（8.12），本包不含另案的脱敏补丁。
+
+### 8.12 命令资源隔离（独立组件，默认不启用）
+- 对已启用 systemd 委派、网关在 foreground 的大内存主机，先确认 memory.max 有足够余量、工作区与 /tmp 各自的底层磁盘、且没有其他同名服务。在已验签、root 持有的解包目录或安装版本目录下，用 SSH 执行 `sudo python3 -I install/agent-shell/manage.py enable`。不要直接执行上游脚本，原始输出含命令参数。
+- `sudo python3 -I install/agent-shell/manage.py check` 核对服务、网关 PID、两条路径去重后的盘及内核值。每秒识别前台的 OpenClaw exec shell、服务 relay 和 Codex 命令及子进程，非瞬时拦截。每盘全组读、写分别 80 MiB/s，memory.high 12 GiB（不是硬上限），pids.max 10240。只计实际块设备 I/O，不是缓存读速。未启用 CPU 限制，不拦 grep，不解决主线程计算阻塞。
+- 独立服务使用固定副本，不随主包切换。保留原版管理脚本；回退或卸载该组件时在原目录运行 `sudo python3 -I install/agent-shell/manage.py disable`，撤销限额并移除服务和副本，现有命令留在无配额的子组直到退出。整机卸载前也做此步。无需重启网关。
+- 仅在已持锁测试机运行 `bash distro/build/smoke/agent-shell.sh <解包目录>`。用独立临时单元验证命令迁移、读写、重启恢复、撤销。不要在客户机运行压测。

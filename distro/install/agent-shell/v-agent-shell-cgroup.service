@@ -1,0 +1,25 @@
+[Unit]
+Description=V command resource isolation
+After=openclaw-gateway.service
+
+[Service]
+User=openclaw
+Group=openclaw
+ExecStart=/usr/bin/python3 -I /opt/v-ops/agent-shell-cgroup.py \
+    --service-cgroup /sys/fs/cgroup/system.slice/openclaw-gateway.service \
+    --memory-high 12G --pids-max 10240 --io-read-bps 80M --io-write-bps 80M \
+    --io-path /home/openclaw/.openclaw --io-path /tmp --tmp-db-copy report
+# Upstream stdout logs include argv. Never send it to the journal.
+StandardOutput=null
+StandardError=journal
+Restart=always
+RestartSec=5
+Nice=5
+MemoryMax=128M
+NoNewPrivileges=yes
+ProtectSystem=strict
+ProtectHome=read-only
+PrivateTmp=yes
+
+[Install]
+WantedBy=multi-user.target
