@@ -9,6 +9,17 @@
 
 流程见 `docs/vlab-v-sync-flow.md`。
 
+## owner-grant-20261224
+
+经平台核验的本人可以在私聊或群聊中明确授权交付带访问码的入口。“发给我”只投递本人私聊，明确要求发到群里才在群内展示。转发、其他成员和自动化不能代为授权。
+
+- 平台 #851，源码 openclaw-versa #14，VLab 发布 owner-grant-1224-v1，dev b8643b08。飞书实测 VDS 私聊、Astra 群内交付、群转本人私聊和引文不授权。
+- 对比上一版 `output-redact-20261224` 的 11 份清单，4 个文件的变化均与验收产物一致。
+- `core` get-reply-CqW1y05D.js  23246a7d → 4f28a879
+- `core` inbound-meta-BpeexnbO.js  0da3625d → b249790c
+- `core` tool-description-presets-C6exCTZo.js  a63b7325 → 73fb1210
+- `feishu` dist/monitor.account-WFdlCDhR.js  1c3c1e0d → e59c83c1
+
 ## output-redact-20261224
 
 2026-12-24 CST。优化多行工具结果的脱敏预筛，避免重复扫描长文件名清单。保留原有脱敏规则。生产文件已落盘；运行中的网关需重启后加载。
