@@ -156,6 +156,7 @@
       "files": [
         "tests/feishu-ask-user.test.mjs",
         "tests/feishu-dm-approvals.test.mjs",
+        "lab/owner-grant-1224.test.mjs",
         "scripts/patch-worker-channel-registry.test.mjs",
         "tests/patch-feishu-active-run-steering.test.mjs",
         "tests/patch-feishu-latest-snapshot-streaming.test.mjs",
