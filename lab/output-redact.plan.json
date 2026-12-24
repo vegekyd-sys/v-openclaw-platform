@@ -1,0 +1,11 @@
+{
+  "baseRelease": "feishu-footer-20261224",
+  "files": [
+    {
+      "source": "lab/release-files/output-redact/redact-Df68iObN.js",
+      "target": "openclaw/dist/redact-Df68iObN.js",
+      "before": "6b7568235802054e23885faefc400b98bfe686703e5c83a49c4eb151f2501099",
+      "after": "27cbddcc699ecd69bf30932e7de1ae29152911f1335f633006c3111001900383"
+    }
+  ]
+}
