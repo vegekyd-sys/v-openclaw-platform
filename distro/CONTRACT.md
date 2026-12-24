@@ -195,6 +195,7 @@ Gateway 只绑回环，其余（模型、Worker、记忆、harness）与 standal
   任何一步失败自动回到旧版本（代码 + 快照）。工作区、会话、记忆、密钥不动。
 - `rollback.sh`：`current` 换回 `previous`。两版 `openclawSchema` 相同时只换代码（保留升级后的新会话）；
   不同时必须带 `--restore-state <快照>`，否则拒绝（新版本迁移过的库旧代码不一定能读）。
+- 两种回滚均由目标版本生成配置，然后由当前安装器保留受支持的主/子并发和同预设备用模型。只换代码时以切换前的配置为准，恢复快照时以快照为准。
 - 工作区只在首次安装时种下：复制包里的 `workspace/`，用 `runtime/workspace-render.mjs` 填占位符（WORKSPACE、AGENT_ID、STATE_DIR、TIMEZONE，
   有剩下的就失败），再 `git init` 提交。之后的更新不碰工作区：新包里工作区的变化不自动合进来（对比命令还没做）。
 

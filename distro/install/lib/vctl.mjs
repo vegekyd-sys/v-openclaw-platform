@@ -920,9 +920,10 @@ export function retainRuntimeChoices(cfg, live) {
   if (!Array.isArray(fallbacks) || prior.model.primary !== next.model.primary ||
       cfg.agents.entries?.management || Object.keys(cfg.agents.entries ?? {}).length > 1) return;
   const astra = 'openai/gpt-6.3-astra';
-  const openai = cfg.models.providers.openai;
-  const sol = openai?.models.find(m => m.id === 'gpt-6.2-sol');
-  const allow = next.modelPolicy.allow;
+  const openai = cfg.models?.providers?.openai;
+  const sol = openai?.models?.find(m => m.id === 'gpt-6.2-sol');
+  const allow = next.modelPolicy?.allow;
+  if (!Array.isArray(allow) || !next.models) return;
   if (!fallbacks.every(id => allow.includes(id) || (id === astra && sol))) return;
   if (fallbacks.includes(astra) && !allow.includes(astra)) {
     openai.models.push({ ...sol, id: 'gpt-6.3-astra', name: 'GPT-6.3 Astra',
@@ -931,6 +932,31 @@ export function retainRuntimeChoices(cfg, live) {
     allow.push(astra);
   }
   next.model.fallbacks = [...fallbacks];
+}
+
+// The target release owns config generation, but older generators reset the
+// operator's concurrency and fallback. Read the live (or restored) choices
+// before it runs. Do not transplant any provider definitions from that file.
+function cmdRollbackConfigure() {
+  const file = path.join(P.state, 'openclaw.json');
+  const previous = fs.existsSync(file) ? readJson(file) : null;
+  run(process.execPath, [path.join(P.current, 'install/lib/vctl.mjs'), 'configure'], { stdio: 'inherit' });
+  const cfg = readJson(file);
+  const before = JSON.stringify(cfg);
+  retainRuntimeChoices(cfg, previous);
+  const retained = JSON.stringify(cfg) !== before;
+  if (retained) {
+    const stat = fs.lstatSync(file);
+    if (!stat.isFile()) throw new Error('expected regular config file');
+    const tmp = fs.mkdtempSync(path.join(P.state, '.rollback-config-'));
+    const staged = path.join(tmp, 'openclaw.json');
+    try {
+      fs.writeFileSync(staged, JSON.stringify(cfg, null, 2) + '\n', { mode: 0o600, flag: 'wx' });
+      fs.chownSync(staged, stat.uid, stat.gid);
+      fs.renameSync(staged, file);
+    } finally { fs.rmSync(tmp, { recursive: true, force: true }); }
+  }
+  out({ step: 'rollback-configure', retained });
 }
 
 /** openclaw.json from install.env + secrets.env and the current release (the live auth profiles kept). */
@@ -1823,6 +1849,7 @@ async function main() {
     case 'split-env': cmdSplitEnv(opts._[0]); break;
     case 'switch': cmdSwitch(opts._[0]); break;
     case 'configure': await cmdConfigure(opts); break;
+    case 'rollback-configure': cmdRollbackConfigure(); break;
     case 'seed-workspace': await cmdSeedWorkspace(); break;
     case 'units': cmdUnits(); break;
     case 'health': await cmdHealth(opts); break;

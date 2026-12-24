@@ -40,7 +40,7 @@ VCTL=("$NODE" "$PREFIX/current/install/lib/vctl.mjs")
 [ -z "$RESTORE" ] || "${VCTL[@]}" restore "$RESTORE"
 # Probes run after the snapshot name sessions the snapshot does not have: move their records aside.
 [ -z "$RESTORE" ] || "$NODE" "$SELF_VCTL" evidence-trim "$RESTORE"
-"${VCTL[@]}" configure
+"$NODE" "$SELF_VCTL" rollback-configure
 "${VCTL[@]}" units
 # OpenClaw's npm plugins (feishu, codex, providers) link node_modules/openclaw to a release's core and are
 # not in snapshots; after a restore the older Gateway does not repoint them, and Codex is then unavailable.
