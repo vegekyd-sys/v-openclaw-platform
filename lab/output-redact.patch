@@ -1,0 +1,13 @@
+--- a/src/logging/redact.ts
++++ b/src/logging/redact.ts
+@@ -126,8 +126,8 @@
+   // tail may mix further splices with key characters (e.g. an interior plus a trailing
+   // filler), but at least one key character must follow a splice so bare `+=` or line-leading
+   // `===` separators do not trip the fast path.
+-  String.raw`%[0-9A-Fa-f]{2}[A-Za-z0-9_%.-]*=`,
+-  String.raw`(?:\+|[${FORM_BODY_KEY_INVISIBLE_CHARS}])(?:[${FORM_BODY_KEY_INVISIBLE_CHARS}+]*[A-Za-z0-9_%.-])+[${FORM_BODY_KEY_INVISIBLE_CHARS}+]*=`,
++  String.raw`(?<![A-Za-z0-9_%.-])(?=[A-Za-z0-9_%.-]*%[0-9A-Fa-f]{2})[A-Za-z0-9_%.-]*=`,
++  String.raw`(?<![A-Za-z0-9_%.\-${FORM_BODY_KEY_INVISIBLE_CHARS}+])[A-Za-z0-9_%.-]*[${FORM_BODY_KEY_INVISIBLE_CHARS}+]+[A-Za-z0-9_%.-][A-Za-z0-9_%.\-${FORM_BODY_KEY_INVISIBLE_CHARS}+]*=`,
+ ];
+ const DEFAULT_REDACT_PREFILTER_RE = new RegExp(
+   `(?:${DEFAULT_REDACT_PREFILTER_SOURCES.join("|")})`,

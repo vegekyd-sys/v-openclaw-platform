@@ -101,7 +101,7 @@ rollback() {
   # Same as rollback.sh: probe records newer than the snapshot move aside, and the npm plugins'
   # node_modules/openclaw links go back to the old release's core (the older vctl does neither).
   "${NEW_VCTL[@]}" evidence-trim "$SNAP"
-  "$NODE" "$PREFIX/current/install/lib/vctl.mjs" configure
+  "${NEW_VCTL[@]}" rollback-configure
   "$NODE" "$PREFIX/current/install/lib/vctl.mjs" units
   "${NEW_VCTL[@]}" peer-links
   systemctl start openclaw-gateway.service

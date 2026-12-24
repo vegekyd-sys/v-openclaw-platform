@@ -9,6 +9,65 @@
 
 流程见 `docs/vlab-v-sync-flow.md`。
 
+## output-redact-20261224
+
+2026-12-24 CST。优化多行工具结果的脱敏预筛，避免重复扫描长文件名清单。保留原有脱敏规则。生产文件已落盘；运行中的网关需重启后加载。
+
+- 平台 #843，源码 openclaw-versa #13。VLab 发布 output-redact-1224-v1，dev d4e539e9；2 万组差分一致、真实工具输出和下一轮读回通过。
+- 与上一版 `feishu-footer-20261224` 的 11 份组件清单相比，仅核心脱敏文件有变化。
+- `core` dist/redact-Df68iObN.js  6b756823 → 27cbddcc
+
+## feishu-footer-20261224
+
+2026-12-24 CST。飞书长任务完成后，独立回复在正文下方显示本轮的 Agent、Model、Provider 和 Runtime。原消息折叠为工作过程，通知摘要只保留答案。短回复沿用原卡片。
+
+- 平台 #841，源码 openclaw-versa #12。
+- 与上一版 `feishu-bplus-20261223` 的 11 份组件清单相比，仅飞书插件有变化。
+- `feishu` dist/monitor.account-WFdlCDhR.js  88cfbd20 → 1c3c1e0d
+
+## feishu-bplus-20261223
+
+2026-12-23 CST。飞书短任务继续在原卡片中完成。长任务保留实时正文和工作进度，完成时折叠过程，将完整结果作为一条新回复发送。群聊只提醒发起人。
+
+- 平台 #838，源码 openclaw-versa #11。
+- 与上一版 `grok-weekly-20261221` 的 11 份组件清单相比，仅飞书插件有变化。
+- `feishu` dist/monitor.account-WFdlCDhR.js  1d9c53e8 → 88cfbd20
+
+## grok-weekly-20261221
+
+2026-12-21 CST。修复 SuperGrok 周额度在尚未使用时显示无数据的问题。仅当当前完整周周期和零值计费字段一致时才补齐省略的使用率。已有使用率优先，证据不足仍显示未知。
+
+- 平台 #833，源码 openclaw-versa #10。共享 VLab 验收包 `grok-weekly-1221-v1`，dev `17c49a10a564`，SHA256 为 `95b98f8c43af37399f28ded72254b5d0ea3a0d65f85e82483ca8e3da11398b5c`。
+- VLab 用模拟计费响应验证实际插件和两种状态展示。生产 Gateway 在空闲时重启，随后用正式账号验证了 usage.status 和 CLI 的周额度与重置时间。重启后有一条飞书消息重复遇到旧运行标记，确认无活跃执行并备份后修复了该会话的状态。
+- 与上一版 `v-iphone-groups-20261220` 的 11 份组件清单相比，仅以下文件有变化。
+
+- `core` usage-u2sfe_-H.js  1bd5b374 → 314357bb
+
+## v-iphone-groups-20261220
+
+2026-12-20 CST。Tianyi 可以在已接入 V 的飞书群聊和群话题里请求操作自己的 iPhone。每次按当前发送者和飞书账号核验。其他群成员、缺少身份的请求、群聊直接 RPC 和其他手机工具不获得此权限。
+
+- 平台 #830，使用共享 VLab 验收包 `iphone-groups-1220-live1`，dev `cacea5e59a51`，SHA256 为 `b6e75b144270e649638d3ead67015da7a29d4c00bc962376777770905f5219cc`。
+- Gateway 空闲时重启一次。使用正式 Gateway 和 Worker 的配置及插件对已登记的群会话模拟验证本人和其他人权限。未代发群消息，未代拨通话。
+- 群聊账号策略单独启用，手机工具描述按热加载机制更新，V Voice 服务另行发布。以下是 11 个平台组件相对上一版 `v-iphone-owner-20261220` 的全部变化。
+
+- `node-tool-guard` core/policy.js  e86b484c → f970eeb9
+- `node-tool-guard` index.js  3c14fd2a → 2f2bc08a
+- `node-tool-guard` openclaw.plugin.json  97342aa4 → 0f6cf599
+
+## v-iphone-owner-20261220
+
+2026-12-20 CST。本人可以在飞书私聊或 V Voice 里把手机任务交给绑定的 iPhone。飞书只保留一次回复。群聊、其他账号和未确认身份无权调用。个人机不可用时不会改派给 V 的专用机。
+
+- 平台 #828，飞书源码 openclaw-versa #8。生产使用共享 VLab 的 `poki-owner-dm-1220-live1`，dev `78c42be8`，验收包 SHA256 为 `9fde0ef8109a9fbb4037348b696bbdf4c6bd9e7dee7d6741c956753f5a7e2465`。
+- Gateway 在空闲时重启一次。已验证正式本人私聊、重新登录的 Voice 身份可查询手机状态，其他私聊、群聊与访客被拒绝。真机操作要求手机端另行确认正式连接。
+- 常驻中继单独安装，语音服务另行发布。以下仅覆盖平台 11 个组件，相对上一版 `feishu-820-824-20261220` 只有四处变化。
+
+- `feishu` dist/monitor.account-WFdlCDhR.js  71ac5b5b → 1d9c53e8
+- `node-tool-guard` core/policy.js  cd55db0a → e86b484c
+- `node-tool-guard` index.js  401e07f1 → 3c14fd2a
+- `node-tool-guard` openclaw.plugin.json  faed1dd6 → 97342aa4
+
 ## feishu-820-824-20261220
 
 2026-12-20 CST。#824 把飞书原消息撤回或不存在的错误限制在当前回复，其他消息仍能流式更新。网络或账号故障保留 60 秒退避。#820 在检查重复投递时只读当前会话末尾，减少长会话的历史解析开销。

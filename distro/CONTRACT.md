@@ -195,6 +195,7 @@ Gateway 只绑回环，其余（模型、Worker、记忆、harness）与 standal
   任何一步失败自动回到旧版本（代码 + 快照）。工作区、会话、记忆、密钥不动。
 - `rollback.sh`：`current` 换回 `previous`。两版 `openclawSchema` 相同时只换代码（保留升级后的新会话）；
   不同时必须带 `--restore-state <快照>`，否则拒绝（新版本迁移过的库旧代码不一定能读）。
+- 两种回滚均由目标版本生成配置，然后由当前安装器保留受支持的主/子并发和同预设备用模型。只换代码时以切换前的配置为准，恢复快照时以快照为准。
 - 工作区只在首次安装时种下：复制包里的 `workspace/`，用 `runtime/workspace-render.mjs` 填占位符（WORKSPACE、AGENT_ID、STATE_DIR、TIMEZONE，
   有剩下的就失败），再 `git init` 提交。之后的更新不碰工作区：新包里工作区的变化不自动合进来（对比命令还没做）。
 
@@ -231,3 +232,7 @@ Gateway 只绑回环，其余（模型、Worker、记忆、harness）与 standal
 - 2026-12-14 网关单元加 `MemoryMax`（默认内存的 85%，同 V 的 drop-in）和 `MemoryHigh`（默认 `infinity`）（车脉：一个 ffmpeg 同时解码 33 段 HEVC 原片，32G 机器内存打满后 thrash 一小时，没有触发 OOM）。`install.env` 的 `V_GATEWAY_MEMORY_MAX` / `V_GATEWAY_MEMORY_HIGH` 可覆盖。与已有的 `MemorySwapMax=0`、`OOMPolicy=continue`、`Delegate=memory` 一起，网关下的子进程超限时在网关的 cgroup 里被 OOM 杀掉，网关不重启。High 不照搬 V 的 48G：不用 swap 的 cgroup 超过 High 只会被节流，测试机上子进程卡在 High 和 Max 之间 5 分钟，整个网关 cgroup 90% 时间停顿、没有进程被杀；只设 Max 时 3.5 秒杀掉。不开 systemd-oomd（V 没开；它按整个 cgroup 杀，会连网关一起杀）。工作区 AGENTS.md「资源与等待」后加「重任务交给计算节点（与 V 的 Resource-Aware Execution 同款）」：重 CPU、重磁盘的活（视频转码/编码、大批量渲染、大批量压缩解压、本地大模型推理）不在网关这台机器上跑，交给可用的已配对计算节点（`exec host=node`），这台机器只放文件；不写死节点；开始下放前说清楚用哪个节点、为什么、预计多久（按实测速度估；估不出就直说，并给出第一个检查点）、结果怎么回来。TOOLS.md「优先级」第 3 条只指向这条规则，本机渲染命令已删。
 - 2026-12-14 网关内存上限：`MemoryMax` 默认内存的 85%，`MemoryHigh` 默认 `infinity`（无 swap 时 High 只节流）；`install.env` 的 `V_GATEWAY_MEMORY_MAX/_HIGH` 可覆盖。`systemctl set-property` 留在 `/etc/systemd/system.control` 的 `MemoryHigh/MemoryMax` 文件由 `vctl units` 备份后删除（原件在 `/var/lib/v-distro/system.control-backup/`），否则它们优先级更高、安装包的值不生效。工作区 AGENTS/TOOLS 加重任务规则；升级时把标记段外手写的同名「## 重任务…」一节去掉（`workspace/update-policy.json` 的 `dedupe`），避免两段重复。
 - 2026-12-14 `channels.feishu.allowBots: true`（同 V）：别的机器人在群里 @ 本 Agent 时收下（A2A）。之前没设，默认 false，网关记 `dropping bot message … (allowBots=false)` 后丢掉——车脉群里 V 的 @小顾 从 11-30 起一条都没送到。自己发的消息、机器人来回刷屏仍由 OpenClaw 丢弃。同一版去掉 `V_ACCESS=owner`（Tianyi 12-14：安装包里不能只收主人的消息；owner 模式按发送人只放主人，别的 Agent 的 @ 也进不来）：只剩开放一种，install.env 里留着的 `owner` 读成 `open`，升级不报错；`v-ctl capabilities` 的 `staffAccess` 不再因它关掉。
+
+- 2026-12-24 DB parity：核心快照更新到 feishu-footer-20261224。重配与升级保留已有正整数主/子并发；单 Agent 主模型不变且整条回退链受支持时，保留回退顺序（含显式空链）。已有 Astra 回退只从包内模板生成，不继承自定义 provider/URL。不改变新装默认，不启用额外系统配额。
+
+- 2026-12-24 随包提供 V 同字节 v-agent-shell-cgroup.py 及可选的独立服务管理器（RUNBOOK 8.12），不更改网关 unit，不随升级自动开启。

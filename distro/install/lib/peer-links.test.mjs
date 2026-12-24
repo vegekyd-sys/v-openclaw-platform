@@ -155,3 +155,37 @@ test('every path that starts a Gateway on another release relinks first: update,
   const restoreBackup = v.slice(v.indexOf('async function cmdRestoreBackup'), v.indexOf('function readLink'));
   assert.match(restoreBackup, /trimEvidence\(\{ evidenceDir: P\.evidence, takenAt: manifest\.takenAt/);
 });
+
+test('manual and automatic rollback retain operator limits with the target generator', (t) => {
+  const root = tmp(t);
+  const config = path.join(root, '.openclaw/openclaw.json');
+  const lib = path.join(root, 'current/install/lib');
+  fs.mkdirSync(lib, { recursive: true });
+  fs.mkdirSync(path.dirname(config));
+  const astra = 'openai/gpt-6.3-astra';
+  const prior = { maxConcurrent: 45, subagents: { maxConcurrent: 45 },
+    model: { primary: 'deepseek/vds-deepseek-flash', fallbacks: [astra] } };
+  fs.writeFileSync(config, JSON.stringify({ agents: { defaults: prior }, stale: true }));
+  fs.writeFileSync(path.join(lib, 'vctl.mjs'), `
+    import fs from 'node:fs';
+    if (process.argv[2] !== 'configure') process.exit(1);
+    fs.writeFileSync(process.env.V_HOME + '/.openclaw/openclaw.json', JSON.stringify({
+      generatedByTarget: true, models: { providers: { openai: { models: [{ id: 'gpt-6.2-sol' }] } } },
+      agents: { defaults: { maxConcurrent: 8, subagents: { maxConcurrent: 8 },
+        model: { primary: 'deepseek/vds-deepseek-flash', fallbacks: [] }, models: {}, modelPolicy: { allow: [] } } }
+    }));
+  `);
+  const r = spawnSync(process.execPath, [path.join(HERE, 'vctl.mjs'), 'rollback-configure'],
+    { env: { ...process.env, V_HOME: root, V_PREFIX: root }, encoding: 'utf8' });
+  assert.equal(r.status, 0, r.stderr);
+  const result = JSON.parse(fs.readFileSync(config, 'utf8'));
+  assert.equal(result.generatedByTarget, true);
+  assert.equal(result.stale, undefined);
+  assert.equal(result.agents.defaults.maxConcurrent, 45);
+  assert.equal(result.agents.defaults.subagents.maxConcurrent, 45);
+  assert.deepEqual(result.agents.defaults.model, prior.model);
+  assert.equal(fs.statSync(config).mode & 0o777, 0o600);
+  for (const script of ['update.sh', 'rollback.sh']) {
+    assert.match(fs.readFileSync(path.join(HERE, '..', script), 'utf8'), /" rollback-configure$/m);
+  }
+});

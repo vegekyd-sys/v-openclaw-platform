@@ -999,9 +999,15 @@ def main():
           "普通消息排不上。正常值是 0。" % (s["stall"], WINDOW // 60, s["pool"]),
           "卡住的请求已清零。", need=STALL_SAMPLES)
 
-    latch("disk", s["disk_mb"] and s["disk_mb"] < DISK_MIN_MB,
-          "根分区只剩 %.1f GB。" % (s["disk_mb"] / 1024),
-          "磁盘空间已恢复（%.1f GB）。" % (s["disk_mb"] / 1024))
+    # disk_mb also defaults to 0 when df failed. Only a measured value
+    # can change a latch. A real zero escalates even if already low.
+    root = s.get("disks", {}).get("/")
+    if root is not None and root[0] == 0:
+        st["disk"] = True  # one full alert instead of two additional low-space alerts
+    elif root is not None:
+        latch("disk", root[0] < DISK_MIN_MB,
+              "根分区只剩 %.1f GB。" % (root[0] / 1024),
+              "磁盘空间已恢复（%.1f GB）。" % (root[0] / 1024))
 
     # Free-space floor and time-to-full for each disk. The history keeps one
     # point per DISK_HIST_STEP_S so a 6 h window is ~36 points per disk.
@@ -1018,6 +1024,15 @@ def main():
             h.append([now_s, avail])
         hist[mount] = h
         cur = h if h[-1][0] == now_s else h + [[now_s, avail]]
+        # No forecast (or division by the remaining hours) at zero.
+        # Keep any existing rate warning latched until space returns.
+        latch(key + "_full", avail == 0,
+              "%s %s 可用空间已耗尽，普通进程可能无法写入。" % (label, mount),
+              "%s %s 重新有可用空间（%d MiB），请核对业务写入。" % (label, mount, avail))
+        if avail == 0:
+            s["disk_full_h"][mount] = 0
+            st[key] = True  # the stronger alert replaces the low-space message
+            continue
         hours = hours_to_full(cur)
         s["disk_full_h"][mount] = round(hours, 1) if hours is not None else None
         used_pct = round(100 * (size - avail) / size) if size else 0

@@ -287,6 +287,7 @@
         "lab/candidate/inter-session-workspace.test.mjs",
         "lab/candidate/lark-cli-shim.test.mjs",
         "lab/candidate/inter-session-feishu.test.mjs",
+        "lab/candidate/iphone-owner-dm.test.mjs",
         "lab/release-files/codex-plugins-off/config.test.mjs",
         "lab/release-files/web-search-parallel/config.test.mjs",
         "lab/release-files/web-search-deepseek/config.test.mjs",
@@ -413,6 +414,7 @@
         "lab/feishu-empty-card-discard.test.mjs",
         "lab/feishu-ingress-catchup.test.mjs",
         "lab/feishu-phone-tabs.test.mjs",
+        "lab/feishu-iphone-reply.test.mjs",
         "lab/feishu-private-conversations.test.mjs",
         "lab/feishu-voice-actor.test.mjs",
         "lab/feishu-voice-confirm.test.mjs",
@@ -567,6 +569,7 @@
         "lab/feishu-block-media.test.mjs",
         "lab/feishu-lane-release.test.mjs",
         "lab/feishu-reply-backoff.test.mjs",
+        "lab/feishu-completion.test.mjs",
         "lab/browser-lifecycle-unwedge.test.mjs",
         "lab/subagent-activate-settled.test.mjs",
         "lab/plugin-run-retention.test.mjs",
@@ -697,6 +700,10 @@
     {
       "file": "lab/candidate/computer-frame-prune.test.mjs",
       "reason": "需要 VLab 候选运行时（VLAB_CANDIDATE_RUNTIME 等），只能在 vlab.mjs candidate 里跑，离线入口不应把它当通过。"
+    },
+    {
+      "file": "lab/candidate/grok-weekly-usage.test.mjs",
+      "reason": "依赖 VLAB_CANDIDATE_RUNTIME 中的 xAI 插件和状态格式化模块，通过 vlab.mjs candidate 和 lab/grok-weekly-usage.plan.json 验证。"
     },
     {
       "file": "lab/candidate/x-search-effort.test.mjs",

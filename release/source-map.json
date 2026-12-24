@@ -3064,6 +3064,41 @@
       "sha256": "328955c8d14ee172616af9bf8c61e33a033c7349d3f647ef67450f5a8996ee67",
       "source": "versa:368a107ee51b4f4801c32c4c281f5cb2bf625e31",
       "note": "Shipped in feishu-820-824-20261220. Read the active message page for delivery deduplication. Source PR #5 remains a draft by request."
+    },
+    {
+      "layer": "feishu",
+      "path": "dist/monitor.account-WFdlCDhR.js",
+      "sha256": "1d9c53e8bcca6c4aa488f46381803c87b5a8e8b83c8e029b2053298524cc889b",
+      "source": "versa:769eecaaf814aea366cdbe19eb0b5ab58987ac53",
+      "note": "Shipped in v-iphone-owner-20261220. Single regular handoff reply only for the configured owner DM. Source PR #8."
+    },
+    {
+      "layer": "core",
+      "path": "usage-u2sfe_-H.js",
+      "sha256": "314357bb191c516b53a888cfe087b1b27c405a5900a038c513e05e32e5d85054",
+      "source": "versa:459f9acab047dba3cd50131633a9ee829caa3942",
+      "note": "Shipped in grok-weekly-20261221. Recognize an unused SuperGrok week only with complete billing evidence. Source PR #10."
+    },
+    {
+      "layer": "feishu",
+      "path": "dist/monitor.account-WFdlCDhR.js",
+      "sha256": "88cfbd2049ca12d8a23444299559464f4c7dd370161a76b3a9a5a276c5a0d7f2",
+      "source": "versa:731e21d6c1444a80da1bad5d39b27c789814ceaa",
+      "note": "Shipped in feishu-bplus-20261223. Fold completed work before sending the final answer as a native reply. Source PR #11."
+    },
+    {
+      "layer": "feishu",
+      "path": "dist/monitor.account-WFdlCDhR.js",
+      "sha256": "1c3c1e0d612abad8c8a9122f8d909e4897283956319283b2c8d991a098f260c6",
+      "source": "versa:ef953c887adcaf06b2bab24c70b9bea48610960e",
+      "note": "Shipped in feishu-footer-20261224. Preserve the final runtime footer on split results and recovery. Source PR #12."
+    },
+    {
+      "layer": "core",
+      "path": "redact-Df68iObN.js",
+      "sha256": "27cbddcc699ecd69bf30932e7de1ae29152911f1335f633006c3111001900383",
+      "source": "versa:5ec5d33cc698f344b1b92f72f1c671d66380a59a",
+      "note": "Shipped in output-redact-20261224. Avoid repeated form-key prefilter scans on multiline tool results. Source PR #13."
     }
   ]
 }

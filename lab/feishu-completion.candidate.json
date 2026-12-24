@@ -1,0 +1,19 @@
+{
+  "baseRelease": "feishu-bplus-1223-v10",
+  "files": [
+    {
+      "source": "lab/release-files/feishu-completion/monitor.account-WFdlCDhR.js",
+      "target": "npm/projects/openclaw-feishu-dc69f44688__openclaw-generation__g-f7df18f5e5ab9a05/node_modules/@openclaw/feishu/dist/monitor.account-WFdlCDhR.js",
+      "before": "88cfbd2049ca12d8a23444299559464f4c7dd370161a76b3a9a5a276c5a0d7f2"
+    }
+  ],
+  "tests": [
+    "lab/feishu-completion.test.mjs"
+  ],
+  "support": [
+    "lab/feishu-completion.plan.json",
+    "lab/patch-feishu-completion.mjs",
+    "lab/feishu-completion.overlay.json"
+  ],
+  "timeoutSeconds": 90
+}
