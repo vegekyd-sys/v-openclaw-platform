@@ -63,7 +63,7 @@ const original = fs.readFileSync(monitorFile);
 const gapTest = PHASE === "gap";
 const receipt = path.join(stateDir, "v-self-restart-feishu.json");
 if (gapTest) {
-  assert.equal(sha256(original),"71ac5b5b3ac4ceb2fa7bb3175f30e0b09a4ff30e7696f55a98cc000a83d011af");
+  assert.equal(sha256(original),"1c3c1e0d612abad8c8a9122f8d909e4897283956319283b2c8d991a098f260c6");
   const built = fs.readFileSync(new URL("../release-files/feishu-restart-gap/monitor.account-WFdlCDhR.js",import.meta.url),"utf8");
   evidence.built = sha256(built);
   // Only redirect the root receipt into the disposable candidate state.
@@ -627,6 +627,9 @@ async function scenarioGap() {
   fake.history.get(G_ALL).at(-1).thread_id="omt_topic";
   await sleep(65000);
   const connecting=Date.now();
+  // As on Dec 24, an otherwise eligible group mention in the last minute
+  // before connection is outside the restart window.
+  addMessage({id:"om_edge",chat:G_MENTION,chatType:"group",mentionBot:true,text:"edge",at:connecting-17170});
   await bootGateway("no post-start push");
   const producer = spawnSync("python3", ["-c", `
 import runpy,sys
@@ -641,9 +644,10 @@ publish(sys.argv[2],int(sys.argv[3]),sys.argv[4])
   assert.equal(evidence.scopeChecks,1);
   assert.deepEqual(fake.lists.map(l=>l.chat).sort(),[DM,G_MENTION,G_ALL,quiet,denied].sort());
   assert.equal(logMatches(/injected message om_/u).length,3);
+  assert(!logMatches(/injected message om_edge /u).length);
   assert(await waitReplies(lost.map(m=>m.id),60000));
   check("DM, mention and full group visible with zero new pushes",lost.every(m=>visible(m.id)===1) && evidence.modelCalls===before+3);
-  check("other messages silent",["unmentioned","quiet","disabled","denied","app","command","edited","topic","withdrawn"].every(id=>!repliesTo("om_"+id)&&!reactionsTo("om_"+id)));
+  check("other messages silent",["edge","unmentioned","quiet","disabled","denied","app","command","edited","topic","withdrawn"].every(id=>!repliesTo("om_"+id)&&!reactionsTo("om_"+id)));
   const retry=async()=>{
     const ids=lost.map(m=>push({...m,content:JSON.stringify(JSON.parse(m.content),null,1),eventId:randomUUID()}));
     assert(await waitFor("retry ack",()=>ids.every(f=>fake.acks.get(f)?.code===200),10000));
@@ -653,8 +657,16 @@ publish(sys.argv[2],int(sys.argv[3]),sys.argv[4])
   };
   await retry();
   await stopGateway();
+  // Keep warm plugin state but withhold the receipt from the third process.
+  fs.renameSync(receipt,receipt+".previous");
+  const calls=fake.lists.length;
   await bootGateway("retry across process");
   await retry();
+  await sleep(62000);
+  check("no receipt, no extra restart pass or duplicate turns",
+    evidence.scopeChecks===1 && logMatches(/ingress catch-up \(planned restart/u).length===1 &&
+    evidence.modelCalls===before+3 && lost.every(m=>visible(m.id)===1),
+    {extraLists:fake.lists.length-calls,modelCalls:evidence.modelCalls});
   check("re-push ACK across processes with changed event IDs and JSON, one turn per message",true);
 }
 // ---------------------------------------------------------------- run

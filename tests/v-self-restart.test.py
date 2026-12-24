@@ -294,6 +294,33 @@ class Request(Base):
 
 
 class Execute(Base):
+    def test_idle_gate_to_ready_uses_verified_stop_and_first_socket(self):
+        h = self.host()
+        self.clock.epoch0 = mod.datetime.datetime.fromisoformat("2026-12-24T22:23:57+08:00").timestamp()
+        systemctl = h.systemctl
+        receipt = os.path.join(self.tmp.name, "feishu.json")
+
+        def simulate_start(args):
+            result = systemctl(args)
+            if args[0] == "start":
+                h.invocation = "b" * 32
+                h.journal[h.invocation] = (
+                    "2026-12-24T22:28:14.047+08:00 [feishu] feishu[default]: starting WebSocket connection...\n"
+                    "2026-12-24T22:28:52.000+08:00 [gateway] ready\n")
+                self.clock.sleep(295)
+            return result
+
+        h.systemctl = simulate_start
+        with mock.patch.object(mod, "FEISHU_RECEIPT", receipt):
+            self.request("--delay", "0", "--if-busy", "abort", "--idle-timeout", "900")
+            rec = self.run_last()
+        self.assertEqual(rec["outcome"], "ok")
+        with open(receipt) as f:
+            gap = json.load(f)
+        self.assertEqual(gap["invocation"], h.invocation)
+        self.assertEqual(gap["stopped"], rec["stoppedAtMs"])
+        self.assertEqual(gap["connecting"], int(self.clock.epoch0 * 1000) + 257047)
+
     def test_deactivating_process_never_gets_config_writes_or_a_parallel_start(self):
         h = self.host()
         original = h.systemctl

@@ -13,7 +13,7 @@ const {code} = transformSync(source.slice(source.indexOf("export const feishuIng
 const tag = "// v-feishu-ingress-catchup-v1";
 const end = "// v-feishu-inter-session-bridge-v1";
 const orig = fs.readFileSync(before,"utf8");
-assert.equal(createHash("sha256").update(orig).digest("hex"),"71ac5b5b3ac4ceb2fa7bb3175f30e0b09a4ff30e7696f55a98cc000a83d011af", "require #824 monitor");
+assert.equal(createHash("sha256").update(orig).digest("hex"),"1c3c1e0d612abad8c8a9122f8d909e4897283956319283b2c8d991a098f260c6", "require feishu-completion monitor");
 assert.equal(orig.split(tag).length,3);
 assert.equal(orig.split(end).length,2);
 assert(!orig.includes("v-feishu-restart-gap-v1"));

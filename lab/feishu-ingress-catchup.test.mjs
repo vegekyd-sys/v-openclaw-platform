@@ -10,6 +10,7 @@ const read = (url) => fs.readFileSync(new URL(url, import.meta.url), 'utf8');
 const base = read('./release-files/feishu-empty-card-discard/monitor.account-WFdlCDhR.js');
 const patched = read('./release-files/feishu-ingress-catchup/monitor.account-WFdlCDhR.js');
 
+const combined = read('./release-files/feishu-restart-gap/monitor.account-WFdlCDhR.js');
 const BOT = 'ou_bot';
 // objects built inside the vm context have that realm's prototypes
 const plain = (v) => JSON.parse(JSON.stringify(v));
@@ -26,11 +27,10 @@ test('release file is V\'s Feishu monitor plus only this patch', () => {
   assert.equal(patched.split('vIngressCatchup?.stop();').length, 2);
 });
 
-test('planned restart changes only the catch-up module on the #824 monitor', () => {
-  const previous = read('./release-files/feishu-reply-backoff/monitor.account-WFdlCDhR.js');
-  const combined = read('./release-files/feishu-restart-gap/monitor.account-WFdlCDhR.js');
+test('planned restart changes only the catch-up module on the feishu-completion monitor', () => {
+  const previous = read('./release-files/feishu-completion/monitor.account-WFdlCDhR.js');
   const sha = text => createHash('sha256').update(text).digest('hex');
-  assert.equal(sha(previous), '71ac5b5b3ac4ceb2fa7bb3175f30e0b09a4ff30e7696f55a98cc000a83d011af');
+  assert.equal(sha(previous), '1c3c1e0d612abad8c8a9122f8d909e4897283956319283b2c8d991a098f260c6');
   const rest = (source, marker) => {
     const start = source.indexOf(marker);
     const end = source.indexOf('// v-feishu-inter-session-bridge-v1');
@@ -45,7 +45,7 @@ test('planned restart changes only the catch-up module on the #824 monitor', () 
 
 // Run the real catch-up module against a fake clock, fake timers, a fake Feishu message list and
 // a dedupe store with the real store's claim/commit/forget/hasRecent semantics.
-function harness({ env = {}, listed = {}, failInvoke = false, store = new Map() } = {}) {
+function harness({ env = {}, listed = {}, failInvoke = false, store = new Map(), restart } = {}) {
   const clock = { now: T0 };
   const timers = [];
   let interval = null;
@@ -72,8 +72,29 @@ function harness({ env = {}, listed = {}, failInvoke = false, store = new Map() 
     forgetProcessedFeishuMessage: async (key) => store.delete(key),
     createFeishuClient: () => { throw new Error('tests pass listMessages'); },
   };
+  let moduleText = CATCHUP_MODULE;
+  if (restart) {
+    moduleText = combined.slice(combined.indexOf('// v-feishu-restart-gap-v1'),
+      combined.indexOf('// v-feishu-inter-session-bridge-v1'));
+    Object.assign(context, {
+      isRecord: context.isRecord$1,
+      fs: { readFileSync: restart.receipt },
+      getFeishuRuntime: () => ({
+        state: { openKeyedStore: () => ({ entries: () => restart.rows }) },
+        config: { current: () => ({}) },
+        channel: { commands: { shouldComputeCommandAuthorized: () => false } },
+      }),
+      resolveFeishuRuntimeAccount: () => ({
+        accountId: 'default', appId: 'cli_x', enabled: true, configured: true, config: { dmPolicy: 'open' },
+      }),
+      resolveFeishuDmIngressAccess: () => ({ ingress: { admission: 'dispatch' } }),
+      createFeishuClient: () => ({ application: { scope: { list: () => ({
+        code: 0, data: { scopes: [{ grant_status: 1, scope_type: 'tenant', scope_name: 'im:message.p2p_msg' }] },
+      }) } } }),
+    });
+  }
   vm.createContext(context);
-  vm.runInContext(`${CATCHUP_MODULE}\nthis.create = createVFeishuIngressCatchup; this.registry = vFeishuIngressCatchups;`, context);
+  vm.runInContext(`${moduleText}\nthis.create = createVFeishuIngressCatchup; this.registry = vFeishuIngressCatchups;`, context);
   const catchup = context.create({
     account: { appId: 'cli_x' },
     accountId: 'default',
@@ -84,6 +105,7 @@ function harness({ env = {}, listed = {}, failInvoke = false, store = new Map() 
     },
     listMessages: async (params) => {
       lists.push(params);
+      await restart?.duringList?.();
       const items = (listed[params.container_id] ?? []).filter((item) => {
         const s = Math.floor(Number(item.create_time) / 1000);
         return s >= Number(params.start_time) && s <= Number(params.end_time);
@@ -118,6 +140,46 @@ const item = (id, chatId, at, { sender = 'user', mentions = [], type = 'text' } 
   message_id: id, chat_id: chatId, create_time: String(at), msg_type: type, body: { content: '{"text":"hi"}' },
   sender: { id: sender === 'user' ? 'ou_user' : 'cli_other', id_type: sender === 'user' ? 'open_id' : 'app_id', sender_type: sender, tenant_key: 'tk' },
   mentions: mentions.map((id) => ({ key: '@_user_1', id, id_type: 'open_id', name: 'V' })),
+});
+
+test('Dec 24 timing on the combined monitor: only the earlier timestamp fits, no replay on a race or missing receipt', async () => {
+  // Synthetic eligible DM data isolates the time boundary, without assuming
+  // either real message was eligible or had a warm chat row.
+  const at = time => Date.parse(`2026-12-24T${time}+08:00`);
+  const invocation = 'c'.repeat(32);
+  const stopped = at('22:23:57.000'), connecting = at('22:28:14.047');
+  const earlier = at('22:24:53.660'), later = at('22:27:56.877');
+  const receipt = JSON.stringify({ invocation, stopped, connecting });
+  const eligible = (id, when) => ({ ...item(id, 'oc_dm', when), updated: false, deleted: false });
+  for (const mode of ['normal', 'newer push during list', 'missing', 'wrong invocation']) {
+    const restart = {
+      receipt: () => {
+        if (mode === 'missing') throw new Error('ENOENT');
+        return mode === 'wrong invocation' ? receipt.replace(invocation, 'd'.repeat(32)) : receipt;
+      },
+      rows: [{ key: 'default:cli_x:ou_bot:oc_dm', value: {
+        chatType: 'p2p', chatId: 'oc_dm', peer: 'ou_user', at: stopped - 5000,
+      } }],
+    };
+    const h = harness({ env: { INVOCATION_ID: invocation }, restart,
+      listed: { oc_dm: [eligible('om_early', earlier), eligible('om_edge', later)] } });
+    if (mode === 'newer push during list') {
+      restart.duringList = () => h.push(pushed('om_new', 'oc_dm', 'p2p', connecting + 5000));
+    }
+    h.clock.now = connecting + 1047;
+    h.catchup.connectionUp();
+    await h.fire(60000);
+    h.catchup.stop();
+    assert.deepEqual(h.logs.filter(l => l.startsWith('ERR')), [], mode);
+    assert.deepEqual(h.invoked.map(e => e.event.message.message_id), mode === 'normal' ? ['om_early'] : [], mode);
+    if (mode === 'missing' || mode === 'wrong invocation') {
+      assert.equal(h.lists.length, 0, mode);
+    } else {
+      assert.equal(h.lists.length, 1, mode);
+      assert.equal(h.lists[0].start_time, String(Math.floor((stopped + 5000) / 1000)));
+      assert.equal(h.lists[0].end_time, String(Math.ceil((connecting - 60000) / 1000)));
+    }
+  }
 });
 
 test('after a reconnect, a message Feishu never pushed is pulled once and its re-push is dropped', async () => {

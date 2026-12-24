@@ -2596,7 +2596,17 @@ var FeishuStreamingSession = class {
 			}
 		}).catch((e) => this.log?.(`Note update failed: ${String(e)}`));
 	}
-	async closeWithResult(finalText, options) {
+	async deliverCompletion(delivery,answer) {
+    if (!this.state || this.closed || this.vAskAttached) return;
+    return deliverFeishuCompletion({
+      delivery:this.vTaskStatusCard?.inserted ? {...delivery,preserveLayout:true} : delivery,answer,state:this.state,client:this.client,log:this.log,
+      close:label=>delivery.nativeCard ? this.vCloseWithModelCard({
+        schema:"2.0",config:{streaming_mode:false,summary:{content:label}},
+        body:{elements:[{tag:"markdown",element_id:"content",content:label}]}
+      }) : this.closeWithResult(label)
+    });
+  }
+  async closeWithResult(finalText, options) {
 		if (!this.state || this.closed) return { visibleReplySent: false };
 		this.closed = true;
 		this.clearFlushTimer();
@@ -2759,7 +2769,7 @@ var FeishuStreamingSession = class {
 					"User-Agent": getFeishuUserAgent()
 				},
 				body: JSON.stringify({
-					settings: JSON.stringify({ config: { streaming_mode: false, summary: { content: truncateSummary(card.header?.title?.content ?? "") } } }),
+					settings: JSON.stringify({ config: { streaming_mode: false, summary: { content: truncateSummary(card.config?.summary?.content ?? card.header?.title?.content ?? "") } } }),
 					sequence: this.state.sequence,
 					uuid: `c_${cardId}_${this.state.sequence}`
 				})
@@ -2997,6 +3007,340 @@ function createPublicCommentaryState(allowedRuntimes) {
     },
   };
 }
+"use strict";
+
+
+const latestRequest = /* @__PURE__ */ new Map();
+function wantsFeishuCompletion(text) {
+  let requested = false;
+  let previousEnd = 0;
+  const request = /(?:请|记得|再|另行|专门|单独)?(?:通知|提醒|告诉|推给)我/gu;
+  for (const match of text.matchAll(request)) {
+    const before = text.slice(previousEnd, match.index).trimEnd().replace(/[，,]$/u, "").trimEnd();
+    previousEnd = match.index + match[0].length;
+    const clause = before.split(/[，,。！？.!?；;：:\n]/u).at(-1) ?? "";
+    const afterWork = /(?:完成|结束|做完|好了|跑完)(?:后|以后|了|时|之后)?$/u.test(clause);
+    const cancel = /(?:不用|不要|不必|无需|不需要|别)(?:再|另行|专门|单独)?$/u.test(clause) || afterWork && /(?:不用|不要|不必|无需|不需要|别(?:再|在|等|$))(?!忘)/u.test(clause);
+    if (cancel) {
+      const object = text.slice(previousEnd, previousEnd + 64).trimStart().match(/^[\p{L}\p{N}]+/u)?.[0] ?? "";
+      const topic = object.replace(/[了啦吧哈呀啊哦喔哟耶诶呢嘛哇吗噢嘞呗咯唉]+$/u, "").replace(/(?:好不好|好|行不行|行|可不可以|可以)$/u, "");
+      if (/^(?:(?:(?:任务|工作)的?)?(?:完成情况|运行结果|最终结果|结果|进度|状态|完成时间))?了?$/u.test(
+        topic
+      )) {
+        requested = false;
+      }
+    } else if (afterWork) {
+      requested = true;
+    }
+  }
+  return requested;
+}
+function trackFeishuCompletion(target) {
+  if (!target?.inbound.startsWith("om_")) {
+    return;
+  }
+  const key = JSON.stringify([target.account, target.conversation]);
+  latestRequest.delete(key);
+  latestRequest.set(key, target.inbound);
+  if (latestRequest.size > 2048) {
+    latestRequest.delete(latestRequest.keys().next().value);
+  }
+  const started = Date.now();
+  return () => {
+    const elapsed = Math.max(0, Date.now() - started);
+    const latest = latestRequest.get(key);
+    if (!target.requested && elapsed < 9e4 && (!latest || latest === target.inbound)) {
+      return;
+    }
+    return { ...target, elapsed };
+  };
+}
+const recoveries = /* @__PURE__ */ new Map();
+const recoveryKey = (account, message, user) => JSON.stringify([account, message, user]);
+function rememberRecovery(key, card) {
+  const forget = (entryKey) => {
+    const old = recoveries.get(entryKey);
+    if (old) {
+      clearTimeout(old.timer);
+    }
+    recoveries.delete(entryKey);
+  };
+  forget(key);
+  if (recoveries.size >= 128) {
+    forget(recoveries.keys().next().value);
+  }
+  const ttl = 60 * 60 * 1e3;
+  const timer = setTimeout(() => forget(key), ttl);
+  timer.unref();
+  recoveries.set(key, { card, expires: Date.now() + ttl, timer });
+}
+function recoverFeishuCompletion(input, account) {
+  const event = input;
+  if (event?.action?.value?.v_completion !== "recover") {
+    return;
+  }
+  const user = event.operator?.open_id;
+  const message = event.context?.open_message_id;
+  const found = typeof user === "string" && typeof message === "string" ? recoveries.get(recoveryKey(account, message, user)) : void 0;
+  if (!found || found.expires <= Date.now()) {
+    return {
+      toast: { type: "warning", content: "仅发起人可查看。如已过期，请在原对话中要求重发结果。" }
+    };
+  }
+  return {
+    toast: { type: "success", content: "已在原卡显示结果" },
+    card: { type: "raw", data: found.card }
+  };
+}
+async function findAcceptedReply(client, previewId, inbound, content, since, tagged) {
+  const current = await client.im.message.get({ path: { message_id: previewId } });
+  const preview = current.data?.items?.find((item) => item.message_id === previewId);
+  if (current.code !== 0 || !preview?.chat_id || !preview.sender?.id) {
+    return;
+  }
+  const thread = preview.thread_id;
+  const history = await client.im.message.list({
+    params: {
+      container_id_type: thread ? "thread" : "chat",
+      container_id: thread || preview.chat_id,
+      start_time: String(Math.max(0, Math.floor(since / 1e3) - 2)),
+      sort_type: "ByCreateTimeDesc",
+      page_size: 50,
+      card_msg_content_type: "user_card_content"
+    }
+  });
+  if (history.code !== 0) {
+    return;
+  }
+  const root = preview.root_id;
+  return history.data?.items?.find(
+    (item) => item.message_id && item.message_id !== previewId && (item.parent_id === inbound || tagged && thread && root && item.thread_id === thread && item.root_id === root && item.parent_id === root && Number(item.create_time) >= since - 2e3) && item.sender?.id === preview.sender?.id && item.sender?.sender_type === "app" && !item.deleted && item.msg_type === "interactive" && item.body?.content === content
+  )?.message_id;
+}
+async function deliverFeishuCompletion(args) {
+  const { delivery: d, state, client, answer } = args;
+  if (!state.messageId || !d.nativeCard && (!answer.trim() || /^(?:NO_REPLY|HEARTBEAT_OK|Turn yielded\.)$/iu.test(answer.trim()))) {
+    return;
+  }
+  const summary = Array.from(
+    answer.replace(/!?\[([^\]]*)\]\([^)]*\)/gu, "$1").replace(/<[^>]*>|[*#_~\x60]/gu, "").replace(/\s+/gu, " ").trim()
+  ).slice(0, 50).join("");
+  const mention = d.sender && /^ou_[\w-]+$/u.test(d.sender) ? '<at id="' + d.sender + '"></at> ' : "";
+  const uuid = "vf_" + createHash("sha256").update(JSON.stringify([d.account, d.conversation, d.inbound])).digest("hex").slice(0, 40);
+  const receiptTag = "vf" + uuid.slice(3, 19);
+  const note = d.note?.trim();
+  const footer = note ? [
+    { tag: "hr" },
+    {
+      tag: "markdown",
+      element_id: "note",
+      content: `<font color='grey'>${note.replaceAll("&", "&amp;").replaceAll("<", "&lt;").replaceAll(">", "&gt;")}</font>`
+    }
+  ] : [];
+  const card = d.nativeCard ?? {
+    schema: "2.0",
+    config: { summary: { content: summary || "任务回复" } },
+    body: {
+      elements: [
+        {
+          tag: "markdown",
+          element_id: receiptTag,
+          content: mention + answer.replace(/<at(?=[\s>])/giu, "&lt;at")
+        },
+        ...footer
+      ]
+    }
+  };
+  const content = JSON.stringify(card);
+  if (Buffer.byteLength(content) > 3e4) {
+    return;
+  }
+  const seconds = Math.floor(d.elapsed / 1e3);
+  const duration = [
+    seconds >= 60 ? Math.floor(seconds / 60) + " 分" : "",
+    seconds % 60 || !seconds ? seconds % 60 + " 秒" : ""
+  ].filter(Boolean).join(" ");
+  const label = (d.failed ? "任务遇到问题" : "✓ 已工作") + " " + duration;
+  const safe = (value) => value.replace(/<at(?=[\s>])/giu, "&lt;at").trim();
+  const commentary = safe(d.commentary);
+  const work = [commentary === safe(answer) ? "" : commentary, safe(d.progress)].filter(Boolean).join("\n\n---\n\n");
+  async function replaceCard(value, action) {
+    const sequence = ++state.sequence;
+    const update = () => requestFeishuApi(
+      () => client.cardkit.v1.card.update({
+        path: { card_id: state.cardId },
+        data: {
+          sequence,
+          uuid: createHash("sha256").update([action, state.cardId, sequence].join(":")).digest("hex").slice(0, 40),
+          card: { type: "card_json", data: JSON.stringify(value) }
+        }
+      }),
+      "Update task card failed"
+    );
+    const result = await update().catch(() => void 0);
+    if (result?.code === 0) {
+      return true;
+    }
+    if ((action === "restore" || action === "pending") && typeof result?.code !== "number") {
+      const replay = await update().catch(() => void 0);
+      return replay?.code === 0;
+    }
+    throw new Error("Task card update rejected");
+  }
+  const panel = (title, body) => ({
+    tag: "collapsible_panel",
+    element_id: "content",
+    expanded: false,
+    header: { title: { tag: "plain_text", content: title } },
+    elements: [{ tag: "markdown", content: body }]
+  });
+  const preview = (body, title) => ({
+    schema: "2.0",
+    config: { streaming_mode: false, summary: { content: title } },
+    body: { elements: [body] }
+  });
+  function buildRecoveryButton() {
+    const owner = d.initiator ?? d.sender;
+    if (!owner || !state.messageId) {
+      return;
+    }
+    const recoveredCard = d.nativeCard ?? {
+      ...card,
+      body: { elements: [{ tag: "markdown", content: safe(answer) }, ...footer] }
+    };
+    rememberRecovery(recoveryKey(d.account, state.messageId, owner), recoveredCard);
+    return {
+      tag: "button",
+      element_id: "vf_recover",
+      type: "default",
+      text: { tag: "plain_text", content: "未收到？在本卡查看结果（1 小时内）" },
+      behaviors: [{ type: "callback", value: { v_completion: "recover" } }]
+    };
+  }
+  async function insertRecovery() {
+    const button = buildRecoveryButton();
+    if (!button) {
+      return;
+    }
+    const sequence = ++state.sequence;
+    const data = {
+      type: "insert_after",
+      target_element_id: "content",
+      sequence,
+      uuid: createHash("sha256").update(["recover", state.cardId, sequence].join(":")).digest("hex").slice(0, 40),
+      elements: JSON.stringify([button])
+    };
+    for (let attempt = 0; attempt < 2; attempt++) {
+      const result = await requestFeishuApi(
+        () => client.cardkit.v1.cardElement.create({
+          path: { card_id: state.cardId },
+          data
+        }),
+        "Insert recovery action failed"
+      ).catch(() => void 0);
+      if (typeof result?.code === "number") {
+        return;
+      }
+    }
+    args.log?.("could not confirm attachment of the recovery action");
+  }
+  async function restore() {
+    if (!await replaceCard(card, "restore").catch(() => false)) {
+      try {
+        await replaceCard(card, "reconcile-restore");
+      } catch {
+        args.log?.("task answer restore unconfirmed; not creating a duplicate");
+        await insertRecovery();
+        return { visibleReplySent: true, messageId: state.messageId, content: work || label };
+      }
+    }
+    return { visibleReplySent: true, messageId: state.messageId, content: answer };
+  }
+  let closed = false;
+  try {
+    const result = await args.close(work || label);
+    closed = result?.visibleReplySent === true;
+  } catch {
+    args.log?.("task preview close failed; attempting whole card update");
+  }
+  if (!closed || (work || state.hasNote && note) && !d.preserveLayout) {
+    const body = work ? panel(label + " · 查看过程", work) : { tag: "markdown", element_id: "content", content: label };
+    try {
+      await replaceCard(preview(body, label), "fold");
+    } catch {
+      if (!closed) {
+        return restore();
+      }
+      args.log?.("could not fold work record; keeping the closed work snapshot");
+    }
+  }
+  const sentAfter = Date.now();
+  const send = () => requestFeishuApi(
+    () => client.im.message.reply({
+      path: { message_id: d.inbound },
+      data: {
+        uuid,
+        msg_type: "interactive",
+        content,
+        ...d.inThread ? { reply_in_thread: true } : {}
+      }
+    }),
+    "Send task reply failed"
+  );
+  for (let attempt = 0; attempt < 2; attempt++) {
+    const reply = await send().catch((error) => {
+      const cause = error instanceof Error && error.cause ? error.cause : error;
+      const response = cause?.response;
+      const status = response?.status;
+      const code = response?.data?.code;
+      if (typeof status === "number" && status >= 400 && status < 500 && status !== 408 && typeof code === "number" && code !== 0) {
+        return { code, data: void 0 };
+      }
+      return void 0;
+    });
+    if (attempt === 0 && typeof reply?.code === "number" && reply.code !== 0) {
+      return restore();
+    }
+    const messageId = reply?.data?.message_id?.trim();
+    if (reply?.code === 0 && messageId && messageId !== state.messageId) {
+      return { visibleReplySent: true, messageId, content: answer };
+    }
+  }
+  const recoveredId = await findAcceptedReply(
+    client,
+    state.messageId,
+    d.inbound,
+    content,
+    sentAfter,
+    !d.nativeCard
+  ).catch(() => void 0);
+  if (recoveredId) {
+    return { visibleReplySent: true, messageId: recoveredId, content: answer };
+  }
+  return pendingDelivery();
+  async function pendingDelivery() {
+    args.log?.("task reply still unconfirmed after idempotent retry");
+    const owner = d.initiator ?? d.sender;
+    const pending = owner ? "暂未确认回复是否送达" : "未能确认送达，如未收到请回复「重发结果」";
+    const body = work ? panel(pending + " · 查看过程", work) : { tag: "markdown", element_id: "content", content: pending };
+    const recovery = preview(body, pending);
+    const button = buildRecoveryButton();
+    if (button) {
+      recovery.body.elements.push(button);
+    }
+    try {
+      if (!await replaceCard(recovery, "pending").catch(() => false)) {
+        await replaceCard(recovery, "reconcile-pending");
+      }
+      return { visibleReplySent: true, messageId: state.messageId, content: pending };
+    } catch {
+      args.log?.("task delivery status update failed; keeping the closed work card");
+      await insertRecovery();
+      return { visibleReplySent: true, messageId: state.messageId, content: work || label };
+    }
+  }
+}
+
 function createFeishuReplyDispatcher(params) {
 	const core = getFeishuRuntime();
 	const { cfg, agentId, chatId, sendTarget, replyToMessageId, typingTargetMessageId: explicitTypingTargetMessageId, skipReplyToInMessages, replyInThread, threadReply, rootId, accountId, identity, mentionTargets, requiredMentionTargets } = params;
@@ -3072,8 +3416,8 @@ function createFeishuReplyDispatcher(params) {
 		cfg,
 		channel: "feishu"
 	});
-	const renderMode = account.config?.renderMode ?? "auto";
-	const streamingEnabled = !requiredMentionTargets?.length && resolveChannelPreviewStreamMode(account.config, "partial") !== "off" && renderMode !== "raw";
+	let renderMode = account.config?.renderMode ?? "auto";
+	let streamingEnabled = !requiredMentionTargets?.length && resolveChannelPreviewStreamMode(account.config, "partial") !== "off" && renderMode !== "raw";
 	const hookRunner = getGlobalHookRunner();
 	const modifyingHooksRegistered = (hookRunner?.hasHooks("reply_payload_sending") ?? false) || (hookRunner?.hasHooks("message_sending") ?? false);
 	const previewStreamingEnabled = streamingEnabled && !modifyingHooksRegistered;
@@ -3093,6 +3437,18 @@ function createFeishuReplyDispatcher(params) {
 	let snapshotBaseText = "";
 	let lastSnapshotTextLength = 0;
 	let hasStreamingFinalText = false;
+  const vRequest = !params.boundTaskPresentation && !params.vInterSession && params.completionRequest;
+  const vDue = trackFeishuCompletion(vRequest ? {
+    inbound:vRequest.inbound,account:account.accountId,conversation:params.sessionKey ?? chatId,
+    initiator:vRequest.initiator,sender:vRequest.sender,requested:wantsFeishuCompletion(vRequest.text)
+  } : undefined);
+  let vCompletion, vLastChecklist = "", vPublicWork = "", vShowingCompletionStatus = false;
+  const vResultDelivery = (payload, hasMedia, nativeCard) => {
+    if (hasMedia || payload.isReasoning || streaming?.vAskAttached) return;
+    const due = vDue?.();
+    return due && {...due,inThread:effectiveReplyInThread,failed:payload.isError===true,
+      progress:vLastChecklist,commentary:cardImageLinks(vPublicWork),nativeCard};
+  };
 	const deliveredFinalTexts = /* @__PURE__ */ new Set();
 	const closedStreamingSettlements = /* @__PURE__ */ new Map();
 	let sentIndependentBlockText = false;
@@ -3129,7 +3485,7 @@ function createFeishuReplyDispatcher(params) {
 		if (vProgressText) parts.push(parts.length > 0 ? `\n\n---\n\n${vProgressText}` : vProgressText);
 		return parts.join("");
 	};
-	const flushStreamingCardUpdate = (combined) => {
+	const flushStreamingCardUpdate = (combined) => { if (vCompletion) return;
 		latestStreamingUpdate = {
 			combined,
 			session: streaming,
@@ -3335,7 +3691,7 @@ function createFeishuReplyDispatcher(params) {
 		vProgressText = "";
 		snapshotBaseText = "";
 		lastSnapshotTextLength = 0;
-		hasStreamingFinalText = false;
+		hasStreamingFinalText = false; vCompletion = undefined; vLastChecklist = ""; vPublicWork = ""; vShowingCompletionStatus = false;
 	};
 	const rememberClosedStreamingSettlement = (generation, content, result, error, disposition = "closed") => {
 		if (generation === void 0 || !content && disposition === "closed") return;
@@ -3352,7 +3708,7 @@ function createFeishuReplyDispatcher(params) {
 		const generationToClose = activeStreamingGeneration;
 		const startPromiseToClose = streamingStartPromise;
 		const updateQueueToClose = partialUpdateQueue;
-		const finalizedAnswerText = streamText;
+		const finalizedAnswerText = streamText; const vFinalDelivery = vCompletion;
 		const finalizedReasoningText = reasoningText;
 		const outcome = {
 			disposition,
@@ -3378,7 +3734,8 @@ function createFeishuReplyDispatcher(params) {
 					else {
 						const finalNote = resolveCardNote(agentId, identity, responsePrefixContextProvider());
 						vTaskStatusClosing(streamingToClose);
-						closed = await streamingToClose.closeWithResult(text, { note: finalNote });
+						closed = (vFinalDelivery ? await streamingToClose.deliverCompletion({...vFinalDelivery,note:finalNote},cardImageLinks(finalizedAnswerText)) : undefined)
+              ?? await streamingToClose.closeWithResult(text, { note: finalNote });
 					}
 				} catch (error) {
 					if (!(error instanceof FeishuStreamingFinalizationError)) throw error;
@@ -3481,6 +3838,7 @@ function createFeishuReplyDispatcher(params) {
 			const next = renderFeishuProgressMarkdown(card);
 			const live = Boolean(streaming?.isActive() || streamingStartPromise);
 			params.runtime.log?.(`feishu[${account.accountId}] progress-stream dispatcher=${vProgressDispatcherId} rev=${card?.revision ?? "cleared"} steps=${card?.steps?.length ?? 0} live=${live} idle=${idleRequestedForReply} changed=${next !== vProgressText}`);
+			if(next) vLastChecklist = card?.steps ? vProgressNormalizeSteps(card.steps).map(vProgressStepLine).join("\n") : next;
 			if (next === vProgressText) return;
 			vProgressText = next;
 			// Never open a fresh card for progress once this reply has gone idle.
@@ -3938,7 +4296,9 @@ function createFeishuReplyDispatcher(params) {
 						if (hasMedia) await collectDelivery(sendMediaReplies(payload));
 						if (streamingStartPromise) await streamingStartPromise;
 						if (!session?.isActive()) throw new Error("no preview card to finish");
-						const closed = await session.vCloseWithModelCard(vModelCard);
+						const due = info?.kind === "final" && vResultDelivery(payload,hasMedia,vModelCard); if(due) vCompletion=due;
+            const closed = (due ? await session.deliverCompletion(due,resolvedText ?? "") : undefined)
+              ?? await session.vCloseWithModelCard(vModelCard);
 						if (streaming === session) resetStreamingState();
 						markVisibleReplySent();
 						return mergeFeishuReplyDeliveryResults([...deliveredResults, createFeishuReplyDeliveryResult({
@@ -4002,6 +4362,7 @@ function createFeishuReplyDispatcher(params) {
 							if (info?.kind === "final") {
 								streamText = text;
 								hasStreamingFinalText = true;
+                vCompletion = !hasIndependentPresentation && vResultDelivery(payload,hasMedia);
 								snapshotBaseText = "";
 								lastSnapshotTextLength = text.length;
 								flushStreamingCardUpdate(buildCombinedStreamText(reasoningText, streamText));
@@ -4077,7 +4438,7 @@ function createFeishuReplyDispatcher(params) {
 			suppressDefaultToolProgressMessages: previewStreamingEnabled,
 			allowToolLifecycleWhenProgressHidden: previewStreamingEnabled,
 			onItemEvent: previewStreamingEnabled ? (payload) => {
-				const text = vlab91Commentary.push(responsePrefixContextProvider().agentRuntime, payload);
+				if (vCompletion) return false; const text = vlab91Commentary.push(responsePrefixContextProvider().agentRuntime, payload); if(text) vPublicWork = text;
 				if (!text) return false;
 				streamText = text;
 				startStreaming();
@@ -4093,6 +4454,14 @@ function createFeishuReplyDispatcher(params) {
 					trim: "both"
 				});
 				if (!cleaned) return false;
+				if (vCompletion) return false; if (vDue?.() && !streaming?.vAskAttached) {
+              if (!vPublicWork && !vLastChecklist && !vShowingCompletionStatus) {
+                startStreaming();
+                vShowingCompletionStatus = true;
+                flushStreamingCardUpdate(buildCombinedStreamText("", "正在整理结果…"));
+              }
+              return false;
+            }
 				if (cleaned.trimStart().startsWith("{")) {
 					vStreamModelCard(cleaned);
 					return false;
@@ -4115,6 +4484,17 @@ function createFeishuReplyDispatcher(params) {
 			} : void 0,
 			onReasoningEnd: reasoningPreviewEnabled ? () => false : void 0,
 			onToolStart: previewStreamingEnabled ? (payload) => {
+        // v-feishu-iphone-reply-v1. A precreated CardKit entity is invisible. Leave it
+        // unreferenced, just as when a turn has no streaming output.
+        if (payload.name === "iphone_ask_poki" && params.sessionKey &&
+            params.sessionKey === process.env.OPENCLAW_FEISHU_IPHONE_DM &&
+            params.sessionKey.includes(":feishu:direct:") && !params.boundTaskPresentation &&
+            !streaming && !streamingStartPromise && !visibleReplySent &&
+            !streamText && !reasoningText && !vProgressText) {
+          renderMode = "raw";
+          streamingEnabled = false;
+          return false;
+        }
 				if (isFeishuProgressCardToolName(payload.name)) return false;
 				if (vlab91VisibleProgressRuntimes.includes(responsePrefixContextProvider().agentRuntime)) {
 					const line = formatChannelProgressDraftLineForEntry(account.config, {event: "tool", name: payload.name, phase: payload.phase}, {detailMode: "status", commandText: "status"});
@@ -5146,7 +5526,11 @@ async function handleFeishuMessage(params) {
 				} : void 0
 			};
 		};
-		if (broadcastAgents) {
+		const vCompletionRequest = !interSession && !ctx.suppressReplyTarget && defaultReplyTargetMessageId ? {
+          inbound: defaultReplyTargetMessageId, text: commandFacingContent,
+          initiator: ctx.senderOpenId, sender: isGroup ? ctx.senderOpenId : undefined
+        } : undefined;
+    if (broadcastAgents) {
 			const broadcastDedupeKey = messageDedupeKey ?? ctx.messageId;
 			const broadcastClaim = await claimUnprocessedFeishuMessage({
 				messageId: broadcastDedupeKey,
@@ -5265,6 +5649,7 @@ async function handleFeishuMessage(params) {
 						variant = {
 							kind: "active",
 							dispatcher: createFeishuReplyDispatcher({
+        completionRequest: vCompletionRequest,
 								cfg,
 								agentId,
 								runtime,
@@ -5362,6 +5747,7 @@ async function handleFeishuMessage(params) {
 				chatId: ctx.chatId,
 				askUserSenderOpenId: interSession ? interSession.askUserAnswererId : ctx.senderOpenId,
 				vInterSession: interSession,
+        completionRequest: vCompletionRequest,
 				sendTarget: feishuReplyTarget,
 				allowReasoningPreview,
 				replyToMessageId: replyTargetMessageId,
@@ -8803,6 +9189,7 @@ function registerEventHandlers(eventDispatcher, context) {
 			channelRuntime
 		}),
 		"card.action.trigger": async (data) => {
+      const recovery = recoverFeishuCompletion(data,accountId); if (recovery) return recovery;
       const vVoiceConfirmation = await vVoiceCardConfirmation(data, {account:resolveFeishuRuntimeAccount({cfg,accountId})});
       if (vVoiceConfirmation) return vVoiceConfirmation;
       const vApprovalClick = await vFeishuApprovalCardAction(data, { cfg, accountId });
