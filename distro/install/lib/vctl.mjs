@@ -905,6 +905,60 @@ export function keptFromLiveConfig(live) {
   return auth && Object.keys(auth).length ? { auth } : {};
 }
 
+// Keep operator choices on upgrades, not arbitrary model definitions, keys or URLs.
+// Never carry a personal fallback into a staff agent or across a preset change.
+export function retainRuntimeChoices(cfg, live) {
+  const prior = live?.agents?.defaults;
+  if (!prior) return;
+  const next = cfg.agents.defaults;
+  for (const [from, to] of [[prior, next], [prior.subagents, next.subagents]]) {
+    if (Number.isSafeInteger(from?.maxConcurrent) && from.maxConcurrent > 0 && to) {
+      to.maxConcurrent = from.maxConcurrent;
+    }
+  }
+  const fallbacks = prior.model?.fallbacks;
+  if (!Array.isArray(fallbacks) || prior.model.primary !== next.model.primary ||
+      cfg.agents.entries?.management || Object.keys(cfg.agents.entries ?? {}).length > 1) return;
+  const astra = 'openai/gpt-6.3-astra';
+  const openai = cfg.models?.providers?.openai;
+  const sol = openai?.models?.find(m => m.id === 'gpt-6.2-sol');
+  const allow = next.modelPolicy?.allow;
+  if (!Array.isArray(allow) || !next.models) return;
+  if (!fallbacks.every(id => allow.includes(id) || (id === astra && sol))) return;
+  if (fallbacks.includes(astra) && !allow.includes(astra)) {
+    openai.models.push({ ...sol, id: 'gpt-6.3-astra', name: 'GPT-6.3 Astra',
+      contextWindow: 1048576, contextTokens: 780000 });
+    next.models[astra] = { alias: 'gpt', agentRuntime: { id: 'codex' } };
+    allow.push(astra);
+  }
+  next.model.fallbacks = [...fallbacks];
+}
+
+// The target release owns config generation, but older generators reset the
+// operator's concurrency and fallback. Read the live (or restored) choices
+// before it runs. Do not transplant any provider definitions from that file.
+function cmdRollbackConfigure() {
+  const file = path.join(P.state, 'openclaw.json');
+  const previous = fs.existsSync(file) ? readJson(file) : null;
+  run(process.execPath, [path.join(P.current, 'install/lib/vctl.mjs'), 'configure'], { stdio: 'inherit' });
+  const cfg = readJson(file);
+  const before = JSON.stringify(cfg);
+  retainRuntimeChoices(cfg, previous);
+  const retained = JSON.stringify(cfg) !== before;
+  if (retained) {
+    const stat = fs.lstatSync(file);
+    if (!stat.isFile()) throw new Error('expected regular config file');
+    const tmp = fs.mkdtempSync(path.join(P.state, '.rollback-config-'));
+    const staged = path.join(tmp, 'openclaw.json');
+    try {
+      fs.writeFileSync(staged, JSON.stringify(cfg, null, 2) + '\n', { mode: 0o600, flag: 'wx' });
+      fs.chownSync(staged, stat.uid, stat.gid);
+      fs.renameSync(staged, file);
+    } finally { fs.rmSync(tmp, { recursive: true, force: true }); }
+  }
+  out({ step: 'rollback-configure', retained });
+}
+
 /** openclaw.json from install.env + secrets.env and the current release (the live auth profiles kept). */
 async function writeConfig(opts = {}) {
   const releaseDir = P.current;
@@ -918,7 +972,9 @@ async function writeConfig(opts = {}) {
   fs.mkdirSync(P.state, { recursive: true });
   const file = path.join(P.state, 'openclaw.json');
   if (fs.existsSync(file)) fs.copyFileSync(file, `${file}.before-vctl`);
-  Object.assign(cfg, keptFromLiveConfig(fs.existsSync(file) ? readJson(file) : null));
+  const live = fs.existsSync(file) ? readJson(file) : null;
+  Object.assign(cfg, keptFromLiveConfig(live));
+  retainRuntimeChoices(cfg, live);
   fs.writeFileSync(file, `${JSON.stringify(cfg, null, 2)}\n`, { mode: 0o600 });
   run('chown', [`${P.user}:${P.user}`, ...[file, `${file}.before-vctl`].filter((f) => fs.existsSync(f))]);
   return { cfg, env, profile, tools, file, releaseDir };
@@ -1509,6 +1565,9 @@ async function cmdWaitIdle(opts) {
       let workers; let cron;
       try { workers = await gw.call('vlab.workers.status', {}, 20000); } catch (e) { workers = { error: String(e.message ?? e) }; }
       try { cron = await gw.call('cron.list', { includeDisabled: true, limit: 200 }, 20000); } catch (e) { cron = { error: String(e.message ?? e) }; }
+      if (opts.strict && (!Array.isArray(workers?.workers) || workers.error || !Array.isArray(cron?.jobs) || cron.error)) {
+        throw new Error('idle check incomplete; refusing to stop');
+      }
       reasons = busyReasons({ workers, cron });
       if (!reasons.length) break;
       waitedFor = [...new Set([...waitedFor, ...reasons])];
@@ -1671,13 +1730,22 @@ async function cmdEvidenceTrim(snapshotDir) {
 /** Workspace files (memory/ included) and agent databases, so update/rollback can prove nothing was lost. */
 export function fingerprint(workspace, stateDir, { managementWorkspace = null } = {}) {
   const files = {};
+  const buf = Buffer.allocUnsafe(1024 * 1024);
   const walk = (dir, prefix) => {
     if (!fs.existsSync(dir)) return;
     for (const ent of fs.readdirSync(dir, { withFileTypes: true })) {
       if (ent.name === '.git') continue;
       const rel = prefix ? `${prefix}/${ent.name}` : ent.name;
       if (ent.isDirectory()) walk(path.join(dir, ent.name), rel);
-      else if (ent.isFile()) files[rel] = crypto.createHash('sha256').update(fs.readFileSync(path.join(dir, ent.name))).digest('hex');
+      else if (ent.isFile()) {
+        const fd = fs.openSync(path.join(dir, ent.name), 'r');
+        const hash = crypto.createHash('sha256');
+        try {
+          let n;
+          while ((n = fs.readSync(fd, buf, 0, buf.length, null)) > 0) hash.update(buf.subarray(0, n));
+          files[rel] = hash.digest('hex');
+        } finally { fs.closeSync(fd); }
+      }
     }
   };
   walk(workspace, '');
@@ -1774,7 +1842,7 @@ function parseOpts(argv) {
   const opts = { _: [] };
   for (let i = 0; i < argv.length; i += 1) {
     const a = argv[i];
-    if (a === '--check-history' || a === '--history-only' || a === '--skip-tools' || a === '--force' || a === '--restart' || a === '--running') opts[a.slice(2).replace(/-([a-z])/g, (_, c) => c.toUpperCase())] = true;
+    if (a === '--strict' || a === '--check-history' || a === '--history-only' || a === '--skip-tools' || a === '--force' || a === '--restart' || a === '--running') opts[a.slice(2).replace(/-([a-z])/g, (_, c) => c.toUpperCase())] = true;
     else if (a === '--live' || a === '--dry-run' || a === '--write' || a === '--replace-dns' || a === '--full') opts[a.slice(2)] = true;
     else if (a.startsWith('--')) { opts[a.slice(2)] = argv[i + 1]; i += 1; }
     else opts._.push(a);
@@ -1793,6 +1861,7 @@ async function main() {
     case 'split-env': cmdSplitEnv(opts._[0]); break;
     case 'switch': cmdSwitch(opts._[0]); break;
     case 'configure': await cmdConfigure(opts); break;
+    case 'rollback-configure': cmdRollbackConfigure(); break;
     case 'seed-workspace': await cmdSeedWorkspace(); break;
     case 'units': cmdUnits(); break;
     case 'health': await cmdHealth(opts); break;

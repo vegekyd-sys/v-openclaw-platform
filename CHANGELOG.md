@@ -9,6 +9,14 @@
 
 流程见 `docs/vlab-v-sync-flow.md`。
 
+## output-redact-20261224
+
+2026-12-24 CST。优化多行工具结果的脱敏预筛，避免重复扫描长文件名清单。保留原有脱敏规则。生产文件已落盘；运行中的网关需重启后加载。
+
+- 平台 #843，源码 openclaw-versa #13。VLab 发布 output-redact-1224-v1，dev d4e539e9；2 万组差分一致、真实工具输出和下一轮读回通过。
+- 与上一版 `feishu-footer-20261224` 的 11 份组件清单相比，仅核心脱敏文件有变化。
+- `core` dist/redact-Df68iObN.js  6b756823 → 27cbddcc
+
 ## feishu-footer-20261224
 
 2026-12-24 CST。飞书长任务完成后，独立回复在正文下方显示本轮的 Agent、Model、Provider 和 Runtime。原消息折叠为工作过程，通知摘要只保留答案。短回复沿用原卡片。
