@@ -125,7 +125,7 @@ fi
 "${NEW_VCTL[@]}" fingerprint "$SNAP/fingerprint.json"
 
 rollback() {
-  set +e
+  set -e
   echo "update: $1; going back to $OLD with the state snapshot $SNAP" >&2
   systemctl stop openclaw-gateway.service
   "$NODE" "$PREFIX/releases/$OLD/install/lib/vctl.mjs" switch "$OLD" || exit 1
@@ -152,7 +152,7 @@ rollback() {
   "${NEW_VCTL[@]}" workspace-update --target "$PREFIX/current" >/dev/null 2>&1 || true
   # The failed release must not become the rollback target.
   if [ -n "$OLD_PREV" ]; then ln -sfn "$OLD_PREV" "$PREFIX/previous"; else rm -f "$PREFIX/previous"; fi
-  systemctl start v-memory-indexer.service
+  systemctl start v-memory-indexer.service || echo "warning: indexer restart failed" >&2
   echo "update: back on $OLD; $NEW stays installed under $PREFIX/releases for inspection" >&2
   exit 1
 }
@@ -162,7 +162,7 @@ say "Switch to $NEW"
 "${NEW_VCTL[@]}" switch "$NEW"
 trap - EXIT
 VCTL=("$NODE" "$PREFIX/current/install/lib/vctl.mjs")
-ln -sfn "$PREFIX/current/install/v-ctl" /usr/local/bin/v-ctl
+ln -sfn "$PREFIX/current/install/v-ctl" /usr/local/bin/v-ctl || fail "v-ctl link failed"
 "${VCTL[@]}" configure || fail "configure failed"
 "${VCTL[@]}" units || fail "units failed"
 # The npm plugins (feishu, codex, providers) in the state dir still link the old release's core.

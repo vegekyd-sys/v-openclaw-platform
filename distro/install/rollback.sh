@@ -12,7 +12,17 @@ RESTORE=""
 while [ $# -gt 0 ]; do
   case "$1" in
     --restore-state) RESTORE="$2"; shift 2 ;;
-    --latest-snapshot) RESTORE="$(find /var/backups/v -maxdepth 2 -type d -name '[0-9]*' -printf '%f %p\n' | sort | tail -1 | cut -d" " -f2-)"; RESTORE="${RESTORE%/}"; [ -n "$RESTORE" ] || { echo "no snapshot under /var/backups/v" >&2; exit 1; }; shift ;;
+    --latest-snapshot) RESTORE="$(ls -1d /var/backups/v/[0-9]*/ 2>/dev/null | sort | tail -1 || :)"
+      RESTORE="${RESTORE%/}"
+      [ -n "$RESTORE" ] || { echo "no full snapshot; use plain rollback.sh for compact updates" >&2; exit 1; }
+      for dir in /var/backups/v/compact/[0-9]*/; do
+        [ -d "$dir" ] || continue
+        if [[ "$(basename "$dir")" > "$(basename "$RESTORE")" ]]; then
+          echo "newer compact checkpoint exists; refusing stale full restore, use plain rollback.sh" >&2
+          exit 1
+        fi
+      done
+      shift ;;
     -h|--help) sed -n '2,9p' "${BASH_SOURCE[0]}"; exit 0 ;;
     *) echo "unknown option $1" >&2; exit 2 ;;
   esac
