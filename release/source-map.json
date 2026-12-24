@@ -2403,9 +2403,9 @@
     {
       "layer": "feishu",
       "path": "dist/monitor.account-WFdlCDhR.js",
-      "sha256": "0dbfb858b8a6bde60af93b0112c04f4e9f2782e96defe348428d9fdd0cf67121",
+      "sha256": "9e3ef844912b47e5b5bcb2b89b2ef790ebf877be9d4c9733928999358f5fd63c",
       "source": "versa:683426bdee5e7fe7dae357b3ce7b81c5a1552e5f",
-      "note": "feishu-restart-gap-v1 (2026-12-24 candidate, not on V). lab/patch-feishu-restart-gap.mjs replaces only #415 with openclaw-versa#7 on output-redact-20261224 / feishu-completion 1c3c1e0d (versa:ef953c887adcaf06b2bab24c70b9bea48610960e). Preserves #824, iPhone replies, completion delivery and footer."
+      "note": "feishu-restart-gap-v1: rebuild #825 from owner-grant-1224 e59c83c165a3 (#851, openclaw-versa#14). lab/patch-feishu-restart-gap.mjs replaces only the #415 catch-up module with openclaw-versa#7. Preserves merged-forward identity checks and prior Feishu delivery changes."
     },
     {
       "layer": "core",

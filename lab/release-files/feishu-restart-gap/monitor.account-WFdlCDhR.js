@@ -5487,6 +5487,7 @@ async function handleFeishuMessage(params) {
 				},
 				extra: {
 					RootMessageId: ctx.rootId,
+					...event.message.message_type === "merge_forward" ? { ForwardedFromType: "merge_forward" } : {},
 					Transcript: audioTranscript,
 					GroupSubject: isGroup ? groupName || ctx.chatId : void 0,
 					...interSession ? interSession.ctxExtra() : {}

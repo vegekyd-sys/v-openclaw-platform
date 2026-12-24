@@ -63,7 +63,7 @@ const original = fs.readFileSync(monitorFile);
 const gapTest = PHASE === "gap";
 const receipt = path.join(stateDir, "v-self-restart-feishu.json");
 if (gapTest) {
-  assert.equal(sha256(original),"1c3c1e0d612abad8c8a9122f8d909e4897283956319283b2c8d991a098f260c6");
+  assert.equal(sha256(original),"e59c83c165a3a363ad08a8db101a9ecfdf9da2e1be688b67e2923d9b5633ec3d");
   const built = fs.readFileSync(new URL("../release-files/feishu-restart-gap/monitor.account-WFdlCDhR.js",import.meta.url),"utf8");
   evidence.built = sha256(built);
   // Only redirect the root receipt into the disposable candidate state.

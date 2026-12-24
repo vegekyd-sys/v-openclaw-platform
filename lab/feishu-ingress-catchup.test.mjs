@@ -27,10 +27,11 @@ test('release file is V\'s Feishu monitor plus only this patch', () => {
   assert.equal(patched.split('vIngressCatchup?.stop();').length, 2);
 });
 
-test('planned restart changes only the catch-up module on the feishu-completion monitor', () => {
-  const previous = read('./release-files/feishu-completion/monitor.account-WFdlCDhR.js');
+test('planned restart changes only the catch-up module on the owner-grant-1224 monitor', () => {
+  const previous = read('./release-files/owner-grant-1224/monitor.account-WFdlCDhR.js');
   const sha = text => createHash('sha256').update(text).digest('hex');
-  assert.equal(sha(previous), '1c3c1e0d612abad8c8a9122f8d909e4897283956319283b2c8d991a098f260c6');
+  assert.equal(sha(previous), 'e59c83c165a3a363ad08a8db101a9ecfdf9da2e1be688b67e2923d9b5633ec3d');
+  assert.ok(combined.includes('event.message.message_type === "merge_forward" ? { ForwardedFromType: "merge_forward" }'));
   const rest = (source, marker) => {
     const start = source.indexOf(marker);
     const end = source.indexOf('// v-feishu-inter-session-bridge-v1');
