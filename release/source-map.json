@@ -3092,6 +3092,34 @@
       "sha256": "27cbddcc699ecd69bf30932e7de1ae29152911f1335f633006c3111001900383",
       "source": "versa:5ec5d33cc698f344b1b92f72f1c671d66380a59a",
       "note": "Shipped in output-redact-20261224. Avoid repeated form-key prefilter scans on multiline tool results. Source PR #13."
+    },
+    {
+      "layer": "core",
+      "path": "get-reply-CqW1y05D.js",
+      "sha256": "4f28a879f75a373e71e0d058f8a764a3d806217576bbfe3e05b64b4153d9ef4f",
+      "source": "versa:31726b0a3917b5195396bcf2a3b1c3d36844ec72",
+      "note": "Shipped in owner-grant-20261224. Bind explicit owner grants to the current admitted sender. Source PR #14."
+    },
+    {
+      "layer": "core",
+      "path": "inbound-meta-BpeexnbO.js",
+      "sha256": "b249790cbf20a574a830fc1f60a084259e0ac97d0a802c05ccbd5354cc22ceba",
+      "source": "versa:31726b0a3917b5195396bcf2a3b1c3d36844ec72",
+      "note": "Shipped in owner-grant-20261224. Bind explicit owner grants to the current admitted sender. Source PR #14."
+    },
+    {
+      "layer": "core",
+      "path": "tool-description-presets-C6exCTZo.js",
+      "sha256": "73fb121088a6f513f0ae1f4b0975e63c80898e2864faef857d0354967c8ac209",
+      "source": "versa:31726b0a3917b5195396bcf2a3b1c3d36844ec72",
+      "note": "Shipped in owner-grant-20261224. Bind explicit owner grants to the current admitted sender. Source PR #14."
+    },
+    {
+      "layer": "feishu",
+      "path": "dist/monitor.account-WFdlCDhR.js",
+      "sha256": "e59c83c165a3a363ad08a8db101a9ecfdf9da2e1be688b67e2923d9b5633ec3d",
+      "source": "versa:31726b0a3917b5195396bcf2a3b1c3d36844ec72",
+      "note": "Shipped in owner-grant-20261224. Bind explicit owner grants to the current admitted sender. Source PR #14."
     }
   ]
 }
