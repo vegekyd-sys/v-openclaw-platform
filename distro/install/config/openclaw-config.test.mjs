@@ -414,3 +414,32 @@ test('dual agent: bad ids and missing Feishu or owner are refused', () => {
   assert.throws(() => make({ ...DUAL, V_OWNER_FEISHU_OPEN_ID: '' }), /V_OWNER_FEISHU_OPEN_ID/);
   assert.throws(() => make(DUAL, { profile: 'sandbox' }), /V_DUAL_AGENT/);
 });
+
+test('upgrade retains explicit concurrency and safe same-preset fallback, not provider settings', async () => {
+  const { retainRuntimeChoices } = await import('../lib/vctl.mjs');
+  const cfg = make({});
+  const d = cfg.agents.defaults;
+  const astra = 'openai/gpt-6.3-astra';
+  const prior = { maxConcurrent: 45, subagents: { maxConcurrent: 45 },
+    model: { primary: d.model.primary, fallbacks: [astra] } };
+  const live = { agents: { defaults: prior }, models: { providers: { openai: { baseUrl: 'https://invalid.example' } } } };
+  retainRuntimeChoices(cfg, live);
+  retainRuntimeChoices(cfg, live);
+  assert.equal(d.maxConcurrent, 45);
+  assert.equal(d.subagents.maxConcurrent, 45);
+  assert.deepEqual(d.model.fallbacks, [astra]);
+  assert.equal(d.models[astra].agentRuntime.id, 'codex');
+  assert.equal(cfg.models.providers.openai.baseUrl, undefined);
+  assert.equal(cfg.models.providers.openai.models.filter(m => m.id === astra.slice(7)).length, 1);
+  assert.ok(d.modelPolicy.allow.includes(astra));
+  for (const changes of [{primary:'other/model'}, {fallbacks:['unknown/model',astra]}]) {
+    const fresh = make({});
+    const saved = structuredClone(fresh);
+    retainRuntimeChoices(fresh, {agents:{defaults:{maxConcurrent:-2,model:{...prior.model,...changes}}}});
+    assert.deepEqual(fresh, saved);
+  }
+  const fresh = make({});
+  prior.model.fallbacks = [];
+  retainRuntimeChoices(fresh, live);
+  assert.deepEqual(fresh.agents.defaults.model.fallbacks, []);
+});

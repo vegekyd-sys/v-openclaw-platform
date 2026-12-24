@@ -905,6 +905,34 @@ export function keptFromLiveConfig(live) {
   return auth && Object.keys(auth).length ? { auth } : {};
 }
 
+// Keep operator choices on upgrades, not arbitrary model definitions, keys or URLs.
+// Never carry a personal fallback into a staff agent or across a preset change.
+export function retainRuntimeChoices(cfg, live) {
+  const prior = live?.agents?.defaults;
+  if (!prior) return;
+  const next = cfg.agents.defaults;
+  for (const [from, to] of [[prior, next], [prior.subagents, next.subagents]]) {
+    if (Number.isSafeInteger(from?.maxConcurrent) && from.maxConcurrent > 0 && to) {
+      to.maxConcurrent = from.maxConcurrent;
+    }
+  }
+  const fallbacks = prior.model?.fallbacks;
+  if (!Array.isArray(fallbacks) || prior.model.primary !== next.model.primary ||
+      cfg.agents.entries?.management || Object.keys(cfg.agents.entries ?? {}).length > 1) return;
+  const astra = 'openai/gpt-6.3-astra';
+  const openai = cfg.models.providers.openai;
+  const sol = openai?.models.find(m => m.id === 'gpt-6.2-sol');
+  const allow = next.modelPolicy.allow;
+  if (!fallbacks.every(id => allow.includes(id) || (id === astra && sol))) return;
+  if (fallbacks.includes(astra) && !allow.includes(astra)) {
+    openai.models.push({ ...sol, id: 'gpt-6.3-astra', name: 'GPT-6.3 Astra',
+      contextWindow: 1048576, contextTokens: 780000 });
+    next.models[astra] = { alias: 'gpt', agentRuntime: { id: 'codex' } };
+    allow.push(astra);
+  }
+  next.model.fallbacks = [...fallbacks];
+}
+
 /** openclaw.json from install.env + secrets.env and the current release (the live auth profiles kept). */
 async function writeConfig(opts = {}) {
   const releaseDir = P.current;
@@ -918,7 +946,9 @@ async function writeConfig(opts = {}) {
   fs.mkdirSync(P.state, { recursive: true });
   const file = path.join(P.state, 'openclaw.json');
   if (fs.existsSync(file)) fs.copyFileSync(file, `${file}.before-vctl`);
-  Object.assign(cfg, keptFromLiveConfig(fs.existsSync(file) ? readJson(file) : null));
+  const live = fs.existsSync(file) ? readJson(file) : null;
+  Object.assign(cfg, keptFromLiveConfig(live));
+  retainRuntimeChoices(cfg, live);
   fs.writeFileSync(file, `${JSON.stringify(cfg, null, 2)}\n`, { mode: 0o600 });
   run('chown', [`${P.user}:${P.user}`, ...[file, `${file}.before-vctl`].filter((f) => fs.existsSync(f))]);
   return { cfg, env, profile, tools, file, releaseDir };
