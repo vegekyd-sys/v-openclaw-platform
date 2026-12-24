@@ -233,3 +233,5 @@ Gateway 只绑回环，其余（模型、Worker、记忆、harness）与 standal
 - 2026-12-14 `channels.feishu.allowBots: true`（同 V）：别的机器人在群里 @ 本 Agent 时收下（A2A）。之前没设，默认 false，网关记 `dropping bot message … (allowBots=false)` 后丢掉——车脉群里 V 的 @小顾 从 11-30 起一条都没送到。自己发的消息、机器人来回刷屏仍由 OpenClaw 丢弃。同一版去掉 `V_ACCESS=owner`（Tianyi 12-14：安装包里不能只收主人的消息；owner 模式按发送人只放主人，别的 Agent 的 @ 也进不来）：只剩开放一种，install.env 里留着的 `owner` 读成 `open`，升级不报错；`v-ctl capabilities` 的 `staffAccess` 不再因它关掉。
 
 - 2026-12-24 DB parity：核心快照更新到 feishu-footer-20261224。重配与升级保留已有正整数主/子并发；单 Agent 主模型不变且整条回退链受支持时，保留回退顺序（含显式空链）。已有 Astra 回退只从包内模板生成，不继承自定义 provider/URL。不改变新装默认，不启用额外系统配额。
+
+- 2026-12-24 随包提供 V 同字节 v-agent-shell-cgroup.py 及可选的独立服务管理器（RUNBOOK 8.12），不更改网关 unit，不随升级自动开启。
