@@ -1,0 +1,265 @@
+{
+  "release": "feishu-restart-20261225.v-map",
+  "capturedAt": "2026-12-24T16:09:01.783Z",
+  "capturedFrom": {
+    "host": "v",
+    "runtimeDir": "/home/openclaw/.openclaw/v-map",
+    "baseDir": "none"
+  },
+  "upstream": null,
+  "platformCommit": null,
+  "note": "Point-in-time capture of how the live runtime diverges from its upstream base. These bytes are the existing production state, not a reviewed source build. Entries with alsoInRepo=null had no copy anywhere except the server.",
+  "counts": {
+    "runtimeFiles": 28,
+    "baseFiles": 0,
+    "modified": 0,
+    "added": 28,
+    "removedFromBase": 0,
+    "alreadyInRepo": 18,
+    "capturedOnly": 10,
+    "residue": 0
+  },
+  "removedFromBase": [],
+  "selfRev": {
+    "component": "v-map",
+    "owner": "openclaw",
+    "pointer": "current",
+    "releases": "releases",
+    "state": [
+      "history.log",
+      "last-good",
+      "current.*.tmp",
+      "last-good.*.tmp",
+      ".current.*",
+      "releases/*.staging-*"
+    ],
+    "current": "0.1.0-373ff892"
+  },
+  "files": [
+    {
+      "path": "./current",
+      "sha256": "d6edb039a4a68be76de5cc082f689cd62ba5abb7b2131c3b1bd1cce1849da70b",
+      "kind": "added",
+      "bytes": 15,
+      "hostMtime": "2026-12-19T16:46:33.000Z",
+      "alsoInRepo": "lab/release-files/v-map-overseas-1220/v-map/current"
+    },
+    {
+      "path": "./releases/0.1.0-0714592e/impl/amap.mjs",
+      "sha256": "7bd381af0df57293ef7236817cbf0b0f017bc2c531f1e26af700731faeff398d",
+      "kind": "added",
+      "bytes": 23897,
+      "hostMtime": "2026-12-07T19:05:07.000Z",
+      "alsoInRepo": "lab/release-files/v-map-overseas-1220/v-map/releases/0.1.0-373ff892/impl/amap.mjs"
+    },
+    {
+      "path": "./releases/0.1.0-0714592e/impl/card-tool.mjs",
+      "sha256": "507d452ec4499f43a0e357c2b2448327c6f0ed4305be19e634355154634340c1",
+      "kind": "added",
+      "bytes": 8657,
+      "hostMtime": "2026-12-07T19:05:07.000Z",
+      "alsoInRepo": null
+    },
+    {
+      "path": "./releases/0.1.0-0714592e/impl/cards.mjs",
+      "sha256": "ca2072fc86b2808e16aab7cf48dcb94e1a7a662dbe0bfb2ae4f39bce7d97412c",
+      "kind": "added",
+      "bytes": 6954,
+      "hostMtime": "2026-12-07T19:05:07.000Z",
+      "alsoInRepo": null
+    },
+    {
+      "path": "./releases/0.1.0-0714592e/impl/feishu.mjs",
+      "sha256": "20671c3b714f8fc063de3202a8f090acff349c61ed2f915084d63e2319c785d3",
+      "kind": "added",
+      "bytes": 4175,
+      "hostMtime": "2026-12-07T19:05:07.000Z",
+      "alsoInRepo": "lab/release-files/v-map-overseas-1220/v-map/releases/0.1.0-373ff892/impl/feishu.mjs"
+    },
+    {
+      "path": "./releases/0.1.0-0714592e/impl/impl.mjs",
+      "sha256": "683410b6a47e438be8cbda9a005fa93b21214e7fc576daf2b21e7e8e4ba97ebb",
+      "kind": "added",
+      "bytes": 14619,
+      "hostMtime": "2026-12-07T19:05:07.000Z",
+      "alsoInRepo": null
+    },
+    {
+      "path": "./releases/0.1.0-0714592e/impl/relay.mjs",
+      "sha256": "cbe99e80c45490e10f3ecb8410441e6d27a505b8814faa4dadf62cda7dc4685a",
+      "kind": "added",
+      "bytes": 10728,
+      "hostMtime": "2026-12-07T19:05:07.000Z",
+      "alsoInRepo": "lab/release-files/v-map-overseas-1220/v-map/releases/0.1.0-373ff892/impl/relay.mjs"
+    },
+    {
+      "path": "./releases/0.1.0-0714592e/manifest.json",
+      "sha256": "9ee080ea4bdcb5d4d11619894cefcc3c647aca4f1d2459e01bc34c3e0d0c53ec",
+      "kind": "added",
+      "bytes": 797,
+      "hostMtime": "2026-12-07T19:05:07.000Z",
+      "alsoInRepo": null
+    },
+    {
+      "path": "./releases/0.1.0-0714592e/surface.json",
+      "sha256": "dffdc13ccd57923c6e78926634efd1d11e2e1718df705b02c8ef6622d8d3a224",
+      "kind": "added",
+      "bytes": 1367,
+      "hostMtime": "2026-12-07T19:05:07.000Z",
+      "alsoInRepo": null
+    },
+    {
+      "path": "./releases/0.1.0-36294977/impl/amap.mjs",
+      "sha256": "7bd381af0df57293ef7236817cbf0b0f017bc2c531f1e26af700731faeff398d",
+      "kind": "added",
+      "bytes": 23897,
+      "hostMtime": "2026-12-07T17:55:38.000Z",
+      "alsoInRepo": "lab/release-files/v-map-overseas-1220/v-map/releases/0.1.0-373ff892/impl/amap.mjs"
+    },
+    {
+      "path": "./releases/0.1.0-36294977/impl/card-tool.mjs",
+      "sha256": "440dc8ff7b7cee6fbd58c26bfeff33f6dc6dde7411d983c488101176de1b7348",
+      "kind": "added",
+      "bytes": 8588,
+      "hostMtime": "2026-12-07T17:55:38.000Z",
+      "alsoInRepo": null
+    },
+    {
+      "path": "./releases/0.1.0-36294977/impl/cards.mjs",
+      "sha256": "ca2072fc86b2808e16aab7cf48dcb94e1a7a662dbe0bfb2ae4f39bce7d97412c",
+      "kind": "added",
+      "bytes": 6954,
+      "hostMtime": "2026-12-07T17:55:38.000Z",
+      "alsoInRepo": null
+    },
+    {
+      "path": "./releases/0.1.0-36294977/impl/feishu.mjs",
+      "sha256": "20671c3b714f8fc063de3202a8f090acff349c61ed2f915084d63e2319c785d3",
+      "kind": "added",
+      "bytes": 4175,
+      "hostMtime": "2026-12-07T17:55:38.000Z",
+      "alsoInRepo": "lab/release-files/v-map-overseas-1220/v-map/releases/0.1.0-373ff892/impl/feishu.mjs"
+    },
+    {
+      "path": "./releases/0.1.0-36294977/impl/impl.mjs",
+      "sha256": "b11924e93d47ec7bd5ab8a29c65f825d89111471f9250708ed457c08e8fdafb2",
+      "kind": "added",
+      "bytes": 13551,
+      "hostMtime": "2026-12-07T17:55:38.000Z",
+      "alsoInRepo": null
+    },
+    {
+      "path": "./releases/0.1.0-36294977/impl/relay.mjs",
+      "sha256": "cbe99e80c45490e10f3ecb8410441e6d27a505b8814faa4dadf62cda7dc4685a",
+      "kind": "added",
+      "bytes": 10728,
+      "hostMtime": "2026-12-07T17:55:38.000Z",
+      "alsoInRepo": "lab/release-files/v-map-overseas-1220/v-map/releases/0.1.0-373ff892/impl/relay.mjs"
+    },
+    {
+      "path": "./releases/0.1.0-36294977/manifest.json",
+      "sha256": "5f0ce5ea4e46221493a1446446f0c53b470d56d23d7bea62c48365fc3a41761a",
+      "kind": "added",
+      "bytes": 793,
+      "hostMtime": "2026-12-07T17:55:38.000Z",
+      "alsoInRepo": null
+    },
+    {
+      "path": "./releases/0.1.0-36294977/surface.json",
+      "sha256": "dffdc13ccd57923c6e78926634efd1d11e2e1718df705b02c8ef6622d8d3a224",
+      "kind": "added",
+      "bytes": 1367,
+      "hostMtime": "2026-12-07T17:55:38.000Z",
+      "alsoInRepo": null
+    },
+    {
+      "path": "./releases/0.1.0-373ff892/impl/amap.mjs",
+      "sha256": "7bd381af0df57293ef7236817cbf0b0f017bc2c531f1e26af700731faeff398d",
+      "kind": "added",
+      "bytes": 23897,
+      "hostMtime": "2026-12-19T16:46:33.000Z",
+      "alsoInRepo": "lab/release-files/v-map-overseas-1220/v-map/releases/0.1.0-373ff892/impl/amap.mjs"
+    },
+    {
+      "path": "./releases/0.1.0-373ff892/impl/card-tool.mjs",
+      "sha256": "b8cb012080fcdeb58d08b98b21d1e57923ea7c45ec92b64a3e63d788d6157cc1",
+      "kind": "added",
+      "bytes": 24620,
+      "hostMtime": "2026-12-19T16:46:33.000Z",
+      "alsoInRepo": "lab/release-files/v-map-overseas-1220/v-map/releases/0.1.0-373ff892/impl/card-tool.mjs"
+    },
+    {
+      "path": "./releases/0.1.0-373ff892/impl/cards.mjs",
+      "sha256": "77b90c3a1b995b64a87bede5377614fd5de3cb44018711d1532fbd8cb15451b6",
+      "kind": "added",
+      "bytes": 10178,
+      "hostMtime": "2026-12-19T16:46:33.000Z",
+      "alsoInRepo": "lab/release-files/v-map-overseas-1220/v-map/releases/0.1.0-373ff892/impl/cards.mjs"
+    },
+    {
+      "path": "./releases/0.1.0-373ff892/impl/feishu.mjs",
+      "sha256": "20671c3b714f8fc063de3202a8f090acff349c61ed2f915084d63e2319c785d3",
+      "kind": "added",
+      "bytes": 4175,
+      "hostMtime": "2026-12-19T16:46:33.000Z",
+      "alsoInRepo": "lab/release-files/v-map-overseas-1220/v-map/releases/0.1.0-373ff892/impl/feishu.mjs"
+    },
+    {
+      "path": "./releases/0.1.0-373ff892/impl/google.mjs",
+      "sha256": "9c9ebb49fdd24ae1ff36760696a8862e1d21869c7237a58a7ecf974c4f8dd24e",
+      "kind": "added",
+      "bytes": 17665,
+      "hostMtime": "2026-12-19T16:46:33.000Z",
+      "alsoInRepo": "lab/release-files/v-map-overseas-1220/v-map/releases/0.1.0-373ff892/impl/google.mjs"
+    },
+    {
+      "path": "./releases/0.1.0-373ff892/impl/impl.mjs",
+      "sha256": "a434323f345c838f492550aa3b1e4935655141a78f491330039bfc3fe6718b33",
+      "kind": "added",
+      "bytes": 16673,
+      "hostMtime": "2026-12-19T16:46:33.000Z",
+      "alsoInRepo": "lab/release-files/v-map-overseas-1220/v-map/releases/0.1.0-373ff892/impl/impl.mjs"
+    },
+    {
+      "path": "./releases/0.1.0-373ff892/impl/mainland.mjs",
+      "sha256": "8d0b904fb674cd743f8ef2338a9277768bfbd8e2a49d1693f53bec42709f9a66",
+      "kind": "added",
+      "bytes": 8079,
+      "hostMtime": "2026-12-19T16:46:33.000Z",
+      "alsoInRepo": "lab/release-files/v-map-overseas-1220/v-map/releases/0.1.0-373ff892/impl/mainland.mjs"
+    },
+    {
+      "path": "./releases/0.1.0-373ff892/impl/providers.mjs",
+      "sha256": "8a526a8166666e07900e7a64596539b0a6a003f22239837eaae5f973501e6519",
+      "kind": "added",
+      "bytes": 5120,
+      "hostMtime": "2026-12-19T16:46:33.000Z",
+      "alsoInRepo": "lab/release-files/v-map-overseas-1220/v-map/releases/0.1.0-373ff892/impl/providers.mjs"
+    },
+    {
+      "path": "./releases/0.1.0-373ff892/impl/relay.mjs",
+      "sha256": "cbe99e80c45490e10f3ecb8410441e6d27a505b8814faa4dadf62cda7dc4685a",
+      "kind": "added",
+      "bytes": 10728,
+      "hostMtime": "2026-12-19T16:46:33.000Z",
+      "alsoInRepo": "lab/release-files/v-map-overseas-1220/v-map/releases/0.1.0-373ff892/impl/relay.mjs"
+    },
+    {
+      "path": "./releases/0.1.0-373ff892/manifest.json",
+      "sha256": "85b14e40235684206d1e05dd57e12423b392084f4b5b2c35ea31daed97131729",
+      "kind": "added",
+      "bytes": 956,
+      "hostMtime": "2026-12-19T16:46:33.000Z",
+      "alsoInRepo": "lab/release-files/v-map-overseas-1220/v-map/releases/0.1.0-373ff892/manifest.json"
+    },
+    {
+      "path": "./releases/0.1.0-373ff892/surface.json",
+      "sha256": "5929eecd3b0e9c4e4f27672b3303e50ddd7816ccf7d7360c3ba362c8daec40a0",
+      "kind": "added",
+      "bytes": 1388,
+      "hostMtime": "2026-12-19T16:46:33.000Z",
+      "alsoInRepo": "lab/release-files/v-map-overseas-1220/v-map/releases/0.1.0-373ff892/surface.json"
+    }
+  ],
+  "residue": []
+}
