@@ -184,7 +184,7 @@ function operationSnapshot(operation) {
   };
 }
 
-function acquireSharedPool(options, workerConfigPath) {
+function acquireSharedPool(options, workerConfigPath, mode) {
   const shared = acquireWorkerRuntime(SHARED_POOL_KEY, () => {
     const runtime = {
       pool: new WorkerPool({
@@ -241,7 +241,7 @@ function acquireSharedPool(options, workerConfigPath) {
       ? readWorkerConfigSnapshot(workerConfigPath)
       : undefined;
     return runtime;
-  });
+  }, mode);
   if (!shared.harnessEventParity) {
     shared.harnessEventParity = {
       observedCallbacks: new Set(),
@@ -604,7 +604,7 @@ const plugin = {
         const previousGeneration = sharedPool.generation;
         const runtime = await rollWorkerRuntime(
           SHARED_POOL_KEY,
-          () => acquireSharedPool(poolOptions, workerConfigPath),
+          (mode) => acquireSharedPool(poolOptions, workerConfigPath, mode),
           bindPoolRuntime,
         );
         api.logger.info(

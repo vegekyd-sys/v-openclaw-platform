@@ -174,11 +174,11 @@ test("a shutdown drain without a successor rejects what nobody can run", async (
 function serviceFixture(extra = {}) {
   const key = Symbol("worker-generations-test");
   const generations = [];
-  const acquire = () => lifecycle.acquireWorkerRuntime(key, () => {
+  const acquire = (mode) => lifecycle.acquireWorkerRuntime(key, () => {
     const runtime = { pool: makePool(extra) };
     generations.push(runtime);
     return runtime;
-  });
+  }, mode);
   let bound;
   const bind = (runtime) => { bound = runtime; };
   const register = () => {
