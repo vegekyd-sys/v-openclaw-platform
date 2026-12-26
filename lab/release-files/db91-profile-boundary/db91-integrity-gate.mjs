@@ -14,25 +14,41 @@ const stats = {full: 0, reused: 0, restored: 0, failed: 0, published: 0};
 const connectionFiles = new WeakMap();
 export function getIntegrityGateStats() {return {pid: process.pid, ...stats};}
 
-function configuration(env = process.env) {
-  const epoch = env.OPENCLAW_DB91_INTEGRITY_EPOCH;
-  const directory = env.OPENCLAW_DB91_INTEGRITY_DIR;
-  if (!epoch && !directory) return null;
-  if (!/^[a-f0-9-]{32,64}$/.test(epoch ?? '') || !directory || !path.isAbsolute(directory)) throw new Error('Invalid DB91 integrity gate configuration');
-  // A CLI child can switch profiles while retaining its parent's epoch and
-  // directory. Refuse the mismatch before reading or revoking any proof.
+// Check inherited profile paths before bootstrap can replace the epoch or
+// create a new lifecycle, and again at the CLI receipt boundary.
+export function assertDb91Profile(env) {
   const root = env.OPENCLAW_DB91_INTEGRITY_STATE_ROOT;
   const state = env.OPENCLAW_STATE_DIR;
+  const epoch = env.OPENCLAW_DB91_INTEGRITY_EPOCH;
+  const directory = env.OPENCLAW_DB91_INTEGRITY_DIR;
+  if (root && state && path.resolve(state) !== path.resolve(root)) {
+    throw new Error("DB91 integrity lifecycle does not match the selected state directory");
+  }
+  if (!epoch && !directory) {
+    return null;
+  }
+  if (!epoch || !/^[a-f0-9-]{32,64}$/.test(epoch) || !directory || !path.isAbsolute(directory)) {
+    throw new Error("Invalid DB91 integrity gate configuration");
+  }
+  const selected = root || state;
   if (
     path.basename(directory) !== epoch ||
-    (root && path.resolve(root, ".db91-integrity", epoch) !== directory) ||
-    (state && path.resolve(state, ".db91-integrity", epoch) !== directory)
+    (selected && path.resolve(selected, ".db91-integrity", epoch) !== directory)
   ) {
     throw new Error("DB91 integrity lifecycle does not match the selected state directory");
   }
+  return { epoch, directory };
+}
+
+function configuration(env = process.env) {
+  const profile = assertDb91Profile(env);
+  if (!profile) {
+    return null;
+  }
+  const { directory } = profile;
   const stat = fs.lstatSync(directory);
   if (!stat.isDirectory() || stat.isSymbolicLink() || fs.realpathSync(directory) !== directory || (stat.mode & 0o077) || (process.getuid && stat.uid !== process.getuid())) throw new Error('DB91 integrity directory must be private, owned, and nonsymlinked');
-  return {epoch, directory};
+  return profile;
 }
 
 function paths(cfg, filename) {
