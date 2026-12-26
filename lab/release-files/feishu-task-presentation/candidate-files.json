@@ -46,7 +46,7 @@
       "source": "lab/release-files/feishu-task-presentation/session-task-lifecycle.mjs",
       "target": "openclaw/dist/session-task-lifecycle.mjs",
       "before": null,
-      "sha256": "ee510a91a78db739adfbf8af3343d924bb09e60188ce01bf6d3cdb20534d51f6"
+      "sha256": "6623cd8261dbaf8896f224cac38e0ff595336499de2c5a38d2d46fc828978bb5"
     },
     {
       "source": "lab/release-files/feishu-task-presentation/v-feishu-task-presentation-runtime.mjs",
