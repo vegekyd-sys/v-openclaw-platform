@@ -1,5 +1,7 @@
 {
-  "tests": ["lab/db91-bounded-admission.test.mjs"],
+  "tests": [
+    "lab/db91-bounded-admission.test.mjs"
+  ],
   "support": [
     "lab/release-files/db91-bounded-admission/db91-integrity-bootstrap.mjs",
     "lab/release-files/db91-bounded-admission/db91-restart-carry.mjs",
@@ -11,5 +13,13 @@
     "lab/release-files/db91-lifecycle-proof/db91-integrity-gate.mjs",
     "experiments/db91-integrity-gate/fixture-verify-worker.mjs"
   ],
-  "timeoutSeconds": 600
+  "timeoutSeconds": 600,
+  "files": [
+    {
+      "source": "lab/release-files/db91-profile-boundary/db91-integrity-gate.mjs",
+      "target": "openclaw/dist/db91-integrity-gate.mjs",
+      "before": "b88ee9bb29d415f3ddda52c10f8db16a81d63160f0dd2bbebaf846a757246529"
+    }
+  ],
+  "user": "lab-db91-parity"
 }

@@ -36,6 +36,10 @@ function makeDist(source) {
   return dist;
 }
 const dist = makeDist(release);
+const candidate = process.env.VLAB_CANDIDATE_RUNTIME;
+const gateSource = candidate ? path.join(candidate, 'openclaw/dist/db91-integrity-gate.mjs')
+  : path.join(here, 'release-files/db91-profile-boundary/db91-integrity-gate.mjs');
+fs.copyFileSync(gateSource, path.join(dist, 'db91-integrity-gate.mjs'));
 const prodDist = makeDist(production);
 const gate = await import(pathToFileURL(path.join(dist, 'db91-integrity-gate.mjs')).href);
 const carry = await import(pathToFileURL(path.join(dist, 'db91-restart-carry.mjs')).href);
@@ -55,7 +59,7 @@ function state(t, {rows = 1} = {}) {
   fs.writeFileSync(config, JSON.stringify({agents: {entries: {makaron: {agentDir: path.dirname(file)}}}}));
   const counter = path.join(root, 'full-checks.log');
   // The fixture database is tiny; treat it as large unless a test sets the threshold.
-  const env = {OPENCLAW_DB91_INTEGRITY_ENABLE: '1', OPENCLAW_DB91_INTEGRITY_STATE_ROOT: root, OPENCLAW_CONFIG_PATH: config, DB91_TEST_COUNTER_FILE: counter, OPENCLAW_DB91_CRASH_ADMISSION_MIN_BYTES: '0'};
+  const env = {OPENCLAW_STATE_DIR: root, OPENCLAW_DB91_INTEGRITY_ENABLE: '1', OPENCLAW_DB91_INTEGRITY_STATE_ROOT: root, OPENCLAW_CONFIG_PATH: config, DB91_TEST_COUNTER_FILE: counter, OPENCLAW_DB91_CRASH_ADMISSION_MIN_BYTES: '0'};
   const base = path.join(root, '.db91-integrity');
   t.after(() => fs.rmSync(root, {recursive: true, force: true}));
   return {root, file, env, base, counter, checks: () => (fs.existsSync(counter) ? fs.readFileSync(counter, 'utf8').trim().split('\n').filter(Boolean).length : 0)};
@@ -268,4 +272,50 @@ ltest('clean restarts carry as before and a first boot checks in full', (t) => {
   assert.doesNotMatch(b.stderr, /bounded crash admission/);
   assert.equal(receiptOf(s, b).provisional, undefined);
   assert.equal(s.checks(), 1);
+});
+
+// A CLI invoked by a Gateway can inherit its lifecycle even after selecting
+// a disposable state root. Only the owning profile may change the fence.
+test('profile CLI cannot revoke the parent or publish a foreign receipt', (t) => {
+  const parent = state(t);
+  const profile = state(t);
+  const epoch = '00000000-0000-4000-8000-000000000001';
+  const directory = path.join(parent.base, epoch);
+  fs.mkdirSync(directory, { recursive: true, mode: 0o700 });
+  const env = { ...parent.env, OPENCLAW_STATE_DIR: parent.root,
+    OPENCLAW_DB91_INTEGRITY_EPOCH: epoch, OPENCLAW_DB91_INTEGRITY_DIR: directory };
+  const parentDb = new DatabaseSync(parent.file);
+  t.after(() => parentDb.close());
+  const ticket = gate.beginVerification(parentDb, parent.file, 'makaron', { env });
+  gate.recordSuccessfulVerification(parentDb, parent.file, 'makaron', { env, ticket });
+  gate.rememberConnection(parentDb, parent.file, { env });
+  const snapshot = () => fs.readdirSync(directory).sort().map(name => [name, HASH(fs.readFileSync(path.join(directory, name)))]);
+  const before = snapshot();
+  assert.equal(before.length, 1);
+  const script = `
+    const gate = await import(${JSON.stringify(pathToFileURL(path.join(dist, 'db91-integrity-gate.mjs')).href)});
+    gate.invalidateAllVerifications({reason: 'exclusive-maintenance'});`;
+  const foreign = {...env, ...profile.env, OPENCLAW_STATE_DIR: profile.root};
+  // A legitimate proof for the other database must stay in its own lifecycle.
+  const profileDir = path.join(profile.base, epoch);
+  fs.mkdirSync(profileDir, { recursive: true, mode: 0o700 });
+  const isolated = {env: {...foreign, OPENCLAW_DB91_INTEGRITY_DIR: profileDir}};
+  const profileDb = new DatabaseSync(profile.file);
+  t.after(() => profileDb.close());
+  const profileTicket = gate.beginVerification(profileDb, profile.file, 'makaron', isolated);
+  const proof = gate.finishVerification(profileDb, profile.file, 'makaron', {...isolated, ticket: profileTicket});
+  assert.equal(gate.publishVerificationProof(proof, profile.file, isolated), true);
+  const child = spawnSync(process.execPath, ['--input-type=module', '-e', script], {env: foreign, encoding: 'utf8'});
+  assert.equal(child.status, 1);
+  assert.match(child.stderr, /DB91 integrity lifecycle does not match/);
+  for (const override of [profile.env, {OPENCLAW_STATE_DIR: profile.root}, foreign,
+    {OPENCLAW_DB91_INTEGRITY_EPOCH: epoch.replace(/1$/, '2')}]) {
+    const options = {env: {...env, ...override}};
+    assert.throws(() => gate.invalidateVerification(parent.file, options), /lifecycle does not match/);
+    assert.throws(() => gate.publishVerificationProof(proof, profile.file, options), /lifecycle does not match/);
+  }
+  assert.deepEqual(snapshot(), before);
+  gate.assertConnectionUsable(parentDb, parent.file, {env});
+  gate.invalidateAllVerifications({env, reason: 'exclusive-maintenance'});
+  assert.throws(() => gate.assertConnectionUsable(parentDb, parent.file, {env}), /revoked/);
 });
