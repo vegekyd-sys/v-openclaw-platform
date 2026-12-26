@@ -1051,8 +1051,9 @@
     {
       "layer": "core",
       "path": "session-task-lifecycle.mjs",
-      "sha256": "ee510a91a78db739adfbf8af3343d924bb09e60188ce01bf6d3cdb20534d51f6",
-      "source": "pending:backlog-20261029"
+      "sha256": "6623cd8261dbaf8896f224cac38e0ff595336499de2c5a38d2d46fc828978bb5",
+      "source": "platform:lab/session-task-lifecycle.mjs",
+      "note": "Platform module delivered verbatim by #858 at 618647b9. Resolve the admitted voice task through the bound Feishu session and keep the selected profile through retries. V release voice-session-model-20261226."
     },
     {
       "layer": "core",
