@@ -926,6 +926,13 @@
     },
     {
       "layer": "core",
+      "path": "server-reload-handlers-DblQx0j4.js",
+      "sha256": "86cfcf6d9d1c4853903bdcc5dd49f9bdf9b5489b010a614cea70864216f390c1",
+      "source": "versa:f5718340c422c13813a6c34b50e7ab70585aeeaa",
+      "note": "gateway-reload-prestop candidate only. Rebuilt the three reload hunks from the tested versa commit on 9.1 e566fd2554eb, keeping the config realpath fix and all imports. Source must land on versa/main before this artifact can ship."
+    },
+    {
+      "layer": "core",
       "path": "server-session-key-ZtX3Ble7.js",
       "sha256": "6310b72b4fe21d37e7e137ec33f29497519c12fef8a3fc3661ced869654cf021",
       "source": "pending:backlog-20261029"
