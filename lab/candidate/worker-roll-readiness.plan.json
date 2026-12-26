@@ -1,0 +1,18 @@
+{
+  "tests": [
+    "tests/worker-roll-readiness.test.mjs"
+  ],
+  "user": "lab-db91-parity",
+  "files": [
+    {
+      "source": "lab/release-files/worker-roll-readiness/worker-runtime-lifecycle.mjs",
+      "target": "production-worker/worker-runtime-lifecycle.mjs",
+      "before": "5e29a54b57eccbe80088871b2e3832a7d901eb2a0fe5f97bb73b5274cf3194f7"
+    },
+    {
+      "source": "lab/release-files/worker-roll-readiness/index.mjs",
+      "target": "production-worker/index.mjs",
+      "before": "96e78ff9182f8f233d827bc01ed623bdb2c6b022eb2d707edf9ed5034553717c"
+    }
+  ]
+}
