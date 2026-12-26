@@ -246,6 +246,11 @@ def wait_ready(timeout_s, start_restarts, stopped=None):
         if state in ("failed", "inactive") and (seen_start or time.monotonic() >= queued_until):
             return False, "unit %s" % state
         seen_start = seen_start or state in ("activating", "active")
+        # A stopped systemd unit may retain the previous invocation's NRestarts.
+        # Manual start resets it to zero. Use that observed reset for both crash
+        # detection and Feishu gap eligibility, never an unknown counter.
+        if restarts == "0" and start_restarts.isdigit():
+            start_restarts = "0"
         if restarts.isdigit() and start_restarts.isdigit() and int(restarts) > int(start_restarts):
             return False, "systemd restarted the unit (NRestarts %s -> %s)" % (start_restarts, restarts)
         current = unit_prop("InvocationID")

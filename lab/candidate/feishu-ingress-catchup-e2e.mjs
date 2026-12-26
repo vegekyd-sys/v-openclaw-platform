@@ -63,9 +63,10 @@ const original = fs.readFileSync(monitorFile);
 const gapTest = PHASE === "gap";
 const receipt = path.join(stateDir, "v-self-restart-feishu.json");
 if (gapTest) {
-  assert.equal(sha256(original),"e59c83c165a3a363ad08a8db101a9ecfdf9da2e1be688b67e2923d9b5633ec3d");
+  assert.equal(sha256(original),"9e3ef844912b47e5b5bcb2b89b2ef790ebf877be9d4c9733928999358f5fd63c");
   const built = fs.readFileSync(new URL("../release-files/feishu-restart-gap/monitor.account-WFdlCDhR.js",import.meta.url),"utf8");
   evidence.built = sha256(built);
+  assert.equal(evidence.built, sha256(original), "expected deployed #825 monitor");
   // Only redirect the root receipt into the disposable candidate state.
   fs.writeFileSync(monitorFile,built.replace("/run/v-self-restart-feishu.json",receipt));
 } else {
@@ -633,9 +634,15 @@ async function scenarioGap() {
   await bootGateway("no post-start push");
   const producer = spawnSync("python3", ["-c", `
 import runpy,sys
-publish=runpy.run_path("scripts/v-self-restart.py")["publish_feishu_gap"]
-publish.__globals__["FEISHU_RECEIPT"]=sys.argv[1]
-publish(sys.argv[2],int(sys.argv[3]),sys.argv[4])
+from unittest.mock import patch
+wait=runpy.run_path("scripts/v-self-restart.py")["wait_ready"]
+# Reproduce a manual start after one automatic restart of the old Gateway.
+# Keep the real producer, substituting only the unit observations and receipt path.
+with patch.dict(wait.__globals__, FEISHU_RECEIPT=sys.argv[1],
+                unit_active=lambda: "active",
+                unit_prop=lambda name: {"InvocationID":sys.argv[2],"NRestarts":"0"}[name],
+                journal_since_invocation=lambda _: sys.argv[4]+"\\n[gateway] ready"):
+    assert wait(5,"1",int(sys.argv[3])) == (True,"ready")
 `, receipt,env.INVOCATION_ID,String(stopped),new Date(connecting).toISOString()+" [feishu] feishu[default]: starting WebSocket connection..."],{encoding:"utf8"});
   assert.equal(producer.status,0,producer.stderr);
   assert(fs.existsSync(receipt));
