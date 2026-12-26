@@ -1,0 +1,15 @@
+{
+  "rev": "0.1.0-373ff892",
+  "files": {
+    "impl/amap.mjs": "7bd381af0df57293ef7236817cbf0b0f017bc2c531f1e26af700731faeff398d",
+    "impl/card-tool.mjs": "b8cb012080fcdeb58d08b98b21d1e57923ea7c45ec92b64a3e63d788d6157cc1",
+    "impl/cards.mjs": "77b90c3a1b995b64a87bede5377614fd5de3cb44018711d1532fbd8cb15451b6",
+    "impl/feishu.mjs": "20671c3b714f8fc063de3202a8f090acff349c61ed2f915084d63e2319c785d3",
+    "impl/google.mjs": "9c9ebb49fdd24ae1ff36760696a8862e1d21869c7237a58a7ecf974c4f8dd24e",
+    "impl/impl.mjs": "a434323f345c838f492550aa3b1e4935655141a78f491330039bfc3fe6718b33",
+    "impl/mainland.mjs": "8d0b904fb674cd743f8ef2338a9277768bfbd8e2a49d1693f53bec42709f9a66",
+    "impl/providers.mjs": "8a526a8166666e07900e7a64596539b0a6a003f22239837eaae5f973501e6519",
+    "impl/relay.mjs": "cbe99e80c45490e10f3ecb8410441e6d27a505b8814faa4dadf62cda7dc4685a",
+    "surface.json": "5929eecd3b0e9c4e4f27672b3303e50ddd7816ccf7d7360c3ba362c8daec40a0"
+  }
+}
