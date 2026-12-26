@@ -1,0 +1,28 @@
+[Unit]
+Description=Nightly incremental backup of V's data disk to COS (restic)
+Documentation=file:/opt/v-storage/backup.py
+After=network-online.target
+Wants=network-online.target
+RequiresMountsFor=/srv/openclaw-data/disk1
+
+[Service]
+Type=oneshot
+# TENCENTCLOUD_SECRET_ID/KEY: the Gateway's account (QcloudCOSFullAccess). backup.py hands
+# them to restic as AWS_* in its environment, never on a command line.
+EnvironmentFile=/home/openclaw/.openclaw/gateway.systemd.env
+StateDirectory=v-data-backup
+StateDirectoryMode=0700
+UMask=0077
+ExecStart=/usr/bin/python3 /opt/v-storage/backup.py
+Nice=19
+# Both disks use the `none` scheduler, so IO classes do nothing there; the real limit is
+# restic's --limit-upload (policy backup.limit_upload_mb_s) and the night-time slot.
+IOSchedulingClass=best-effort
+IOSchedulingPriority=7
+CPUWeight=20
+CPUQuota=200%
+MemoryHigh=2G
+MemoryMax=4G
+# The first full run (~600 GB at 40 MB/s) takes ~4-5 h; later runs ~15-30 min.
+# backup.py stops itself at policy backup.max_seconds (7 h).
+TimeoutStartSec=8h
