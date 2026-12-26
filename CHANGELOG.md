@@ -9,6 +9,15 @@
 
 流程见 `docs/vlab-v-sync-flow.md`。
 
+## voice-session-model-20261226
+
+电话里的新后台任务会读取绑定飞书会话的模型和推理设置。群切到 Ultra 后，下一单使用 Fireworks Nexus。已开始的任务和重试保留接单时的选择。清除会话选择后，新任务恢复默认模型。
+
+- 平台 #858，VLab 版本 `voice-session-model-1226-v2`。集成提交 `9bc7cbfc` 与远端 dev `618647b9` 的文件树一致。复用现有 Voice 任务、Session Relay 续跑和权限检查。
+- 与 Voice `04e75824` 在共享 VLab 验证六单。首单执行中切换会话模型，三单依次使用 Astra、VDS、Astra，第二单读回上一单结果。另验取消工具进程、挂断续跑、恢复默认和结果展示。前台语音为测试替身。
+- 对比上一版 `feishu-restart-20261225` 的 11 份运行清单，仅以下文件变化。
+- `core` session-task-lifecycle.mjs  ee510a91 → 6623cd82
+
 ## feishu-restart-20261225
 
 计划重启前按本次 Gateway 的分发和完成回执判断忙闲。重启后，飞书根据有效停机凭证、近期会话记录和当前权限，尝试补收符合条件的私聊及群聊文本，并对迟到推送去重。保留 #851 对合并转发的身份检查。
