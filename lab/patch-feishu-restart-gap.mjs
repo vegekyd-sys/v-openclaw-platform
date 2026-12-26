@@ -10,15 +10,14 @@ const file = path.resolve(root, "extensions/feishu/src/ingress-catchup.ts");
 const { transformSync } = createRequire(file)("esbuild");
 const source = fs.readFileSync(file,"utf8");
 const {code} = transformSync(source.slice(source.indexOf("export const feishuIngressCatchupEnabled")).replaceAll("export ", ""), {loader:"ts",target:"node22"});
-const tag = "// v-feishu-ingress-catchup-v1";
+const tag = "// v-feishu-restart-gap-v1";
 const end = "// v-feishu-inter-session-bridge-v1";
 const orig = fs.readFileSync(before,"utf8");
-assert.equal(createHash("sha256").update(orig).digest("hex"),"e59c83c165a3a363ad08a8db101a9ecfdf9da2e1be688b67e2923d9b5633ec3d", "require owner-grant-1224 monitor");
-assert.equal(orig.split(tag).length,3);
+assert.equal(createHash("sha256").update(orig).digest("hex"),"9e3ef844912b47e5b5bcb2b89b2ef790ebf877be9d4c9733928999358f5fd63c", "require deployed #825 monitor");
+assert.equal(orig.split(tag).length,2);
 assert.equal(orig.split(end).length,2);
-assert(!orig.includes("v-feishu-restart-gap-v1"));
 const region = orig.slice(orig.indexOf(tag),orig.indexOf(end));
-assert(region.startsWith(tag) && region.includes("function createVFeishuIngressCatchup("));
+assert(region.startsWith(tag) && region.includes("function createFeishuIngressCatchup("));
 const body = `// v-feishu-restart-gap-v1
 const { feishuIngressCatchups: vFeishuIngressCatchups, createFeishuIngressCatchup: createVFeishuIngressCatchup, enabled: VFEISHU_INGRESS_CATCHUP_ENABLED } = (() => {
 ${code}

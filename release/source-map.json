@@ -2409,6 +2409,13 @@
       "note": "feishu-restart-gap-v1: rebuild #825 from owner-grant-1224 e59c83c165a3 (#851, openclaw-versa#14). lab/patch-feishu-restart-gap.mjs replaces only the #415 catch-up module with openclaw-versa#7. Preserves merged-forward identity checks and prior Feishu delivery changes."
     },
     {
+      "layer": "feishu",
+      "path": "dist/monitor.account-WFdlCDhR.js",
+      "sha256": "1bef9457abb34b82aee17b56061b2c832a23eaa8b5aa86571d7c54189ced4b31",
+      "source": "versa:c304a2536f2aadb6c4e4449fbcb4a43388b64b1a",
+      "note": "Recheck late planned restart receipts within their original lifetime. Built by lab/patch-feishu-restart-gap.mjs from deployed #825 (9e3ef844912b)."
+    },
+    {
       "layer": "core",
       "path": "cli-live-session-registry-Bux1JHPe.js",
       "sha256": "83fe2b9f43ec2d5f98e95fe00db477e4f6a22e9f94e2ab5fed12cf2b301c9a98",

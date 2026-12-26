@@ -1,0 +1,17 @@
+{
+  "support": [
+    "lab/candidate/feishu-ingress-catchup-e2e.mjs",
+    "lab/patch-feishu-ingress-catchup.mjs",
+    "lab/release-files/feishu-receipt-recheck/monitor.account-WFdlCDhR.js",
+    "scripts/v-self-restart.py",
+    "lab/candidate/feishu-no-live.cjs"
+  ],
+  "command": [
+    "/bin/sh",
+    "-ec",
+    "home=\"$VLAB_CANDIDATE_DATA/loopback\"; exec /usr/bin/env -i PATH=/opt/vlab/node-v22.23.1-linux-x64/bin:/usr/bin:/bin HOME=\"$home\" VLAB_CANDIDATE_DATA=\"$VLAB_CANDIDATE_DATA\" VLAB_CANDIDATE_RUNTIME=\"$VLAB_CANDIDATE_RUNTIME\" OPENCLAW_HOME=\"$home\" OPENCLAW_STATE_DIR=\"$home/state\" OPENCLAW_CONFIG_PATH=\"$home/state/openclaw.json\" OPENCLAW_DB91_INTEGRITY_ENABLE=1 OPENCLAW_DB91_INTEGRITY_STATE_ROOT=\"$home/state\" OPENCLAW_DISABLE_BONJOUR=1 FT_PHASE=late-gap /opt/vlab/node-v22.23.1-linux-x64/bin/node lab/candidate/feishu-ingress-catchup-e2e.mjs"
+  ],
+  "timeoutSeconds": 580,
+  "user": "lab-db91-parity",
+  "databases": []
+}
