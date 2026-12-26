@@ -28,6 +28,7 @@ import os from 'node:os';
 import path from 'node:path';
 import readline from 'node:readline';
 import { fitToolDeclarations, manualNote, MANUAL_DIR_NAME, startMcpProxy, TOOL_BUDGET } from './mcp-proxy.js';
+import { buildCatchUp, createMcpClient, HISTORY_CATCHUP, openClawServer } from './history.js';
 
 export const AGENT_NAME = 'v';
 export const EFFORTS = ['low', 'medium', 'high', 'xhigh'];
@@ -908,6 +909,21 @@ function spawnSession(session, { command, argv, env, runDir }) {
   child.on('error', (error) => session.finish(error.message));
 }
 
+/** The catch-up block for this turn ('' when agy has seen everything, or the read failed). */
+async function historyCatchUp(session, { config, hostArgs, fetchImpl, prompt, resumed }) {
+  if (config.historyCatchUp === false || !hostArgs.mcpConfig) return '';
+  const settings = { ...HISTORY_CATCHUP, ...(config.historyCatchUp && typeof config.historyCatchUp === 'object' ? config.historyCatchUp : {}) };
+  let server;
+  try { server = openClawServer(JSON.parse(fs.readFileSync(hostArgs.mcpConfig, 'utf8'))); } catch {}
+  if (!server) return '';
+  // One MCP session per live process; a new one when the host hands a different endpoint or token.
+  const key = JSON.stringify([server.url ?? server.serverUrl, server.headers ?? {}]);
+  if (session.historyClientKey !== key) { session.historyClient = createMcpClient(server, fetchImpl); session.historyClientKey = key; }
+  const { block, stats } = await buildCatchUp({ client: session.historyClient, resumed, prompt, config: settings });
+  process.stderr.write(`[v-antigravity] history catch-up: mode=${stats.mode} window=${stats.window} found=${stats.found ? 'yes' : 'no'} messages=${stats.messages} chars=${stats.chars} ms=${stats.ms}${stats.skipped ? ` skipped=${stats.skipped}` : ''}${stats.error ? ` error=${stats.error}` : ''}\n`);
+  return block;
+}
+
 /** OpenClaw plugin execution entry (prepareExecution().execute). */
 export function createAntigravityExecutor(config = {}, deps = {}) {
   const fetchImpl = deps.fetchImpl ?? fetch;
@@ -963,11 +979,15 @@ export function createAntigravityExecutor(config = {}, deps = {}) {
         process.stderr.write(`[v-antigravity] process start: reason=${why || 'new'} resume=${conversation ? 'yes' : 'no'} opened=${turn.timing.opened} model=${accountModel(model, effort)} transport=acp\n`);
       }
       if (session.closed) throw new Error('Antigravity live session closed before the prompt was sent.');
+      // What of the OpenClaw conversation agy has not seen (other models' turns since
+      // /neon's last reply, or the tail for a new agy conversation); see history.js.
+      const catchUp = await historyCatchUp(session, { config, hostArgs, fetchImpl, prompt, resumed: !fresh || turn.timing.opened === 'resume' });
+      if (session.closed) throw new Error('Antigravity live session closed before the prompt was sent.');
       // Tell the host the conversation id first (a resumed one included).
       yield* turn.translator.init(session.conversationId);
       session.lastEventAt = Date.now();
       turn.promptSent = true;
-      sendPrompt(session, turn, prompt);
+      sendPrompt(session, turn, catchUp ? `${catchUp}\n\n${prompt}` : prompt);
       for (const text of turn.heldSteers.splice(0)) sendPrompt(session, turn, text);
       turn.timing.written = Date.now();
       stopLiveness = startLiveness(session, turn, { ...(deps.readRchar ? { readRchar: deps.readRchar } : {}), ...(config.liveness ?? {}) });
