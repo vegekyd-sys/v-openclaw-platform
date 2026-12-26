@@ -6,25 +6,19 @@
 // Stopping a service only stops admission; the new generation starts at once
 // and takes over unassigned turns, while runs already in the old Workers finish
 // there. WorkerPool.close() stays the hard stop.
-export function acquireWorkerRuntime(key, createRuntime, { staged = false } = {}) {
+export function acquireWorkerRuntime(key, createRuntime) {
   const previous = globalThis[key];
-  if (!staged && previous && !previous.pool.closing) return previous;
+  if (previous && !previous.pool.closing) return previous;
   const runtime = createRuntime();
   runtime.generation = (previous?.generation ?? 0) + 1;
   runtime.pool.generation = runtime.generation;
-  // A roll builds a private generation. Registration and admission still see
-  // the current one until all minimum Workers have acknowledged readiness.
-  if (!staged) publishRuntime(key, runtime, previous);
-  return runtime;
-}
-
-function publishRuntime(key, runtime, previous) {
   if (previous) {
     runtime.predecessor = previous;
     runtime.predecessorDrained = Promise.resolve(previous.pool.beginDrain(runtime.pool));
     runtime.predecessorDrained.catch(() => {});
   }
   globalThis[key] = runtime;
+  return runtime;
 }
 
 // Prepared model snapshots can retain a harness registration whose service was
@@ -62,47 +56,15 @@ export async function rollWorkerRuntime(key, acquire, bind) {
     throw new Error("no active worker generation to roll");
   }
   const owner = previous.serviceOwner;
-  // rollInFlight in index.mjs is per registration. Duplicate registrations
-  // share the runtime, so only one may prepare a replacement for this owner.
-  if (previous.pendingRoll) {
-    const active = await previous.pendingRoll.promise;
-    if (globalThis[key] === active && !active.pool.closing) bind(active);
-    return active;
-  }
-  const runtime = acquire({ staged: true });
+  previous.pool.beginDrain();
+  const runtime = acquire();
   if (runtime === previous) throw new Error("worker generation did not change");
-  const roll = { runtime, promise: null };
-  previous.pendingRoll = roll;
-  try {
-    roll.promise = (async () => {
-      try {
-        await runtime.pool.start();
-        if (globalThis[key] !== previous || previous.pool.closing ||
-            previous.serviceOwner !== owner || owner.stopped || runtime.pool.closing) {
-          throw new Error("Worker roll was superseded");
-        }
-        // A child can exit after its ready message while another slot is
-        // still starting. Check the live set as well as the startup promises.
-        const { workers, minWorkers } = runtime.pool.status();
-        if (workers.filter(w => w.ready && !w.retiring).length < minWorkers) {
-          throw new Error("replacement worker generation lost readiness");
-        }
-        // No await between checking the lease and handing off admission.
-        bind(runtime);
-      } catch (error) {
-        await runtime.pool.close();
-        throw error;
-      }
-      runtime.serviceOwner = owner;
-      owner.runtime = runtime;
-      previous.serviceOwner = undefined;
-      publishRuntime(key, runtime, previous);
-      return runtime;
-    })();
-    return await roll.promise;
-  } finally {
-    delete previous.pendingRoll;
-  }
+  runtime.serviceOwner = owner;
+  owner.runtime = runtime;
+  previous.serviceOwner = undefined;
+  bind(runtime);
+  await runtime.pool.start();
+  return runtime;
 }
 
 export function createWorkerRuntimeLifecycle({ acquire, bind }) {
@@ -157,8 +119,6 @@ export function createWorkerRuntimeLifecycle({ acquire, bind }) {
           // Stop admission only; the next generation adopts unassigned turns
           // and admitted runs finish in the Workers that own them.
           runtime.pool.beginDrain();
-          // A private generation must not survive a service stop.
-          if (runtime.pendingRoll) await runtime.pendingRoll.runtime.pool.close();
           await owner.startPromise.catch(() => {});
         } finally {
           if (runtime.serviceOwner === owner) runtime.serviceOwner = undefined;

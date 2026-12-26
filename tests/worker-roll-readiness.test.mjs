@@ -10,7 +10,7 @@ const dir = candidate ? join(candidate, "production-worker") :
   join(root, "release/captured/feishu-restart-20261225.worker/dist");
 const { WorkerPool } = await import(pathToFileURL(join(dir, "worker-pool.mjs")));
 const lifecycle = candidate ? join(dir, "worker-runtime-lifecycle.mjs") :
-  join(root, "lab/release-files/worker-generations/worker-runtime-lifecycle.mjs");
+  join(root, "lab/release-files/worker-roll-readiness/worker-runtime-lifecycle.mjs");
 const { acquireWorkerRuntime, createWorkerRuntimeLifecycle, rollWorkerRuntime,
   resolveWorkerRuntime } = await import(pathToFileURL(lifecycle));
 
@@ -114,7 +114,7 @@ test("lost readiness before cutover leaves the active generation unchanged", asy
 
 test("production registration passes the staged acquisition through the roll callback", () => {
   const index = readFileSync(candidate ? join(dir, "index.mjs") :
-    join(root, "lab/release-files/worker-node-plugin-tools/index.mjs"), "utf8");
+    join(root, "lab/release-files/worker-roll-readiness/index.mjs"), "utf8");
   assert.match(index, /rollWorkerRuntime\(\s*SHARED_POOL_KEY,\s*\(mode\) => acquireSharedPool\(poolOptions, workerConfigPath, mode\)/);
   assert.match(index, /return runtime;\s*\}, mode\);/);
 });
