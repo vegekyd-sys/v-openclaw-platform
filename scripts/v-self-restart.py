@@ -562,16 +562,20 @@ def gateway_endpoint():
     return {"pid": pid, "node": node, "core": core, "port": port}
 
 
-def gateway_query():
+def gateway_query(followups=None):
     """{"workers": ..., "cron": {"jobs": [...]}, "relay": ...} from the running
-    Gateway, read only (self-restart-gateway.mjs). {"error": ...} when it cannot
-    be asked."""
+    Gateway, or only {"activeFollowup": bool} for queued session keys.
+    Read only (self-restart-gateway.mjs). {"error": ...} on failure."""
     ep = gateway_endpoint()
     if not ep:
         return {"error": "Gateway endpoint unknown (unit %s)" % unit_active()}
     try:
-        p = sh([ep["node"], "--no-warnings", helper_path(), "--core", ep["core"], "--port", ep["port"],
-                "--pid", ep["pid"], "--config", CONFIG], timeout=90)
+        args = [ep["node"], "--no-warnings", helper_path(), "--core", ep["core"], "--port", ep["port"],
+                "--pid", ep["pid"], "--config", CONFIG]
+        if followups:
+            p = sh(args + ["--followups", "1"], timeout=15, input_text=json.dumps(followups))
+        else:
+            p = sh(args, timeout=90)
     except subprocess.TimeoutExpired:
         return {"error": "Gateway query timed out"}
     try:
@@ -584,7 +588,7 @@ def dispatch_journal(invocation, since):
     """Bootstrap from this process only, then read overlapping incremental windows."""
     args = ["journalctl", "-u", UNIT, "_SYSTEMD_INVOCATION_ID=" + invocation,
             "--no-pager", "-q", "-o", "short-unix",
-            "--grep", r"dispatching to agent|firsttext-e2e\.1|received message"]
+            "--grep", r"dispatching to agent|firsttext-e2e\.1|received message|queued behind active work"]
     if since:
         args.extend(["--since", "@%d" % int(since)])
     p = sh(args, timeout=60)
@@ -603,6 +607,9 @@ def dispatch_journal(invocation, since):
 
 DISPATCH_RE = re.compile(r"dispatching to agent")
 DISPATCH_SESSION_RE = re.compile(r"dispatching to agent \(session=([^)]+)\)")
+QUEUED_RE = re.compile(r"feishu\[[^\]]+\]: message (om_[A-Za-z0-9_-]+) queued behind active work; lane released,")
+# Same horizon as Feishu's deferred-claim watchdog heartbeat cap.
+FOLLOWUP_WINDOW_S = 2 * 60 * 60
 E2E_RE = re.compile(r"\[firsttext-e2e\.1\] (\{.*\})")
 INBOUND_RE = re.compile(r"received message|dispatching to agent")
 NO_METHOD_RE = re.compile(r"unknown method|method not found|no handler", re.I)
@@ -651,6 +658,8 @@ class DispatchTracker:
         self.pending = {}
         self.seen = set()
         self.receipts = set()
+        self.queued = {}
+        self.followups = {}
         self.invocation = None
         self.last_poll = None
 
@@ -661,6 +670,10 @@ class DispatchTracker:
         self.receipts = {item for item in self.receipts if item[0] >= since}
         for ts, line in journal:
             if ts < since:
+                continue
+            queued = QUEUED_RE.search(line)
+            if queued:
+                self.queued[queued.group(1)] = ts
                 continue
             if DISPATCH_RE.search(line):
                 match = DISPATCH_SESSION_RE.search(line)
@@ -688,7 +701,14 @@ class DispatchTracker:
             matches = [start for start in self.pending
                        if start[1] == key and 0 <= round(start[0] * 1000) - at <= 1000]
             if len(matches) == 1:
-                del self.pending[matches[0]]
+                start = matches[0]
+                requester = self.pending.pop(start)
+                # An ACK closes the dispatcher, but its queued work can later
+                # run outside that dispatcher. Never infer queuing from silence.
+                mid = record.get("inboundMessageId")
+                if (not requester and isinstance(mid, str) and start[0] <= self.queued.get(mid, -1) <= ts
+                        and SESSION_KEY_RE.fullmatch(key) and record.get("origin") != "inter_session"):
+                    self.followups[key] = ts
         return sum(not requester for requester in self.pending.values())
 
 
@@ -781,6 +801,29 @@ def check_idle(rec, tracker):
     if unit_prop("InvocationID") != invocation:
         raise BusyAbort("Gateway changed during dispatch history read")
     reasons, own_active = busy_reasons(rec, query, journal, now_s, tracker, since)
+    # Keep the original journal check after the worker/cron RPC. Only pay
+    # for the narrower live check when this poll would otherwise allow stop.
+    # Bound bootstrap, but don't age out an observed execution mid-wait.
+    if tracker.last_poll is None:
+        tracker.followups = {k: t for k, t in tracker.followups.items() if t >= now_s - FOLLOWUP_WINDOW_S}
+    tracker.queued = {mid: t for mid, t in tracker.queued.items() if t >= now_s - DISPATCH_WINDOW_S}
+    if not reasons and tracker.followups:
+        keys = sorted(tracker.followups, key=tracker.followups.get, reverse=True)
+        result = gateway_query(keys)
+        if unit_prop("InvocationID") != invocation:
+            raise BusyAbort("Gateway changed during follow-up check")
+        if result.get("activeFollowup") is False:
+            # The extra RPC can take seconds. Preserve the inbound quiet
+            # window for messages arriving while it was in progress.
+            tail = dispatch_journal(invocation, now_s)
+            if any(t >= now_s and INBOUND_RE.search(line) for t, line in tail):
+                reasons.append("排队回合检查期间有新消息进来")
+            if unit_prop("InvocationID") != invocation:
+                raise BusyAbort("Gateway changed during final journal check")
+        elif result.get("activeFollowup") is True:
+            reasons.append("飞书排队消息已接管，仍在执行")
+        else:
+            reasons.append("无法确认飞书排队回合是否结束")
     tracker.invocation = invocation
     tracker.last_poll = now_s
     return reasons, {"ownTurnActive": own_active}

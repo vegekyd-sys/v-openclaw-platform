@@ -36,7 +36,7 @@ export class GatewayClient {
 const WORKERS = {minWorkers: 1, pending: 0, workers: [{slot: 0, ready: true, activeCount: 0, queued: 0, active: []}]};
 const CRON = {jobs: [], hasMore: false};
 
-function run(t, answers) {
+function run(t, answers, followups) {
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'v-self-restart-gateway-'));
   t.after(() => fs.rmSync(dir, {recursive: true, force: true}));
   fs.mkdirSync(path.join(dir, 'core', 'dist', 'plugin-sdk'), {recursive: true});
@@ -44,7 +44,8 @@ function run(t, answers) {
   fs.writeFileSync(path.join(dir, 'openclaw.json'), JSON.stringify({gateway: {auth: {token: 'fixture-not-a-secret'}}}));
   const logFile = path.join(dir, 'calls.jsonl');
   const stdout = execFileSync(process.execPath, ['--no-warnings', helper, '--core', path.join(dir, 'core'), '--port', '1',
-    '--pid', '0', '--config', path.join(dir, 'openclaw.json')], {
+    '--pid', '0', '--config', path.join(dir, 'openclaw.json'), ...(followups ? ['--followups', '1'] : [])], {
+    input: followups ? JSON.stringify(followups) : undefined,
     encoding: 'utf8', env: {PATH: process.env.PATH, FAKE_GW_LOG: logFile, FAKE_GW_ANSWERS: JSON.stringify(answers)},
   });
   const calls = fs.readFileSync(logFile, 'utf8').trim().split('\n').map((l) => JSON.parse(l));
@@ -88,4 +89,48 @@ test('malformed counts and items are dropped rather than passed on', (t) => {
   const {out} = run(t, {'vlab.workers.status': WORKERS, 'cron.list': CRON,
     'vrelay.list': {counts: {running: '3', queued: -0.5}, items: [null, {phase: 7, target: {label: 'x'}}]}});
   assert.deepEqual(out.relay, {counts: {}, items: [{phase: null, target: null}, {phase: null, target: null}]});
+});
+
+const key = 'agent:fixture:feishu:group:oc_test';
+function followup(t, holder, info, keys = [key]) {
+  return run(t, {
+    'gateway.restart.preflight': {
+      safe: false, counts: {rootRequests: holder ? 3 : 0, activeTasks: 40},
+      blockers: [{kind: 'task', message: 'session:followup-drain'},
+        ...holder ? [{kind: 'root-request', message: '3 active gateway request(s): ' + holder}] : []],
+    },
+    'chat.history': {sessionInfo: {key, ...info}, messages: ['private text']},
+  }, keys);
+}
+
+test('only a live execution in the queued session blocks, never aggregate work or retained state', t => {
+  for (const holder of ['session:followup-drain', 'rpc:abc, session:followup-drain (2)', 'rpc:abc, +3 more']) {
+    const {out, calls, stdout} = followup(t, holder, {hasActiveRun: true, status: 'running'});
+    assert.deepEqual(out, {activeFollowup: true});
+    assert.deepEqual(calls[0].connect.scopes, ['operator.read']);
+    assert.deepEqual(calls.slice(1), [
+      {method: 'gateway.restart.preflight', params: {}},
+      {method: 'chat.history', params: {agentId: 'fixture', sessionKey: key, limit: 1, maxChars: 1}},
+    ]);
+    assert.ok(!stdout.includes('private text') && !stdout.includes(key));
+    for (const info of [{status: 'running', hasActiveRun: false}, {status: 'queued', hasActiveRun: true}]) {
+      assert.deepEqual(followup(t, holder, info).out, {activeFollowup: false});
+    }
+  }
+  for (const holder of ['', 'nightshift, rpc:foo', 'session:followup-drain-other']) {
+    const {out, calls} = followup(t, holder, {hasActiveRun: true});
+    assert.deepEqual(out, {activeFollowup: false});
+    assert.equal(calls.length, 2);
+  }
+});
+
+test('missing or mismatched activity evidence and excess fan-out are not idle', t => {
+  const holder = 'session:followup-drain';
+  for (const info of [{key: 'other', hasActiveRun: false}, {}]) {
+    assert.ok(followup(t, holder, info).out.error);
+  }
+  assert.ok(run(t, {}, [key]).out.error);
+  const {out, calls} = followup(t, holder, {hasActiveRun: false}, Array(9).fill(key));
+  assert.ok(out.error);
+  assert.equal(calls.filter(c => c.method === 'chat.history').length, 8);
 });

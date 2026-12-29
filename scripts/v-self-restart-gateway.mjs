@@ -6,6 +6,9 @@
 //    "cron":    {"jobs": [{id, name, enabled, kind, runningAtMs, streamStatus}]} | {"error": ...},
 //    "relay":   {"counts": {running, queued, awaiting}, "items": [{phase, target}]} | {"error": ...}}
 //
+// With --followups 1, stdin holds session keys and the only result is
+// {activeFollowup: boolean} or {error: string}; no history leaves this process.
+//
 // relay is vrelay.list({active: true}) of the v-session-relay plugin (inter-session
 // collaboration, docs/inter-session/design.md §2.b); without the plugin it is an error
 // that v-self-restart reads as "no collaboration turns".
@@ -51,6 +54,33 @@ function credentials() {
 
 const errorText = (e) => String(e?.message ?? e).slice(0, 300);
 
+// Preflight counts also include unrelated, restartable work. Only the
+// detached reply drain matters here. DB91 lists at most eight root origins
+// and coalesces repeated holders. A truncated inventory cannot prove absence.
+async function activeFollowup(client, keys) {
+  const snapshot = await client.request('gateway.restart.preflight', {}, {timeoutMs: 4000});
+  const roots = snapshot?.counts?.rootRequests;
+  if (!Number.isSafeInteger(roots) || roots < 0) throw Error('invalid preflight');
+  if (roots === 0) return false;
+  const message = snapshot.blockers?.find(b => b.kind === 'root-request')?.message;
+  const holders = message?.match(/^\d+ active gateway request\(s\): (.+)$/u)?.[1].split(', ');
+  if (holders && !holders.some(h => /^(?:session:followup-drain(?: \(\d+\))?|\+\d+ more)$/u.test(h))) return false;
+
+  // The origin has no session identity. Check the live registry on exact
+  // session keys, never sessions.list, the persisted status or ingress claims.
+  for (const sessionKey of keys.slice(0, 8)) {
+    const agentId = sessionKey.split(':')[1];
+    const {sessionInfo} = await client.request('chat.history',
+      {agentId, sessionKey, limit: 1, maxChars: 1}, {timeoutMs: 3000});
+    if (sessionInfo?.key !== sessionKey || typeof sessionInfo.hasActiveRun !== 'boolean') {
+      throw Error('missing session activity');
+    }
+    if (sessionInfo.hasActiveRun && sessionInfo.status !== 'queued') return true;
+  }
+  if (keys.length > 8) throw Error('incomplete session check');
+  return false;
+}
+
 async function main() {
   const {GatewayClient} = await import(pathToFileURL(path.join(core, 'dist', 'plugin-sdk', 'gateway-runtime.js')).href);
   const client = await new Promise((resolve, reject) => {
@@ -63,6 +93,15 @@ async function main() {
     });
     c.start();
   });
+  if (args.followups) {
+    try {
+      return {activeFollowup: await activeFollowup(client, JSON.parse(fs.readFileSync(0, 'utf8')))};
+    } catch {
+      return {error: 'follow-up check unavailable'};
+    } finally {
+      client.stop();
+    }
+  }
   const out = {};
   try {
     const w = await client.request('vlab.workers.status', {}, {timeoutMs: 20000});

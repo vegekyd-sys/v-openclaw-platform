@@ -489,6 +489,90 @@ def finished(key, start, end):
                 "endAtMs": round(end * 1000)}))]
 
 
+def queued(key, start, mid="om_C", ack=True):
+    lines = [dispatch(key, start)]
+    if ack:
+        lines.append((start + .8, "feishu[default]: message %s queued behind active work; lane released, receipt OnIt" % mid))
+    return lines + [(start + 1, "[firsttext-e2e.1] " + json.dumps({
+        "sessionKey": key, "dispatcherAtMs": int(start * 1000), "inboundMessageId": mid, "finalCount": 0}))]
+
+
+class QueuedIdle(Base):
+    def scenario(self, h):
+        t = self.clock.time()
+        h.recent = ([dispatch(OTHER, t - 649)] + queued(OTHER, t - 618) +
+                    queued(OTHER, t - 588, "om_A") + finished(OTHER, t - 649, t - 244) +
+                    queued(OTHER, t - 114, "om_B"))
+
+    def test_first_and_following_polls_wait_until_live_drain_ends(self):
+        h = self.host()
+        self.scenario(h)
+        requests = []
+
+        def probe(keys=None):
+            if not keys:
+                return h.gateway_query()
+            requests.append(keys)
+            return {"activeFollowup": self.clock.now < 270}
+
+        with mock.patch.object(mod, "gateway_query", probe):
+            self.request("--delay", "0", "--if-busy", "abort", "--idle-timeout", "300")
+            rec = self.run_last()
+        self.assertEqual(rec["outcome"], "ok")
+        self.assertEqual(rec["idleGate"]["waitedS"], 270)
+        self.assertEqual(requests, [[OTHER]] * 19)
+        self.assertTrue(any("queued behind active work" in a for cmd in h.calls for a in cmd))
+
+    def test_running_followup_unknown_or_old_helper_aborts_without_stopping(self):
+        for result in [{"activeFollowup": True}, {"error": "timeout"}, {"workers": idle_workers()}]:
+            with self.subTest(result=result):
+                h = self.host()
+                self.scenario(h)
+                with mock.patch.object(mod, "gateway_query", lambda keys=None: result if keys else h.gateway_query()):
+                    self.request("--delay", "0", "--if-busy", "abort", "--idle-timeout", "15")
+                    self.assertEqual(self.run_last()["outcome"], "busy-aborted")
+                self.assertNotIn(["systemctl", "stop", "--no-block", mod.UNIT], h.calls)
+
+    def test_silence_mismatched_ack_expired_and_requester_do_not_trigger_lookups(self):
+        h = self.host()
+        t = self.clock.time()
+        mismatch = queued(OTHER, t - 310)
+        mismatch[1] = (mismatch[1][0], mismatch[1][1].replace("om_C", "om_X"))
+        h.recent = (queued(OTHER, t - 8000, "om_old") + mismatch +
+                    queued(OTHER, t - 240, "om_silent", False) + queued(OWN, t - 120, "om_own"))
+        self.assertEqual(mod.check_idle({"sessionKey": OWN, "requestedEpoch": t}, mod.DispatchTracker())[0], [])
+
+    def test_new_message_in_own_chat_counts_after_request_and_late_inbound_is_rechecked(self):
+        h = self.host()
+        t = self.clock.time()
+        h.recent = queued(OWN, t - 140)
+
+        def probe(keys=None):
+            if keys is None:
+                return h.gateway_query()
+            self.assertEqual(keys, [OWN])
+            h.recent.append(dispatch(OTHER, t + 1))
+            self.clock.sleep(2)
+            return {"activeFollowup": False}
+
+        with mock.patch.object(mod, "gateway_query", probe):
+            reasons, _ = mod.check_idle({"sessionKey": OWN, "requestedEpoch": t - 180}, mod.DispatchTracker())
+        self.assertTrue(reasons)
+
+    def test_invocation_change_while_probing_is_not_idle(self):
+        h = self.host()
+        self.scenario(h)
+
+        def probe(keys=None):
+            if keys is None:
+                return h.gateway_query()
+            h.invocation = "new"
+            return {"activeFollowup": False}
+
+        with mock.patch.object(mod, "gateway_query", probe), self.assertRaises(mod.BusyAbort):
+            mod.check_idle({}, mod.DispatchTracker())
+
+
 class BusyReasons(unittest.TestCase):
     """The idle definition, one condition at a time."""
 
