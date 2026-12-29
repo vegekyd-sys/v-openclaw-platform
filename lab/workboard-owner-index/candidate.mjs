@@ -28,26 +28,30 @@ db.exec("COMMIT");
 let reference;
 for (const phase of ['base','apply','rollback']) {
   if (phase !== 'base') apply(phase);
-  const start = performance.now();
-  const delayed = new Promise(resolve => setTimeout(() => resolve(Math.round(performance.now()-start)), 1));
-  const holders = (await store.cards.listOwnerSlotCandidates()).map(c=>c.id);
-  for (let i=0; i<3; i++) {
-    const next = { ...target, updatedAt: target.updatedAt + 1 };
-    const claim = () => store.cards.claimIfOwnerAvailable(target.id,{version:1,card:next},target.updatedAt,target.agentId,Date.now());
-    assert.equal(await claim(), 'updated');
-    assert.equal(await claim(), 'conflict');
-    target.updatedAt++;
-    const recent = await store.cards.listRecentDoneCardsForAgent('default',target.agentId,target.id,5);
-    assert.equal(recent.length,5);
-    const result = [holders,recent.map(c=>c.id).sort()];
-    reference ??= result;
-    assert.deepEqual(result,reference);
+  const times = [];
+  for (let iteration = 0; iteration < 5; iteration++) {
+    const start = performance.now();
+    const delayed = new Promise(resolve => setTimeout(() => resolve(Math.round(performance.now()-start)), 1));
+    const holders = (await store.cards.listOwnerSlotCandidates()).map(c=>c.id);
+    for (let i=0; i<3; i++) {
+      const next = { ...target, updatedAt: target.updatedAt + 1 };
+      const claim = () => store.cards.claimIfOwnerAvailable(target.id,{version:1,card:next},target.updatedAt,target.agentId,Date.now());
+      assert.equal(await claim(), 'updated');
+      assert.equal(await claim(), 'conflict');
+      target.updatedAt++;
+      const recent = await store.cards.listRecentDoneCardsForAgent('default',target.agentId,target.id,5);
+      assert.equal(recent.length,5);
+      const result = [holders,recent.map(c=>c.id).sort()];
+      reference ??= result;
+      assert.deepEqual(result,reference);
+    }
+    times.push(await delayed);
   }
-  const timerMs = await delayed;
+  const timerMs = [...times].sort((a,b)=>a-b)[2];
   const reopened = open({ dbPath: file });
-  assert.deepEqual((await reopened.cards.listOwnerSlotCandidates()).map(c=>c.id),holders);
+  assert.deepEqual((await reopened.cards.listOwnerSlotCandidates()).map(c=>c.id),reference[0]);
   reopened.close();
-  console.log(JSON.stringify({phase,timerMs,holders:holders.length,claims:3,conflicts:3,recent:5,reopened:true}));
+  console.log(JSON.stringify({phase,timerMs,times,holders:reference[0].length,claims:15,conflicts:15,recent:5,reopened:true}));
 }
 store.close();
 db.close();
