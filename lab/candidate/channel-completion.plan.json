@@ -1,0 +1,12 @@
+{
+  "files": [],
+  "tests": [
+    "apps/v-experience/completion-policy.test.mjs",
+    "lab/candidate/channel-completion-proof.mjs"
+  ],
+  "support": [
+    "apps/v-experience/completion-policy.mjs",
+    "apps/v-experience/patch-completion.mjs"
+  ],
+  "timeoutSeconds": 120
+}
