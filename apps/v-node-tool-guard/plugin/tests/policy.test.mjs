@@ -109,26 +109,45 @@ test("a phone can be restricted to one authenticated owner DM for both model and
   assert.equal(decide({toolName:"v_map",sessionKey:"elsewhere"}).allowed,true);
 });
 
-test("owner group handoffs are scoped per sender, account and tool, including topics", () => {
-  const dm="agent:makaron:feishu:direct:ou_owner";
-  const key="agent:makaron:feishu:group:oc_backup";
-  const requester={channel:"feishu",accountId:"default",senderId:"ou_owner"};
-  const config={owners:[...owners,"feishu:ou_other"],sessionLimits:{"iphone_*":[dm]},directOnlyArgs:{"iphone_*":["holder","details"]}};
-  const enabled={iphoneGroupAccount:"default"};
-  const run=(patch={},file=enabled)=>decideCall({toolName:"iphone_ask_poki",toolCallId:"call_1",params:{task:"play"},requester,sessionKey:key,...patch},mergePolicy(config,file),nodes).allowed;
-  assert.equal(run({},{}),false);
-  for (const sessionKey of [key,key.replace("backup","other"),key+":sender:ou_owner",key+":topic:om_ab12",key+":topic:om_ab12:sender:ou_owner"]) {
-    assert.equal(run({sessionKey}),true);
-    assert.equal(run({sessionKey,requester:{...requester,senderId:"ou_other",senderIsOwner:true}}),false);
-  }
-  for(const sender of [null,{}, {senderIsOwner:true}, {...requester,senderId:"ou_visitor"}, {...requester,accountId:"other"}, {...requester,channel:"telegram"}])
-    assert.equal(run({requester:sender,params:{senderId:"ou_owner",task:"do"}}),false);
-  for(const id of ["rpc-1","http-1"])assert.equal(run({toolCallId:id}),false);
-  for(const patch of [{params:{holder:"voice"}},{params:{details:true}},{sessionKey:key+":sender:ou_other"},{sessionKey:key+":thread:unknown"},{sessionKey:key.replace("makaron","other")},{toolName:"iphone_look"},{toolName:"iphone_do"}])
-    assert.equal(run(patch),false);
-  assert.equal(run({},{...enabled,sessionLimits:{"iphone_ask_poki":[]}}),false);
-  assert.equal(run({sessionKey:dm,toolCallId:"rpc-1",requester:null}),true);
-});
+for (const control of ["iphone_control", "iphone_ask_poki"]) {
+  test("owner group handoffs, topics and reserved arguments for " + control, () => {
+    const dm="agent:makaron:feishu:direct:ou_owner";
+    const key="agent:makaron:feishu:group:oc_backup";
+    const requester={channel:"feishu",accountId:"default",senderId:"ou_owner"};
+    const config={owners:[...owners,"feishu:ou_other"],sessionLimits:{"iphone_*":[dm]},directOnlyArgs:{"iphone_*":["holder","details"]}};
+    const enabled={iphoneGroupAccount:"default"};
+    const run=(patch={},file=enabled)=>decideCall({toolName:control,toolCallId:"call_1",params:{task:"play"},requester,sessionKey:key,...patch},mergePolicy(config,file),nodes).allowed;
+    assert.equal(run({},{}),false);
+    for (const sessionKey of [key,key.replace("backup","other"),key+":sender:ou_owner",key+":topic:om_ab12",key+":topic:om_ab12:sender:ou_owner"]) {
+      assert.equal(run({sessionKey}),true);
+      assert.equal(run({sessionKey,requester:{...requester,senderId:"ou_other",senderIsOwner:true}}),false);
+    }
+    for(const sender of [null,{}, {senderIsOwner:true}, {...requester,senderId:"ou_visitor"}, {...requester,accountId:"other"}, {...requester,channel:"telegram"}])
+      assert.equal(run({requester:sender,params:{senderId:"ou_owner",task:"do"}}),false);
+    for(const id of ["rpc-1","http-1"])assert.equal(run({toolCallId:id}),false);
+    for(const patch of [{params:{holder:"voice"}},{params:{details:true}},{sessionKey:key+":sender:ou_other"},{sessionKey:key+":thread:unknown"},{sessionKey:key.replace("makaron","other")},{toolName:"iphone_look"},{toolName:"iphone_do"}])
+      assert.equal(run(patch),false);
+    assert.equal(run({},{...enabled,sessionLimits:{"iphone_ask_poki":[]}}),false);
+    assert.equal(run({sessionKey:dm,toolCallId:"rpc-1",requester:null}),true);
+  });
+
+  test("cached and current identifiers share restrictions, never public access: " + control, () => {
+    const dm = "agent:makaron:feishu:direct:ou_owner";
+    const requester = {channel:"feishu",accountId:"default",senderId:"ou_owner"};
+    const sibling = control === "iphone_control" ? "iphone_ask_poki" : "iphone_control";
+    const policy = mergePolicy({owners, allNodeTools:false, sessionLimits:{[sibling]:[dm]},
+      directOnlyArgs:{[sibling]:["holder","details"]}}, {public:["*"]});
+    const run = patch => decideCall({toolName:control,toolCallId:"call_1",params:{task:"read"},sessionKey:dm,requester,...patch},policy,null).allowed;
+    assert.equal(run({}),true);
+    for(const patch of [{sessionKey:dm+"2"}, {sessionKey:"voice:guest:x"}, {requester:null},
+      {requester:{...requester,senderId:"ou_other"}}, {params:{holder:"voice"}}, {params:{details:true}}])
+      assert.equal(run(patch),false);
+    const uncatalogued = mergePolicy({owners,allNodeTools:false},{public:["*"]});
+    assert.equal(isGuarded(control,uncatalogued,null).guarded,true);
+    assert.equal(run({toolName:control.toUpperCase(),sessionKey:dm+"2"}),false);
+    assert.equal(decideCall({toolName:control,toolCallId:"rpc-1",sessionKey:"voice:guest:x"},uncatalogued,null).allowed,false);
+  });
+}
 
 test("the guard rechecks each host turn in the very same Feishu group", async (t) => {
   // The platform checkout does not install the Gateway SDK peer dependency.
@@ -144,7 +163,7 @@ test("the guard rechecks each host turn in the very same Feishu group", async (t
   plugin.register({pluginConfig:{owners,allNodeTools:false,iphoneGroupAccount:"default",
     sessionLimits:{"iphone_*":["agent:makaron:feishu:direct:ou_owner"]}},
     on:(name,fn)=>{if(name==="before_tool_call")hook=fn;}});
-  const call={toolName:"iphone_ask_poki",toolCallId:"call_1",params:{task:"music"}};
+  const call={toolName:"iphone_control",toolCallId:"call_1",params:{task:"music"}};
   const turn=senderId=>({sessionKey:"agent:makaron:feishu:group:oc_group",requester:{accountId:"default",channel:"feishu",senderId}});
   assert.equal(await hook(call,turn("ou_owner")),undefined);
   const refusal=await hook(call,turn("ou_stranger"));

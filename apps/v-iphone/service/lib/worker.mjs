@@ -19,7 +19,8 @@
 import {setTimeout as sleep} from 'node:timers/promises';
 import {pokiText, readScreen} from './screen.mjs';
 
-const UNAVAILABLE = '手机上的 Poki 没有开放「ask_poki 工具」或还没设置模型：请在 Poki 的「设置 › 高级 › 调试 › 测试选项」里打开「ask_poki 工具」，在「设置 › 模型」里选好模型，然后重启 Poki。';
+const UNAVAILABLE = '手机操控暂不可用。请在 V Voice 的「设置 → 控制这台 iPhone」里检查登录和授权状态。';
+const OFFLINE = '手机操控未连接。请打开 V Voice，在「设置 → 控制这台 iPhone」里查看连接状态。';
 
 /**
  * Reads Poki's `status` (read-only, outside its one-call gate): the step running now and an approval
@@ -89,7 +90,7 @@ export function createPokiWorker({relay, label, record = () => {}, now = () => p
     // What a caller polling the task may read (startTask/taskStatus): ids and counts, never content.
     const live = trace.live ?? {};
     const stop = new AbortController(), both = AbortSignal.any([stop.signal, ...(signal ? [signal] : [])]);
-    let last = null, approvalId = null, approvalSince = null, stageNow = '已交给手机上的 Poki';
+    let last = null, approvalId = null, approvalSince = null, stageNow = '已交给手机执行';
     const steps = () => seen.steps ? {detail: `已做 ${seen.steps} 步`} : {};
     const loop = (async () => {
       while (!both.aborted) {
@@ -112,7 +113,7 @@ export function createPokiWorker({relay, label, record = () => {}, now = () => p
         // A change of state is a new stage; a step within one only updates its count.
         if (status.approval && status.approval.id !== approvalId) {
           approvalId = status.approval.id; approvalSince = now(); seen.approvals++;
-          stage(stageNow = '有一步在等你在手机上确认，确认前 Poki 不会继续', steps());
+          stage(stageNow = '有一步在等你在手机上确认，确认后才能继续', steps());
         } else if (!status.approval && approvalSince != null) {
           seen.approvalWaitMs += Math.round(now() - approvalSince); approvalSince = null; approvalId = null;
           stage(stageNow = '那一步的确认已经处理了', steps());
@@ -125,7 +126,7 @@ export function createPokiWorker({relay, label, record = () => {}, now = () => p
 
   /** The hand-off: the task to Poki, then its answer, waiting while it says it is still working. */
   async function handOff(trace, task, signal, stage) {
-    stage('已交给手机上的 Poki');
+    stage('已交给手机执行');
     const done = follow(trace, signal, stage);
     try { return await handOffAnswer(trace, task, signal, stage); } finally { await done(); }
   }
@@ -136,21 +137,21 @@ export function createPokiWorker({relay, label, record = () => {}, now = () => p
     if (first.isError && /^unknown tool /u.test(pokiText(first))) return {status: 'unavailable', message: UNAVAILABLE};
     let answer = readPokiAnswer(pokiText(first));
     while (answer.state === 'working') {
-      if (now() - trace.started > maxMs) return {status: 'still_working', message: 'Poki 还在手机上做这件事，结果稍后可以再问。'};
+      if (now() - trace.started > maxMs) return {status: 'still_working', message: '手机仍在执行，结果稍后可以再问。'};
       trace.waits++;
       answer = readPokiAnswer(pokiText(await call(trace, 'ask_poki', {check: true}, signal)));
     }
     if (answer.text?.trimEnd().endsWith('\npersonal-v-lock: unconfirmed')) {
       return {status: 'not_done', message: '未确认手机已重新锁屏，请查看手机。请勿重复提交。' + answer.say};
     }
-    if (answer.state === 'busy') return {status: 'busy', message: '手机上的 Poki 正在做别的事，这件没有开始。'};
+    if (answer.state === 'busy') return {status: 'busy', message: '手机正在做别的事，这件没有开始。'};
     if (answer.state === 'lost') return {status: 'unknown', message: '和手机的连接换过，这件事的结果没拿到；手机上可能已经做了。'};
     // A message alone can be a request for the owner to unlock the phone. Preserve
     // the explanation without claiming completion or replaying an uncertain action.
-    if (answer.state === 'answered') return {status: 'not_done', message: 'Poki 未确认任务完成。' + answer.say};
+    if (answer.state === 'answered') return {status: 'not_done', message: '手机未确认任务完成。' + answer.say};
     if (answer.state === 'done') return {status: 'done', result: answer.say || '手机上做完了。'};
     if (answer.state === 'not_done') return {status: 'not_done', message: answer.say || '手机上没做完。'};
-    return {status: 'failed', message: answer.say || 'Poki 没有给出结果。'};
+    return {status: 'failed', message: answer.say || '手机没有返回结果。'};
   }
 
   /**
@@ -161,7 +162,7 @@ export function createPokiWorker({relay, label, record = () => {}, now = () => p
     if (kind === 'task' && busy) return {status: 'busy', message: '手机上一件事还没做完。'};
     if (kind === 'task' && now() < backendUntil) return {status: 'busy', message: '后台的 V 正在用手机，这件没有开始。'};
     if (holder === 'backend' && busy) return {status: 'busy', message: '手机正在做通话里交代的事，稍后再试。'};
-    if (!relay.connected(labelNow())) return {status: 'offline', message: '手机上的 Poki 没有连到 V（Poki 需要开着，并已设置 V 的连接）。'};
+    if (!relay.connected(labelNow())) return {status: 'offline', message: OFFLINE};
     if (holder === 'backend') backendUntil = now() + backendHoldMs;
     const trace = {kind, started: now(), calls: 0, waits: 0, live};
     const stage = (text, options = {}) => { try { onStage(`手机：${text}`, options); } catch {} };
@@ -183,7 +184,7 @@ export function createPokiWorker({relay, label, record = () => {}, now = () => p
       // A phone that does not list ask_poki: Poki's own agent is off there.
       if (error?.code === 'rpc_error') return finish(trace, {status: 'unavailable', message: UNAVAILABLE});
       const status = error?.code === 'cancelled' || signal?.aborted ? 'cancelled' : error?.code === 'phone_offline' ? 'offline' : 'unknown';
-      return finish(trace, {status, message: status === 'unknown' ? '和手机的连接中断了，这件事可能已经在手机上做了，先别重试。' : String(error?.message ?? '')});
+      return finish(trace, {status, message: status === 'unknown' ? '和手机的连接中断了，这件事可能已经在手机上做了，先别重试。' : status === 'offline' ? OFFLINE : '手机任务已取消。'});
     } finally {
       if (kind === 'task') busy = false;
     }
@@ -205,7 +206,7 @@ export function createPokiWorker({relay, label, record = () => {}, now = () => p
   function startTask(task, {keepMs = 600_000} = {}) {
     if (busy) return {status: 'busy', message: '手机上一件事还没做完。'};
     if (now() < backendUntil) return {status: 'busy', message: '后台的 V 正在用手机，这件没有开始。'};
-    if (!relay.connected(labelNow())) return {status: 'offline', message: '手机上的 Poki 没有连到 V（Poki 需要开着，并已设置 V 的连接）。'};
+    if (!relay.connected(labelNow())) return {status: 'offline', message: OFFLINE};
     const entry = {id: `t${Date.now().toString(36)}${(++sequence).toString(36)}`, started: now(), state: 'working', outcome: null, live: {approvalId: null, steps: 0}, controller: new AbortController()};
     entry.revision = 0;
     entry.listeners = new Set();

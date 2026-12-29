@@ -2,18 +2,30 @@
 
 Tianyi 12-07 定了方向：手机是 V 的工具，文字 V 直接用，Voice 服务作为调用方来用，和地图（`apps/v-map` 的节点形态）是同一个路子。另一个要求是：装好以后，更新它不需要重启 V 的 Gateway。
 
+## 手机操控
+
+个人版 V Voice 已内置执行器。它只操作所在的 iPhone。当前中继只接受一台已绑定的手机，安装 App 或登录工具订阅不会新增绑定。操作者和已签名接收端分别校验。不要向其他用户分发个人入口、配对信息或签名材料。
+
+个人节点的 `handoff` 配置只发布「手机操控」一个工具。MCP 名为 `control`，Gateway 名为 `iphone_control`，参数只有 `task`。独立节点保留旧缓存请求的处理能力。两种名称都要经过相同的发起人、会话和参数检查。手机端签名协议不变。
+
+升级时先部署同时识别两个名称的守卫、飞书插件与 Voice，再切换工具节点。Voice 从已配对的在线节点查询唯一描述，用同一个工具名完成提交、查询与取消。找不到工具、出现多个描述、权限被拒或回执不确定时都不重复提交。回滚时先恢复工具节点和操作说明，保留设备连接及其密钥。
+
+### 完整开发配置
+
+下表的四个工具仅在 `full` 配置中同时发布。
+
 | 工具 | 参数 | 做什么 |
 | --- | --- | --- |
 | `iphone_look` | `{full?}` | 读当前屏幕：前台 App，加上带编号的元素 |
-| `iphone_do` | `{actions, intent, finish?}` | 执行 Poki 动作，返回执行后的屏幕；`intent` 必填。`{actions:[], finish:true}` 用来收尾，手机会回到任务开始时的 App |
-| `iphone_skills` | `{action, name?, description?, rename?, expect?, read?, steps?}` | Poki 技能库：`save` 把本任务开始以来的 do 动作存成技能，`list`/`show`/`edit`/`forget` 管理已存的。export/import、remember/write_page 不开放 |
-| `iphone_ask_poki` | `{task}` 或 `{check:true}` | 把整件事交给 Poki 自己的智能体；回 `working:` 时，稍后用 `{check:true}` 取结果 |
+| `iphone_do` | `{actions, intent, finish?}` | 在 iPhone 上执行动作，返回执行后的屏幕；`intent` 必填。`{actions:[], finish:true}` 用来收尾，手机会回到任务开始时的 App |
+| `iphone_skills` | `{action, name?, description?, rename?, expect?, read?, steps?}` | 手机技能库：`save` 把本任务开始以来的 do 动作存成技能，`list`/`show`/`edit`/`forget` 管理已存的。export/import、remember/write_page 不开放 |
+| `iphone_control` | `{task}` 或 `{check:true}` | 把整件事交给已绑定手机执行；回 `working:` 时，稍后用 `{check:true}` 取结果 |
 
 用法写在工具描述里：
 - 遇到新的或难的手机任务，V 先用 look/do 一步步做通。
 - 做成后**先** `iphone_skills save`，**再** `iphone_do {actions:[], finish:true}`。finish 本身不存技能，而 finish 或空闲超时都会结束这个任务，之后再存就拿不到步骤了。
-- 以后同类的事，用 `iphone_ask_poki` 或 `{"run":"技能名"}` 一步重放。
-- 发消息、付款、删除之前，Poki 会请本人在手机上确认。
+- 以后同类的事，用 `iphone_control` 或 `{"run":"技能名"}` 一步重放。
+- 发消息、付款、删除之前，手机会请本人确认。
 
 ## 三部分
 
@@ -80,14 +92,14 @@ Tianyi 12-07 定了方向：手机是 V 的工具，文字 V 直接用，Voice �
    - 正式上线时换成 tianyi.live，并把 ingress 指到 v-iphone 服务的端口，不再指向 Voice。
    - 做法：先备份 ingress，再改 ingress、重启 cloudflared，放在没有通话的时段。
 7. Voice 改成调用方：
-   - 用 `tools.invoke` 调 `iphone_ask_poki {task, holder:"voice", details:true}`，结果在 `output.details.structuredContent`。
+   - 用 `tools.invoke` 调 `iphone_control {task, holder:"voice", details:true}`，结果在 `output.details.structuredContent`。
    - 关掉 Voice 自己的 relay（不再设 `VOICE_IPHONE_CONNECTOR_FILE`）。
 
 ## Voice 的接口
 
 Voice 不推进度，自己来拉（和 iPhone 会话 12-07 商定）。这样「等你在手机上确认」这个信号不会丢：12-06 那次微信任务失败，就是因为通话里没人知道 Poki 在等确认。
 
-调用全部走 `tools.invoke`，用这通电话自己的 `agentId` / `sessionKey`，`name: "iphone_ask_poki"`，参数里带 `holder: "voice"` 和 `details: true`。结果在 `output.details.structuredContent`。
+调用全部走 `tools.invoke`，用这通电话自己的 `agentId` / `sessionKey`，`name: "iphone_control"`，参数里带 `holder: "voice"` 和 `details: true`。结果在 `output.details.structuredContent`。
 
 | 做什么 | args | 立即返回 |
 | --- | --- | --- |
@@ -145,7 +157,7 @@ Gateway 卡住的时候（以前出现过 50–90 s），交出和查进度都�
 
 ### 飞书群里的个人手机（候选）
 
-群聊中的每条消息都重新核对飞书提供的账号和发送者。只有写入本人私聊限制的同一个人能调用 `iphone_ask_poki`。群成员、没有发送者的任务和直接群聊 RPC 均无权调用。群话题与按发送者拆分的会话也遵循此规则。群里只报告任务所需的公开结果，私人内容留在个人会话。
+群聊中的每条消息都重新核对飞书提供的账号和发送者。只有写入本人私聊限制的同一个人能调用 `iphone_control`。群成员、没有发送者的任务和直接群聊 RPC 均无权调用。群话题与按发送者拆分的会话也遵循此规则。群里只报告任务所需的公开结果，私人内容留在个人会话。
 
 - 平台计划见 `lab/iphone-owner-groups.plan.json`。更新守卫后，在对应实例的节点策略里设置 `iphoneGroupAccount` 为该飞书机器人的账号 ID，保留原有的 `owners`、`sessionLimits["iphone_*"]` 和 `directOnlyArgs`。不要把群 ID 填进个人白名单。移除该字段即可停用群消息入口。
 - 同步更新节点的 `core/tools.js` 和 V 工作区的 `tianyi-iphone` 设备选择说明。保留原先的双机区分、离线停止和锁屏保护。

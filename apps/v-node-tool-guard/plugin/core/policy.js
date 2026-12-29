@@ -42,6 +42,14 @@ export function globToRegExp(glob) {
 
 export const matchesAny = (name, globs = []) => globs.some((g) => typeof g === "string" && globToRegExp(g).test(name));
 
+// The node can have a cached descriptor during an upgrade. Evaluate every
+// restriction under either name. Never copy a public grant to the other one.
+const phoneControlNames = ["iphone_control", "iphone_ask_poki"];
+export const isPhoneControl = name => typeof name === "string" && phoneControlNames.includes(name.toLowerCase());
+function restricted(name, globs) {
+  return isPhoneControl(name) ? phoneControlNames.some(n => matchesAny(n, globs)) : matchesAny(name, globs);
+}
+
 export function normalizePolicy(raw = {}) {
   const list = (v) => (Array.isArray(v) ? v.filter((x) => typeof x === "string" && x.trim()).map((x) => x.trim()) : []);
   return {
@@ -88,7 +96,7 @@ export function forbiddenArgs(toolName, params, policy) {
   if (!params || typeof params !== "object") return [];
   const found = new Set();
   for (const [glob, args] of Object.entries(policy.directOnlyArgs ?? {})) {
-    if (!matchesAny(toolName, [glob])) continue;
+    if (!restricted(toolName, [glob])) continue;
     for (const arg of args) if (Object.hasOwn(params, arg) && params[arg] !== undefined) found.add(arg);
   }
   return [...found];
@@ -117,8 +125,8 @@ export function decideCall({ toolName, params, toolCallId, sessionKey, requester
   // direct argument checks still apply after all matching restrictions pass.
   const direct = isDirectInvoke(toolCallId);
   for (const [pattern, sessions] of policy.sessionLimits ?? []) {
-    if (!matchesAny(toolName, [pattern])) continue;
-    const groupPhone = toolName === "iphone_ask_poki" && typeof sessionKey === "string" &&
+    if (!restricted(toolName, [pattern])) continue;
+    const groupPhone = isPhoneControl(toolName) && typeof sessionKey === "string" &&
       sessionKey.startsWith("agent:makaron:feishu:group:");
     if (groupPhone ? direct || !ownerGroupTurn(requester, sessionKey, policy, sessions)
                    : !sessionKey || !sessions.includes(sessionKey))
@@ -129,7 +137,7 @@ export function decideCall({ toolName, params, toolCallId, sessionKey, requester
     if (bad.length) return { allowed: false, guarded: true, why: "direct-only-args", basis: `args=${bad.join("+")}`, actor: null };
   }
   const guarded = isGuarded(toolName, policy, nodeToolNames);
-  const nodeTool = Boolean(nodeToolNames?.has(toolName.toLowerCase())) || matchesAny(toolName, policy.ownerOnly) || matchesAny(toolName, policy.public);
+  const nodeTool = isPhoneControl(toolName) || Boolean(nodeToolNames?.has(toolName.toLowerCase())) || restricted(toolName, policy.ownerOnly) || matchesAny(toolName, policy.public);
   if (nodeTool && isPublicVisitorSession(sessionKey) && !matchesAny(toolName, policy.publicVisitors)) {
     return { allowed: false, guarded: true, why: "public-visitor", basis: direct ? "direct-invoke" : "session", actor: null };
   }
@@ -141,11 +149,12 @@ export function decideCall({ toolName, params, toolCallId, sessionKey, requester
 export function isGuarded(toolName, policy, nodeToolNames) {
   if (!toolName) return { guarded: false };
   // A hot public wildcard must not turn an owner-bound tool into a public one.
-  if (policy.sessionLimits?.some(([pattern]) => matchesAny(toolName, [pattern]))) {
+  if (policy.sessionLimits?.some(([pattern]) => restricted(toolName, [pattern]))) {
     return { guarded: true, why: "owner-session" };
   }
+  if (isPhoneControl(toolName)) return { guarded: true, why: "ownerOnly" };
   if (matchesAny(toolName, policy.public)) return { guarded: false };
-  if (matchesAny(toolName, policy.ownerOnly)) return { guarded: true, why: "ownerOnly" };
+  if (restricted(toolName, policy.ownerOnly)) return { guarded: true, why: "ownerOnly" };
   if (policy.allNodeTools && nodeToolNames?.has(toolName.toLowerCase())) return { guarded: true, why: "node-tool" };
   return { guarded: false };
 }

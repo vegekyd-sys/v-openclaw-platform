@@ -17,14 +17,14 @@ test("operations: do needs an intent; ask needs a task or check", () => {
   assert.throws(() => operationFor("iphone_skills", { action: "save" }), /name/u);
   assert.deepEqual(operationFor("iphone_skills", { action: "list" }), ["iphone.skills", { action: "list" }]);
   assert.throws(() => operationFor("iphone_do", { actions: ["tap 1"], intent: "x" }), /object/u);
-  assert.throws(() => operationFor("iphone_ask_poki", {}), /task/u);
-  assert.deepEqual(operationFor("iphone_ask_poki", { check: true, task: "ignored" }), ["iphone.ask", { check: true }]);
+  assert.throws(() => operationFor("iphone_control", {}), /task/u);
+  assert.deepEqual(operationFor("iphone_control", { check: true, task: "ignored" }), ["iphone.ask", { check: true }]);
   assert.deepEqual(operationFor("iphone_look", {}), ["iphone.look", {}]);
   // A live call (direct tools.invoke from the voice service) waits for the result in one call.
-  assert.deepEqual(operationFor("iphone_ask_poki", { task: " 放一首歌 ", holder: "voice" }), ["iphone.task", { task: "放一首歌" }]);
-  assert.deepEqual(operationFor("iphone_ask_poki", { check: true, taskId: "t1", holder: "voice" }), ["iphone.taskStatus", { taskId: "t1" }]);
-  assert.deepEqual(operationFor("iphone_ask_poki", { cancel: true, taskId: "t1", holder: "voice" }), ["iphone.taskCancel", { taskId: "t1" }]);
-  assert.deepEqual(operationFor("iphone_ask_poki", { task: "放一首歌", holder: "backend" }), ["iphone.ask", { task: "放一首歌" }]);
+  assert.deepEqual(operationFor("iphone_control", { task: " 放一首歌 ", holder: "voice" }), ["iphone.task", { task: "放一首歌" }]);
+  assert.deepEqual(operationFor("iphone_control", { check: true, taskId: "t1", holder: "voice" }), ["iphone.taskStatus", { taskId: "t1" }]);
+  assert.deepEqual(operationFor("iphone_control", { cancel: true, taskId: "t1", holder: "voice" }), ["iphone.taskCancel", { taskId: "t1" }]);
+  assert.deepEqual(operationFor("iphone_control", { task: "放一首歌", holder: "backend" }), ["iphone.ask", { task: "放一首歌" }]);
 });
 
 test("descriptions stay short (/neon shares one tool budget) and state the owner rule", () => {
@@ -32,7 +32,7 @@ test("descriptions stay short (/neon shares one tool budget) and state the owner
   assert(total < 2000, `four tools take ${total} characters`);
   for (const d of Object.values(TOOL_DEFINITIONS)) assert.match(d.description, /本人/u);
   // Poki's order: save while the task is still recorded, then finish.
-  assert.match(TOOL_DEFINITIONS.iphone_ask_poki.description, /iphone_look\/iphone_do.*iphone_skills save.*finish:true.*iphone_ask_poki/u);
+  assert.match(TOOL_DEFINITIONS.iphone_control.description, /iphone_look\/iphone_do.*iphone_skills save.*finish:true.*iphone_control/u);
   assert.deepEqual(TOOL_DEFINITIONS.iphone_skills.parameters.properties.action.enum, ["list", "show", "save", "edit", "forget"]);
   assert.deepEqual(TOOL_DEFINITIONS.iphone_do.parameters.required, ["actions", "intent"]);
   // Codex's strict-compat pass keeps an explicit true; without it {"tap":2} was refused on /vds (VLab 12-06).
@@ -40,7 +40,7 @@ test("descriptions stay short (/neon shares one tool budget) and state the owner
 });
 
 test("answers: Poki's text with a status line; trouble states carry what to do", () => {
-  assert.match(formatAnswer({ status: "offline", result: { status: "offline", message: "" } }), /没有连到 V/u);
+  assert.match(formatAnswer({ status: "offline", result: { status: "offline", message: "" } }), /手机操控未连接/u);
   assert.match(formatAnswer({ status: "unknown", result: { message: "" } }), /先 iphone_look/u);
   assert.match(formatAnswer({ status: "busy", result: { message: "手机正在做通话里交代的事，稍后再试。" } }), /^status: busy\n手机正在做通话里交代的事/u);
   // A voice task's answer comes back in result.result.
@@ -76,4 +76,11 @@ test("client: loopback only, private token, Bearer header, entry errors become s
   await assert.rejects(client.request("iphone.look", {}), (e) => e.code === "not_configured");
   // The token is never sent when the file is not private.
   assert.equal(seen.length, 3);
+});
+
+test("only raw handoff headers change, never successful screen text or a quoted app name", () => {
+  const answer = (operation, text) => formatAnswer({operation, status:"ok", result:{text}});
+  assert.match(answer("iphone.ask", "working: Poki is still on the task. Call ask_poki"), /working: 手机正在执行/u);
+  assert.match(answer("iphone.ask", "result: done: finished\nPoki said: 原文是 Poki"), /手机返回: 原文是 Poki/u);
+  assert.match(answer("iphone.look", "result: done: shown\nPoki said: 原文是 Poki"), /Poki said: 原文是 Poki/u);
 });

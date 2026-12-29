@@ -22,7 +22,7 @@ export async function testNaturalChat({ cand, summary, phoneCalls, answer, waitR
         phoneStarts: starts.length,
         polls: calls.filter(c => c.arguments?.check === true).length,
         duplicate: new Set(versions.map(m => m.id)).size > 1,
-        fallback: versions.some(m => /等待 Poki 回执|Poki 真机测试|没有可用的 iPhone|iphone_ask_poki|answer \(field\)/u.test(m.text)),
+        fallback: versions.some(m => /等待 Poki 回执|Poki 真机测试|没有可用的 iPhone|iphone_control|iphone_ask_poki|answer \(field\)/u.test(m.text)),
         meta: versions.some(m => /Agent:|Provider:|Runtime:/u.test(m.text)),
       },
     };
@@ -36,8 +36,8 @@ export async function testNaturalChat({ cand, summary, phoneCalls, answer, waitR
   };
 
   const mark = cand.mark();
-  await invoke("iphone_ask_poki", { task: "用手机打开天气" }, { sessionKey: S.groupKey(S.ROOMS[0]) });
-  const denied = cand.logSince(mark, /refused iphone_ask_poki.*why=session-limit/u, 2);
+  await invoke("iphone_control", { task: "用手机打开天气" }, { sessionKey: S.groupKey(S.ROOMS[0]) });
+  const denied = cand.logSince(mark, /refused iphone_control.*why=session-limit/u, 2);
   assert(denied.length && !phoneCalls.length, "group refusal must come from the session rule");
 
   const before = snapshot();
