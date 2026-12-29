@@ -20,7 +20,8 @@ for (const name of readdirSync(overlay)) {
 after(() => rmSync(dir, { recursive: true, force: true }));
 
 const { WorkerPool } = await import(pathToFileURL(path.join(dir, "worker-pool.mjs")).href);
-const lifecycle = await import(pathToFileURL(path.join(dir, "worker-runtime-lifecycle.mjs")).href);
+// Exercise the current handoff against the previous generation fixtures too.
+const lifecycle = await import("../lab/release-files/worker-roll-readiness/worker-runtime-lifecycle.mjs");
 const delayedWorker = path.join(dir, "fake-delayed-ready-worker.mjs");
 const detachedWorker = path.join(dir, "fake-detached-event-worker.mjs");
 
@@ -174,11 +175,11 @@ test("a shutdown drain without a successor rejects what nobody can run", async (
 function serviceFixture(extra = {}) {
   const key = Symbol("worker-generations-test");
   const generations = [];
-  const acquire = () => lifecycle.acquireWorkerRuntime(key, () => {
+  const acquire = (mode) => lifecycle.acquireWorkerRuntime(key, () => {
     const runtime = { pool: makePool(extra) };
     generations.push(runtime);
     return runtime;
-  });
+  }, mode);
   let bound;
   const bind = (runtime) => { bound = runtime; };
   const register = () => {
