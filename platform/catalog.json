@@ -317,6 +317,7 @@
         "lab/gateway-concurrency-profiler.test.mjs",
         "lab/gateway-self-config-authority.test.mjs",
         "lab/gateway-self-config-realpath.test.mjs",
+        "lab/gateway-reload-prestop.test.mjs",
         "lab/gpt-live-backend-call-control.test.mjs",
         "lab/gpt-live-call-lifecycle.test.mjs",
         "lab/gpt-live-caller-context.test.mjs",

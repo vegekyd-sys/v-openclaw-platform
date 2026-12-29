@@ -1,0 +1,24 @@
+{
+  "support": [
+    "lab/candidate/gateway-reload-prestop.mjs",
+    "lab/release-files/gateway-self-config-realpath/server-reload-handlers-DblQx0j4.js"
+  ],
+  "files": [
+    {
+      "source": "lab/release-files/gateway-reload-prestop/server-reload-handlers-DblQx0j4.js",
+      "target": "openclaw/dist/server-reload-handlers-DblQx0j4.js",
+      "before": "e566fd2554eb041d632c89fd1aa98fc47147eb27493aeb17d18295a50ff37951"
+    }
+  ],
+  "databases": [],
+  "command": [
+    "/usr/bin/env",
+    "-i",
+    "PATH=/opt/vlab/node-v22.23.1-linux-x64/bin:/usr/bin:/bin",
+    "/bin/sh",
+    "-ec",
+    "root=$(cd .. && pwd -P); umask 077; mkdir \"$root/data/synthetic\"; exec node --permission --allow-fs-read=\"$root/inputs\" --allow-fs-read=\"$root/runtime\" --allow-fs-read=\"$root/data/synthetic\" --allow-fs-write=\"$root/data/synthetic\" lab/candidate/gateway-reload-prestop.mjs"
+  ],
+  "timeoutSeconds": 120,
+  "user": "lab-db91-parity"
+}
