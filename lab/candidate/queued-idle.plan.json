@@ -1,0 +1,6 @@
+{
+  "support": ["lab/candidate/queued-idle.mjs", "scripts/v-self-restart-gateway.mjs"],
+  "command": ["/opt/vlab/node-v22.23.1-linux-x64/bin/node", "lab/candidate/queued-idle.mjs"],
+  "timeoutSeconds": 60,
+  "files": []
+}

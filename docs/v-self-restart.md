@@ -56,7 +56,7 @@ sudo v-self-restart --reason "激活 DeepSeek web search" --requested-by "releas
 
 ## 空闲闸门
 
-`--delay` 之后、停服之前检查，五条都满足才算空闲，每 15 秒查一次：
+`--delay` 之后、停服之前检查，六条都满足才算空闲，每 15 秒查一次：
 
 | 条件 | 怎么查 |
 |---|---|
@@ -64,9 +64,17 @@ sudo v-self-restart --reason "激活 DeepSeek web search" --requested-by "releas
 | 没有在跑的 cron 回合 | RPC `cron.list`（分页拿全）：`state.runningAtMs` 有值的任务。stream 型任务的常驻 watcher 只有 `streamStatus: running`，不算忙；它随重启自动拉起，重启后单独核对 |
 | 没有在跑的会话协作回合 | RPC `vrelay.list({active: true})`（v-session-relay 插件，见 `docs/inter-session/design.md` §2.b、§6.6）：`counts.running`，即目标回合正在开跑或在跑的请求；目标就是发起方自己会话的那一项不计入，但扣掉它之后不会少于列表里其他会话处于 `starting`/`running` 的项数。排队中、等子请求或后台收尾的不算忙，重启后插件会重新排队。忙时原因写「会话协作有 N 个回合在跑」 |
 | 已观察到的飞书分发均已完成 | 首次按当前 Gateway 的 systemd InvocationID 过滤保留的分发、回执与入站日志，后续读取至少最近 4 分钟的重叠窗口，用 `[firsttext-e2e.1]` 的 `sessionKey` 和 `dispatcherAtMs` 配对。只认同会话且日志在分发时间后 1 秒内的唯一匹配。无会话标识的 `dispatch complete` 不抵消其他回合 |
+| 飞书排队后接管的回合已结束 | 在同一次进程的分发与回执之间，按 `inboundMessageId` 核对 `queued behind active work`。其余条件都空闲时，再查原生队列和该会话的实时执行状态。单独的排队标记、入站认领或 `finalCount=0` 都不能证明回合在执行 |
 | 最后一条入站消息已超过 90 秒 | journal 里最后一条 `received message` / `dispatching to agent` |
 
 同一次等待中，已看到的未完成分发即使滑出 4 分钟窗口也继续算忙，包括配置复验期间。记录只存在重启工具内存里。缺少完成记录、时间差过大或匹配不唯一时可能多等，超时沿用下方策略。首次检查能识别早于 4 分钟的分发。更早的进程不会影响本次判断。日志轮转前已被清除的记录仍无法追溯，失败或跳过的分发若缺少配对回执也可能阻止发布。读取失败或检查期间进程更换会放弃此次操作。发版请用 `--if-busy abort`。
+
+飞书释放入站通道后，原分发可先结束。上一轮交出会话时，核心才按顺序接管后续消息。接管会完成持久入站认领，之后即使执行被打断，入站重投也不会再处理这条消息。闸门因此分两步核实执行状态。
+
+1. 首查保留最近两小时内有明确排队回执的会话，时间取自飞书延续认领心跳的上限。同一次等待期间继续跟踪。只读 `gateway.restart.preflight` 的 `root-request`，核对 `session:followup-drain`。忽略全局忙碌计数，夜班仍自动 hold/resume。来源清单截断或格式无法识别时继续查会话。
+2. 按精确会话键调用 `chat.history`，每个会话只取一条、`maxChars=1`，仅使用 `sessionInfo`。要求 `hasActiveRun=true` 且状态不是 `queued`。辅助进程只返回布尔值或错误。每轮最多查 8 个会话，整次补查最多 15 秒。超限、RPC 失败或新旧脚本混装缺少结果时视为无法核实，沿用原有忙碌超时策略。放行前再查补查期间的入站日志。
+
+这两项信号只能关联到会话。其他队列同时运行时，同一会话内后来的活跃回合可能导致多等。若排队反应关闭、日志缺失、首查已超过两小时，或在检查后才接管，仍可能漏判。更新或回退时将 Python 脚本与 Gateway 查询助手配套处理。隔离复现见 `lab/candidate/queued-idle.plan.json`，只用临时库和合成消息。
 
 查询用 `scripts/v-self-restart-gateway.mjs`（装在 `/opt/v-sentinel/self-restart-gateway.mjs`）：只读，用正在运行的 Gateway 自己的 `dist/plugin-sdk/gateway-runtime.js` 里的 GatewayClient，以 `operator.read` 连接；node、core 目录、端口都从 Gateway 主进程的命令行取，token 是配置里的 `gateway.auth.token`，其中的 `${VAR}` 用 Gateway 进程环境展开。这和 2026-10-17 V 上手写的 busy-probe 是同一套做法。
 
@@ -76,7 +84,7 @@ sudo v-self-restart --reason "激活 DeepSeek web search" --requested-by "releas
 
 等不到空闲时：`wait-then-proceed`（默认）照常重启，并在通知里告警「等了 N 秒仍在忙（原因），照常重启」；`abort` 什么都不改，结果 `busy-aborted`。V 自己发起的重启默认最多多等 5 分钟。
 
-为什么要做进来：2026-10-17 04:13 一次重启只看了整体负载，打断了 Tianyi 刚发的一轮（转录停在工具结果上，没有续跑，只能重发）。之前每次重启前都是监控 session 手写等待脚本检查，口径各不相同。另外 `lab/shared/lifecycle.mjs` 的 `acquireIdleFence` 用的是 Gateway 的 `gateway.suspend.prepare` 排空，而 Gateway 把常驻的 stream watcher（GrokBot 双向桥）算成在跑的 cron，排空永远到不了，45 秒后放弃，期间不接新任务。这个工具不走那个排空，自己按上面四条判断。
+为什么要做进来：2026-10-17 04:13 一次重启只看了整体负载，打断了 Tianyi 刚发的一轮（转录停在工具结果上，没有续跑，只能重发）。之前每次重启前都是监控 session 手写等待脚本检查，口径各不相同。另外 `lab/shared/lifecycle.mjs` 的 `acquireIdleFence` 用的是 Gateway 的 `gateway.suspend.prepare` 排空，而 Gateway 把常驻的 stream watcher（GrokBot 双向桥）算成在跑的 cron，排空永远到不了，45 秒后放弃，期间不接新任务。这个工具不走那个排空，按上表判断。
 
 ## 停服期间命令（`--while-stopped`）
 
