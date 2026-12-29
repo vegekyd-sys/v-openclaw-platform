@@ -1,0 +1,13 @@
+[Unit]
+Description=Nightly V data disk backup at 00:40 CST
+
+[Timer]
+# The data disk is idle from ~00:00 to ~09:00 (sar, 2026-12-10). v-archive (02:10) and the
+# daily system image (05:20) overlap with a long first run; neither competes for the same disk
+# bandwidth enough to matter at 40 MB/s each.
+OnCalendar=*-*-* 00:40:00 Asia/Shanghai
+RandomizedDelaySec=10min
+Persistent=true
+
+[Install]
+WantedBy=timers.target
