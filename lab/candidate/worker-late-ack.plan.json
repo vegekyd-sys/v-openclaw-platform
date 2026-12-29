@@ -1,0 +1,11 @@
+{
+  "tests": ["lab/worker-late-ack.test.mjs"],
+  "support": ["lab/release-files/worker-node-plugin-tools/worker.mjs"],
+  "user": "lab-db91-parity",
+  "timeoutSeconds": 90,
+  "files": [{
+    "source": "lab/release-files/worker-late-ack/worker.mjs",
+    "target": "production-worker/worker.mjs",
+    "before": "b62e8b8d0739f307f601eb45fdda6d5961ce636c0f9ff2096e9d218ef4ecfb38"
+  }]
+}

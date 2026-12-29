@@ -1,0 +1,40 @@
+{
+  "baseRelease": "codex-capacity-feishu-1229-v1",
+  "files": [
+    {
+      "source": "lab/release-files/db91-profile-boundary/db91-integrity-gate.mjs",
+      "target": "openclaw/dist/db91-integrity-gate.mjs",
+      "before": "b88ee9bb29d415f3ddda52c10f8db16a81d63160f0dd2bbebaf846a757246529"
+    },
+    {
+      "source": "lab/release-files/db91-profile-boundary/db91-integrity-bootstrap.mjs",
+      "target": "openclaw/dist/db91-integrity-bootstrap.mjs",
+      "before": "dc753d185fcdc4c40a1e736f19f36527bab6cf6ecbe697e59093a8e625787fb6"
+    },
+    {
+      "source": "lab/release-files/worker-roll-readiness/worker-runtime-lifecycle.mjs",
+      "target": "production-worker/worker-runtime-lifecycle.mjs",
+      "before": "5e29a54b57eccbe80088871b2e3832a7d901eb2a0fe5f97bb73b5274cf3194f7"
+    },
+    {
+      "source": "lab/release-files/worker-roll-readiness/index.mjs",
+      "target": "production-worker/index.mjs",
+      "before": "96e78ff9182f8f233d827bc01ed623bdb2c6b022eb2d707edf9ed5034553717c"
+    },
+    {
+      "source": "lab/release-files/worker-late-ack/worker.mjs",
+      "target": "production-worker/worker.mjs",
+      "before": "b62e8b8d0739f307f601eb45fdda6d5961ce636c0f9ff2096e9d218ef4ecfb38"
+    },
+    {
+      "source": "lab/release-files/worker-pending-timeout/worker-pool.mjs",
+      "target": "production-worker/worker-pool.mjs",
+      "before": "2a82bc5dfb72b1df4746d98ab14c27c766d705e12c1f00b60173a4d5b087049a"
+    },
+    {
+      "source": "lab/release-files/worker-roll-readiness/worker-config-watch.mjs",
+      "target": "production-worker/worker-config-watch.mjs",
+      "before": "d1d8ace1a9ed3f657a5cf928edb84b9e3854afc418051b78496cccbd9b1d90aa"
+    }
+  ]
+}
