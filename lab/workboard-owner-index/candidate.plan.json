@@ -1,0 +1,6 @@
+{
+  "support":["lab/workboard-owner-index/candidate.mjs","lab/workboard-owner-index/migrate.py","lab/workboard-owner-index/add.sql","lab/workboard-owner-index/rollback.sql"],
+  "databases":["plugins/workboard/workboard.sqlite"],
+  "command":["/opt/vlab/node-v22.23.1-linux-x64/bin/node","lab/workboard-owner-index/candidate.mjs"],
+  "user":"lab-db91-parity","timeoutSeconds":180
+}
