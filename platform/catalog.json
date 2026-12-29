@@ -147,6 +147,7 @@
         "tests/worker-config-derive-release.test.mjs",
         "tests/worker-generations.test.mjs",
         "tests/worker-config-roll.test.mjs",
+        "tests/worker-roll-readiness.test.mjs",
         "lab/voice-resume-projection.test.mjs"
       ]
     },
