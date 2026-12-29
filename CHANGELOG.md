@@ -9,6 +9,27 @@
 
 流程见 `docs/vlab-v-sync-flow.md`。
 
+## phone-worker-db91-20261229
+
+Worker 切换配置时复核启动和就绪状态，旧进程处理完已接手的请求。派单前逐条检查期限，避免过期任务被执行。迟到的进度确认保留原有归属，不重放请求。DB91 发现显式指定的校验目录与状态目录冲突时拒绝继续。
+
+手机工具兼容 `iphone_control` 和已缓存的 `iphone_ask_poki`，两者沿用相同的本人权限检查和飞书私聊回复规则。本次同时激活上一版 Codex 容量回收和飞书重启补收。
+
+- 平台 #867、#868，源码 openclaw-versa #18、#19。VLab 版本 `phone-worker-db91-1229-v1`，集成提交 `66f6a39f` 与远端 dev `b59ce246` 文件树一致。
+- 共享 VLab 验证 VDS 和 Worker 的工具调用及跨轮续接，DB91 复用 8/8 份完整性凭证。隔离环境验证手机权限、重复投递和迟到的补收凭证。
+- 与 `codex-capacity-feishu-20261229` 对比，11 份清单共 10 个文件变化。
+
+- `core` db91-integrity-bootstrap.mjs  dc753d18 → 20536eb4
+- `core` db91-integrity-gate.mjs  b88ee9bb → 9b0bb5f9
+- `worker` index.mjs  96e78ff9 → 90a5ee11
+- `worker` worker-config-watch.mjs  d1d8ace1 → 8ffc342d
+- `worker` worker-pool.mjs  2a82bc5d → 1e79bb92
+- `worker` worker-runtime-lifecycle.mjs  5e29a54b → d5e5be65
+- `worker` worker.mjs  b62e8b8d → bff93f8f
+- `feishu` dist/monitor.account-WFdlCDhR.js  1bef9457 → 4fbf250f
+- `node-tool-guard` core/policy.js  f970eeb9 → c49f85bf
+- `node-tool-guard` index.js  2f2bc08a → 2e510faf
+
 ## codex-capacity-feishu-20261229
 
 Codex 在插件状态接近 5 万行时，为新绑定和进程留出容量。后台分批核实已结束的 Workboard 卡片，只释放不再被任务或会话占用、具备完整历史且能确认归属的旧绑定。高水位下也可回收能从本地恢复的目录标记。普通聊天和会话历史保留。没有安全回收对象时保留限额并告警。
