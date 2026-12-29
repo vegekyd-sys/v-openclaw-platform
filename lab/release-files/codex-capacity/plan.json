@@ -1,0 +1,35 @@
+{
+  "baseRelease": "voice-session-model-1226-v2",
+  "files": [
+    {
+      "target": "openclaw/dist/plugin-state-store-PhQA2Nhh.js",
+      "source": "lab/release-files/codex-capacity/plugin-state-store-PhQA2Nhh.js",
+      "before": "68cd2f15ca331bb633c9f18491ec74a08a7f80d9459aba36d3258ae3e3aa0b32"
+    },
+    {
+      "target": "openclaw/dist/openclaw-agent-db-readonly-wb-jdztx.js",
+      "source": "lab/release-files/codex-capacity/openclaw-agent-db-readonly-wb-jdztx.js",
+      "before": "1decc43b0c26fa96c712fb1695756319e824a10388c6d614a242ee1d91c021b6"
+    },
+    {
+      "target": "npm/projects/openclaw-codex-8902d781d4__openclaw-generation__g-b42d646e5561ece2/node_modules/@openclaw/codex/dist/doctor-contract-api.js",
+      "source": "lab/release-files/codex-capacity/doctor-contract-api.js",
+      "before": "1e295baea9eb3702a5d01b952a5c982173990ab40a64d5c950ae694d63a1c803"
+    },
+    {
+      "target": "npm/projects/openclaw-codex-8902d781d4__openclaw-generation__g-b42d646e5561ece2/node_modules/@openclaw/codex/dist/session-catalog-yyvTWFOw.js",
+      "source": "lab/release-files/codex-capacity/session-catalog-yyvTWFOw.js",
+      "before": "872e82e401d952d6d9838e5c8403c9154c9b1f87257180a43d253cbe0a385524"
+    },
+    {
+      "target": "npm/projects/openclaw-codex-8902d781d4__openclaw-generation__g-b42d646e5561ece2/node_modules/@openclaw/codex/dist/index.js",
+      "source": "lab/release-files/codex-capacity/index.js",
+      "before": "c052373ea8af99ebdab1549c388ed2eae0f1a6f26a69f09f2b768d4bd1296c54"
+    },
+    {
+      "target": "npm/projects/openclaw-codex-8902d781d4__openclaw-generation__g-b42d646e5561ece2/node_modules/@openclaw/codex/dist/state-retention.js",
+      "source": "lab/release-files/codex-capacity/state-retention.js",
+      "before": null
+    }
+  ]
+}
