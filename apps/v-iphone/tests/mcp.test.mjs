@@ -40,7 +40,9 @@ test("the node sees four tools named for server \"iphone\", and may be told when
   const init = await mcp.handle({ jsonrpc: "2.0", id: 1, method: "initialize", params: { protocolVersion: "2025-06-18" } });
   assert.equal(init.result.capabilities.tools.listChanged, true);
   const list = await mcp.handle({ jsonrpc: "2.0", id: 2, method: "tools/list" });
-  assert.deepEqual(list.result.tools.map((x) => x.name), ["look", "do", "skills", "ask_poki"]);
+  assert.deepEqual(list.result.tools.map((x) => x.name), ["look", "do", "skills", "control"]);
+  assert.equal(list.result.tools.at(-1).title, "手机操控");
+  assert.doesNotMatch(JSON.stringify(list.result.tools), /poki/iu);
   // Codex's strict-compat keeps an explicit additionalProperties: true on action objects.
   assert.equal(list.result.tools[1].inputSchema.properties.actions.items.additionalProperties, true);
   for (const tool of list.result.tools) assert.match(tool.description, /本人/u);
@@ -56,7 +58,7 @@ test("a model's call goes out as text V's; direct-only arguments never reach the
   assert.equal(out.structuredContent, undefined);
   await mcp.call("do", { actions: [{ tap: 1 }], intent: "打开无线局域网" });
   // holder other than "voice" is dropped (the guard refuses it on model calls anyway).
-  await mcp.call("ask_poki", { task: "放一首歌", holder: "backend" });
+  await mcp.call("control", { task: "放一首歌", holder: "backend" });
   assert.deepEqual(e.seen, [
     { operation: "iphone.look", args: { full: true } },
     { operation: "iphone.do", args: { actions: [{ tap: 1 }], intent: "打开无线局域网" } },
@@ -77,18 +79,18 @@ test("the voice service's direct calls: start a task, poll it by taskId, cancel;
   const e = await entry(t, (b) => ({ version: 1, operation: b.operation, ...answers[b.operation] }));
   const mcp = await mcpFrom(APP, { env: e.env });
   t.after(() => mcp.close());
-  const started = await mcp.call("ask_poki", { task: "给妈妈发微信", holder: "voice", details: true });
+  const started = await mcp.call("control", { task: "给妈妈发微信", holder: "voice", details: true });
   assert.deepEqual(started.structuredContent, { status: "working", taskId: "tab1", state: "working", approvalWaiting: false, approvalId: null, steps: 0, ms: 3, text: "" });
-  const polled = await mcp.call("ask_poki", { check: true, taskId: "tab1", holder: "voice", details: true });
+  const polled = await mcp.call("control", { check: true, taskId: "tab1", holder: "voice", details: true });
   assert.deepEqual(polled.structuredContent, { status: "ok", taskId: "tab1", state: "working", approvalWaiting: true, approvalId: "ap-7", steps: 2, ms: 9000, text: "" });
-  await mcp.call("ask_poki", { cancel: true, taskId: "tab1", holder: "voice", details: true });
+  await mcp.call("control", { cancel: true, taskId: "tab1", holder: "voice", details: true });
   assert.deepEqual(e.seen, [
     { operation: "iphone.task", args: { task: "给妈妈发微信" }, holder: "voice" },
     { operation: "iphone.taskStatus", args: { taskId: "tab1" }, holder: "voice" },
     { operation: "iphone.taskCancel", args: { taskId: "tab1" }, holder: "voice" },
   ]);
   // Without holder voice, taskId and cancel mean nothing: text V's check is Poki's own.
-  await mcp.call("ask_poki", { check: true, taskId: "tab1", cancel: true });
+  await mcp.call("control", { check: true, taskId: "tab1", cancel: true });
   assert.deepEqual(e.seen.at(-1), { operation: "iphone.ask", args: { check: true } });
 });
 
@@ -128,7 +130,7 @@ test("a personal phone task reads the facts without speaking Poki's protocol hea
   const e = await entry(t, ({operation}) => ({version: 1, operation, status: "ok", result: {taskId: "test", state, text, steps: 4}}));
   const mcp = await mcpFrom(APP, {env: e.env});
   t.after(() => mcp.close());
-  const check = () => mcp.call("ask_poki", {holder: "voice", details: true, check: true, taskId: "test"});
+  const check = () => mcp.call("control", {holder: "voice", details: true, check: true, taskId: "test"});
   for (const [raw, expected] of [
     ["answer (action): 温度: 2°C; 计算器: 2 × 2 = 4", "温度: 2°C; 计算器: 2 × 2 = 4"],
     ["answer (field): 屏幕显示: 97", "屏幕显示: 97"],
@@ -151,7 +153,7 @@ test("a personal phone task reads the facts without speaking Poki's protocol hea
   state = "working";
   assert.equal((await check()).structuredContent.text, text);
   state = "done";
-  assert.equal((await mcp.call("ask_poki", {check:true,details:true})).structuredContent.text, text);
+  assert.equal((await mcp.call("control", {check:true,details:true})).structuredContent.text, text);
 });
 
 test("partial device effects keep the negative verdict, preserve the facts and never cause a second write", async t => {
@@ -161,7 +163,7 @@ test("partial device effects keep the negative verdict, preserve the facts and n
   t.after(() => mcp.close());
   const run = async value => {
     text = value;
-    return (await mcp.call("ask_poki", {holder: "voice", details: true, check: true, taskId: "sample"})).structuredContent;
+    return (await mcp.call("control", {holder: "voice", details: true, check: true, taskId: "sample"})).structuredContent;
   };
   for (const facts of ["新备忘录: 测试笔记", "进度: 00:08，已暂停"]) {
     const reply = await run("answer (action): " + facts);
@@ -178,21 +180,60 @@ test("chat handoff exposes just one task, raw tools fail even when invoked direc
   const mcp=await mcpFrom(APP,{env:{...e.env,V_IPHONE_TOOL_PROFILE:"handoff"}});
   t.after(()=>mcp.close());
   const list=await mcp.handle({jsonrpc:"2.0",id:1,method:"tools/list",params:{}});
-  assert.deepEqual(list.result.tools.map(t=>t.name),["ask_poki"]);
+  assert.deepEqual(list.result.tools.map(t=>t.name),["control"]);
+  assert.equal(list.result.tools[0].title,"手机操控");
+  assert.doesNotMatch(JSON.stringify(list.result.tools),/poki/iu);
   assert.deepEqual(Object.keys(list.result.tools[0].inputSchema.properties),["task"]);
   for(const [name,params] of [["look",{}],["skills",{action:"list"}],["do",{actions:[{tap:2}],intent:"play"}],
-    ["ask_poki",{check:true}],["ask_poki",{task:"x",cancel:true}],["ask_poki",{task:""}]]){
+    ["control",{check:true}],["control",{task:"x",cancel:true}],["control",{task:""}]]){
     assert.equal((await mcp.call(name,params)).isError,true);
   }
   assert.equal(e.seen.length,0);
-  const done=await mcp.call("ask_poki",{task:"打开计算器"});
+  const done=await mcp.call("control",{task:"打开计算器"});
   assert.match(done.content[0].text,/5,551/);
   assert.doesNotMatch(done.content[0].text,/answer \(field\)|t123/u);
   assert.deepEqual(e.seen[0],{operation:"iphone.delegate",args:{task:"打开计算器"}});
-  const status=await mcp.call("ask_poki",{holder:"voice",details:true,check:true,taskId:"t123"});
+  const status=await mcp.call("control",{holder:"voice",details:true,check:true,taskId:"t123"});
   assert.equal(status.structuredContent.state,"done");
   assert.equal(e.seen[1].operation,"iphone.taskStatus");
   await assert.rejects(mcpFrom(APP,{env:{...e.env,V_IPHONE_TOOL_PROFILE:"typo"}}),/Unknown V_IPHONE_TOOL_PROFILE/);
+});
+
+test("a cached name cannot select a phone or expose another tool, and only one name is listed", async t => {
+  const e = await entry(t, b => ({version: 1, operation: b.operation, status: "ok", result: {state: "done", text: "ready"}}));
+  const mcp = await mcpFrom(APP, {env: {...e.env, V_IPHONE_TOOL_PROFILE: "handoff"}});
+  t.after(() => mcp.close());
+  for (const name of ["ask_poki", "control"]) {
+    for (const extra of [{device: "other"}, {owner: "other"}, {label: "other"}, {check: true}, {cancel: true}]) {
+      assert.equal((await mcp.call(name, {task: "read", ...extra})).isError, true);
+    }
+    assert.match((await mcp.call(name, {task: "read"})).content[0].text, /ready/u);
+  }
+  assert.deepEqual(e.seen, Array(2).fill({operation: "iphone.delegate", args: {task: "read"}}));
+  const list = await mcp.handle({jsonrpc: "2.0", id: 1, method: "tools/list", params: {}});
+  assert.deepEqual(list.result.tools.map(t => t.name), ["control"]);
+});
+
+test("older relay system messages stay neutral without rewriting actual screen contents", async t => {
+  let state, text;
+  const e = await entry(t, b => ({version: 1, operation: b.operation, status: b.operation === "iphone.taskStatus" ? "ok" : state,
+    result: {state, text}}));
+  const mcp = await mcpFrom(APP, {env: {...e.env, V_IPHONE_TOOL_PROFILE: "handoff"}});
+  t.after(() => mcp.close());
+  for ([state, text] of [["offline","手机上的 Poki 没有连到 V"], ["unavailable","请打开 Poki 的 ask_poki 工具"],
+    ["not_done","Poki 未确认任务完成。请在手机上确认。"], ["failed","Poki 没有给出结果。"],
+    ["busy","手机上的 Poki 正在做别的事，这件没有开始。"], ["still_working","Poki 还在手机上做这件事，结果稍后可以再问。"]]) {
+    const voice = await mcp.call("control", {holder: "voice", details: true, check: true, taskId: "t1"});
+    const chat = await mcp.call("control", {task: "read"});
+    assert.doesNotMatch(JSON.stringify([voice, chat]), /poki/iu);
+    assert.equal(voice.structuredContent.state, state);
+    assert.ok(chat.content[0].text.includes(voice.structuredContent.text));
+    if (state === "not_done") assert.match(voice.structuredContent.text, /请在手机上确认/u);
+  }
+  state = "done";
+  text = "Poki 未确认任务完成。这是屏幕上的原文。";
+  const readout = await mcp.call("control", {holder: "voice", details: true, check: true, taskId: "t1"});
+  assert.equal(readout.structuredContent.text, text);
 });
 
 test("chat avoids replay or raw control hints on partial outcomes or a lost phone", async t => {
@@ -204,7 +245,7 @@ test("chat avoids replay or raw control hints on partial outcomes or a lost phon
   const mcp = await mcpFrom(APP, { env: { ...e.env, V_IPHONE_TOOL_PROFILE: "handoff" } });
   t.after(() => mcp.close());
   for (status of ["not_done", "unknown", "still_working", "busy"]) {
-    const answer = (await mcp.call("ask_poki", {task:"帮我记下明早开会"})).content[0].text;
+    const answer = (await mcp.call("control", {task:"帮我记下明早开会"})).content[0].text;
     assert.ok(answer.includes("status: " + status));
     assert.match(answer, /不要再次提交/u);
     assert.doesNotMatch(answer, /iphone_look|check|answer \(field\)/u);
@@ -218,8 +259,8 @@ test("only the live caller receives and forwards optional status revisions", asy
   const mcp=await mcpFrom(APP,{env:{...e.env,V_IPHONE_TOOL_PROFILE:"handoff"}});
   t.after(()=>mcp.close());
   const args={taskId:"tab1",afterRevision:3,waitMs:2000};
-  assert.equal((await mcp.call("ask_poki",{check:true,...args})).isError,true);
-  const r=await mcp.call("ask_poki",{holder:"voice",check:true,...args,details:true});
+  assert.equal((await mcp.call("control",{check:true,...args})).isError,true);
+  const r=await mcp.call("control",{holder:"voice",check:true,...args,details:true});
   assert.equal(r.structuredContent.revision,4);
   assert.deepEqual(e.seen,[{operation:"iphone.taskStatus",holder:"voice",args}]);
 });

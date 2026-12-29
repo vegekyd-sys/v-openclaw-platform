@@ -13,7 +13,7 @@
 import fs from "node:fs";
 import { definePluginEntry } from "openclaw/plugin-sdk/plugin-entry";
 
-import { decideCall, decideRequester, describeRequester, matchesAny, mergePolicy } from "./core/policy.js";
+import { decideCall, decideRequester, describeRequester, isPhoneControl, matchesAny, mergePolicy } from "./core/policy.js";
 
 const NODE_TOOL_NAMES_KEY = Symbol.for("openclaw.v.nodePluginToolNames");
 const NODE_CACHE_MS = 3_000;
@@ -135,10 +135,15 @@ export default definePluginEntry({
         }
         logger?.warn?.(line);
         if (decision.why === "session-limit") {
-          if (toolName === "iphone_ask_poki" && current.iphoneGroupAccount) {
+          if (isPhoneControl(toolName) && current.iphoneGroupAccount) {
             return { block: true, blockReason: "未能核实这条请求来自手机本人，未执行。不要转交其他设备或会话。" };
           }
           return { block: true, blockReason: "This tool is unavailable in this session. 请在已绑定的本人私聊里使用。" };
+        }
+        if (isPhoneControl(toolName)) {
+          return { block: true, blockReason: decision.why === "direct-only-args"
+            ? "手机操控不接受指定调用身份或回执格式，未执行。"
+            : "手机操控只限已授权的机主本人使用，未执行。" };
         }
         const blockReason =
           decision.why === "direct-only-args"

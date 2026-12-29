@@ -2416,6 +2416,13 @@
       "note": "Recheck late planned restart receipts within their original lifetime. Built by lab/patch-feishu-restart-gap.mjs from deployed #825 (9e3ef844912b)."
     },
     {
+      "layer": "feishu",
+      "path": "dist/monitor.account-WFdlCDhR.js",
+      "sha256": "4fbf250f73d0f11da6452ec90fc57d749f9b0cbc0f3b60897fb6822d3f149b46",
+      "source": "versa:88f20163099a8ecc62636b0d99f61abdabf764da",
+      "note": "Feishu phone reply compatibility from openclaw-versa#19. lab/patch-feishu-phone-control.mjs changes the tool-name check on top of the #860 late-receipt dispatcher (1bef9457abb3). No change to recovery, owner DM opt-in or existing card finalization."
+    },
+    {
       "layer": "core",
       "path": "cli-live-session-registry-Bux1JHPe.js",
       "sha256": "83fe2b9f43ec2d5f98e95fe00db477e4f6a22e9f94e2ab5fed12cf2b301c9a98",

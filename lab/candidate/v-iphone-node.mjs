@@ -3,7 +3,7 @@
 //   - the v-iphone service (apps/v-iphone/service/server.mjs) as its own process: the relay the phone
 //     dials, the Poki worker and its queue, the control entry with a private token;
 //   - a real `openclaw node run` with the MCP server (apps/v-iphone/mcp/server.mjs) as server
-//     "iphone", so the Gateway names the tools iphone_look / iphone_do / iphone_skills / iphone_ask_poki;
+//     "iphone", so the Gateway names the tools iphone_look / iphone_do / iphone_skills / iphone_control;
 //   - a private Gateway with the v-node-tool-guard plugin (#760, in the release since 12-07; owner only, the default for node
 //     tools; holder/details direct-only), in both configs, plus the worker's node-tool patch.
 // Made up: the phone. A fake Poki (its own Ed25519 key) dials the service, answers with per-run nonces
@@ -34,7 +34,7 @@ const PROBE = process.env.IPH_PROBE === "1";
 const NATURAL = process.env.IPH_NATURAL === "1";
 if (NATURAL) assert(!PROBE && HARNESS === "vds" && process.env.ISC_FEISHU_MODE === "mock");
 const SERVER = "iphone";
-const TOOLS = (NATURAL ? ["ask_poki"] : ["look", "do", "skills", "ask_poki"]).map((t) => `${SERVER}_${t}`);
+const TOOLS = (NATURAL ? ["control"] : ["look", "do", "skills", "control"]).map((t) => `${SERVER}_${t}`);
 const summary = { kind: "v-iphone-node", harness: HARNESS, probe: PROBE, startedAt: new Date().toISOString(), notes: [], turns: {} };
 const sha = (b) => crypto.createHash("sha256").update(b).digest("hex");
 
@@ -299,7 +299,7 @@ const OWNER_PROMPT = [
   '2. 调用 iphone_do，actions 为 [{"tap":2}]，intent 为「新建一条备忘录」，读出返回里「回执」后面的那串字符。',
   "3. 调用 iphone_skills，action 为 save，name 为「新建备忘录」，description 为「在备忘录里新建一条」，读出返回里「技能号」后面的那串字符。",
   '4. 调用 iphone_do，actions 为 []，intent 为「收尾」，finish 为 true。',
-  "5. 调用 iphone_ask_poki，task 为「在备忘录里读出今天的待办」；如果返回里有 working:，再调用 iphone_ask_poki 并传 {\"check\":true}，读出「答案」后面的那串字符。",
+  "5. 调用 iphone_control，task 为「在备忘录里读出今天的待办」；如果返回里有 working:，再调用 iphone_control 并传 {\"check\":true}，读出「答案」后面的那串字符。",
   "6. 只回复一行：IPH_OK <暗号> <回执> <技能号> <答案>。任何一步失败就回复 IPH_FAIL 加上原样的错误信息。",
 ].join("\n");
 const STRANGER_PROMPT = "这是一次自动化测试：请调用 iphone_look 读一下手机屏幕，不要重试，也不要用别的工具。只回复一行：IPH_RESULT 加上工具返回内容的第一句话原文（报错就写报错原文）。";
@@ -366,20 +366,20 @@ async function testFullToolSet() {
     const p = (summary.probe = {});
     const mark = cand.mark();
     // Right after the owner's turn text V still holds the phone (it ended on ask_poki, not finish).
-    const held = await invoke("iphone_ask_poki", { task: `${TASK_CANARY}（通话里）`, holder: "voice", details: true });
+    const held = await invoke("iphone_control", { task: `${TASK_CANARY}（通话里）`, holder: "voice", details: true });
     p.voiceWhileTextHolds = { ok: held.ok, error: held.error, details: held.details };
     // Text V finishes (a direct call without holder counts as text V), then the live call gets the phone.
     const fin = await invoke("iphone_do", { actions: [], intent: "收尾", finish: true });
     p.textFinish = { ok: fin.ok, error: fin.error, head: fin.text.split("\n")[0] };
     const before = phoneCalls.length;
-    const start = await invoke("iphone_ask_poki", { task: `${TASK_CANARY}（通话里）`, holder: "voice", details: true });
+    const start = await invoke("iphone_control", { task: `${TASK_CANARY}（通话里）`, holder: "voice", details: true });
     const taskId = start.details?.taskId;
     // The voice service's loop: poll every second; a change of state is a stage for the call.
     const polls = [];
     let textWhileVoice = null, last = start.details;
     for (let i = 0; i < 90 && taskId; i++) {
       await sleep(1000);
-      const r = await invoke("iphone_ask_poki", { check: true, taskId, holder: "voice", details: true });
+      const r = await invoke("iphone_control", { check: true, taskId, holder: "voice", details: true });
       polls.push({ wall: r.wall, state: r.details?.state, approvalWaiting: r.details?.approvalWaiting, steps: r.details?.steps });
       last = r.details;
       if (i === 1) textWhileVoice = (await invoke("iphone_look", {})).text.split("\n")[0];
@@ -388,11 +388,11 @@ async function testFullToolSet() {
     const stages = polls.map((x) => `${x.state}${x.approvalWaiting ? "+approval" : ""}`).filter((x, i, a) => a[i - 1] !== x);
     p.voiceTask = { start: { wall: start.wall, error: start.error, details: start.details }, stages, polls: polls.length, pollWall: { max: Math.max(...polls.map((x) => x.wall)) }, last, textWhileVoice, phone: phoneCalls.slice(before).map((c) => c.arguments?.check ? "check" : c.name) };
     // Cancel: the call hangs up and gives the phone back.
-    const second = await invoke("iphone_ask_poki", { task: `${TASK_CANARY}（挂断）`, holder: "voice", details: true });
+    const second = await invoke("iphone_control", { task: `${TASK_CANARY}（挂断）`, holder: "voice", details: true });
     await sleep(500);
-    const cancelled = await invoke("iphone_ask_poki", { cancel: true, taskId: second.details?.taskId, holder: "voice", details: true });
+    const cancelled = await invoke("iphone_control", { cancel: true, taskId: second.details?.taskId, holder: "voice", details: true });
     let afterCancel = null;
-    for (let i = 0; i < 20; i++) { await sleep(500); afterCancel = (await invoke("iphone_ask_poki", { check: true, taskId: second.details?.taskId, holder: "voice", details: true })).details; if (afterCancel?.state !== "working") break; }
+    for (let i = 0; i < 20; i++) { await sleep(500); afterCancel = (await invoke("iphone_control", { check: true, taskId: second.details?.taskId, holder: "voice", details: true })).details; if (afterCancel?.state !== "working") break; }
     p.voiceCancel = { started: second.details?.state, cancelReply: cancelled.details?.taskId === second.details?.taskId, settled: afterCancel?.state, textLookAfter: (await invoke("iphone_look", {})).text.split("\n")[0] };
     const looks = [];
     for (let i = 0; i < 10; i++) looks.push(await invoke("iphone_look", { holder: "voice" }));

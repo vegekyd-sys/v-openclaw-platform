@@ -1,14 +1,14 @@
 #!/usr/bin/env node
 // The iPhone tools as a node MCP server (stdio). `openclaw node run` publishes it from
 // nodeHost.mcp.servers.iphone, and the Gateway names its tools iphone_look, iphone_do, iphone_skills,
-// iphone_ask_poki. Tianyi 2026-12-07: the phone is V's tool, used by text V and by the voice service
+// iphone_control. Tianyi 2026-12-07: the phone is V's tool, used by text V and by the voice service
 // (tools.invoke), and updating it never restarts the Gateway (docs/node-mcp-zero-restart-20261207.md).
 //
 // Thin: every call goes to the v-iphone service (../service/server.mjs) over loopback with the private
 // token. Who may call is the Gateway's node tool guard (owner only, the default for node tools; Public
 // voice visitors refused). Two arguments are for direct calls only (the guard's directOnlyArgs, so a
 // model cannot send them):
-//   holder: "voice"  the call is for a live call: ask_poki {task} starts the task and answers at once
+//   holder: "voice"  the call is for a live call: control {task} starts the task and answers at once
 //                    (working + taskId); {check:true, taskId} polls it (state, approvalWaiting, steps;
 //                    no phone call); {cancel:true, taskId} gives the phone back. README "Voice 的接口".
 //   details: true    the answer also comes back as MCP structuredContent.
@@ -65,14 +65,16 @@ export async function createIphoneMcp({ env = process.env, clientFactory = null,
   const timer = watchMs > 0 ? setInterval(() => void reloadIfChanged(), watchMs) : null;
   timer?.unref?.();
 
-  const names = () => handoff ? ["iphone_ask_poki"] : core.tools.TOOL_NAMES;
+  const names = () => handoff ? ["iphone_control"] : core.tools.TOOL_NAMES;
   const toolList = () => names().map((name) => {
     const def = handoff ? core.tools.HANDOFF_TOOL : core.tools.TOOL_DEFINITIONS[name];
     return { name: name.slice(PREFIX.length), title: def.label, description: def.description, inputSchema: def.parameters };
   });
 
   async function call(name, args) {
-    const full = `${PREFIX}${name}`;
+    // One advertised tool. An old descriptor already cached on the node
+    // can finish in flight under the same profile and argument checks.
+    const full = name === "ask_poki" ? "iphone_control" : `${PREFIX}${name}`;
     const params = args && typeof args === "object" && !Array.isArray(args) ? { ...args } : {};
     const holder = params.holder === "voice" ? "voice" : null;
     const wantDetails = params.details === true;
@@ -102,7 +104,7 @@ export async function createIphoneMcp({ env = process.env, clientFactory = null,
     if (wantDetails) {
       const r = body?.result ?? {};
       const status = body?.status ?? "failed";
-      const text = [r.text, r.result, r.message].find((x) => typeof x === "string" && x) ?? "";
+      const text = core.tools.resultText(body);
       const ms = Number.isFinite(r.ms) ? r.ms : null;
       // A live call's task (iphone.task / taskStatus / taskCancel): the fields the voice service polls.
       out.structuredContent = operation.startsWith("iphone.task")

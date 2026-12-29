@@ -31,7 +31,7 @@ const CONTROL = process.env.IPH_CONTROL_DIR || "/tmp/iph-real";
 const MAX_MS = Number(process.env.IPH_MAX_HOURS || 8) * 3_600_000;
 const HARNESS = process.env.IPH_HARNESS ?? "worker";
 const SERVER = "iphone";
-const TOOLS = ["look", "do", "skills", "ask_poki"].map((t) => `${SERVER}_${t}`);
+const TOOLS = ["look", "do", "skills", "control"].map((t) => `${SERVER}_${t}`);
 const t0Run = Date.now();
 const log = [];
 const note = (s) => { log.push(`${new Date().toISOString()} ${s}`); if (log.length > 400) log.shift(); };
