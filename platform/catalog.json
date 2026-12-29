@@ -144,6 +144,7 @@
         "lab/worker-command-readiness.test.mjs",
         "lab/worker-session-readiness.test.mjs",
         "lab/worker-runtime-readiness.test.mjs",
+        "lab/worker-late-ack.test.mjs",
         "tests/worker-config-derive-release.test.mjs",
         "tests/worker-generations.test.mjs",
         "tests/worker-config-roll.test.mjs",
