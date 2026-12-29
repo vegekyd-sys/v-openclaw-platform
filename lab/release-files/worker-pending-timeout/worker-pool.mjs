@@ -41,7 +41,8 @@ const DEFAULT_WORKER_PATH = fileURLToPath(new URL("./worker.mjs", import.meta.ur
 // worker-generations.1: request ids must stay unique across pool generations,
 // because a caller that admitted work in one generation may cancel or steer it
 // after the job was handed to the next one.
-let nextPoolRequestId = 1;
+const requestCounter = Symbol.for("versa.worker.requestCounter");
+globalThis[requestCounter] ??= 1;
 
 export function resolveWorkerExecArgv(
   execArgv = process.execArgv,
@@ -172,6 +173,7 @@ export class WorkerPool {
     /* OPENCLAW_WORKER_NODE_PLUGIN_TOOLS_V1 */
     this.nodePluginToolSnapshot = options.nodePluginToolSnapshot;
     this.workerEnv = options.workerEnv ?? process.env;
+    this.configCurrent = options.configCurrent ?? (() => true);
     this.onProgress =
       typeof options.onProgress === "function" ? options.onProgress : undefined;
     this.onWorkerEvent =
@@ -322,7 +324,10 @@ export class WorkerPool {
     const startups = [...this.workers.values()].map(
       (worker) => worker.startupPromise ?? Promise.resolve(worker),
     );
-    while (this.workers.size < this.minWorkers) {
+    if (this.workers.size < this.minWorkers && !this.configCurrent()) {
+      throw Object.assign(new Error("worker config changed before startup"), {code:"WORKER_CONFIG_CHANGED"});
+    }
+    for (let remaining = this.minWorkers - this.workers.size; remaining > 0; remaining--) {
       startups.push(this.spawn(this.findAvailableSlot()));
     }
     await Promise.all(startups);
@@ -359,6 +364,8 @@ export class WorkerPool {
       return existing.startupPromise;
     }
 
+    // Do not let the old pool launch a child on a replacement config.
+    if (!this.configCurrent()) throw Object.assign(new Error("worker config changed before fork"), {code:"WORKER_CONFIG_CHANGED"});
     const child = fork(this.workerPath, [], {
       env: this.workerEnv,
       // A Gateway inspector port belongs to the Gateway process. Inheriting
@@ -411,6 +418,12 @@ export class WorkerPool {
       }, this.startupTimeoutMs);
 
       handle.resolveStartup = () => {
+        if (!this.configCurrent()) {
+          handle.resolveStartup = undefined;
+          handle.rejectStartup(Object.assign(new Error("worker config changed during startup"), {code:"WORKER_CONFIG_CHANGED"}));
+          child.kill("SIGTERM");
+          return;
+        }
         ocFirsttextWorkerMark("pool-ready", undefined, {slot,workerPid:handle.pid});
         clearTimeout(timer);
         handle.ready = true;
@@ -460,8 +473,7 @@ export class WorkerPool {
       options.authorizeNativeVoiceToolOrder() === true;
     const admittedToolOrderRequest = voiceSequential
       ? { ...toolOrderRequest, gptLiveVoiceToolOrder: "sequential-v1" } : toolOrderRequest;
-    const requestId = `request-${nextPoolRequestId}`;
-    nextPoolRequestId += 1;
+    const requestId = `request-${globalThis[requestCounter]++}`;
     const promise = new Promise((resolve, reject) => {
       this.pending.push({
         enqueuedAt: Date.now(),
@@ -779,7 +791,7 @@ export class WorkerPool {
     }
     const now = Date.now();
     for (const job of this.pending) {
-      if (job.capacityWait || this.predecessor?.holdsSessionOwner(job.sessionOwnerKey)) continue;
+      if ((job.capacityWait && !job.capacityWait.config) || this.predecessor?.holdsSessionOwner(job.sessionOwnerKey)) continue;
       const requested = Number(job.request?.requestTimeoutMs);
       const budget = Number.isFinite(requested) ? requested : this.requestTimeoutMs;
       const until = Math.min(now + 30_000,
@@ -808,6 +820,19 @@ export class WorkerPool {
       next = Math.min(next, wait.until);
       return true;
     });
+    for (const worker of this.workers.values()) {
+      for (let i = worker.queue.length - 1; i >= 0; --i) {
+        const job = worker.queue[i];
+        if (!job.capacityWait) continue;
+        if (job.capacityWait.until > now) {
+          next = Math.min(next, job.capacityWait.until);
+          continue;
+        }
+        worker.queue.splice(i, 1);
+        this.releaseSessionOwner(worker, job.sessionOwnerKey);
+        job.reject(job.capacityWait.failure);
+      }
+    }
     if (next !== Infinity) {
       this.capacityDue = next;
       this.capacityTimer = setTimeout(() => {
@@ -854,8 +879,12 @@ export class WorkerPool {
           // without letting repeated pumps fork one process per queued job.
           // Only fresh demand may start another process. A preserved
           // request alone must not restart a failed fork on child exit.
-          if (job.capacityWait && !this.pending.some((other) =>
-            !other.capacityWait && !this.predecessor?.holdsSessionOwner(other.sessionOwnerKey))) break;
+          if (this.workers.size < this.maxWorkers && !this.configCurrent()) {
+            this.deferForConfig();
+            break;
+          }
+          if (job.capacityWait && !job.capacityWait.config && !this.pending.some((other) =>
+            (!other.capacityWait || other.capacityWait.config) && !this.predecessor?.holdsSessionOwner(other.sessionOwnerKey))) break;
           if (!this.capacityStartupPromise && this.workers.size < this.maxWorkers) {
             const startup = this.spawn(this.findAvailableSlot());
             this.capacityStartupPromise = startup;
@@ -864,16 +893,19 @@ export class WorkerPool {
               this.requestPump();
             }, (error) => {
               if (this.capacityStartupPromise === startup) this.capacityStartupPromise = null;
-              if (!this.closing) this.handleDemandFailure(error);
+              if (this.closing) return;
+              if (!this.configCurrent() || error.code === "WORKER_CONFIG_CHANGED") return this.deferForConfig();
+              this.handleDemandFailure(error);
             });
           }
           break;
         }
 
         this.pending.splice(index, 1);
-        if (job.capacityWait) {
-          delete job.capacityWait;
+        if (job.capacityWait?.until <= Date.now()) {
+          job.reject(job.capacityWait.failure);
           if (!this.pending.length) this.refreshCapacityWait();
+          continue;
         }
         this.rememberSessionWorker(job.sessionOwnerKey, worker);
         if (!worker.ownerSessionKeys.has(job.sessionOwnerKey)) {
@@ -881,6 +913,8 @@ export class WorkerPool {
           worker.servedSessionCount += 1;
           this.sessionOwners.set(job.sessionOwnerKey, worker);
         }
+        // The same transcript may still be active. Keep the original deadline
+        // until this turn actually starts, including across a handoff.
         worker.queue.push(job);
         this.drain(worker);
         void this.ensureWarmSpareWorkers().catch(() => {
@@ -975,6 +1009,15 @@ export class WorkerPool {
         break;
       }
       const [job] = worker.queue.splice(jobIndex, 1);
+      const fromWait = Boolean(job.capacityWait);
+      if (fromWait) {
+        if (job.capacityWait.until <= Date.now()) {
+          this.releaseSessionOwner(worker, job.sessionOwnerKey);
+          job.reject(job.capacityWait.failure);
+          continue;
+        }
+        delete job.capacityWait;
+      }
       const requestedTimeoutMs = Number(job.request?.requestTimeoutMs);
       const requestTimeoutMs = Number.isFinite(requestedTimeoutMs)
         ? Math.max(1_000, requestedTimeoutMs)
@@ -990,6 +1033,9 @@ export class WorkerPool {
         streamEventTail: Promise.resolve(),
       };
       worker.active.set(job.id, active);
+      // Renew only after publishing the writer. Expiring a later queued turn
+      // must not release this transcript in the gap between queue and active.
+      if (fromWait && !this.pending.length) this.refreshCapacityWait();
       active.timer = setTimeout(() => {
         this.beginTimedCancellation(
           worker,
@@ -1402,7 +1448,7 @@ export class WorkerPool {
     }
     worker.active.clear();
     if (!this.closing && worker.queue.length > 0) {
-      this.pending.unshift(...worker.queue);
+      this.pending.unshift(...worker.queue.splice(0));
     } else if (this.draining && this.successor && worker.queue.length > 0) {
       this.successor.adoptPending(worker.queue.splice(0));
     } else {
@@ -1413,21 +1459,45 @@ export class WorkerPool {
     this.successor?.requestPump();
     this.checkDrained();
 
-    if (!this.closing) {
-      void this.ensureMinimumWorkers()
-        .then(() => this.requestPump())
-        .catch((spawnError) => {
-          const failure = toError(spawnError);
-          const pending = this.pending.splice(0);
-          for (const job of pending) {
-            job.reject(failure);
-          }
-        });
+    if (!this.closing) this.restoreCapacity();
+  }
+
+  // A config rollback can occur entirely between watch ticks. A single wake
+  // covers that case even if the last process died and no new turn arrives.
+  deferForConfig() {
+    if (this.closing) return;
+    const failure = new Error("Worker configuration has not settled");
+    for (const job of this.pending) {
+      if (job.capacityWait || this.predecessor?.holdsSessionOwner(job.sessionOwnerKey)) continue;
+      const requested = Number(job.request?.requestTimeoutMs);
+      job.capacityWait = { failure, until: job.enqueuedAt +
+        Math.min(this.startupTimeoutMs, Number.isFinite(requested) ? requested : this.requestTimeoutMs),
+        config: true };
     }
+    this.refreshCapacityWait();
+    if (this.configTimer) return;
+    this.configTimer = setTimeout(() => {
+      this.configTimer = undefined;
+      if (this.closing) return;
+      if (!this.configCurrent()) return this.deferForConfig();
+      this.restoreCapacity();
+    }, 5000);
+    this.configTimer.unref?.();
+  }
+
+  restoreCapacity() {
+    void this.ensureMinimumWorkers()
+      .then(() => this.requestPump())
+      .catch(error => {
+        if (this.closing) return;
+        if (!this.configCurrent() || error.code === "WORKER_CONFIG_CHANGED") return this.deferForConfig();
+        this.handleDemandFailure(error);
+      });
   }
 
   async ensureMinimumWorkers() {
     while (!this.closing && this.workers.size < this.minWorkers) {
+      if (!this.configCurrent()) return this.deferForConfig();
       await this.spawn(this.findAvailableSlot());
     }
   }
@@ -1463,6 +1533,7 @@ export class WorkerPool {
       // spawn() registers its handle synchronously before awaiting readiness,
       // so concurrent callers observe this in-flight spare and do not fork a
       // duplicate.
+      if (!this.configCurrent()) break;
       const startup = this.spawn(this.findAvailableSlot());
       spareOrStarting += 1;
       await startup;
@@ -1733,6 +1804,7 @@ export class WorkerPool {
     if (this.closing) {
       return this.drainedPromise ?? Promise.resolve();
     }
+    clearTimeout(this.configTimer);
     this.closing = true;
     this.draining = true;
     this.handoffExpected = true;
@@ -1894,6 +1966,7 @@ export class WorkerPool {
   close() {
     if (this.closePromise) return this.closePromise;
     // A hard close also ends a drain that is still running.
+    clearTimeout(this.configTimer);
     this.closing = true;
     this.draining = false;
     this.started = false;

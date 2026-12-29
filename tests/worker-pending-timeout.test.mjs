@@ -7,14 +7,16 @@ import { after, test } from 'node:test';
 import { fileURLToPath, pathToFileURL } from 'node:url';
 
 const root = fileURLToPath(new URL('../', import.meta.url));
-const captured = join(root, 'release/captured/release-20261206-db91-bounded.worker/dist');
+const candidateDir = process.env.VLAB_CANDIDATE_RUNTIME && join(process.env.VLAB_CANDIDATE_RUNTIME, 'production-worker');
+const captured = candidateDir || join(root, 'release/captured/release-20261206-db91-bounded.worker/dist');
 const dir = mkdtempSync(join(tmpdir(), 'worker-admission-'));
 after(() => rmSync(dir, { recursive: true, force: true }));
 for (const file of ['late-worker-reply', 'native-harness-data', 'harness-event-contract']) {
   cpSync(join(captured, file + '.mjs'), join(dir, file + '.mjs'));
 }
 async function load(name) {
-  const source = join(root, 'lab/release-files', name, 'worker-pool.mjs');
+  const source = candidateDir && name === 'worker-pending-timeout'
+    ? join(candidateDir,'worker-pool.mjs') : join(root, 'lab/release-files', name, 'worker-pool.mjs');
   const out = join(dir, name + '.mjs');
   cpSync(source, out);
   if (name === 'worker-node-plugin-tools') {
@@ -259,4 +261,118 @@ test('two occupied slots, nine arrivals and one slot released just before grace 
   assert.equal(starts.length, 1);
   assert.equal(sent.length, 3);
   assert.equal(pool.pending.length, 0);
+});
+
+test('batch adoption checks each admission even if a previous IPC crosses the deadline', async t => {
+  t.mock.timers.enable({apis:['Date','setTimeout'],now:1000});
+  const a = setup(), b = setup();
+  b.pool.sessionsPerWorker = 2;
+  const busy = await a.submit('busy'), first = await a.submit('one'), last = await a.submit('two');
+  a.starts[0].reject(startupError());
+  await flush();
+  t.mock.timers.setTime(30995);
+  b.worker.child.send = msg => { b.sent.push(msg.sessionKey); t.mock.timers.setTime(31005); };
+  a.pool.successor = b.pool;
+  a.pool.handOff(a.pool.pending.splice(0));
+  assert.deepEqual(b.sent, ['one']);
+  assert.equal(await last.result,'VLAB_WORKER_STARTUP_TIMEOUT');
+  b.done(first);
+  a.done(busy);
+});
+
+test('a second turn for the same transcript cannot start after its grace expires', async t => {
+  t.mock.timers.enable({apis:['Date','setTimeout'],now:1000});
+  const {submit,starts,done,sent,pool} = setup();
+  const busy = await submit('busy'), one = await submit('same'), two = await submit('same');
+  starts[0].reject(startupError());
+  await flush();
+  t.mock.timers.tick(29000);
+  done(busy);
+  t.mock.timers.tick(1000);
+  done(one);
+  assert.deepEqual(sent,['busy','same']);
+  assert.equal(await two.result,'VLAB_WORKER_STARTUP_TIMEOUT');
+  assert.equal(pool.sessionOwners.size,0);
+});
+
+test('old pool does not fork from changed config and still serves on its live slot',async()=>{
+  const {pool,submit,done,sent,starts}=setup();
+  const busy=await submit('busy');
+  pool.configCurrent=()=>false;
+  const waiting=await submit('wait');
+  assert.equal(starts.length,0);
+  done(busy);
+  done(waiting);
+  assert.deepEqual(sent,['busy','wait']);
+  assert.equal(await waiting.result,'ok');
+});
+
+test('child whose configuration changed during startup is never admitted',async t=>{
+  let current=true;
+  const pool=new Candidate({workerPath:join(captured,'fake-delayed-ready-worker.mjs'),
+    workerEnv:{VLAB_FAKE_WORKER_READY_DELAY_MS:'100'},minWorkers:1,maxWorkers:1,
+    configCurrent:()=>current, startupTimeoutMs:5000});
+  t.after(()=>pool.close());
+  const boot=pool.start();
+  current=false;
+  await assert.rejects(boot,/config changed during startup/);
+  assert.equal(pool.workers.size,0);
+});
+
+test('expiration behind an admitted turn cannot release its transcript to another generation',async t=>{
+  t.mock.timers.enable({apis:['Date','setTimeout'],now:1000});
+  const a=setup(), b=setup();
+  const busy=await a.submit('busy'), first=await a.submit('same'), next=await a.submit('same');
+  const expired=await a.submit('same',{requestTimeoutMs:5000});
+  a.starts[0].reject(startupError());
+  await flush();
+  a.done(busy);
+  t.mock.timers.setTime(7000);
+  a.done(first);
+  assert.equal(a.pool.holdsSessionOwner('same'),true);
+  b.pool.predecessor=a.pool;
+  const later=await b.submit('same');
+  assert.equal(b.sent.length,0);
+  assert.equal(await expired.result,'VLAB_WORKER_STARTUP_TIMEOUT');
+  a.done(next);
+  b.pool.requestPump();
+  assert.deepEqual(b.sent,['same']);
+  b.done(later);
+});
+
+test('an empty pool wakes after a config rollback without a new submission',async t=>{
+  t.mock.timers.enable({apis:['Date','setTimeout'],now:1000});
+  const {pool,worker,submit,done,sent}=setup();
+  pool.workers.clear();
+  let changed=true;
+  pool.configCurrent=()=>!changed;
+  pool.spawn=async()=>{pool.workers.set(0,worker);return worker;};
+  const job=await submit('one');
+  assert.equal(sent.length,0);
+  changed=false;
+  t.mock.timers.tick(5000);
+  await flush();
+  assert.deepEqual(sent,['one']);
+  done(job);
+});
+
+test('separately imported pool modules cannot reuse progress IDs',async()=>{
+  const url=pathToFileURL(join(dir,'worker-pending-timeout.mjs')).href;
+  const a=setup((await import(url+'?one')).WorkerPool);
+  const b=setup((await import(url+'?two')).WorkerPool);
+  const one=await a.submit('a'),two=await b.submit('b');
+  assert.notEqual(one.id,two.id);
+  a.done(one);b.done(two);
+});
+
+test('configuration wait cannot leave an unserved request hanging indefinitely',async t=>{
+  t.mock.timers.enable({apis:['Date','setTimeout'],now:1000});
+  const {pool,submit}=setup();
+  pool.workers.clear();
+  pool.configCurrent=()=>false;
+  const job=await submit('one',{requestTimeoutMs:3000});
+  t.mock.timers.tick(3000);
+  assert.match(await job.result,/configuration has not settled/);
+  await pool.close();
+  assert.equal(pool.pending.length,0);
 });

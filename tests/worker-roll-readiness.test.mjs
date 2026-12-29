@@ -118,3 +118,65 @@ test("production registration passes the staged acquisition through the roll cal
   assert.match(index, /rollWorkerRuntime\(\s*SHARED_POOL_KEY,\s*\(mode\) => acquireSharedPool\(poolOptions, workerConfigPath, mode\)/);
   assert.match(index, /return runtime;\s*\}, mode\);/);
 });
+
+test("reject a superseded config before handoff and preserve progress and cancellation routes", async t => {
+  const f = await fixture(t);
+  const { NativeLaneProgressBridge } = await import(pathToFileURL(join(dir, "native-lane-progress.mjs")));
+  const bridge = new NativeLaneProgressBridge();
+  let calls = 0;
+  f.original.nativeLaneProgressBridge = bridge;
+  f.original.nativeRequestsByRunId = new Map([["run",{ pool:f.original.pool }]]);
+  const remove = bridge.register("request-42", () => { calls++; });
+  const acquire = mode => {
+    const rt = f.acquire(mode);
+    const start = rt.pool.start.bind(rt.pool);
+    rt.pool.start = async () => { await start(); rt.pool.configCurrent = () => false; };
+    return rt;
+  };
+  await assert.rejects(rollWorkerRuntime(f.key, acquire, () => assert.fail("early bind")), /config changed/);
+  assert.equal(globalThis[f.key], f.original);
+  const next = await f.roll();
+  assert.equal(next.nativeRequestsByRunId.get("run").pool, f.original.pool);
+  await next.nativeLaneProgressBridge.relay({requestId:"request-42"});
+  remove();
+  assert.equal(calls, 1);
+  assert.equal(bridge.missing, 0);
+  assert.equal(bridge.handlers.size, 0);
+});
+
+test("joint release retries a failed roll with backoff even without a new file change", {skip:!process.env.VLAB_JOINT_POOL_SHA}, async t => {
+  const { createWorkerConfigWatch,readWorkerConfigSnapshot } = await import(pathToFileURL(join(dir,"worker-config-watch.mjs")));
+  const {mkdtempSync,writeFileSync,rmSync}=await import("node:fs");
+  const {tmpdir}=await import("node:os");
+  const temp=mkdtempSync(join(tmpdir(),"worker-roll-retry-"));
+  t.after(()=>rmSync(temp,{recursive:true,force:true}));
+  t.mock.timers.enable({apis:["Date"],now:1000});
+  const path=join(temp,"worker.json");
+  writeFileSync(path,'{"version":"a"}');
+  let active=readWorkerConfigSnapshot(path);
+  let tries=0;
+  const watch=createWorkerConfigWatch({gatewayConfigPath:path,workerConfigPath:path,
+    derive:()=>({ok:true,changed:false}), runningWorkerConfig:()=>active,
+    onWorkerConfigChanged:()=>{ if (++tries===1)return false; active=readWorkerConfigSnapshot(path); }});
+  writeFileSync(path,'{"version":"new"}');
+  const twice=async()=>{await watch.tick();await watch.tick();};
+  await twice();await twice();assert.equal(tries,1);
+  t.mock.timers.tick(30000);await twice();assert.equal(tries,2);
+  t.mock.timers.tick(300000);await twice();assert.equal(tries,2);
+});
+
+test("cold start reacquires a stale config once, only while still owning the service",async()=>{
+  for(const succeeds of [true,false]){
+    let acquired=0;
+    const service=createWorkerRuntimeLifecycle({bind(){},acquire(){
+      const n=++acquired;
+      return {pool:{closing:false,async start(){
+        if(n===1||!succeeds){this.closing=true;throw Object.assign(Error("drift"),{code:"WORKER_CONFIG_CHANGED"});}
+      },async close(){this.closing=true;},beginDrain(){this.closing=true;}}};
+    }});
+    const ctx={};
+    if(succeeds)await service.start(ctx);else await assert.rejects(service.start(ctx),/drift/);
+    assert.equal(acquired,2);
+    await service.stop(ctx);
+  }
+});

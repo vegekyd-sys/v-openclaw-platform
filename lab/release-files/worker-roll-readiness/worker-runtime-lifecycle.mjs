@@ -12,6 +12,7 @@ export function acquireWorkerRuntime(key, createRuntime, { staged = false } = {}
   const runtime = createRuntime();
   runtime.generation = (previous?.generation ?? 0) + 1;
   runtime.pool.generation = runtime.generation;
+  inheritRoutes(runtime, previous);
   // A roll builds a private generation. Registration and admission still see
   // the current one until all minimum Workers have acknowledged readiness.
   if (!staged) publishRuntime(key, runtime, previous);
@@ -25,6 +26,15 @@ function publishRuntime(key, runtime, previous) {
     runtime.predecessorDrained.catch(() => {});
   }
   globalThis[key] = runtime;
+}
+
+function inheritRoutes(runtime, previous) {
+  if (previous) {
+    // A pending run can move pools before its first IPC. Its registered
+    // progress and cancellation handles must outlive that handoff.
+    if (previous.nativeRequestsByRunId) runtime.nativeRequestsByRunId = previous.nativeRequestsByRunId;
+    if (previous.nativeLaneProgressBridge) runtime.nativeLaneProgressBridge = previous.nativeLaneProgressBridge;
+  }
 }
 
 // Prepared model snapshots can retain a harness registration whose service was
@@ -87,6 +97,7 @@ export async function rollWorkerRuntime(key, acquire, bind) {
         if (workers.filter(w => w.ready && !w.retiring).length < minWorkers) {
           throw new Error("replacement worker generation lost readiness");
         }
+        if (runtime.pool.configCurrent?.() === false) throw new Error("Worker config changed during roll");
         // No await between checking the lease and handing off admission.
         bind(runtime);
       } catch (error) {
@@ -119,7 +130,7 @@ export function createWorkerRuntimeLifecycle({ acquire, bind }) {
         if (existing.stopped) return Promise.reject(new Error("Worker service context is retired"));
         return existing.startPromise;
       }
-      const runtime = acquire();
+      let runtime = acquire();
       const owner = { runtime, stopped: false, startPromise: null, stopPromise: null };
       owners.set(key, owner);
       runtime.serviceOwner = owner;
@@ -128,8 +139,23 @@ export function createWorkerRuntimeLifecycle({ acquire, bind }) {
           if (owner.stopped || runtime.serviceOwner !== owner) {
             throw new Error("Worker service start was superseded");
           }
-          bind(runtime);
-          await runtime.pool.start();
+          // One re-acquisition covers a config rewrite between registration
+          // and service start. Never resurrect a stopped or superseded owner.
+          for (let attempt = 0; ; attempt++) {
+            bind(runtime);
+            try {
+              await runtime.pool.start();
+              break;
+            } catch (error) {
+              if (attempt || error.code !== "WORKER_CONFIG_CHANGED" || owner.stopped ||
+                  runtime.serviceOwner !== owner || !runtime.pool.closing) throw error;
+              runtime.serviceOwner = undefined;
+              const fresh = acquire();
+              if (fresh.serviceOwner && fresh.serviceOwner !== owner) throw error;
+              runtime = owner.runtime = fresh;
+              runtime.serviceOwner = owner;
+            }
+          }
           if (owner.stopped || runtime.serviceOwner !== owner || runtime.pool.closing) {
             throw new Error("Worker service start was superseded");
           }

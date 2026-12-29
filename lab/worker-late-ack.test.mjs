@@ -21,7 +21,8 @@ const hash = (file) =>
   createHash('sha256')
     .update(readFileSync(join(dir, file)))
     .digest('hex');
-assert.equal(hash('worker-pool.mjs'), '2a82bc5dfb72b1df4746d98ab14c27c766d705e12c1f00b60173a4d5b087049a');
+assert.equal(hash('worker-pool.mjs'), process.env.VLAB_CANDIDATE_RUNTIME && process.env.VLAB_JOINT_POOL_SHA
+  ? process.env.VLAB_JOINT_POOL_SHA : '2a82bc5dfb72b1df4746d98ab14c27c766d705e12c1f00b60173a4d5b087049a');
 assert.equal(
   hash('native-attempt-bridge.mjs'),
   'a4171b1eeb9163902a0351fc521bbe5698648f43bc669df9327ff635c59894a0',
@@ -33,6 +34,7 @@ assert.equal(hash('original.mjs'), 'b62e8b8d0739f307f601eb45fdda6d5961ce636c0f9f
 if (!process.env.VLAB_CANDIDATE_RUNTIME) {
   cpSync(new URL('./release-files/worker-late-ack/worker.mjs', import.meta.url), join(dir, 'worker.mjs'));
 }
+assert.equal(hash('worker.mjs'), 'bff93f8fc76004ad4d734f820694b89924c76c4a82a2b31ff06079b9d7edabee');
 console.log('Testing worker.mjs', hash('worker.mjs'));
 const { WorkerPool } = await import(join(dir, 'worker-pool.mjs'));
 const sdk = join(tmp, 'dist/plugin-sdk');
@@ -88,6 +90,7 @@ writeFileSync(
     }
     if (message !== 'global-only') void native.onBlockReply({ text:'block' });
     await once(process, 'fixture-finish', {signal: abortSignal});
+    if (message === 'throw') throw Error('fixture command failed');
     process.send({ type: 'fixture-command-end' });
     return {
       payloads: [{ text:'final' }],
@@ -352,4 +355,17 @@ test('a timely global ack keeps the ordinary post-command tail working', async (
   await h.sync(29000);
   h.send(first);
   assert.deepEqual((await promise).attempt.assistantTexts, ['final']);
+});
+
+test('command failure while notification is overdue cannot be turned into success by late ack',async t=>{
+  const h=await setup(t);
+  const {promise}=await h.run('throw');
+  const late=await h.ack(0);
+  await h.sync(44000);
+  h.finish();
+  await assert.rejects(promise,/fixture command failed/);
+  h.send(late);
+  await h.sync();
+  assert.equal(h.wire.filter(e=>e.type==='response').length,1);
+  assert.deepEqual(h.visible,[]);
 });

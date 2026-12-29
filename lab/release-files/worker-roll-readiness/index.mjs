@@ -34,7 +34,7 @@ function ocFirsttextWorkerMark(stage, runId, fields = {}) {
 import { buildVolcengineRtcAgentProvider } from "./volcengine-rtc-agent-provider.mjs";
 import { WorkerPool } from "./worker-pool.mjs";
 import { acquireWorkerRuntime, awaitWorkerRuntime, createWorkerRuntimeLifecycle, rollWorkerRuntime } from "./worker-runtime-lifecycle.mjs";
-import { createWorkerConfigWatch, readWorkerConfigSnapshot } from "./worker-config-watch.mjs";
+import { createWorkerConfigWatch, readWorkerConfigSnapshot, workerConfigRollDecision } from "./worker-config-watch.mjs";
 import { performance } from "node:perf_hooks";
 import { buildNativeHarnessData } from './native-harness-data.mjs';
 import { gatewayOwnedEventArgs } from './gateway-owned-terminal.mjs';
@@ -189,6 +189,9 @@ function acquireSharedPool(options, workerConfigPath, mode) {
     const runtime = {
       pool: new WorkerPool({
         ...options,
+        configCurrent: () => !workerConfigPath || !workerConfigRollDecision(
+          runtime.workerConfigSnapshot, readWorkerConfigSnapshot(workerConfigPath),
+        ).roll,
         onProgress: progress => options.onProgress?.(progress, runtime.nativeLaneProgressBridge),
       }),
       nativeHarnessStats: {
@@ -639,6 +642,7 @@ const plugin = {
           api.logger.warn(
             `Worker config changed but the generation did not roll: ${error instanceof Error ? error.message : String(error)}`,
           );
+          return false;
         }
       },
     });
@@ -876,6 +880,7 @@ const plugin = {
             nativeHarnessStats.workerAttempts += 1;
             nativeRequestsByRunId.set(params.runId, {
               requestId: submitted.requestId,
+              pool,
               sessionKey,
             });
             const unregisterNativeLaneProgress =
@@ -1848,7 +1853,7 @@ const plugin = {
             return;
           }
           respond(true, {
-            ...pool.cancel(nativeRequest.requestId),
+            ...(nativeRequest.pool ?? pool).cancel(nativeRequest.requestId),
             runId,
             sessionKey: nativeRequest.sessionKey,
           });
