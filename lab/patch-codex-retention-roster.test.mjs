@@ -1,17 +1,20 @@
 import assert from "node:assert/strict";
 import { execFileSync } from "node:child_process";
-import { createHash } from "node:crypto";
+import { sha, validateFiles } from "./shared/files.mjs";
 import fs from "node:fs";
 import { test } from "node:test";
 import { baseline, before, folder, plan, signature } from "./patch-codex-retention-roster.mjs";
 
 const old = fs.readFileSync(baseline, "utf8");
 const next = fs.readFileSync(plan.files[0].source, "utf8");
-const sha = (bytes) => createHash("sha256").update(bytes).digest("hex");
+
 test("only the registered background service changes in the installed Codex plugin", () => {
   assert.deepEqual(JSON.parse(fs.readFileSync(folder + "/plan.json", "utf8")), plan);
   assert.equal(sha(old), before);
   assert.equal(plan.files.length, 1);
+  validateFiles(fs.realpathSync(folder), [
+    { ...plan.files[0], content: Buffer.from(next).toString("base64"), after: sha(next) },
+  ]);
   const [prefix, previous] = old.split(signature);
   assert.ok(previous.includes("resolveDefaultAgentId(ctx.config)"));
   assert.equal(next.split(signature).length, 2);
