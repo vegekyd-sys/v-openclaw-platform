@@ -1,6 +1,6 @@
 # sessions.list 只读用得上的行、合并排队请求、调用方走了就停（sessions-list-listable-v1）
 
-状态：代码、离线测试和 VLab candidate 都已完成，没有合入 dev，也没有上 V。上线需要重启 Gateway，并且要先经过 Tianyi 批准。
+状态：2026-12-07 经 Tianyi 批准，由 #762 合入 dev（merge commit `932eec8f`），随当晚的版本上 V。上线需要重启 Gateway。
 
 源码在 openclaw-versa 的两个分支上：
 - `versa/port-sessions-list-listable-20261207` @ `cb71b6ebf79`（基于 `6dd5959fbc2`，V 上 sessions-read、combined-store 和 matching 字节的来源）：涉及 matching、snapshot、sessions-read 和 ws dispatch 四处，附测试。
@@ -86,7 +86,15 @@ versa 测试：
 - 13 种请求变体：工具页、limit 8、offset 200、全部未归档（limit 10000）、不带 archived、search、agentId、configuredAgentsOnly、archived true、archived "all"、spawnedBy 父会话、activeMinutes、带标题字段。
 - B 开关开和开关关（整库读）在同一进程内紧接着比较，13 种全部逐字节一致。
 - A 与 B 跨进程比较，去掉 `ts` 和各臂自己的状态目录后，11 种一致。另外两种不一致：「全部未归档」和 activeMinutes。这两种的行依赖列表时刻：activeMinutes 有时间窗；已结束子会话的 stored child 链接在结束 30 分钟后过期。两个臂相隔约 7 分钟运行。
-  - 状态：加了 A2 臂（A 的字节在 B 之后再跑一遍）来证明这两种差异只来自时间。这一轮（`candidate-c8629afb`）因为 VLab 上同时有别的 candidate，页缓存被挤掉，跑得很慢，还没出结果；出结果后补到这里。在此之前，B 开关开和开关关的同进程比较是这两种变体的等价证据。
+  - A2 对照，receipt `candidate-c8629afb-5cf9-4e6e-b391-982ab62423ea`，结果 PASS：三个臂依次运行，A2 是 A 的字节在 B 之后再跑一遍。
+    - 「全部未归档」：这一轮 A 和 B 一致。
+    - activeMinutes：只有 `totalCount` 不同，依次是 A 4595、B 4593、A2 4591，跑得越晚越少。A 与 B 之间的差异全部包含在 A 与 A2 之间的差异里。
+    - 所以跨进程的差异只来自运行时刻。
+  - 同一轮的计时：
+    - B：冷 36.2 s，热 6.7 s；4 个并发请求 8.2 s，读 1 次；调用方中途离开时主线程阻塞 0.17 s。
+    - A2：冷 63.4 s，热 11.6 s；4 个并发请求 46.4 s，读 4 次。
+    - 这两个臂都和 07d21513 一致。
+    - 这一轮的 A 臂慢了很多（热 88 s，4 个并发请求 350 s），因为当时 VLab 上同时在跑别的 candidate，不作为基准。
 - 有 30 行父会话的 childSessions 列出了已归档的子会话，A 和 B 完全一样。这说明 listable 读取的血缘行确实生效：只读未归档行会把这些子会话漏掉。
 
 **结论与限制**：
