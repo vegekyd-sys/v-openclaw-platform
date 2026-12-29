@@ -144,12 +144,18 @@ test("reject a superseded config before handoff and preserve progress and cancel
   assert.equal(bridge.handlers.size, 0);
 });
 
-test("joint release retries a failed roll with backoff even without a new file change", {skip:!process.env.VLAB_JOINT_POOL_SHA}, async t => {
-  const { createWorkerConfigWatch,readWorkerConfigSnapshot } = await import(pathToFileURL(join(dir,"worker-config-watch.mjs")));
-  const {mkdtempSync,writeFileSync,rmSync}=await import("node:fs");
+test("joint release retries a failed roll with backoff even without a new file change", async t => {
+  const {cpSync,mkdtempSync,writeFileSync,rmSync}=await import("node:fs");
   const {tmpdir}=await import("node:os");
   const temp=mkdtempSync(join(tmpdir(),"worker-roll-retry-"));
   t.after(()=>rmSync(temp,{recursive:true,force:true}));
+  const watchFile="worker-config-watch.mjs";
+  const realJoint=Boolean(candidate && process.env.VLAB_JOINT_POOL_SHA);
+  if(!realJoint) {
+    cpSync(join(root,"lab/release-files/worker-roll-readiness",watchFile),join(temp,watchFile));
+    cpSync(join(dir,"worker-config-derive.mjs"),join(temp,"worker-config-derive.mjs"));
+  }
+  const { createWorkerConfigWatch,readWorkerConfigSnapshot } = await import(pathToFileURL(join(realJoint?dir:temp,watchFile)));
   t.mock.timers.enable({apis:["Date"],now:1000});
   const path=join(temp,"worker.json");
   writeFileSync(path,'{"version":"a"}');
