@@ -3135,6 +3135,48 @@
       "sha256": "e59c83c165a3a363ad08a8db101a9ecfdf9da2e1be688b67e2923d9b5633ec3d",
       "source": "versa:31726b0a3917b5195396bcf2a3b1c3d36844ec72",
       "note": "Shipped in owner-grant-20261224. Bind explicit owner grants to the current admitted sender. Source PR #14."
+    },
+    {
+      "layer": "core",
+      "path": "plugin-state-store-PhQA2Nhh.js",
+      "sha256": "ef8fdcfca77a9efc02afe66a923ccd651fa3c924079c27277004e8cd6d6076f3",
+      "source": "versa:9f87718193dd2e17eeb2d5b96cfef6d8c733b735",
+      "note": "Codex quota and settled Workboard binding retirement. DB91.6 backport via lab/patch-codex-capacity.mjs (#862, openclaw-versa#17)."
+    },
+    {
+      "layer": "core",
+      "path": "openclaw-agent-db-readonly-wb-jdztx.js",
+      "sha256": "2fa1612ee13571e2939756f92224a692d67edc806f1f3c0c260a5e1b8bddd94c",
+      "source": "versa:9f87718193dd2e17eeb2d5b96cfef6d8c733b735",
+      "note": "Codex quota and settled Workboard binding retirement. DB91.6 backport via lab/patch-codex-capacity.mjs (#862, openclaw-versa#17)."
+    },
+    {
+      "layer": "codex",
+      "path": "dist/doctor-contract-api.js",
+      "sha256": "b1401a4d6905c3a4325dacfd72db875ec24ab1499fd2b6253f84b157557b5110",
+      "source": "versa:9f87718193dd2e17eeb2d5b96cfef6d8c733b735",
+      "note": "Codex quota and settled Workboard binding retirement. DB91.6 backport via lab/patch-codex-capacity.mjs (#862, openclaw-versa#17)."
+    },
+    {
+      "layer": "codex",
+      "path": "dist/session-catalog-yyvTWFOw.js",
+      "sha256": "8e6229f64af765fbcc26d0298207a7f1cc83a0af0204c1ce2ef058b06a987f0e",
+      "source": "versa:9f87718193dd2e17eeb2d5b96cfef6d8c733b735",
+      "note": "Codex quota and settled Workboard binding retirement. DB91.6 backport via lab/patch-codex-capacity.mjs (#862, openclaw-versa#17)."
+    },
+    {
+      "layer": "codex",
+      "path": "dist/state-retention.js",
+      "sha256": "2ddc4e746abdef242783019191131d3e550e21806466e01fd6345f423bec3edb",
+      "source": "versa:9f87718193dd2e17eeb2d5b96cfef6d8c733b735",
+      "note": "Codex quota and settled Workboard binding retirement. DB91.6 backport via lab/patch-codex-capacity.mjs (#862, openclaw-versa#17)."
+    },
+    {
+      "layer": "codex",
+      "path": "dist/index.js",
+      "sha256": "980fa9b82a617f6a0b92342264d78206836283f17656b00a1e322a5464f935a4",
+      "source": "versa:9f87718193dd2e17eeb2d5b96cfef6d8c733b735",
+      "note": "Codex quota and settled Workboard binding retirement. DB91.6 backport via lab/patch-codex-capacity.mjs (#862, openclaw-versa#17)."
     }
   ]
 }

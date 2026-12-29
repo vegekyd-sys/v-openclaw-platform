@@ -9,6 +9,24 @@
 
 流程见 `docs/vlab-v-sync-flow.md`。
 
+## codex-capacity-feishu-20261229
+
+Codex 在插件状态接近 5 万行时，为新绑定和进程留出容量。后台分批核实已结束的 Workboard 卡片，只释放不再被任务或会话占用、具备完整历史且能确认归属的旧绑定。高水位下也可回收能从本地恢复的目录标记。普通聊天和会话历史保留。没有安全回收对象时保留限额并告警。
+
+飞书计划重启补收在原有凭证有效期内重试读取迟到的凭证，沿用会话权限和消息去重。
+
+- 平台 #862、#860，源码 openclaw-versa #17、#15。VLab 版本 `codex-capacity-feishu-1229-v1`，集成提交 `78380805` 与远端 dev `59a2618d` 文件树相同。
+- 隔离验收覆盖满额恢复、持续增长与退役、锁冲突、老卡重开，以及重连后 76.463 秒才到的飞书凭证和重复投递。共享 VLab 通过 VDS 工具调用、跨轮续接和绑定归属检查。
+- 与 `voice-session-model-20261226` 对比，11 份清单共 7 个文件变化。
+
+- `core` openclaw-agent-db-readonly-wb-jdztx.js  1decc43b → 2fa1612e
+- `core` plugin-state-store-PhQA2Nhh.js  68cd2f15 → ef8fdcfc
+- `feishu` dist/monitor.account-WFdlCDhR.js  9e3ef844 → 1bef9457
+- `codex` dist/doctor-contract-api.js  1e295bae → b1401a4d
+- `codex` dist/index.js  c052373e → 980fa9b8
+- `codex` dist/session-catalog-yyvTWFOw.js  872e82e4 → 8e6229f6
+- `codex` dist/state-retention.js  — → 2ddc4e74
+
 ## voice-session-model-20261226
 
 电话里的新后台任务会读取绑定飞书会话的模型和推理设置。群切到 Ultra 后，下一单使用 Fireworks Nexus。已开始的任务和重试保留接单时的选择。清除会话选择后，新任务恢复默认模型。
