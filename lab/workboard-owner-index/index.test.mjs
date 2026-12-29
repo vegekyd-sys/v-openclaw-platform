@@ -119,23 +119,25 @@ test('owner cap, competing writer, stale update and successful claim', async t =
   assert.equal((await store.listOwnerSlotCandidates()).length, 36);
 });
 
-test('optional synthetic history benchmark', { skip: process.env.BENCH_OWNER_INDEX !== '1' }, async t => {
+test('synthetic history through list and claim before, during and after migration', async t => {
+  const benchmark = process.env.BENCH_OWNER_INDEX === '1';
+  const history = benchmark ? 60000 : 600;
   const { db, store, seed, take, timing } = fixture(t);
   db.exec('BEGIN');
   const notes = 'n'.repeat(5600);
-  for (let i = 0; i < 60000; i++) seed('c' + i, i % 2000 ? 'done' : 'running', null, null, null, notes, i);
+  for (let i = 0; i < history; i++) seed('c' + i, i % (history / 30) ? 'done' : 'running', null, null, null, notes, i);
   seed('target', 'ready');
   db.exec('COMMIT');
   for (const stage of ['baseline', 'indexed', 'reverted']) {
     const start = performance.now();
     if (stage !== 'baseline') db.exec(stage === 'indexed' ? add : rollback);
-    t.diagnostic(JSON.stringify({ stage, ddlMs: +(performance.now() - start).toFixed(2) }));
-    for (let i = 0; i < 5; i++) {
+    if (benchmark) t.diagnostic(JSON.stringify({ stage, ddlMs: +(performance.now() - start).toFixed(2) }));
+    for (let i = 0; i < (benchmark ? 5 : 1); i++) {
       db.exec("UPDATE workboard_cards SET status='ready', updated_at=1 WHERE id='target'");
       const then = performance.now();
       assert.equal((await store.listOwnerSlotCandidates()).length, 30);
       assert.equal(await take(), 'updated');
-      t.diagnostic(JSON.stringify({ stage, ...timing, total: +(performance.now() - then).toFixed(3) }));
+      if (benchmark) t.diagnostic(JSON.stringify({ stage, ...timing, total: +(performance.now() - then).toFixed(3) }));
     }
   }
 });
