@@ -234,6 +234,18 @@ node --test distro/build/build.test.mjs distro/install/lib/*.test.mjs distro/ins
 **不要在工作站上起 Gateway 或用 Docker 跑 x86 模拟**：2026-11-27 这样做把一台 24 GB 的 Mac 拖死了，而且
 模拟下 systemd 根本启动不了服务。安装冒烟只在测试机上跑：`distro/build/smoke/smoke.sh <ssh 主机> install …`。
 
+## 验收记录（2026-12-24 22:42 CST，正式版 `distro-2026.12.24-db-parity.1`，dev `0ab1d625`，PR #843–#847）
+
+大目录清单和网页回显进入工具结果时，旧脱敏逻辑会反复扫描长文本；旧 core 快照也缺少后续数据库优化。VLab 用约 20 万字符的合成目录复现，脱敏及 SQLite 写入单项从 7.55 s 降至 65 ms（非整轮消息耗时）。生产 V 自重启后，真实工具多行输出、跨轮读回和长文本末尾脱敏均通过。正式包锁定 `output-redact-20261224`。
+
+- 从同一 tag 构建两次，第二次 `tarSha256 OK`，本次两个 tgz 逐字节一致。
+  - tarSha256 `651493924f6bd6301a08aa911f72fd445c7b43046f21bf0f35cfb050bb424b09`
+  - tgzSha256 `516b336c3b2bc06c9555e413acbc5ab2c13d2bc78d0f244d1af4229502f473d5`（本次传输校验值；其它机器的 zlib 可能不同，仅批准 tar）。
+- 首尔 VClone 独立 systemd 环境，用模拟工作区和测试账号，执行正式包 `update.sh --probe`：退出 0，`Updated 2026.12.08-agent-root.2 -> 2026.12.24-db-parity.1`。启动前、后两行 `fingerprint-compare` 均为 `ok:true`、215 文件、lost 0，后者 `running:true`、changedWhileRunning 0；工作区冲突 0。真实模型、历史读回、健康和记忆检查通过，技能 47 → 47（installed 47 / failed 0）。
+- 安装后的脱敏模块与生产 V 哈希一致；长清单末尾拆分及编码凭据脱敏回归通过。SQLite 34,000 个不同会话键的分块查询、顺序及去重，FTS 缺索引与精确删除，大库跳过预读及小库预读均通过。
+- 此前演练复现了回滚把并发重置为 8；#845 修复。正式包手动回滚：两次比对 215 文件无丢失，读回升级前后两轮记录。再次升级注入健康检查故障，自动恢复快照并回到旧版，历史探针读回 3 轮。各阶段保留 45/45 并发、VDS 主模型和 Astra 备用、记忆标记、47 项技能、Gemini 中转配置 1 行，memory-check 通过。
+- 容量注意：从该旧版升级时，旧版 snapshot 在停机后写未压缩 tar，恢复时还会留下被替换的状态目录；若备份和状态共用文件系统，停机前按两份状态数据加余量核算。快照失败早于自动回滚处理，不得以成功升级的小型测试结果替代此检查。
+
 ## 验收记录（2026-12-14，正式版 `distro-2026.12.14-memory-guard.1`）
 
 车脉 12-14 13:29：小顾用一个 ffmpeg 同时解码 33 段 HEVC 1728×3072 60fps 原片，32G 机器内存打满；网关 unit 没有 MemoryHigh/MemoryMax、swap 只有 1.9G、没开 oomd，系统 thrash 到 SSH 进不去。Tianyi 要求照 V 的做法把防护做进安装包。这一版同时带上 `allowBots` 和去掉 `V_ACCESS=owner`（同一天 A2A 排查的两个提交）。
