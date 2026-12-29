@@ -7,6 +7,7 @@
     "backend.js",
     "index.js",
     "mcp-proxy.js",
+    "history.js",
     "runtime.js",
     "openclaw.plugin.json"
   ],
