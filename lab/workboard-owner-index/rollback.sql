@@ -1,0 +1,2 @@
+DROP INDEX workboard_cards_owner_slots_v1;
+DROP INDEX workboard_cards_recent_done_v1;
