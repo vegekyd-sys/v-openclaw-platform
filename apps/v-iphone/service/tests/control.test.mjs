@@ -3,7 +3,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import http from 'node:http';
-import {generateKeyPairSync, sign, randomBytes} from 'node:crypto';
+import {generateKeyPairSync, sign, randomBytes, randomUUID} from 'node:crypto';
 import WebSocket from 'ws';
 import {createPokiRelay, base32, secretHash, parseConnectorURL} from '../lib/poki-relay.mjs';
 import {createPokiWorker, readPokiAnswer, readPokiStatus} from '../lib/worker.mjs';
@@ -19,7 +19,7 @@ function phoneKey() {
 const screenText = (app, lines = [], extra = '') => `app: ${app}   read: 2026-12-06T12:00:00Z (420 ms)${extra}\n${lines.join('\n')}`;
 
 /** A phone that answers MCP like PokiCore: initialize, then tools/call through `answer`. */
-async function dialPhone(port, key, secret, answer, {access} = {}) {
+async function dialPhone(port, key, secret, answer, {access, session = 's1'} = {}) {
   const ws = new WebSocket(`ws://127.0.0.1:${port}/v1/${key.label}/connect`);
   const calls = [];
   await new Promise((resolve, reject) => {
@@ -34,7 +34,7 @@ async function dialPhone(port, key, secret, answer, {access} = {}) {
       else if (frame.t === 'req') {
         const body = JSON.parse(frame.body);
         const reply = result => ws.send(JSON.stringify({t: 'res', id: frame.id, status: result === null ? 202 : 200,
-          headers: {'content-type': 'application/json', 'mcp-session-id': 's1'}, body: result === null ? '' : JSON.stringify({jsonrpc: '2.0', id: body.id, result})}));
+          headers: {'content-type': 'application/json', 'mcp-session-id': session}, body: result === null ? '' : JSON.stringify({jsonrpc: '2.0', id: body.id, result})}));
         if (body.method === 'initialize') reply({protocolVersion: '2025-06-18', capabilities: {tools: {}}});
         else if (body.method === 'notifications/initialized') reply(null);
         else if (body.method === 'tools/call') {
@@ -239,7 +239,7 @@ test('a task goes to Poki whole; a long one is followed with check until its res
   const outcome = await worker.run(...iphoneCall('iphone_task', {task: '在示例音乐里放一首示例歌'}), {onStage: s => stages.push(s)});
   assert.deepEqual([outcome.status, outcome.result], ['done', '在示例音乐里放了示例歌']);
   assert.deepEqual(phone.calls.map(c => c.arguments), [{task: '在示例音乐里放一首示例歌'}, {check: true}, {check: true}]);
-  assert.deepEqual(stages, ['手机：已交给手机上的 Poki']);
+  assert.deepEqual(stages, ['手机：已交给手机执行']);
   assert.deepEqual([records[0].status, records[0].timing.pokiCalls, records[0].timing.waits], ['done', 3, 2]);
   assert.ok(!JSON.stringify(records).includes('示例歌'), 'neither the task nor the answer is recorded');
 });
@@ -267,7 +267,7 @@ test('while Poki works its status is followed: each step and an approval are sta
   const worker = createPokiWorker({relay: h.relay, label: h.key.label, record: e => records.push(e), statusEveryMs: 10});
   const outcome = await worker.run('task', {task: '给示例好友发一条示例消息'}, {onStage: (stage, {detail} = {}) => stages.push([stage, detail])});
   assert.equal(outcome.status, 'done');
-  const handed = '手机：已交给手机上的 Poki', approval = '手机：有一步在等你在手机上确认，确认前 Poki 不会继续', settled = '手机：那一步的确认已经处理了';
+  const handed = '手机：已交给手机执行', approval = '手机：有一步在等你在手机上确认，确认后才能继续', settled = '手机：那一步的确认已经处理了';
   // Steps count within a stage; only the approval and its end are new stages.
   assert.deepEqual(stages.slice(0, 5), [[handed, undefined], [handed, '已做 1 步'], [handed, '已做 2 步'], [approval, '已做 3 步'], [settled, '已做 4 步']]);
   assert.deepEqual([...new Set(stages.map(([stage]) => stage))], [handed, approval, settled], 'three states, however many steps');
@@ -301,7 +301,8 @@ test('a phone whose Poki agent is off says how to turn it on; busy and offline a
   // Poki marks an unknown tool isError: true, which the fake phone above does not.
   const off = await createPokiWorker({relay: {...h.relay, connected: () => true, callTool: async () => ({content: [{type: 'text', text: reply}], isError: true})}, label: h.key.label}).run('task', {task: '打开示例相册'});
   assert.equal(off.status, 'unavailable');
-  assert.match(off.message, /ask_poki/u);
+  assert.match(off.message, /V Voice.*控制这台 iPhone/u);
+  assert.doesNotMatch(off.message, /poki/iu);
   reply = "busy: Poki's agent is already working on a task on this iPhone; nothing was done.";
   assert.equal((await worker.run('task', {task: '打开示例相册'})).status, 'busy');
 });
@@ -355,4 +356,57 @@ test('a hand-off asking the owner to unlock is not completion and must not be re
     if (reply.startsWith('Poki said: ')) assert.ok(result.text.includes(reply.split('\n')[0].slice(11)));
     if (state === 'done') assert.match(result.text, /1872/);
   }
+});
+
+test('a signed installation can only receive tasks from its own pinned service, never by installing a second copy', async t => {
+  const {mkdtempSync, writeFileSync, rmSync} = await import('node:fs');
+  const {tmpdir} = await import('node:os');
+  const {join} = await import('node:path');
+  const {createIphoneService} = await import('../server.mjs');
+  const directory = mkdtempSync(join(tmpdir(), 'iphone-owners-'));
+  t.after(() => rmSync(directory, {recursive: true, force: true}));
+  const fixture = owner => {
+    const key = phoneKey(), secret = randomBytes(32).toString('base64url');
+    const connector = {owner, label: key.label, secretHash: secretHash(secret)};
+    const path = join(directory, owner + '.json'), signer = join(directory, owner + '.pem');
+    writeFileSync(path, JSON.stringify({phones: [connector]}), {mode: 0o600});
+    writeFileSync(signer, generateKeyPairSync('ed25519').privateKey.export({format: 'pem', type: 'pkcs8'}), {mode: 0o600});
+    const env = {V_IPHONE_CONNECTOR_FILE: path, V_IPHONE_OWNER_REQUEST_KEY: signer, V_IPHONE_OWNER: owner};
+    return {key, secret, env, connector};
+  };
+  const a = fixture('alpha'), b = fixture('beta');
+  const serve = async device => {
+    const service = createIphoneService(device.env, {log: {info() {}, warn() {}}});
+    await new Promise(r => service.server.listen(0, '127.0.0.1', r));
+    t.after(() => service.close());
+    return {...service, port: service.server.address().port};
+  };
+  const call = (server, task) => server.operator.run('task', {task}, {});
+  const connect = (server, device) => dialPhone(server.port, device.key, device.secret,
+    () => finished(device.connector.owner), {session: randomUUID()});
+  const primary = await serve(a);
+  await assert.rejects(connect(primary, b), /404/u);
+  assert.equal((await call(primary, 'offline')).status, 'offline');
+  const owner = await connect(primary, a);
+  t.after(() => owner.ws.close());
+  // The identical second client, even with its own login, cannot displace the first.
+  await assert.rejects(connect(primary, b), /404/u);
+  const one = await call(primary, 'first');
+  assert.deepEqual([one.status, one.result], ['done', 'alpha']);
+  assert.deepEqual(owner.calls.map(c => c.arguments.task), ['first']);
+  assert.ok(owner.calls[0].arguments.personalV.signature);
+
+  // Separate provisioning is required. Neither dispatcher accepts a receiver selector.
+  const secondary = await serve(b);
+  await assert.rejects(connect(secondary, a), /404/u);
+  const other = await connect(secondary, b);
+  t.after(() => other.ws.close());
+  const [left, right] = await Promise.all([call(primary, 'alpha only'), call(secondary, 'beta only')]);
+  assert.deepEqual([left.result, right.result], ['alpha', 'beta']);
+  assert.deepEqual(owner.calls.map(c => c.arguments.task), ['first', 'alpha only']);
+  assert.deepEqual(other.calls.map(c => c.arguments.task), ['beta only']);
+  assert.ok(other.calls[0].arguments.personalV.signature);
+  const mixed = join(directory, 'mixed.json');
+  writeFileSync(mixed, JSON.stringify({phones: [a.connector, b.connector]}), {mode: 0o600});
+  assert.throws(() => createIphoneService({...a.env, V_IPHONE_CONNECTOR_FILE: mixed}), /one owner/u);
 });

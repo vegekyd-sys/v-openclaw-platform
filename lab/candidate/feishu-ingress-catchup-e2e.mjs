@@ -15,6 +15,7 @@
 //             a message sent while the Gateway was down is NOT pulled (documented limit)
 //   gap       current plugin, planned restart receipt, loopback provider, original push + restart
 //   late-gap  delayed success receipt, isolated DB91, loopback Feishu and model only
+//   phone-gap same case starting from the supplied phone-control release bytes
 //   load      patched: 200 chats × 150 listed items over a 2-minute gap; API calls and main thread
 import assert from "node:assert/strict";
 import { spawn, spawnSync } from "node:child_process";
@@ -56,7 +57,8 @@ function readSecretsEnv() {
 }
 
 // ---------------------------------------------------------------- Feishu plugin bytes
-const lateReceipt = PHASE === "late-gap";
+const phoneReceipt = PHASE === "phone-gap";
+const lateReceipt = PHASE === "late-gap" || phoneReceipt;
 async function loopbackFixture() {
   // The plan starts with env -i. Never open the runner's config snapshot or
   // inherit another Gateway's DB91 lifecycle, HOME, credentials or workspaces.
@@ -93,10 +95,16 @@ if (gapTest) {
   fs.writeFileSync(monitorFile,built.replace("/run/v-self-restart-feishu.json",receipt));
 } else if (lateReceipt) {
   assert.equal(fs.realpathSync(monitorFile), monitorFile);
-  assert.equal(sha256(original), "9e3ef844912b47e5b5bcb2b89b2ef790ebf877be9d4c9733928999358f5fd63c");
-  const built = fs.readFileSync(new URL("../release-files/feishu-receipt-recheck/monitor.account-WFdlCDhR.js", import.meta.url), "utf8");
+  let built;
+  if (phoneReceipt) {
+    assert.equal(sha256(original), "4fbf250f73d0f11da6452ec90fc57d749f9b0cbc0f3b60897fb6822d3f149b46");
+    built = original.toString("utf8");
+  } else {
+    assert.equal(sha256(original), "9e3ef844912b47e5b5bcb2b89b2ef790ebf877be9d4c9733928999358f5fd63c");
+    built = fs.readFileSync(new URL("../release-files/feishu-receipt-recheck/monitor.account-WFdlCDhR.js", import.meta.url), "utf8");
+    assert.equal(sha256(built), "1bef9457abb34b82aee17b56061b2c832a23eaa8b5aa86571d7c54189ced4b31");
+  }
   evidence.built = sha256(built);
-  assert.equal(evidence.built, "1bef9457abb34b82aee17b56061b2c832a23eaa8b5aa86571d7c54189ced4b31");
   assert.equal(built.split("/run/v-self-restart-feishu.json").length, 2);
   fs.writeFileSync(monitorFile, built.replace("/run/v-self-restart-feishu.json", receipt));
 } else {

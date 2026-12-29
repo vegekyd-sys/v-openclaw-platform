@@ -41,7 +41,7 @@ async function main(){
   const read=name=>JSON.parse(fs.readFileSync(path.join(root,name)));
   const conf=read('voice-gateway.private.json'),start=read('status.json');
   assert(conf.ownerSession==='agent:makaron:feishu:direct:'+owner);
-  assert(start.gateway.alive&&start.node.tools.includes('iphone_ask_poki')&&!([24993,18789].includes(conf.gateway.port)));
+  assert(start.gateway.alive&&start.node.tools.includes('iphone_control')&&!([24993,18789].includes(conf.gateway.port)));
   const f=JSON.parse(fs.readFileSync(env.IPH_LAB_CONFIG)).channels.feishu;
   assert(f.appId&&f.appSecret&&(!f.domain||f.domain==='feishu'));
   const base='https://open.feishu.cn/open-apis/';
@@ -71,7 +71,7 @@ async function main(){
   const {createIphoneCaller,gatewayInvoke}=await import(pathToFileURL(path.join(env.IPH_VOICE_DIR,'lib/iphone/worker.mjs')));
   const gateway=await connectGatewayClient({url:'ws://127.0.0.1:'+conf.gateway.port,token:conf.gateway.auth.token,caps:['voice-direct-tools','tool-events'],subscribeSessions:false});
   const invoke=gatewayInvoke({gateway,agentId:'makaron',sessionKey:conf.ownerSession});
-  const safe=()=>{const s=read('status.json');return s.gateway.pid===start.gateway.pid&&s.gateway.alive&&s.node.tools.includes('iphone_ask_poki')&&Date.now()-Date.parse(s.at)<30000&&read('voice-gateway.private.json').gateway.auth.token===conf.gateway.auth.token};
+  const safe=()=>{const s=read('status.json');return s.gateway.pid===start.gateway.pid&&s.gateway.alive&&s.node.tools.includes('iphone_control')&&Date.now()-Date.parse(s.at)<30000&&read('voice-gateway.private.json').gateway.auth.token===conf.gateway.auth.token};
   const log=(type,data={})=>console.log(JSON.stringify({at:new Date().toISOString(),type,...data}));
   const marker=path.join(root,'owner-dm');
   fs.mkdirSync(marker,{recursive:true,mode:0o700});
