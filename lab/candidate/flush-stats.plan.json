@@ -1,0 +1,16 @@
+{
+  "support": [
+    "lab/flush-stats.test.mjs",
+    "lab/build-flush-stats.mjs",
+    "lab/memory-flush-test-helpers.mjs",
+    "lab/release-files/session-budget-maintenance/agent-runner-memory-7VF-zwNt.js"
+  ],
+  "command": [
+    "sh",
+    "-ec",
+    "test -n \"$VLAB_CANDIDATE_RUNTIME\" && test -n \"$OPENCLAW_STATE_DIR\" && test \"$OPENCLAW_STATE_DIR\" != \"$VLAB_SHARED_STATE_DIR\" && test \"$OPENCLAW_CONFIG_PATH\" != \"$VLAB_SHARED_CONFIG_PATH\" && env -i PATH=\"$PATH\" HOME=\"$PWD\" node --test lab/flush-stats.test.mjs"
+  ],
+  "user": "lab-db91-parity",
+  "databases": [],
+  "timeoutSeconds": 90
+}
