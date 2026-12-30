@@ -1,0 +1,85 @@
+"use strict";
+function plainFile({ message: m, sender: s }) {
+  return m.chat_type === "group" && m.message_type === "file" && !m.thread_id && !m.root_id && !m.parent_id && (m.mentions === void 0 || Array.isArray(m.mentions) && m.mentions.length === 0) && m.chat_id.startsWith("oc_") && m.message_id.startsWith("om_") && typeof m.content === "string" && s.sender_type === "user" && typeof s.tenant_key === "string" && !!s.tenant_key && !!s.sender_id.open_id?.startsWith("ou_") && typeof m.create_time === "string" && /^\d+$/.test(m.create_time);
+}
+function sameSender(a, b) {
+  return a.message.chat_id === b.message.chat_id && a.sender.tenant_key === b.sender.tenant_key && a.sender.sender_id.open_id === b.sender.sender_id.open_id && a.sender.sender_id.user_id === b.sender.sender_id.user_id && a.sender.sender_id.union_id === b.sender.sender_id.union_id;
+}
+function createFeishuFileBurst(appId, signal) {
+  const entries = /* @__PURE__ */ new Map();
+  let busy = false;
+  function prepare(head, next) {
+    const request = head.active;
+    if (!request || request.signal.aborted || busy || signal?.aborted || head.interrupted || next.prepared || next.active || next.time - head.time > 3e3 || !sameSender(head.event, next.event)) {
+      return;
+    }
+    busy = true;
+    next.prepared = (async () => {
+      try {
+        if (request.signal.aborted || !await request.authorize(next.event) || signal?.aborted || request.signal.aborted || head.active !== request || entries.get(next.event.message.message_id) !== next) {
+          return;
+        }
+        const media = await request.load(next.event);
+        return media.length === 1 && media[0]?.path ? media : void 0;
+      } catch {
+        return void 0;
+      } finally {
+        busy = false;
+      }
+    })();
+  }
+  return {
+    admit(raw) {
+      if (signal?.aborted) return;
+      if (raw.length > 16384) {
+        for (const entry of entries.values()) entry.interrupted = true;
+        return;
+      }
+      try {
+        const { schema, header, event } = JSON.parse(raw);
+        const previous = Array.from(entries.values()).findLast(
+          (e) => e.event.message.chat_id === event?.message?.chat_id
+        );
+        if (schema !== "2.0" || header.app_id !== appId || header.event_type !== "im.message.receive_v1" || header.tenant_key !== event.sender.tenant_key || !plainFile(event) || entries.has(event.message.message_id) || entries.size >= 32) {
+          if (previous) previous.interrupted = true;
+          return;
+        }
+        const id = event.message.message_id;
+        const entry = { event, time: Date.now() };
+        entries.set(id, entry);
+        entry.expiry = setTimeout(() => {
+          if (entries.get(id) === entry) entries.delete(id);
+        }, 12e4).unref();
+        if (previous) prepare(previous, entry);
+      } catch {
+        for (const entry of entries.values()) entry.interrupted = true;
+      }
+    },
+    async resolve(request) {
+      const { event, load } = request;
+      request.signal.throwIfAborted();
+      const id = event.message.message_id;
+      const entry = entries.get(id);
+      if (!entry || signal?.aborted || !plainFile(event) || !sameSender(entry.event, event) || entry.event.message.content !== event.message.content || entry.event.message.create_time !== event.message.create_time) {
+        return load(event);
+      }
+      entry.active = request;
+      try {
+        const group = Array.from(entries.values()).filter(
+          (e) => e.event.message.chat_id === event.message.chat_id
+        );
+        const next = group[group.indexOf(entry) + 1];
+        if (next) prepare(entry, next);
+        const cached = entry.prepared ? await entry.prepared : void 0;
+        request.signal.throwIfAborted();
+        const result = cached ?? await load(event);
+        request.signal.throwIfAborted();
+        return result;
+      } finally {
+        clearTimeout(entry.expiry);
+        entry.active = void 0;
+        if (entries.get(id) === entry) entries.delete(id);
+      }
+    }
+  };
+}
