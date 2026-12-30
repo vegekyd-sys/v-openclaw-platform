@@ -2423,6 +2423,13 @@
       "note": "Feishu phone reply compatibility from openclaw-versa#19. lab/patch-feishu-phone-control.mjs changes the tool-name check on top of the #860 late-receipt dispatcher (1bef9457abb3). No change to recovery, owner DM opt-in or existing card finalization."
     },
     {
+      "layer": "feishu",
+      "path": "dist/monitor.account-WFdlCDhR.js",
+      "sha256": "3e382f9cf7c2fe15bcbc4a3e60183f980bdf7598a743019ebd518f4fae8c0731",
+      "source": "versa:4482aa8c9d48492557946f3d287b6a7f8bdfe908",
+      "note": "Candidate from openclaw-versa#21 on the phone-control monitor (4fbf250f73d0). Reconcile the source SHA at capture if squashed. No lifecycle or queue release changes."
+    },
+    {
       "layer": "core",
       "path": "cli-live-session-registry-Bux1JHPe.js",
       "sha256": "83fe2b9f43ec2d5f98e95fe00db477e4f6a22e9f94e2ab5fed12cf2b301c9a98",

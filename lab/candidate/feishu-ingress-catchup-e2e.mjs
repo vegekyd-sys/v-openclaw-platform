@@ -57,7 +57,8 @@ function readSecretsEnv() {
 }
 
 // ---------------------------------------------------------------- Feishu plugin bytes
-const phoneReceipt = PHASE === "phone-gap";
+const fileBurst = PHASE === "files" || PHASE === "files-base";
+const phoneReceipt = PHASE === "phone-gap" || fileBurst;
 const lateReceipt = PHASE === "late-gap" || phoneReceipt;
 async function loopbackFixture() {
   // The plan starts with env -i. Never open the runner's config snapshot or
@@ -98,7 +99,7 @@ if (gapTest) {
   let built;
   if (phoneReceipt) {
     assert.equal(sha256(original), "4fbf250f73d0f11da6452ec90fc57d749f9b0cbc0f3b60897fb6822d3f149b46");
-    built = original.toString("utf8");
+    built = PHASE === "files" ? fs.readFileSync(new URL("../release-files/feishu-file-lane/monitor.account-WFdlCDhR.js", import.meta.url), "utf8") : original.toString("utf8");
   } else {
     assert.equal(sha256(original), "9e3ef844912b47e5b5bcb2b89b2ef790ebf877be9d4c9733928999358f5fd63c");
     built = fs.readFileSync(new URL("../release-files/feishu-receipt-recheck/monitor.account-WFdlCDhR.js", import.meta.url), "utf8");
@@ -201,10 +202,40 @@ const server = https.createServer({ cert: fs.readFileSync(certFile), key: fs.rea
   let body = "";
   for await (const chunk of req) body += chunk;
   const p = url.pathname;
+  if (fileBurst && p.startsWith("/open-apis/cardkit/v1/cards/")) {
+    const card = p.split("/cards/")[1].split("/")[0];
+    if (p.endsWith("/elements/content") && req.method === "PUT") {
+      (evidence.cardUpdates ??= []).push({card,at:Date.now(),answer:body.includes("GAP_OK"),last:body.includes("已收到后续说明")});
+    }
+    if (p.endsWith("/elements/content") && req.method === "PUT" && body.includes("GAP_OK")) {
+      (evidence.writes ??= []).push({card,at:Date.now(),method:req.method,element:p.split(card)[1]});
+    }
+    return json(res,{code:0,data:{}});
+  }
+  if (fileBurst && p.includes("/resources/")) {
+    const id = p.split("/resources/")[0].split("/").at(-1);
+    const row = {id, start: Date.now()};
+    (evidence.downloads ??= []).push(row);
+    await sleep(({om_f1:3000, om_f2:4100, om_f3:200,om_r1:1200})[id] ?? 5);
+    row.end = Date.now();
+    if (id === "om_r2" && PHASE === "files" && evidence.downloads.filter(d=>d.id===id).length === 1) {
+      return json(res,{code:400,msg:"synthetic unavailable"},400);
+    }
+    res.writeHead(200, {"content-type":"text/plain"});
+    return res.end("attachment " + id);
+  }
   if (loopback && p === "/v1/chat/completions") {
+    if (fileBurst) {
+      (evidence.requests ??= []).push({at:Date.now(),last:body.includes("local test om_after"),retry:body.includes("attachment om_r2"),files:[...new Set(body.match(/attachment om_f[123]/gu))]});
+      if (evidence.requests.filter(r=>r.files.length).length === 1) await sleep(1500);
+    }
     evidence.modelCalls=(evidence.modelCalls??0)+1;
     res.writeHead(200, {"content-type":"text/event-stream"});
-    for (const [delta,finish_reason] of [[{role:"assistant",content:"GAP_OK"},null],[{},"stop"]]) {
+    const answer = fileBurst
+      ? "GAP_OK 已核对本次测试输入，序号 " + evidence.modelCalls + (body.includes("local test om_after") ? "。已收到后续说明。":"。")
+      : "GAP_OK";
+    for (const [delta,finish_reason] of [[{role:"assistant",content:answer},null],[{},"stop"]]) {
+      if (fileBurst && finish_reason === "stop") await sleep(700);
       res.write("data: "+JSON.stringify({id:"chatcmpl-gap",object:"chat.completion.chunk",created:Math.floor(Date.now()/1000), model:"local",choices:[{index:0,delta,finish_reason}]})+"\n\n");
     }
     return res.end("data: [DONE]\n\n");
@@ -236,7 +267,9 @@ const server = https.createServer({ cert: fs.readFileSync(certFile), key: fs.rea
   if ((m = p.match(/^\/open-apis\/im\/v1\/messages\/([^/]+)\/reply$/u))) {
     let msgType;
     try { msgType = JSON.parse(body).msg_type; } catch {}
-    fake.replies.push({ to: m[1], at: Date.now(), msgType, gapAnswer: lateReceipt && body.includes("GAP_OK") });
+    const card = fileBurst && msgType === "interactive" ? JSON.parse(JSON.parse(body).content).data?.card_id : undefined;
+    if(fileBurst) (evidence.targets ??= []).push({id:m[1],card,at:Date.now(),answer:body.includes("GAP_OK"),last:body.includes("已收到后续说明")});
+    fake.replies.push({ to: m[1], at: Date.now(), msgType, card, gapAnswer: lateReceipt && body.includes("GAP_OK") });
     return json(res, { code: 0, msg: "ok", data: { message_id: `om_reply_${fake.replies.length}`, chat_id: "oc_x", create_time: String(Date.now()) } });
   }
   if ((m = p.match(/^\/open-apis\/im\/v1\/messages\/([^/]+)\/reactions/u))) {
@@ -302,9 +335,9 @@ function push(msg) {
     schema: "2.0",
     header: { event_id: msg.eventId, token: "", create_time: String(msg.at), event_type: "im.message.receive_v1", tenant_key: "tk_fake", app_id: APP_ID },
     event: {
-      sender: { sender_id: { open_id: ALICE, union_id: "on_vcatchup_alice", user_id: "u_alice" }, sender_type: msg.sender, tenant_key: "tk_fake" },
+      sender: { sender_id: msg.denied ? {open_id:"ou_other"} : { open_id: ALICE, union_id: "on_vcatchup_alice", user_id: "u_alice" }, sender_type: msg.sender, tenant_key: "tk_fake" },
       message: {
-        message_id: msg.id, chat_id: msg.chat, chat_type: msg.chatType, message_type: "text", content: msg.content, create_time: String(msg.at),
+        message_id: msg.id, chat_id: msg.chat, chat_type: msg.chatType, message_type: msg.file ? "file" : "text", content: msg.content, create_time: String(msg.at),
         ...(msg.mentionBot ? { mentions: [{ key: "@_user_1", id: { open_id: BOT, union_id: "on_vbot", user_id: null }, name: "V", tenant_key: "tk_fake" }] } : {}),
       },
     },
@@ -336,6 +369,7 @@ const port = Number(config.gateway?.port);
 assert(Number.isInteger(port) && port > 0, "candidate Gateway port is missing");
 if (loopback) {
   const feishu = {enabled:true,appId:APP_ID,appSecret:"fake",domain:FAKE_URL,connectionMode:"websocket",dmPolicy:"open",allowFrom:["*"],groupPolicy:"open",requireMention:true,streaming:false,resolveSenderNames:false};
+  if (fileBurst) Object.assign(feishu, {streaming:true,renderMode:"card",requireMention:false,groupSenderAllowFrom:[ALICE],groups:{oc_off:{enabled:false},oc_mention:{requireMention:true}}});
   const api="openai-completions";
   const model={id:"local",name:"local",api,reasoning:false,input:["text"],contextWindow:128000,maxTokens:2048};
   const local={
@@ -343,6 +377,7 @@ if (loopback) {
     models:{mode:"replace",providers:{standin:{baseUrl:FAKE_URL+"/v1",api,apiKey:"fake",models:[model]}}},
     agents:{defaults:{workspace:path.join(stateDir,"gap-workspace"),model:{primary:"standin/local",fallbacks:[]},heartbeat:{every:"0m"}},entries:{makaron:{default:true}}},
     plugins:{allow:["feishu"],load:{paths:[feishuDir]},entries:{feishu:{enabled:true}}},
+    ...(fileBurst ? {messages:{queue:{mode:"steer"}, inbound:{debounceMs: 1000}}} : {}),
     channels:{feishu},cron:{enabled:false},browser:{enabled:false},tools:{profile:"minimal"},
     bindings:[{agentId:"makaron",match:{channel:"feishu"}}]
   };
@@ -410,6 +445,7 @@ const env = {
 };
 if (lateReceipt) {
   env.NODE_OPTIONS = "--require=" + path.resolve("lab/candidate/feishu-no-live.cjs");
+  if (fileBurst) Object.assign(env, {VLAB_FEISHU_STEER_ENABLED:"1",VLAB_FEISHU_STEER_CHAT_IDS:"*"});
   env.ISC_BLOCKED_PLATFORM_LOG = path.join(stateDir, "blocked-platform.jsonl");
   evidence.config.db91 = "private, no snapshots";
 }
@@ -746,7 +782,10 @@ publish(sys.argv[2],int(sys.argv[3]),sys.argv[4])
 let failure;
 try {
   await bootGateway("first start");
-  if (loopback) await scenarioGap();
+  if (fileBurst) {
+    const {runFileBurst} = await import("./feishu-file-lane.mjs");
+    await runFileBurst({fake, stateDir, lines, phase:PHASE, waitFor, addMessage, push, sleep, evidence, check, env});
+  } else if (loopback) await scenarioGap();
   else if (PHASE === "baseline") await scenarioReconnect({ patched: false });
   else if (PHASE === "reconnect") await scenarioReconnect({ patched: true });
   else if (PHASE === "stall") await scenarioStall();
@@ -761,7 +800,7 @@ try {
   server.close();
 }
 evidence.unknownFeishuCalls = Object.fromEntries(fake.unknown);
-if (lateReceipt) {
+if (lateReceipt && !fileBurst) {
   // DMs use message.create(chat_id), groups use message.reply(message_id).
   // Verify the actual stand-in text at the receiving end as well as visibleAtMs.
   const targets = ["om_seed_mention", "om_all", "om_mention", "create:" + DM];
