@@ -31,3 +31,10 @@ test('invalid inventory, another workspace or session aborts inspection',()=>{
   assert.throws(()=>run({sessionKey:'agent:makaron:main'}),/inventory/u);
   assert.throws(()=>run({workspace:'/other'}),/context/u);
 });
+
+test('array input hints include nested required keys without copying values',()=>{
+  const parameters={properties:{edits:{type:'array',items:{type:'object',required:['before','after'],
+    properties:{before:{type:'string',default:'private'},after:{type:'string'},all:{type:'boolean'}}}}}};
+  const report=inspectTools({...base,createTools:()=>[{name:'test_plugin',parameters}]});
+  assert.equal(report.entries[0].args,'edits?=[{before=string, after=string, all?=boolean}]');
+});

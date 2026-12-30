@@ -7,17 +7,23 @@ import {pathToFileURL} from 'node:url';
 import {gzipSync} from 'node:zlib';
 
 const ident=/^[a-zA-Z][a-zA-Z0-9_.-]{0,78}$/u;
-function signature(schema) {
-  const keys=Object.keys(schema?.properties??{}).filter(k=>ident.test(k));
+// Include one layer of item shapes (for example edits in a batch). Allow
+// names and types only; do not serialize descriptions, defaults or examples.
+function fieldType(value,depth) {
+  const options=value?.enum??value?.anyOf?.map(x=>x?.const);
+  if (options?.length && options.length<=12 && options.every(x=>typeof x==='string' && ident.test(x)))
+    return options.join('|');
+  if (depth===0 && value?.type==='array' && value.items)
+    return '['+fieldType(value.items,1)+']';
+  if (depth<2 && value?.properties) return '{'+signature(value,2)+'}';
+  return ['string','number','integer','boolean','object','array'].includes(value?.type) ? value.type : 'json';
+}
+function signature(schema,depth=0) {
   const required=new Set(schema?.required??[]);
-  const fields=keys.map(name=>{
-    const value=schema.properties[name];
-    const options=value?.enum??value?.anyOf?.map(x=>x?.const);
-    const type=options?.length && options.length<=12 && options.every(x=>typeof x==='string' && ident.test(x))
-      ? options.join('|') : ['string','number','integer','boolean','object','array'].includes(value?.type) ? value.type : 'json';
-    return name+(required.has(name)?'':'?')+'='+type;
-  });
-  return fields.sort((a,b)=>Number(a.includes('?'))-Number(b.includes('?'))).join(', ').slice(0,900);
+  return Object.keys(schema?.properties??{}).filter(k=>ident.test(k))
+    .sort((a,b)=>Number(required.has(b))-Number(required.has(a)))
+    .map(name=>name+(required.has(name)?'':'?')+'='+fieldType(schema.properties[name],depth))
+    .join(', ').slice(0,900);
 }
 
 export function inspectTools({ids,sessionKey,cfg,createTools,workspace}) {
