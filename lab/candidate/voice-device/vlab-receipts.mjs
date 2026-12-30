@@ -4,6 +4,7 @@
 import {mkdtemp,rm} from 'node:fs/promises';
 import {intents,unknown} from './intents.mjs';
 import {join} from 'node:path';
+import {deliver} from './delivery.mjs';
 import {stagePictures} from './vlab-attachments.mjs';
 const get=(data,path)=>path?.split('.').reduce((x,k)=>x && Object.hasOwn(x,k)?x[k]:undefined,data);
 const plain=s=>s.normalize('NFKC').replace(/&(?:amp|lt|gt|quot|apos|nbsp);/gu,'').replace(/[^\p{L}\p{N}]/gu,'');
@@ -54,9 +55,9 @@ export async function verifyCreated({raw,rule,payload,read}) {
 // Only the host that owns an account can provide these functions. Check its
 // pin and live identity before staging anything. A durable exclusive intent
 // covers a dropped socket or a restarted runner. It contains no input data.
-export function verifiedLauncher({dir,admit,execute}) {
+export function verifiedLauncher({dir,admit,execute,account}) {
   const once=intents(dir);
-  return async (binding,payload,signal,help,rule,scope)=>{
+  const launch=async (binding,payload,signal,help,rule,scope)=>{
     if (help || !rule?.write || !rule.verify || !await admit(binding,signal)) return {ok:false,status:'offline'};
     const cwd=await mkdtemp(join(dir,'input-'));
     try {
@@ -69,4 +70,9 @@ export function verifiedLauncher({dir,admit,execute}) {
       });
     } finally { await rm(cwd,{recursive:true,force:true}); }
   };
+  if (account) launch.sendSelf=async(binding,input,signal)=>{
+    if (!await admit(binding,signal)) return {ok:false,status:'offline',submission:'not-submitted'};
+    return deliver({...input,binding,signal,dir,once,execute,account});
+  };
+  return launch;
 }

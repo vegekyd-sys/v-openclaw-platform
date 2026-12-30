@@ -2,6 +2,7 @@ import {execFile} from 'node:child_process';
 import {join,basename,dirname,resolve,sep} from 'node:path';
 import {access,readFile,mkdtemp,rm,realpath} from 'node:fs/promises';
 import {tmpdir} from 'node:os';
+import {matches,selection,snapshot,missingFile,invalidDelivery} from './delivery.mjs';
 import {peer} from './vlab-commands.mjs';
 import {intents,unknown} from './intents.mjs';
 import {projectOutput} from './artifacts.mjs';
@@ -68,6 +69,10 @@ export async function mounts(bindings) {
   for (const item of bindings) {
     const name=basename(item.program);
     if (!token.test(name) || devices.has(name) || item.rules || !item.usage || !summary(item.usage)) throw Error('Invalid device');
+    if (item.delivery && (!item.socket || !item.skills?.includes(item.delivery.skill) ||
+        !token.test(item.delivery.skill) || !Array.isArray(item.delivery.prefix) || !item.delivery.prefix.length ||
+        !item.delivery.prefix.every(s=>typeof s==='string' && /^\+?[a-z][\w-]*$/iu.test(s))))
+      throw Error('Invalid delivery binding');
     if (item.socket) {
       if (item.credential || item.env || !item.socket.startsWith(process.env.RUNTIME_DIRECTORY+sep) ||
           resolve(item.socket)!==item.socket || !item.socket.endsWith('.sock')) throw Error('Invalid device socket');
@@ -83,7 +88,7 @@ export async function mounts(bindings) {
   return devices;
 }
 
-export function programs({devices,state,admit,run=launch,fast}) {
+export function programs({devices,state,admit,run=launch,fast,projectRoot}) {
   const once=intents(join(state,'intents'));
   const list=()=>[...devices].map(([program,b])=>({program,usage:b.usage,skills:b.skills,peer:Boolean(b.socket)}));
   return async function execute({argv,scope,attachments,visual},signal) {
@@ -96,7 +101,20 @@ export function programs({devices,state,admit,run=launch,fast}) {
     if (!Array.isArray(argv) || typeof argv[0]!=='string') return invalid;
     const [name,...args]=argv;
     const device=devices.get(name);
-    if (!device || !await admit(name,device)) return denied;
+    if (!device) return denied;
+    if (device.socket && matches(device.delivery?.prefix,args) && args.at(-1)!=='--help') {
+      const choice=selection(args.slice(device.delivery.prefix.length));
+      if (!choice || attachments!==undefined) return invalidDelivery;
+      const grant={...device,skills:[device.delivery.skill]};
+      if (!device.skills?.includes(device.delivery.skill) || !await admit(name,grant)) return denied;
+      const data=await snapshot(projectRoot,choice).catch(()=>undefined);
+      if (choice.name && !data) return missingFile;
+      if (choice.name && !await admit(name,grant)) return denied;
+      return peer(device.socket,{argv,scope,delivery:true,data},signal);
+    }
+    const grant=device.delivery && args.at(-1)!=='--help'
+      ? {...device,skills:device.skills.filter(s=>s!==device.delivery.skill)} : device;
+    if (!await admit(name,grant)) return denied;
     if (device.socket) return peer(device.socket,{argv,scope,attachments},signal);
     if (attachments || !permitted(argv)) return invalid;
     const help=args.at(-1)==='--help';

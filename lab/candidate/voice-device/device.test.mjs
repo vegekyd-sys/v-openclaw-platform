@@ -174,3 +174,60 @@ test('an optional canvas presentation never filters another operation of the sam
   assert.equal((await run('new-operation')).result,'ok');
   assert.equal(count,1);
 });
+
+test('only the paired user can receive a project export, with one receipt across retries',async t=>{
+  const {root,p}=await setup(t);
+  const {mkdir,symlink,link}=await import('node:fs/promises');
+  const socket=join(root,'self.sock'), scope=randomUUID();
+  const delivery={prefix:['im','send'],skill:'messages'};
+  const file=join(root,'work','demo.htm');
+  await mkdir(join(root,'work'));
+  await writeFile(file,'<h1>Hi</h1>');
+  await symlink(file,join(root,'work','alias.html'));
+  let eligible=true,connected=true,mode='success',calls=0;
+  const owner={...p,delivery};
+  const runner=verifiedLauncher({dir:root,admit:async b=>b===owner && connected,
+    account:async()=>'ou_pinnedaccount',
+    async execute(args,_,input,cwd){
+      calls++;
+      assert.deepEqual(args.slice(0,6),['im','send','--as','user','--user-id','ou_pinnedaccount']);
+      assert.equal(args[8],'--idempotency-key');
+      assert.match(args[9],/^[a-f0-9]{48}$/u);
+      if (args[6]==='--file') {
+        assert.equal(args[7],'./demo.htm');
+        assert.equal(await readFile(join(cwd,args[7]),'utf8'),'<h1>Hi</h1>');
+      } else assert.deepEqual(args.slice(6,8),['--text','hello']);
+      return {ok:true,raw:{ok:true,identity:'user',dry_run:mode==='dry',data:{message_id:'om_confirmed'}}};
+    }});
+  const server=ownerCommandServer(owner,runner);
+  await new Promise((done,fail)=>server.once('error',fail).listen(socket,done));
+  t.after(()=>server.close());
+  const device={socket,delivery,skills:['write','messages']};
+  const execute=programs({devices:new Map([['publisher',device]]),state:root,projectRoot:root,
+    admit:async(_,binding)=>eligible && binding.skills.join()==='messages'});
+  const send=(path,who='self',key=scope,extra=[])=>execute({
+    argv:['publisher','im','send','--user-id',who,...(path?['--file',path]:['--text','hello']),...extra],scope:key},signal());
+  for (const path of ['/etc/passwd','work/../outside.txt','work/alias.html','work/.env','https://example.com/doc.txt','work/none.txt'])
+    assert.equal((await send(path)).submission,'not-submitted');
+  await link(file,join(root,'hard'));
+  assert.equal((await send('work/demo.htm')).submission,'not-submitted');
+  await rm(join(root,'hard'));
+  assert.equal((await send(null,'other')).ok,false);
+  assert.equal((await send(null,'self',scope,['--chat-id','other'])).ok,false);
+  assert.equal((await peer(socket,{scope,argv:['publisher','im','send','--user-id','self','--text','hi']},signal())).ok,false);
+  assert.equal((await peer(socket,{scope,delivery:true,argv:['publisher','im','send','--user-id','other','--text','hi']},signal())).ok,false);
+  eligible=false;assert.equal((await send('work/demo.htm')).status,'denied');
+  eligible=true;connected=false;assert.equal((await send(null)).status,'offline');
+  connected=true;assert.equal(calls,0);
+  const [a,b]=await Promise.all([send('work/demo.htm'),send('/workspace/work/demo.htm')]);
+  assert.equal(a.ok,true);assert.equal(b.ok,true);assert.equal(calls,1);
+  assert.equal(a.proof.message,true);
+  assert.equal(a.result.kind,'file');
+  assert.doesNotMatch(JSON.stringify(a),/ou_|om_|demo|<h1>/u);
+  assert.equal((await send(null,'self',randomUUID())).result.kind,'text');
+  const other=randomUUID();mode='dry';
+  assert.equal((await send(null,'self',other)).status,'unknown');
+  assert.equal((await send(null,'self',other)).reused,true);
+  assert.equal(calls,3);
+  assert.equal((await readdir(root)).some(n=>n.startsWith('out-')),false);
+});

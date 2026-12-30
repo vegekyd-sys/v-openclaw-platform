@@ -1,5 +1,6 @@
 // A peer owns its account permissions and its own receipt journal. No local program uses this adapter.
 import {createServer,request} from 'node:http';
+import {matches,invalidDelivery} from './delivery.mjs';
 import {basename} from 'node:path';
 import {summary} from './text.mjs';
 import {illustrated,wireLimit} from './vlab-attachments.mjs';
@@ -63,12 +64,18 @@ export function ownerCommandServer(grant,launch) {
       typeof launch!=='function') throw Error('Missing owner grant');
   const name=basename(grant.program);
   const usage=grant.rules.map(describe);
-  async function run({argv,scope,attachments=[]}) {
+  if (grant.delivery) usage.push([...grant.delivery.prefix,'--user-id self (--text 文本 | --file work/文件名)'].join(' '));
+  async function run({argv,scope,attachments=[],data,delivery}) {
     if (!Array.isArray(argv) || argv[0]!==name || !argv.every(text) || JSON.stringify(argv).length>16000 ||
         typeof scope!=='string' || !/^[a-f0-9-]{36}$/u.test(scope) ||
         !Array.isArray(attachments) || attachments.some(f=>typeof f!=='string')) throw Error();
     const args=argv.slice(1);
     if (args.at(-1)==='--help') return {ok:true,result:{usage:grant.usage,syntax:usage}};
+    if (matches(grant.delivery?.prefix,args)) {
+      if (delivery!==true || attachments.length || !launch.sendSelf) return invalidDelivery;
+      return launch.sendSelf(grant,{args,scope,data},AbortSignal.timeout(48000));
+    }
+    if (delivery!==undefined || data!==undefined) return invalidDelivery;
     const rule=grant.rules.find(r=>r.prefix.every((part,i)=>args[i]===part));
     const payload=rule && parse(rule,args);
     if (!payload) return {...bad,submission:'not-submitted',retryable:true,syntax:usage};

@@ -72,4 +72,6 @@ node /Users/tianyicai/vlab-dev/lab/vlab.mjs candidate --repo "$PWD" --owner YOUR
 
 `voice-device/worker.mjs` 由配对的 V Voice Candidate 服务启动，使用独立的运行目录、状态目录和系统凭据。Node 程序以 argv 运行，仅读取挂载的程序目录和本次的临时文件。设备账号的登录、管理、改地址等控制项不接受模型输入。新生成的媒体保存在项目私有目录，按内容校验。写入前原子登记，结果不明时禁止自动补单。项目进程与持有登录的设备分别在自己的边界内处理。禁止将包含账号信息的部署配置、套接字和回执提交到仓库。
 
+账号设备可按本人授权选配回传。只有设备和账号端均配置同一条 `delivery.prefix`，对应的 `delivery.skill` 在调用时可用，且账号端提供已核实的本人身份，才允许执行。收件人固定为 `self`，目录与帮助须明确用途。项目端只从运行目录下的 `work/` 只读挂载或 `widgets/` 读取单个普通文件（最多 6 MiB），账号端只接受字节和文件名。发送依赖账号程序的消息回执，未确认时禁止重发。未授权的设备不配置此项。真实发送与试运行分开验收。
+
 运行 `node --test lab/candidate/voice-device/device.test.mjs` 检查执行、撤权、回执和文件边界。把 `lab/candidate/voice-device/` 中的源文件放入 VLab candidate 计划的 support，命令为 Node 运行 `lab/candidate/voice-device/check.mjs`，验证当前版本的真实插件解析和跨会话拒绝。单机结果不能代替通话和设备验收。

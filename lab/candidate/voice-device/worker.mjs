@@ -43,7 +43,7 @@ async function boot({token,sessionKey}) {
   // not a fallback handler for otherwise unknown CLI commands.
   const {visualRenderer}=await import(join(process.cwd(),'scripts/candidate/vlab-commands.mjs'));
   const fast=await visualRenderer({devices,launch,admit,notify:(id,progress)=>send({id,progress})});
-  const execute=programs({devices,state,admit,fast});
+  const execute=programs({devices,state,admit,fast,projectRoot:runtime});
   const invoke=await installedDevice({sessionKey,execute,dist:'/opt/voice-vlab/node_modules/openclaw/dist',state:join(runtime,'device-claw')});
   const inventory=await invoke({});
   if (!inventory.ok) throw Error('Native registration unavailable');
