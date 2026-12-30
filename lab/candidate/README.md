@@ -49,3 +49,19 @@ node /Users/tianyicai/vlab-dev/lab/vlab.mjs candidate --repo "$PWD" --owner YOUR
 测试结束只回收自己的临时进程组和工作目录，保留 receipt。receipt 记录实际输入、候选版本、配置来源、所执行场景和耗时。共享 Dev 在此期间更新只记为观察差异，不使已冻结输入的测试失效。
 
 历史断网版的验收记录只说明旧版行为，当前行为以本页和 runner 为准。
+
+## Voice D 的按需工具检查
+
+`voice-discovery.mjs` 只在一次性的 VLab Candidate 内加载该版本的原生 Gateway 解析器。使用 D 的普通调用身份，检查哪些已发现的名字能唯一解析到带执行函数的工具。它不发出业务请求，不模拟审批。这个结果不能用来授权，连接的设备、插件依赖、凭据和策略随时可能变化。权限和操作结果以当时的 `tools.invoke` 回执为准。
+
+用 D 服务端的会话和同一连接的 `tools.effective` 生成私有输入 `tmp/voice-d-inventory.json`。字段为 `sessionKey` 和 `ids`（去重的工具名称数组）。可选的 `nodes` 是各已连接节点公开的工具描述数组组成的数组，仅保留注册所需的描述，不传设备标识或连接信息。未提供时，隔离副本无法解析设备注册的工具。输入放在忽略目录，权限设为 0600，不提交。
+
+```json
+{
+  "support": ["lab/candidate/voice-discovery.mjs", "tmp/voice-d-inventory.json"],
+  "command": ["/opt/vlab/node-v22.23.1-linux-x64/bin/node", "lab/candidate/voice-discovery.mjs", "tmp/voice-d-inventory.json"],
+  "user": "lab-db91-parity"
+}
+```
+
+按本页开头的命令启动。只读出前缀为 `VLAB_TOOL_HINTS ` 的单行，后段为 gzip 后的 Base64 JSON（版本、名称、解析结果、简短参数签名），可选作 D 的 `preview`。插件诊断日志与私有输入都不应转发到电话。原生导出符号变化、Agent 或工作区不一致时，先检查该版本的真实解析逻辑。单测用 `node --test lab/candidate/voice-discovery.test.mjs`。
