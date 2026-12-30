@@ -49,3 +49,15 @@ node /Users/tianyicai/vlab-dev/lab/vlab.mjs candidate --repo "$PWD" --owner YOUR
 测试结束只回收自己的临时进程组和工作目录，保留 receipt。receipt 记录实际输入、候选版本、配置来源、所执行场景和耗时。共享 Dev 在此期间更新只记为观察差异，不使已冻结输入的测试失效。
 
 历史断网版的验收记录只说明旧版行为，当前行为以本页和 runner 为准。
+
+## Voice X 的可选参数提示
+
+`voice-discovery.mjs` 在隔离的 VLab candidate 内用 OpenClaw 自身的工具工厂一次性读取参数名、类型和枚举。它不调用工具，也不加载到共享 Gateway。删除这个快照后，X 仍能发现和使用工具。
+
+1. 按 [VLab 规则](../README.md) 获取集成租约。在专用测试会话内用 `tools.effective` 取工具名，保存为未跟踪的 `{sessionKey,ids}`。如需节点参数，可包含去身份化的公开描述 `nodes`。禁止保存账号、密钥或会话内容。
+2. 运行 `vlab.mjs candidate`。仅将本脚本与输入文件列入 plan 的 support，以隔离环境的 Node 运行本脚本，参数为输入文件的相对路径。脚本拒绝共享端口和共享工作区。遇到运行时导出变更，先验证版本，不自动改用其他实现。
+3. 从 `VLAB_TOOL_HINTS` 行取出 base64 并用 gzip 解压，得到版本 2 的 `{version,entries:[{name,args}]}`。只供 Voice 在查目录时显示，缺失的签名忽略。完成后释放租约。
+
+可用工具和技能来自当前 OpenClaw 会话的 `tools.effective` 与 `skills.status`。调用时由 `tools.invoke` 决定权限、审批和执行。这里没有独立的 CLI 运行器、设备注册、授权记录或账号代理。
+
+离线检查用 `node --test lab/candidate/voice-discovery.test.mjs`。

@@ -292,6 +292,7 @@
         "lab/candidate/lark-cli-shim.test.mjs",
         "lab/candidate/inter-session-feishu.test.mjs",
         "lab/candidate/iphone-owner-dm.test.mjs",
+        "lab/candidate/voice-discovery.test.mjs",
         "lab/release-files/codex-plugins-off/config.test.mjs",
         "lab/release-files/web-search-parallel/config.test.mjs",
         "lab/release-files/web-search-deepseek/config.test.mjs",
