@@ -162,3 +162,15 @@ test('only the returned identifier can be verified, with a durable intent scoped
   await go('b');
   assert.equal(state.received.length,2);
 });
+
+test('an optional canvas presentation never filters another operation of the same device',async t=>{
+  let count=0;
+  const execute=programs({state:await testDir(t),devices:new Map([['printer',{}]]),
+    fast:{name:'printer',canDisplay:argv=>argv[1]==='picture'},
+    admit:async()=>true,run:async()=>{count++;return {ok:true,output:'ok'};}});
+  const run=key=>execute({scope:randomUUID(),argv:['printer',key]},signal());
+  assert.equal((await run('picture')).presentation,'canvas');
+  assert.equal(count,0);
+  assert.equal((await run('new-operation')).result,'ok');
+  assert.equal(count,1);
+});

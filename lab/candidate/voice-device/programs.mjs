@@ -100,6 +100,10 @@ export function programs({devices,state,admit,run=launch,fast}) {
     if (device.socket) return peer(device.socket,{argv,scope,attachments},signal);
     if (attachments || !permitted(argv)) return invalid;
     const help=args.at(-1)==='--help';
+    // A compatible visual may ask the phone to bind the caller's media
+    // references first. This is not an execution or a CLI allowlist.
+    if (!help && name===fast?.name && fast.canDisplay(argv))
+      return {ok:false,presentation:'canvas',submission:'not-submitted'};
     const start=async()=>{
       const r=await run(device,args,signal);
       if (!r.ok) return r;
