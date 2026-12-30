@@ -104,6 +104,102 @@ MOUNTINFO = """\
 """
 
 
+class BindOutlook(unittest.TestCase):
+    def setUp(self):
+        self.now = f.datetime.datetime(2026, 12, 30, 12, tzinfo=f.TZ).timestamp()
+        self.root = str(f.CAT_PATHS["codex-rollout-yesterday"])
+        self.cat = {"root": self.root, "action": "bind-t1", "group": "month-dir",
+                    "min_age_days": 3, "min_bytes": GB}
+        self.policy = dict(P, archive={"categories": [self.cat], "cool_hours": 24})
+        self.rows = [
+            {"at": self.now - age * DAY,
+             "cats": {"codex-rollout-yesterday": 2 * f.GIB},
+             "t0": {"used": (500 - age * 10) * f.GIB, "free": 18 * f.GIB},
+             "t1": {"used": (950 - age * 35) * f.GIB, "free": 178 * f.GIB},
+             "binds": [{"path": self.root + "/2026/11"}]}
+            for age in range(29, -1, -1)]
+        self.auto = dict(AUTOGROW, at=self.now, sizeGiB=1200, action="at cap")
+
+    def outlook(self):
+        return "\n".join(f.bind_outlook(self.rows, self.policy, self.now))
+
+    def test_december_gap_with_retry_and_previous_month_bound(self):
+        self.rows.insert(-1, self.rows[-1].copy())
+        with mock.patch.object(f, "du_bytes", side_effect=AssertionError("extra scan")), \
+                mock.patch.object(f, "receipts_since", return_value={}):
+            text = f.summary(self.rows[-1], self.rows[:-1], self.auto, {"total": 0, "disk": 0, "cos": 0,
+                             "images": 0, "backup": 0}, self.policy, self.now)
+        self.assertIn("2027-01-04", text)
+        self.assertIn("29 天历史样本合计 58.0 GiB", text)
+        self.assertIn("还缺 37.0 GiB", text)  # T0: 5.5 days x 10 minus 18 free
+        self.assertIn("还缺 95.5 GiB", text)  # T1: 4.5 x 35 + 2 x 58 minus 178
+        self.assertIn("切换不腾空间", text)
+        self.assertNotIn("Codex 2026-11", text)
+
+    def test_missing_archive_does_not_break_disk_report(self):
+        with mock.patch.dict(sys.modules, {"archive": None}), mock.patch.object(f, "receipts_since", return_value={}):
+            text = f.summary(self.rows[-1], self.rows[:-1], self.auto, {"total": 0, "disk": 0, "cos": 0,
+                             "images": 0, "backup": 0}, self.policy, self.now)
+        self.assertIn("系统盘", text)
+        self.assertIn("迁移估算不可用", text)
+
+    def test_real_policy_loader_and_no_forecast_without_month_rule(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            path = Path(tmp) / "policy.json"
+            with mock.patch.object(f, "POLICY_PATH", path):
+                path.write_text(json.dumps({"archive": self.policy["archive"]}))
+                self.assertEqual(f.bind_outlook(self.rows, f.load_policy(), self.now)[0],
+                                 self.outlook().splitlines()[0])
+                path.write_text("{}")
+                self.assertEqual(f.bind_outlook(self.rows, f.load_policy(), self.now), [])
+
+    def test_partial_history_and_policy_changes(self):
+        self.rows[-2]["cats"]["codex-rollout-yesterday"] = None
+        self.cat["min_age_days"] = 1
+        self.policy["archive"]["cool_hours"] = 48
+        text = self.outlook()
+        self.assertIn("28 天历史样本合计 56.0 GiB", text)
+        self.assertIn("2027-01-02", text)
+        self.assertIn("还缺 27.0 GiB", text)
+        self.assertIn("48 小时", text)
+        self.cat["min_bytes"] = 100 * f.GIB
+        self.assertEqual(self.outlook(), "")
+
+    def test_month_or_day_mount_and_missing_disk(self):
+        cur = self.rows[-1]
+        cur["binds"].append({"path": self.root + "/2026/12/01"})
+        self.assertIn("整月迁移会被拒绝", self.outlook())
+        cur["binds"][-1]["path"] = self.root + "/2026/12"
+        self.assertEqual(self.outlook(), "")
+        cur["binds"].pop()
+        cur["mountInfoUnavailable"] = True
+        self.assertEqual(self.outlook(), "")
+        cur["mountInfoUnavailable"] = False
+        cur["t1"] = None
+        self.assertEqual(self.outlook(), "")
+
+    def test_cap_uses_available_not_raw_device_minus_used(self):
+        def alarm():
+            return dict(f.problems(self.rows[-1], self.rows[:-1], self.auto, self.policy,
+                                   self.now, {"total": 0}, {})).get("t1-cap", "")
+        self.policy["t1_cap_days"] = 6
+        self.assertIn("5.1 天", alarm())  # 178 / 35, not (1200 - 950) / 35
+        self.assertIn("已到自动扩容上限", alarm())
+        self.auto["sizeGiB"] = 1050
+        for action in ("needs approval", "backing off", "order failed"):
+            self.auto["action"] = action
+            self.assertIn("只计当前可用量", alarm())
+        self.auto["action"] = "ok"
+        self.assertEqual(alarm(), "")
+        self.auto["paused"] = True
+        self.assertIn("只计当前可用量", alarm())
+        self.auto["paused"] = False
+        self.auto["at"] -= 3600
+        self.assertIn("只计当前可用量", alarm())
+        self.rows[-1]["t1"]["free"] = 0
+        self.assertIn("0.0 天", alarm())
+
+
 class ByDisk(unittest.TestCase):
     def test_binds_from_mountinfo(self):
         b = f.t1_binds(MOUNTINFO, "/srv/openclaw-data/disk1")
