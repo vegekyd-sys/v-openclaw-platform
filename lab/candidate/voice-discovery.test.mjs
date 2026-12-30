@@ -2,41 +2,32 @@ import {test} from 'node:test';
 import assert from 'node:assert/strict';
 import {inspectTools} from './voice-discovery.mjs';
 
-const base={sessionKey:'agent:makaron:explicit:vlab-dev-voice-d-test',workspace:'/fixture/w1',
-  cfg:{},core:id=>id==='test_core',ids:['test_core','test_plugin','absent','duplicate','declaration']};
-const resolved=tools=>({agentId:'makaron',workspaceDir:base.workspace,tools});
+const workspace='/fixture/w1';
+const base={sessionKey:'agent:makaron:explicit:vlab-dev-voice-d-test',workspace,
+  cfg:{agents:{entries:{makaron:{workspace}}}},ids:['test_plugin','absent','duplicate','declaration']};
 
-test('the inventory resolves the delegated surface, never executes a tool or includes account defaults',()=>{
-  let invoked=0;
-  const seen=[];
-  const report=inspectTools({...base,resolveTools(options){
-    assert.equal(options.senderIsOwner,false);
-    assert.deepEqual(options.clientCaps,[]);
-    assert.equal(options.conversationReadOrigin,'delegated');
-    assert.equal(options.surface,'http');
+test('one schema projection, no calls, defaults, approval guesses or delegated access lists',()=>{
+  let built=0;
+  const report=inspectTools({...base,createTools(options){
+    built++;
+    assert.equal(options.agentId,'makaron');
+    assert.equal(options.workspaceDir,workspace);
     assert.equal(options.sessionKey,base.sessionKey);
-    const name=options.gatewayRequestedTools[0]??'test_core';
-    seen.push([name,options.disablePluginTools]);
-    const tool={name,execute(){invoked++;},parameters:{required:['type'],properties:{
+    assert.equal(options.config,base.cfg);
+    const tool={name:'test_plugin',execute(){assert.fail();},parameters:{required:['type'],properties:{
       query:{type:'string',default:'private'},type:{enum:['list','fetch']},
       count:{type:'integer'},data:{type:'object',description:'private'},'invalid name':{}
     }}};
-    if(options.disablePluginTools || name==='absent') return resolved([]);
-    if(name==='duplicate') return resolved([tool,tool]);
-    if(name==='declaration') return resolved([{name}]);
-    return resolved([tool]);
+    const duplicate={...tool,name:'duplicate'};
+    return [tool,duplicate,duplicate,{name:'declaration'},{...tool,name:'not_in_inventory'}];
   }});
-  assert.deepEqual(seen.slice(0,3),[['test_core',true],['test_core',false],['test_plugin',false]]);
-  assert.equal(invoked,0);
-  assert.deepEqual(report.entries.map(t=>t.resolved),[true,true,false,false,false]);
-  assert.equal(report.entries[0].args,'type=list|fetch, query?=string, count?=integer, data?=object');
-  assert.doesNotMatch(JSON.stringify(report),/private|invalid|fixture|agent:/u);
+  assert.equal(built,1);
+  assert.deepEqual(report,{version:2,entries:[{name:'test_plugin',args:'type=list|fetch, query?=string, count?=integer, data?=object'}]});
 });
 
-test('invalid inventory, another workspace, session or agent aborts inspection',()=>{
-  const run=opts=>inspectTools({...base,resolveTools:()=>resolved([]),...opts});
+test('invalid inventory, another workspace or session aborts inspection',()=>{
+  const run=opts=>inspectTools({...base,createTools:()=>[],...opts});
   for(const ids of [[],['name','name'],['a/b'],[' ']]) assert.throws(()=>run({ids}),/inventory/u);
   assert.throws(()=>run({sessionKey:'agent:makaron:main'}),/inventory/u);
   assert.throws(()=>run({workspace:'/other'}),/context/u);
-  assert.throws(()=>run({resolveTools:()=>({...resolved([]),agentId:'other'})}),/context/u);
 });

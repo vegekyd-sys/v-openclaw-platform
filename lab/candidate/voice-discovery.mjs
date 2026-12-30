@@ -20,33 +20,22 @@ function signature(schema) {
   return fields.sort((a,b)=>Number(a.includes('?'))-Number(b.includes('?'))).join(', ').slice(0,900);
 }
 
-export function inspectTools({ids,sessionKey,cfg,resolveTools,core,workspace}) {
+export function inspectTools({ids,sessionKey,cfg,createTools,workspace}) {
   if(!Array.isArray(ids) || !ids.length || ids.length>2048 || new Set(ids).size!==ids.length ||
      !ids.every(id=>typeof id==='string' && ident.test(id)) ||
      !/^agent:makaron:explicit:vlab-dev-voice-d-[a-z0-9-]+$/u.test(sessionKey)) throw Error('Invalid D inventory');
-  // Match an ordinary, delegated CLI connection. No owner bit, channel
-  // identity, device capabilities, approvals or admin privileges.
-  const base={cfg,agentId:'makaron',sessionKey,senderIsOwner:false,clientCaps:[],
-    conversationReadOrigin:'delegated',allowGatewaySubagentBinding:true,allowMediaInvokeCommands:true,
-    surface:'http',mediatedToolNames:[]};
+  if (!workspace || workspace!==cfg.agents.entries.makaron.workspace) throw Error('Wrong preview context');
+  // Use the same schema factory as tools.effective. The snapshot supplies
+  // argument hints only. A missing schema says nothing about availability.
+  const tools=createTools({config:cfg,agentId:'makaron',sessionKey,workspaceDir:workspace,
+    agentDir:cfg.agents.entries.makaron.agentDir,allowGatewaySubagentBinding:true});
   const entries=[];
   for (const name of ids) {
-    // tools-invoke-shared asks for plugins by name and first tries the
-    // core-only surface for known core tools, then retries resolution.
-    const known=core(name);
-    const lookup=disablePluginTools=>{
-      const result=resolveTools({...base,disablePluginTools,gatewayRequestedTools:known?[]:[name]});
-      if(result.agentId!==base.agentId || resolve(result.workspaceDir)!==resolve(workspace))
-        throw Error('Mismatched resolver context');
-      return result.tools.filter(t=>t.name===name);
-    };
-    let selected=lookup(known);
-    if(known && !selected.length) selected=lookup(false);
-    const [tool]=selected;
-    const resolved=selected.length===1 && typeof tool.execute==='function';
-    entries.push({name,resolved,...(resolved && {args:signature(tool.parameters)})});
+    const hits=tools.filter(t=>t.name===name);
+    if (hits.length===1 && hits[0].parameters)
+      entries.push({name,args:signature(hits[0].parameters)});
   }
-  return {version:1,entries};
+  return {version:2,entries};
 }
 
 async function inspectCandidate(env) {
@@ -91,9 +80,8 @@ async function inspectCandidate(env) {
       register({nodeId,tools:entries});
     }
   }
-  const resolveTools=await native('tool-resolution','resolveGatewayScopedTools');
-  const core=await native('tool-catalog','isKnownCoreToolId');
-  const report=inspectTools({ids,sessionKey,cfg,resolveTools,core,workspace});
+  const createTools=await native('agent-tools','createOpenClawCodingTools');
+  const report=inspectTools({ids,sessionKey,cfg,createTools,workspace});
   // Frame a compact payload independently of diagnostic messages from the plugins.
   const encoded=gzipSync(Buffer.from(JSON.stringify(report))).toString('base64');
   console.log('VLAB_TOOL_HINTS '+encoded);

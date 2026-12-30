@@ -50,28 +50,14 @@ node /Users/tianyicai/vlab-dev/lab/vlab.mjs candidate --repo "$PWD" --owner YOUR
 
 历史断网版的验收记录只说明旧版行为，当前行为以本页和 runner 为准。
 
-## Voice D 的按需工具检查
+## Voice X 的可选参数提示
 
-`voice-discovery.mjs` 只在一次性的 VLab Candidate 内加载该版本的原生 Gateway 解析器。使用 D 的普通调用身份，检查哪些已发现的名字能唯一解析到带执行函数的工具。它不发出业务请求，不模拟审批。这个结果不能用来授权，连接的设备、插件依赖、凭据和策略随时可能变化。权限和操作结果以当时的 `tools.invoke` 回执为准。
+`voice-discovery.mjs` 在隔离的 VLab candidate 内用 OpenClaw 自身的工具工厂一次性读取参数名、类型和枚举。它不调用工具，也不加载到共享 Gateway。删除这个快照后，X 仍能发现和使用工具。
 
-用 D 服务端的会话和同一连接的 `tools.effective` 生成私有输入 `tmp/voice-d-inventory.json`。字段为 `sessionKey` 和 `ids`（去重的工具名称数组）。可选的 `nodes` 是各已连接节点公开的工具描述数组组成的数组，仅保留注册所需的描述，不传设备标识或连接信息。未提供时，隔离副本无法解析设备注册的工具。输入放在忽略目录，权限设为 0600，不提交。
+1. 按 [VLab 规则](../README.md) 获取集成租约。在专用测试会话内用 `tools.effective` 取工具名，保存为未跟踪的 `{sessionKey,ids}`。如需节点参数，可包含去身份化的公开描述 `nodes`。禁止保存账号、密钥或会话内容。
+2. 运行 `vlab.mjs candidate`。仅将本脚本与输入文件列入 plan 的 support，以隔离环境的 Node 运行本脚本，参数为输入文件的相对路径。脚本拒绝共享端口和共享工作区。遇到运行时导出变更，先验证版本，不自动改用其他实现。
+3. 从 `VLAB_TOOL_HINTS` 行取出 base64 并用 gzip 解压，得到版本 2 的 `{version,entries:[{name,args}]}`。只供 Voice 在查目录时显示，缺失的签名忽略。完成后释放租约。
 
-```json
-{
-  "support": ["lab/candidate/voice-discovery.mjs", "tmp/voice-d-inventory.json"],
-  "command": ["/opt/vlab/node-v22.23.1-linux-x64/bin/node", "lab/candidate/voice-discovery.mjs", "tmp/voice-d-inventory.json"],
-  "user": "lab-db91-parity"
-}
-```
+可用工具和技能来自当前 OpenClaw 会话的 `tools.effective` 与 `skills.status`。调用时由 `tools.invoke` 决定权限、审批和执行。这里没有独立的 CLI 运行器、设备注册、授权记录或账号代理。
 
-按本页开头的命令启动。只读出前缀为 `VLAB_TOOL_HINTS ` 的单行，后段为 gzip 后的 Base64 JSON（版本、名称、解析结果、简短参数签名），可选作 D 的 `preview`。插件诊断日志与私有输入都不应转发到电话。原生导出符号变化、Agent 或工作区不一致时，先检查该版本的真实解析逻辑。单测用 `node --test lab/candidate/voice-discovery.test.mjs`。
-
-## 项目设备（仅隔离的 Voice D）
-
-用 VLab 当前安装的 `invokeGatewayTool`、工程专用配置和 `v-project-device` 插件处理授权设备。父服务只向已固定版本的项目子进程发业务请求。同一 OpenClaw 的实时 `tools.effective` 和设备绑定的 Skill 状态也必须通过。该进程不开端口，不注册全局节点，不添加管理员权限，不代替共享主机的 shell。只在已授权的账户和程序挂载上工作。程序自行解释子命令，个人设备保留用户授权的业务边界。
-
-`voice-device/worker.mjs` 由配对的 V Voice Candidate 服务启动，使用独立的运行目录、状态目录和系统凭据。Node 程序以 argv 运行，仅读取挂载的程序目录和本次的临时文件。设备账号的登录、管理、改地址等控制项不接受模型输入。新生成的媒体保存在项目私有目录，按内容校验。写入前原子登记，结果不明时禁止自动补单。项目进程与持有登录的设备分别在自己的边界内处理。禁止将包含账号信息的部署配置、套接字和回执提交到仓库。
-
-账号设备可按本人授权选配回传。只有设备和账号端均配置同一条 `delivery.prefix`，对应的 `delivery.skill` 在调用时可用，且账号端提供已核实的本人身份，才允许执行。收件人固定为 `self`，目录与帮助须明确用途。项目端只从运行目录下的 `work/` 只读挂载或 `widgets/` 读取单个普通文件（最多 6 MiB），账号端只接受字节和文件名。发送依赖账号程序的消息回执，未确认时禁止重发。未授权的设备不配置此项。真实发送与试运行分开验收。
-
-运行 `node --test lab/candidate/voice-device/device.test.mjs` 检查执行、撤权、回执和文件边界。把 `lab/candidate/voice-device/` 中的源文件放入 VLab candidate 计划的 support，命令为 Node 运行 `lab/candidate/voice-device/check.mjs`，验证当前版本的真实插件解析和跨会话拒绝。单机结果不能代替通话和设备验收。
+离线检查用 `node --test lab/candidate/voice-discovery.test.mjs`。
