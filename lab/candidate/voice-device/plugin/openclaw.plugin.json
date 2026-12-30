@@ -1,0 +1,8 @@
+{
+  "id": "v-project-device",
+  "name": "V Project Device",
+  "description": "Account-bound devices for a single isolated project",
+  "activation": { "onStartup": true },
+  "contracts": { "tools": ["project_device"] },
+  "configSchema": { "type": "object", "properties": {}, "additionalProperties": false }
+}
