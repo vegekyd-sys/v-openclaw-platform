@@ -9,6 +9,18 @@
 
 流程见 `docs/vlab-v-sync-flow.md`。
 
+## workboard-sweep-20270101
+
+工作板巡检通过独立的只读 SQLite 连接读取关联和状态，每批最多 256 行。主线程保留解码、归属检查和状态写入，巡检读取失败时终止本轮。后台读取仍会使用磁盘带宽。
+
+- 平台 #880，配套源码 `5356f216d2c2`，共享 VLab 版本 `workboard-sweep-io-0101-v1`，集成提交 `81ebe0d6470d`。
+- 复核三个产物的生成、WAL 快照一致性、只读约束和停止后的行为。
+- 与 `roster-flush-20270101` 对比，11 份清单共 3 个文件变化。上一版 Codex 登记和记忆整理改动保持不变。
+
+- `core` sqlite-store-CH-caj1l.js  b698bea4 → 57211f87
+- `core` extensions/workboard/index.js  c964e730 → 68664f86
+- `core` workboard-sweep-reader.worker.mjs  — → 116270c4
+
 ## roster-flush-20270101
 
 Codex 后台回收按配置中的 Agent 名单查找本地线程，保留来源、路径、年龄和写入冲突检查。记忆整理在同一压缩周期已成功完成且用量无需刷新时跳过转录字节统计。两处改动均不改变历史读取范围或任务并发策略。
