@@ -432,6 +432,7 @@
         "lab/workboard-create-indexed.test.mjs",
         "lab/workboard-dispatch-slots.test.mjs",
         "lab/workboard-owner-index/index.test.mjs",
+        "lab/workboard-sweep-io/index.test.mjs",
         "lab/workboard-start-context.test.mjs",
         "lab/sessions-get-exact-read.test.mjs",
         "lab/sessions-describe-exact-read.test.mjs",
