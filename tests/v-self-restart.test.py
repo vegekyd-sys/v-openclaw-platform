@@ -1008,6 +1008,52 @@ class AfterStart(Base):
         self.assertEqual((pc["codexInspectFailed"], pc["streamAckTimeout"], pc["invalidConfig"]), (1, 1, 1))
         self.assertIn("启动后日志：InvalidConfig 1 次、stream-ack 超时 1 次、Cannot inspect Codex 1 次", rec["warnings"])
 
+    def test_background_worker_is_observed_without_delaying_streams(self):
+        h = self.host()
+        h.streams_after_start = ["starting", "running"]
+        def query():
+            q = h.gateway_query()
+            if h.pid > 100:
+                q["workers"] = dict(idle_workers(min_workers=2), startupMode="background-vds",
+                                    startupPhase="warming", workers=[])
+            return q
+        with mock.patch.object(mod, "gateway_query", query):
+            self.request()
+            rec = self.run_last()
+        self.assertEqual(h.stream_polls, 2)
+        self.assertTrue(rec["streams"]["ok"])
+        self.assertFalse(rec["workerPool"]["ok"])
+        self.assertEqual(rec["workerPool"]["ready"], 0)
+        self.assertEqual(rec["warnings"], [])
+        self.assertTrue(any("后台启动中" in t and "0/2" in t for t in self.notified))
+
+    def test_background_failure_reports_immediately_and_never_masks_stream_failure(self):
+        for phase in ("retrying", "degraded", "closed"):
+            with self.subTest(phase=phase):
+                q = {"workers": dict(idle_workers(min_workers=2), startupMode="background-vds",
+                                     startupPhase=phase), "cron": {"jobs": []}}
+                rec = {"settleTimeoutS": 60, "streamsBefore": []}
+                with mock.patch.object(mod, "gateway_query", return_value=q) as query, mock.patch.object(mod, "step"):
+                    mod.settle(rec)
+                self.assertEqual(query.call_count, 1)
+                self.assertFalse(rec["workerPool"]["ok"])
+                self.assertIn("备用 Worker 降级", mod.warnings(rec)[0])
+                rec["streamsBefore"] = ["missing"]
+                with mock.patch.object(mod, "gateway_query", return_value=q) as query, mock.patch.object(mod, "step"):
+                    mod.settle(rec)
+                self.assertGreater(query.call_count, 1)
+                self.assertFalse(rec["streams"]["ok"])
+
+    def test_foreground_and_unknown_worker_policy_keep_the_existing_wait(self):
+        for fields in ({}, {"startupMode": "background-vds", "startupPhase": "unknown"}):
+            q = {"workers": dict(idle_workers(min_workers=2), **fields), "cron": {"jobs": []}}
+            rec = {"settleTimeoutS": 15}
+            with mock.patch.object(mod, "gateway_query", return_value=q) as query, mock.patch.object(mod, "step"):
+                mod.settle(rec)
+            self.assertGreater(query.call_count, 1)
+            self.assertFalse(rec["workerPool"]["ok"])
+            self.assertIn("worker 池未就绪", mod.warnings(rec)[0])
+
     def test_worker_pool_short_is_a_warning(self):
         state = mod.worker_state({"workers": idle_workers(min_workers=5)})
         self.assertEqual(state, {"ok": False, "ready": 1, "minWorkers": 5})

@@ -918,17 +918,24 @@ def worker_state(query):
         return {"ok": False, "error": w["error"][:200]}
     ready = sum(1 for x in w.get("workers") or [] if x.get("ready") and not x.get("retiring"))
     want = int(w.get("minWorkers") or 1)
-    return {"ok": ready >= want, "ready": ready, "minWorkers": want}
+    result = {"ok": ready >= want and not w.get("closing"), "ready": ready, "minWorkers": want}
+    phase = w.get("startupPhase")
+    if w.get("startupMode") == "background-vds" and phase in ("warming", "ready", "retrying", "degraded", "closed"):
+        if w.get("closing") and phase != "retrying":
+            phase = "closed"
+        result.update(background=True, phase=phase)
+        result["ok"] = result["ok"] and phase == "ready"
+    return result
 
 
 def settle(rec):
-    """After ready: wait (bounded) for stream crons and the Worker pool."""
+    """Wait for streams and foreground pools. Record background capacity separately."""
     timeout = rec.get("settleTimeoutS") if rec.get("settleTimeoutS") is not None else DEFAULT_SETTLE_TIMEOUT_S
     t0 = time.monotonic()
     while True:
         query = gateway_query()
         streams, workers = stream_state(query, rec.get("streamsBefore")), worker_state(query)
-        if (streams["ok"] and workers["ok"]) or time.monotonic() - t0 >= timeout:
+        if (streams["ok"] and (workers["ok"] or workers.get("background"))) or time.monotonic() - t0 >= timeout:
             break
         time.sleep(SETTLE_POLL_S)
     rec["streams"], rec["workerPool"] = streams, workers
@@ -956,8 +963,9 @@ def warnings(rec):
         for i in st.get("missing") or []:
             out.append("重启前在跑的 stream cron %s 现在不在或已停用" % i)
     wp = rec.get("workerPool")
-    if wp and not wp.get("ok"):
-        out.append("worker 池未就绪：%s" % (wp.get("error") or "%s/%s" % (wp.get("ready"), wp.get("minWorkers"))))
+    if wp and not wp.get("ok") and wp.get("phase") != "warming":
+        label = "备用 Worker 降级" if wp.get("background") else "worker 池未就绪"
+        out.append("%s：%s" % (label, wp.get("error") or "%s/%s" % (wp.get("ready"), wp.get("minWorkers"))))
     pc = rec.get("postChecks") or {}
     bad = ["%s %d 次" % (POST_CHECK_LABELS[k], pc[k]) for k in POST_CHECK_PATTERNS if pc.get(k)]
     if bad:
@@ -1043,7 +1051,13 @@ def summary(rec):
                                          else "⚠️ 未全部恢复" if not st.get("error") else "⚠️ 状态查不到"))
     wp = rec.get("workerPool")
     if wp and not wp.get("skipped"):
-        lines.append("worker 池：%s/%s 就绪" % (wp.get("ready", "?"), wp.get("minWorkers", "?")))
+        counts = "%s/%s" % (wp.get("ready", "?"), wp.get("minWorkers", "?"))
+        if wp.get("background"):
+            phase = {"warming": "后台启动中", "retrying": "等待重试", "ready": "已就绪",
+                     "degraded": "降级运行", "closed": "已关闭"}.get(wp.get("phase"), "状态未知")
+            lines.append("备用 Worker %s，%s 就绪" % (phase, counts))
+        else:
+            lines.append("worker 池：%s 就绪" % counts)
     pc = rec.get("postChecks") or {}
     if pc:
         lines.append("Codex 旧登记清理 %d 行；启动后 %s" % (

@@ -1,0 +1,20 @@
+{
+  "baseRelease": "REPLACE_AT_STAGE",
+  "files": [
+    {
+      "source": "lab/release-files/worker-start-isolation/index.mjs",
+      "target": "production-worker/index.mjs",
+      "before": "90a5ee11abc2cc1de800d49e183d8afe572e3b74acf2de0822ec9c9178ac4ea5"
+    },
+    {
+      "source": "lab/release-files/worker-start-isolation/worker-pool.mjs",
+      "target": "production-worker/worker-pool.mjs",
+      "before": "1e79bb92775462fb38137b4eb35073fe6e719c1bc8b56ae0e65695e493c1dc63"
+    },
+    {
+      "source": "lab/release-files/worker-start-isolation/worker-runtime-lifecycle.mjs",
+      "target": "production-worker/worker-runtime-lifecycle.mjs",
+      "before": "d5e5be6586036694b67c6b3b9fe3235ce89ebf35021f3c6537369fb15a07c83b"
+    }
+  ]
+}
