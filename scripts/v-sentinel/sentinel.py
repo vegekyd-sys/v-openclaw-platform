@@ -2,8 +2,8 @@
 """V production sentinel. Runs on the host itself, on a systemd timer.
 
 It exists for one failure mode: the Gateway is up by every ordinary measure
-and cannot serve anybody. On 2026-09-20 a config hot reload closed the Worker
-pool and left it closed for 161 minutes while systemd reported the service
+and cannot serve Worker-backed requests. On 2026-09-20 a config hot reload
+closed the Worker pool for 161 minutes while systemd reported the service
 active, the health endpoint returned 200 and the restart count stayed at 0.
 Nobody noticed until a user asked why their groups had gone quiet.
 
@@ -24,8 +24,7 @@ ALERT_TO = os.environ.get("V_SENTINEL_ALERT_TO", "")
 WINDOW = 180          # seconds of journal to scan each run
 UNIT = "openclaw-gateway"
 
-# A pool that reports zero workers is a total outage. One reading is enough to
-# act on: close() is terminal, so the pool will not come back without a restart.
+# Zero processes puts Worker-backed routes at risk even if other routes still work.
 POOL_EMPTY_SAMPLES = 1
 # Stalled requests. Measured baseline across three separate hours of real
 # traffic on 2026-09-20: exactly zero. They appear only when the pool is full
@@ -709,6 +708,17 @@ def codex_plugin_mcp_message(found):
             % (len(found), "；".join(found[:5]), CODEX_QUARANTINE_DIR))
 
 
+# One cron execution can log on two lanes, retry with a fallback model,
+# and log again on completion. Only session lanes identify the execution.
+CLOSING_CRON = re.compile(r"\[diagnostic\] lane task error: lane=session:agent:[^:\s]+:cron:"
+                          r"[^:\s]+:run:[^:\s]+(?=\s|$)")
+
+
+def closing_cron_runs(journal):
+    return len({match.group() for line in journal.splitlines()
+                if "worker pool is closing" in line and (match := CLOSING_CRON.search(line))})
+
+
 def scan_worker_failures(journal):
     """(Worker requests that failed before the model, how many for invalid config)."""
     lines = [l for l in journal.splitlines() if "Worker Agent request failed" in l]
@@ -873,6 +883,8 @@ def sample(cursor=None):
     start_us = now_us - WINDOW * 1_000_000
     j = sh("journalctl -u %s --since %s --no-pager -o cat" % (UNIT, journal_time(start_us)), timeout=60)
     out["closing"] = j.count("worker pool is closing")
+    if out["closing"]:
+        out["closing_cron_runs"] = closing_cron_runs(j)
     out["stall"] = (j.count("Worker stream acknowledgement timed out")
                     + j.count("made no progress for")
                     + j.count("Request timed out before a response"))
@@ -955,7 +967,7 @@ def main():
                           "这是崩溃之后的重新启动。" if crashed_recently else
                           "日志里没有崩溃信号，多半是手动或发版重启；若不是计划内的，请查是谁。"))
 
-    def latch(key, bad, fire_msg, clear_msg, need=1):
+    def latch(key, bad, fire_msg, clear_msg, need=1, *, clear_as_notice=False):
         c = st.get(key + "_n", 0)
         c = c + 1 if bad else 0
         st[key + "_n"] = c
@@ -965,30 +977,33 @@ def main():
             alerts.append(fire_msg)
         elif not bad and was:
             st[key] = False
-            recovers.append(clear_msg)
+            (notices if clear_as_notice else recovers).append(clear_msg)
 
     # When the unit itself is down an empty pool is merely a consequence, and
-    # the separate unit alert says so. The dangerous case is the one where
-    # every ordinary signal stays green, so say that plainly only when it is true.
+    # the separate unit alert says so. Process counts cannot prove readiness.
     if crashed_recently:
         pool_msg = ("Worker 池空了（0 个 worker 进程），Gateway 在崩溃后反复重启"
                     "（NRestarts=%s，本次只运行了 %s 秒）。重启解决不了，先看崩溃原因。"
                     % (s["nrestarts"], up))
     elif s["active"] == "active":
-        pool_msg = ("Worker 池空了（0 个 worker 进程），而 openclaw-gateway 仍显示 active、"
-                    "health 200、NRestarts=0。服务看起来正常但一个请求都处理不了。"
-                    "这不会自愈，要 sudo systemctl restart openclaw-gateway 才能重建。")
+        pool_msg = ("未检测到 Worker 进程。Gateway 仍为 active，NRestarts=%s。"
+                    "依赖 Worker 的请求可能失败，请核对池状态和实际请求回执。" % s["nrestarts"])
     else:
         pool_msg = "Worker 池空了（0 个 worker 进程），openclaw-gateway 状态为 %s。" % s["active"]
     starting = (up is not None and up < STARTUP_GRACE_S and not crashed_recently)
-    latch("pool_empty", s["pool"] == 0 and not starting, pool_msg,
-          "Worker 池已恢复（%d 个 worker）。" % s["pool"],
-          need=POOL_EMPTY_SAMPLES)
+    # A new process, startup grace or a quiet journal cannot establish readiness.
+    pool_clear = ("检测到 %d 个 Worker 进程，仍需验证就绪和请求回执。" % s["pool"]
+                  if s["pool"] else "Gateway 启动宽限期内暂缓空池告警，仍未检测到 Worker 进程。")
+    latch("pool_empty", s["pool"] == 0 and not starting, pool_msg, pool_clear,
+          need=POOL_EMPTY_SAMPLES, clear_as_notice=True)
 
+    cron_runs = s.get("closing_cron_runs", 0)
+    cron_hint = "其中有 %d 次定时任务运行记录（按运行 ID 去重）。" % cron_runs if cron_runs else ""
     latch("pool_closing", s["closing"] > 0,
-          "%d 个请求被 'worker pool is closing' 拒绝。用户会看到「Agent couldn't generate a response」。"
-          "池子已关闭且不会自己重建，需要重启 Gateway。" % s["closing"],
-          "'pool is closing' 已停止出现。")
+          "近 %d 分钟日志中出现 %d 次 worker pool is closing。%s"
+          "同一请求可能重复记录，请核对任务和消息回执确认影响。" % (WINDOW // 60, s["closing"], cron_hint),
+          "近 %d 分钟未见 worker pool is closing 日志，Worker 是否可用仍需核实。" % (WINDOW // 60),
+          clear_as_notice=True)
 
     latch("unit_down", s["active"] != "active",
           "openclaw-gateway 不在运行（状态 %s）。" % s["active"],

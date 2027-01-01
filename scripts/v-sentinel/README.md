@@ -32,8 +32,8 @@ HTTPS. When the Gateway is the broken component, the alert still goes out.
 
 | Alert | Fires on | Why that threshold |
 | --- | --- | --- |
-| pool empty | 0 worker processes, one sample | `close()` is terminal. The pool never returns on its own, so there is nothing to wait for. |
-| pool closing | any `worker pool is closing` in 3 min | The same outage seen from the request side. |
+| pool empty | 0 worker processes, one sample outside startup grace | Worker routes can fail while other routes continue. The 300 s grace does not apply after a recent crash. |
+| pool closing | any `worker pool is closing` in 3 min | Count log occurrences. When available, count distinct cron run lanes in the same window. Neither count establishes failed user requests. |
 | unit down | `systemctl is-active` not `active` | |
 | stalled | 8+ stalled requests, two samples running | Baseline measured across three separate hours of real traffic on 2026-09-20: exactly 0. Two samples to skip a single burst. |
 | disk / memory | under 15 GB / 2 GB | |
@@ -49,7 +49,12 @@ HTTPS. When the Gateway is the broken component, the alert still goes out.
 | ingress stalled | any Feishu `claim→adoption stalled` event in 3 min (one event logs two lines; counted once) | Each is a user message nobody started on for 5 minutes. |
 
 Every rule latches: it fires once on the way in, stays quiet while the condition
-persists, and sends a recovery message on the way out.
+persists, and sends a recovery message on the way out. For the two pool
+rules, a clear emits a notice instead. Startup grace, a process appearing or
+an absence of recent errors cannot establish Worker readiness. The raw
+`closing` count is unchanged. `closing_cron_runs` is present only on a hit
+and counts identifiable runs within that window. Windows overlap and must
+not be summed.
 
 Inter-session collaboration turns (`sessions_send` through the channel inbound
 bridge, `docs/inter-session/design.md`) are not people. Their runIds, synthetic

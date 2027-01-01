@@ -106,6 +106,43 @@ class Rules(unittest.TestCase):
             mod.main()
         return sent
 
+    def test_pool_process_count_does_not_certify_readiness_or_a_total_outage(self):
+        state = {}
+        sent = self.tick(state, T0, quiet_sample(pool=0, nrestarts="4"))
+        self.assertEqual(len(sent), 1)
+        self.assertIn("NRestarts=4", sent[0])
+        for claim in ("health 200", "一个请求都处理不了", "systemctl restart"):
+            self.assertNotIn(claim, sent[0])
+        sent = self.tick(state, T0 + 120, quiet_sample(pool=1))
+        self.assertEqual(len(sent), 1)
+        self.assertTrue(sent[0].startswith("V 通知"))
+        self.assertNotIn("池已恢复", sent[0])
+        self.assertFalse(state["pool_empty"])
+
+    def test_empty_pool_grace_only_suspends_the_signal_and_crash_bypasses_grace(self):
+        state = {"pool_empty": True}
+        sent = self.tick(state, T0, quiet_sample(pool=0, gw_up_s=8))
+        self.assertEqual(len(sent), 1)
+        self.assertTrue(sent[0].startswith("V 通知"))
+        self.assertIn("仍未检测到", sent[0])
+        state["last_crash_at"] = T0
+        sent = self.tick(state, T0 + 120, quiet_sample(pool=0, gw_up_s=128))
+        self.assertTrue(any(m.startswith("V 线上告警") and "崩溃" in m for m in sent))
+
+    def test_no_closing_log_is_not_recovery_even_during_restart_grace(self):
+        state = {}
+        sent = self.tick(state, T0, quiet_sample(pool=0, gw_up_s=10, closing=1))
+        self.assertEqual(len(sent), 1)
+        self.assertIn("worker pool is closing", sent[0])
+        self.assertNotIn("定时任务", sent[0])
+        self.assertNotIn("用户会看到", sent[0])
+        sent = self.tick(state, T0 + 120, quiet_sample(pool=0, gw_up_s=130))
+        self.assertEqual(len(sent), 1)
+        self.assertTrue(sent[0].startswith("V 通知"))
+        self.assertNotIn("已恢复", sent[0])
+        self.assertFalse(state["pool_closing"])
+        self.assertEqual(len(self.tick(state, T0 + 240, quiet_sample(closing=1))), 1)
+
     def test_sustained_saturation_alerts_before_anyone_restarts(self):
         state = {}
         # 17:07, 17:10, 17:12 on the day: the third warning is the alert.
@@ -266,6 +303,31 @@ class InterSession(unittest.TestCase):
                 mock.patch.object(mod, "scan_crashes", return_value=([], "c")), \
                 mock.patch.object(mod, "missing_plugin_paths", return_value=[]):
             return mod.sample()
+
+    def test_pool_closing_counts_identifiable_cron_runs_across_fallbacks(self):
+        error = ' error="worker pool is closing; no active service generation"'
+        lane = "[diagnostic] lane task error: lane=session:agent:test:cron:job:run:run-a durationMs=61"
+        first = ["[diagnostic] lane task error: lane=cron-nested" + error,
+                 lane + error, "[model-fallback/decision] candidate_failed" + error]
+        both = first + first[:2] + ["[diagnostic] message processed: channel=cron outcome=error" + error]
+        state = {}
+        mixed = both + [lane.replace("run-a", "run-b") + error,
+                        "[diagnostic] message processed: channel=feishu outcome=error" + error]
+        cases = [(first, 3, 1), (both, 6, 1), (mixed, 8, 2),
+                 (["unknown" + error, lane + " unrelated"], 1, 0)]
+        for lines, occurrences, expected in cases:
+            sample = self.sample_of("\n".join(lines))
+            self.assertEqual(sample["closing"], occurrences)
+            self.assertEqual(sample["closing_cron_runs"], expected)
+            sent = Rules.tick(self, state, T0, quiet_sample(closing=sample["closing"],
+                                                            closing_cron_runs=expected))
+            if lines is first:
+                self.assertEqual(len(sent), 1)
+                self.assertIn("1 次定时任务运行记录", sent[0])
+                self.assertNotIn("run-a", sent[0])
+                self.assertNotIn("3 个请求", sent[0])
+            else:
+                self.assertEqual(sent, [], "overlapping windows stay latched")
 
     def test_a_busy_relay_evening_stays_quiet(self):
         # Three rooms each took over five minutes and two room turns failed in one
