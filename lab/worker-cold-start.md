@@ -1,4 +1,4 @@
-# Worker 冷启动部分超时
+# VDS 主路径与 Worker 后台启动
 
 ## 证据与适用范围
 
@@ -18,21 +18,28 @@ worker.mjs 中只有遇到协调竞争才会进入第二次预热。1 号的记�
 
 从 phone-worker-db91-20261229 到 roster-flush-20270101 再到 workboard-sweep-20270101，三份捕获的 102 个 Worker 文件逐个同哈希。核心的命令预热和规范会话键校验文件也相同。新发布没有直接改写这些路径，日志不能排除同期负载影响。
 
-## 补丁与边界
+## VDS 的启动顺序
+
+捕获版 `startGatewaySidecars` 沿用原生主模型和渠道启动逻辑，串行启动插件服务时等待了 Worker 的最低容量。补丁在默认模型为 `deepseek/vds-deepseek-flash`、对应运行时为 `codex`、主代理没有冲突覆盖且 Codex 未被配置禁用时启用后台启动。其他配置沿用原来的前台等待。保留原生主模型启动失败的处理，不增加探测请求，不凭插件状态宣称真实 VDS 首轮验收通过。
+
+服务同步取得归属，在下一轮事件循环开始 Worker 预热。启动期间不接受私有换代。若整池启动失败，后台服务保留归属，按 30、60、120 秒封顶退避，再创建新一代。已知退避期间，显式依赖 Worker 的请求会收到不可用错误。停止服务取消重试，已接单的进程依原有排空流程结束，旧归属无法重新发布。后台子进程仍会消耗 CPU 和磁盘带宽。
+
+`vlab.workers.status` 额外报告 `startupMode=background-vds`、`startupPhase` 和 `startupRetryDelayMs`。配套 [自重启脚本](../docs/v-self-restart.md) 在该模式下单列备用容量，不再为补足 Worker 等待。重启前仍保护在途和排队的回合。
+
+## 单槽故障与边界
 
 仅在已发布且服务归属有效、配置仍一致、至少一个未退役子进程已就绪且 IPC 在连时，容忍另一槽的启动期限错误。已有任务不重发，未下发任务沿用原队列和期限。私有换代仍需完整最低容量。状态接口增加 belowMinimum 和 floorRetryDelayMs，后者为当前定时器的计划延迟，非剩余时间。degraded startup 不能当作双槽验收通过。
 
 对照测试还复现了旧版空闲回收把未就绪的第三个子进程计入容量，可能导致两名常驻者只剩一个可用。没有日志证明这是本次首次退出原因。候选对已发布代的空闲回收和周期性替换按真实可用数量保护下限。
 
-超时后的自动补位仅由退出事件安排。尚有可用槽时，自动补位超时后按 30、60、120 秒退避，之后封顶 120 秒。新需求仍可按原限制扩容。补齐时重置，丢失最后一个可用槽立即恢复原有补位逻辑，停止或换代取消定时器。未改 180 秒预算、配置、模型、数据库读写与校验。已经关闭的进程内实例不能靠本补丁在线激活。若所有冷启动都失败，服务仍拒绝启动。
+超时后的自动补位仅由退出事件安排。尚有可用槽时，自动补位超时后按 30、60、120 秒退避，之后封顶 120 秒。新需求仍可按原限制扩容。补齐时重置，丢失最后一个可用槽立即恢复原有补位逻辑，停止或换代取消定时器。未改 180 秒预算、配置、模型、数据库读写与校验。已经关闭的进程内实例不能靠本补丁在线激活。若所有冷启动都失败，前台模式仍拒绝启动，后台模式按上述规则重试。
 
 ## 本地复核
 
-在已有 captured-store 的独立工作树执行。生成器只接受两个固定输入 SHA256，输出至尚不存在的本地目录。旧发布清单及捕获无需编辑。
+在已有 captured-store 的独立工作树执行。生成器只接受三个固定输入 SHA256，输出至尚不存在的本地目录。旧发布清单及捕获无需编辑。
 
 ```sh
 node scripts/captured-store.mjs link --no-fetch
-node --test tests/worker-cold-start.test.mjs
 scratch=$(mktemp -d)
 node lab/patch-worker-cold-start.mjs "$scratch/new"
 cp -R release/captured/workboard-sweep-20270101.worker/dist "$scratch/production-worker"
@@ -40,8 +47,11 @@ cp "$scratch"/new/*.mjs "$scratch/production-worker/"
 mkdir "$scratch/home" "$scratch/tmp"
 env -i PATH="$PATH" HOME="$scratch/home" TMPDIR="$scratch/tmp" \
   VLAB_CANDIDATE_RUNTIME="$scratch" \
-  VLAB_JOINT_POOL_SHA=cd7468551acc71c54f52bde59baf4b1f94fe60969e76e4ccd1d7a342751694bd \
-  node --test tests/worker-{cold-start,pending-timeout,roll-readiness,config-roll,generations}.test.mjs lab/worker-late-ack.test.mjs
+  VLAB_JOINT_POOL_SHA=2c794a9ebd9739c38371471fd486428fec4c507894d15c1d17aa321dbc33e2b7 \
+  node --test tests/v-self-restart-gateway.test.mjs tests/worker-{vds-startup,cold-start,pending-timeout,roll-readiness,config-roll,generations}.test.mjs lab/worker-late-ack.test.mjs
+env -i PATH="$PATH" HOME="$scratch/home" TMPDIR="$scratch/tmp" python3 -B tests/v-self-restart.test.py
 ```
 
-后续如获授权，先在隔离 Candidate 对照正常冷启动、单槽慢、双槽失败、真实首轮与换代。仅生成式补丁及离线验证，尚未进行集成或生产验收。上线前核对基线、产物和捕获映射。若出现丢任务、重复执行、跨代误派或补位异常，按正式流程成对回退两个文件并复核旧哈希。无需数据库回滚。
+本地验证使用捕获版启动与选择函数、真实 Worker 子进程和 IPC。SDK、模型策略、Codex 回包与插件宿主循环由本地替身提供。双槽停在预热时，后续服务已可通过捕获的选择函数调用本地 Codex 替身，Worker 排队为零。旧版对照仍在等待。
+
+后续如获授权，先在隔离 Candidate 对照正常冷启动、单槽慢、双槽失败、真实首轮与换代。仅生成式补丁及离线验证，尚未进行集成或生产验收。上线前核对基线、产物和捕获映射。若出现丢任务、重复执行、跨代误派或补位异常，按正式流程一起还原三项 Worker 产物（index、worker-pool、worker-runtime-lifecycle）和两项自重启脚本（v-self-restart.py、v-self-restart-gateway.mjs），复核旧哈希。无需数据库回滚。

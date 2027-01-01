@@ -40,6 +40,7 @@ function run(t, answers) {
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'v-self-restart-gateway-'));
   t.after(() => fs.rmSync(dir, {recursive: true, force: true}));
   fs.mkdirSync(path.join(dir, 'core', 'dist', 'plugin-sdk'), {recursive: true});
+  fs.writeFileSync(path.join(dir, 'core', 'package.json'), JSON.stringify({type: 'module'}));
   fs.writeFileSync(path.join(dir, 'core', 'dist', 'plugin-sdk', 'gateway-runtime.js'), FAKE_RUNTIME);
   fs.writeFileSync(path.join(dir, 'openclaw.json'), JSON.stringify({gateway: {auth: {token: 'fixture-not-a-secret'}}}));
   const logFile = path.join(dir, 'calls.jsonl');
@@ -88,4 +89,15 @@ test('malformed counts and items are dropped rather than passed on', (t) => {
   const {out} = run(t, {'vlab.workers.status': WORKERS, 'cron.list': CRON,
     'vrelay.list': {counts: {running: '3', queued: -0.5}, items: [null, {phase: 7, target: {label: 'x'}}]}});
   assert.deepEqual(out.relay, {counts: {}, items: [{phase: null, target: null}, {phase: null, target: null}]});
+});
+
+test('only live VDS background phases are forwarded, without changing busy counters', t => {
+  for (const phase of ['warming', 'retrying', 'degraded', 'closed', 'ready', 'unknown']) {
+    const {out} = run(t, {'vlab.workers.status': {...WORKERS, startupMode: 'background-vds',
+      startupPhase: phase, pending: 2, startupDebug: 'omit'}, 'cron.list': CRON});
+    assert.equal(out.workers.startupPhase, phase === 'unknown' ? undefined : phase);
+    assert.equal(out.workers.startupMode, phase === 'unknown' ? undefined : 'background-vds');
+    assert.equal(out.workers.pending, 2);
+    assert.equal(out.workers.startupDebug, undefined);
+  }
 });
