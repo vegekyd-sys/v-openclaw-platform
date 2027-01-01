@@ -46,6 +46,10 @@ for (let j = 0; j < n; j++) {
           acceptedSessionKey: "agent:test:subagent:workboard-" + id,
           acceptedRunId: id,
         };
+  // Required by normalizeLaunchState when a card is re-serialized.
+  launch.requestedSessionKey = "agent:test:subagent:workboard-" + id;
+  launch.provisionalRunId = id;
+  launch.preparedAt = 1;
   if (process.env.SWEEP_RECOVERY === "1" && i < 20000) {
     launch.acceptedSessionKey = "agent:test:subagent:workboard-old-" + id;
   }
