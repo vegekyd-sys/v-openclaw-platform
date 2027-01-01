@@ -1,0 +1,36 @@
+{
+  "support": [
+    "lab/workboard-sweep-io/scale.mjs",
+    "lab/release-files/workboard-list-page/sqlite-store-CH-caj1l.js"
+  ],
+  "command": [
+    "/opt/vlab/node-v22.23.1-linux-x64/bin/node",
+    "lab/workboard-sweep-io/scale.mjs"
+  ],
+  "user": "lab-db91-parity",
+  "timeoutSeconds": 550,
+  "env": {
+    "SWEEP_LAYOUT": "scattered",
+    "SWEEP_NOTES": "24500"
+  },
+  "files": [
+    {
+      "source": "lab/release-files/workboard-sweep-io/sqlite-store-CH-caj1l.js",
+      "target": "openclaw/dist/sqlite-store-CH-caj1l.js",
+      "before": "b698bea4752f603c92a6c8ef06fa66e34f15ac34494669ab9ced34d34378f02d",
+      "after": "57211f874e6e7bf698d251012550fdcdf41137074cbc0cb59a3e6d7a93e1eece"
+    },
+    {
+      "source": "lab/release-files/workboard-sweep-io/extensions/workboard/index.js",
+      "target": "openclaw/dist/extensions/workboard/index.js",
+      "before": "c964e7306ad4229f698b452cf950a2da06d73d1c437fbf713b853a6d560b698d",
+      "after": "68664f86622a1f8de5fb6b2c93e0cc0e7d8baec82808dbe9d33fb961d5342d28"
+    },
+    {
+      "source": "lab/release-files/workboard-sweep-io/workboard-sweep-reader.worker.mjs",
+      "target": "openclaw/dist/workboard-sweep-reader.worker.mjs",
+      "before": null,
+      "after": "116270c42a49600f95d5c453803d783396102a6fbe6010adca82c4b272dec20a"
+    }
+  ]
+}
