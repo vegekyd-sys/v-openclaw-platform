@@ -225,10 +225,13 @@ def publish_feishu_gap(invocation, stopped, journal):
     if not match:
         return
     connecting = int(datetime.datetime.fromisoformat(match[1].replace("Z", "+00:00")).timestamp() * 1000)
-    if not 65000 < connecting - stopped <= 600000 or connecting > time.time() * 1000:
+    # Only wait_ready calls this, after the same healthy invocation has confirmed
+    # success. The issue time is independent of the closed message interval.
+    issued_at = int(time.time() * 1000)
+    if not 65000 < connecting - stopped <= 600000 or not 0 <= issued_at - connecting < 600000:
         return
     with tempfile.NamedTemporaryFile("w", dir=os.path.dirname(FEISHU_RECEIPT), delete=False) as f:
-        json.dump(dict(invocation=invocation, stopped=stopped, connecting=connecting), f)
+        json.dump(dict(invocation=invocation, stopped=stopped, connecting=connecting, issuedAt=issued_at), f)
         os.fchmod(f.fileno(), 0o644)
     os.replace(f.name, FEISHU_RECEIPT)
 
@@ -257,7 +260,11 @@ def wait_ready(timeout_s, start_restarts, stopped=None):
         if READY_MARK in journal:
             if stopped and current == invocation and start_restarts == restarts == "0":
                 try:
-                    publish_feishu_gap(invocation, stopped, journal)
+                    # The journal read can block. Never attest a replaced or
+                    # failed unit using its predecessor's readiness line.
+                    if (unit_active() == "active" and unit_prop("NRestarts") == "0"
+                            and unit_prop("InvocationID") == invocation):
+                        publish_feishu_gap(invocation, stopped, journal)
                 except Exception as exc:
                     # A receipt is optional; never roll a healthy Gateway back for it.
                     log("Feishu restart gap unavailable: %s" % type(exc).__name__)
