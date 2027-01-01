@@ -1,0 +1,22 @@
+{
+  "files": [
+    {
+      "source": "lab/release-files/workboard-stats/runtime-api-1CCazqtv.js",
+      "target": "openclaw/dist/runtime-api-1CCazqtv.js",
+      "before": "e70990038bbbde23803025a3353ebcaa1ea9ec08d43c72958f724a3e93e50d49",
+      "after": "23ede62ab6a35329b9c19b61a2b5c7e8b6d244cdf25be821f06d31049bf76b08"
+    },
+    {
+      "source": "lab/release-files/workboard-stats/sqlite-store-CH-caj1l.js",
+      "target": "openclaw/dist/sqlite-store-CH-caj1l.js",
+      "before": "57211f874e6e7bf698d251012550fdcdf41137074cbc0cb59a3e6d7a93e1eece",
+      "after": "8d9bde16263d19ad2695a8045f1205f9363b26eaeadd66293aff163770bd23bd"
+    },
+    {
+      "source": "lab/release-files/workboard-stats/workboard-sweep-reader.worker.mjs",
+      "target": "openclaw/dist/workboard-sweep-reader.worker.mjs",
+      "before": "116270c42a49600f95d5c453803d783396102a6fbe6010adca82c4b272dec20a",
+      "after": "cac63d55223181a513b102a9225a0012241d52699078808467d89c3fa4fba53a"
+    }
+  ]
+}
