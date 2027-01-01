@@ -650,7 +650,10 @@ class DispatchTracker:
     def __init__(self):
         self.pending = {}
         self.seen = set()
+        # Keep receipt identities for this restart, even after their journal
+        # window expires. Re-logging the same dispatch cannot earn new credit.
         self.receipts = set()
+        self.ambiguous = {}
         self.invocation = None
         self.last_poll = None
 
@@ -658,7 +661,6 @@ class DispatchTracker:
         # Keep seen starts through the end of their journal window. A receipt
         # must never discharge a second turn when journalctl repeats a line.
         self.seen = {start for start in self.seen if start[0] >= since}
-        self.receipts = {item for item in self.receipts if item[0] >= since}
         for ts, line in journal:
             if ts < since:
                 continue
@@ -679,17 +681,44 @@ class DispatchTracker:
             key, at = record.get("sessionKey"), record.get("dispatcherAtMs")
             if not isinstance(key, str) or type(at) is not int:
                 continue
-            receipt_id = (ts, key, at)
+            receipt_id = (key, at)
             if receipt_id in self.receipts:
                 continue
             self.receipts.add(receipt_id)
             # Feishu timestamps the dispatcher immediately before logging
             # the session. Allow up to one second of journal delivery lag.
-            matches = [start for start in self.pending
-                       if start[1] == key and 0 <= round(start[0] * 1000) - at <= 1000]
+            matches = {start for start in self.pending
+                       if start[1] == key and start[0] <= ts
+                       and 0 <= round(start[0] * 1000) - at <= 1000}
             if len(matches) == 1:
-                del self.pending[matches[0]]
+                self._complete(key, matches.pop())
+            elif matches:
+                # Freeze candidates at receipt time. Future starts can never
+                # be matched by this completion, even on overlapping polls.
+                self.ambiguous.setdefault(key, []).append(matches)
         return sum(not requester for requester in self.pending.values())
+
+    def _complete(self, key, start):
+        """Only a unique match can resolve another receipt in the same session."""
+        del self.pending[start]
+        remaining = self.ambiguous.get(key)
+        while remaining:
+            resolved = False
+            deferred = []
+            for candidates in remaining:
+                candidates.intersection_update(self.pending)
+                if len(candidates) == 1:
+                    del self.pending[candidates.pop()]
+                    resolved = True
+                elif candidates:
+                    deferred.append(candidates)
+            remaining = deferred
+            if not resolved:
+                break
+        if remaining:
+            self.ambiguous[key] = remaining
+        else:
+            self.ambiguous.pop(key, None)
 
 
 def busy_reasons(rec, query, journal, now_s, tracker=None, since=None):

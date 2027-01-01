@@ -66,7 +66,7 @@ sudo v-self-restart --reason "激活 DeepSeek web search" --requested-by "releas
 | 已观察到的飞书分发均已完成 | 首次按当前 Gateway 的 systemd InvocationID 过滤保留的分发、回执与入站日志，后续读取至少最近 4 分钟的重叠窗口，用 `[firsttext-e2e.1]` 的 `sessionKey` 和 `dispatcherAtMs` 配对。只认同会话且日志在分发时间后 1 秒内的唯一匹配。无会话标识的 `dispatch complete` 不抵消其他回合 |
 | 最后一条入站消息已超过 90 秒 | journal 里最后一条 `received message` / `dispatching to agent` |
 
-同一次等待中，已看到的未完成分发即使滑出 4 分钟窗口也继续算忙，包括配置复验期间。记录只存在重启工具内存里。缺少完成记录、时间差过大或匹配不唯一时可能多等，超时沿用下方策略。首次检查能识别早于 4 分钟的分发。更早的进程不会影响本次判断。日志轮转前已被清除的记录仍无法追溯，失败或跳过的分发若缺少配对回执也可能阻止发布。读取失败或检查期间进程更换会放弃此次操作。发版请用 `--if-busy abort`。
+同一次等待中，已看到的未完成分发即使滑出 4 分钟窗口也继续算忙，包括配置复验期间。记录只存在重启工具内存里。同会话的多条分发在一秒容差内重叠时，保留每条回执当时已看到的候选起点。后续独立回执唯一匹配后，逐次复核剩余候选，始终只消去唯一匹配。每个会话与 dispatcherAtMs 的组合只使用一次，重复入日志也不增加完成次数。缺少完成记录、时间差过大或仍然匹配不唯一时可能多等，超时沿用下方策略。首次检查能识别早于 4 分钟的分发。更早的进程不会影响本次判断。日志轮转前已被清除的记录仍无法追溯，失败或跳过的分发若缺少配对回执也可能阻止发布。读取失败或检查期间进程更换会放弃此次操作。发版请用 `--if-busy abort`。
 
 查询用 `scripts/v-self-restart-gateway.mjs`（装在 `/opt/v-sentinel/self-restart-gateway.mjs`）：只读，用正在运行的 Gateway 自己的 `dist/plugin-sdk/gateway-runtime.js` 里的 GatewayClient，以 `operator.read` 连接；node、core 目录、端口都从 Gateway 主进程的命令行取，token 是配置里的 `gateway.auth.token`，其中的 `${VAR}` 用 Gateway 进程环境展开。这和 2026-10-17 V 上手写的 busy-probe 是同一套做法。
 
