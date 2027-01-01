@@ -107,6 +107,9 @@ export async function runBurst({ c, proxy, native, completions, onRequest, choos
     await S.sleep(100);
     const receipts = get("ttft-arm"),
       timings = get("firsttext-e2e.1");
+    const sizeDeferred = get("memory-flush-deferred.1").filter(
+      (x) => x.phase === "deferred" && x.trigger === "transcript_bytes",
+    ).length;
     const served = new Set(cases.flatMap((x) => x.batch));
     const spread =
       Math.max(...injections.map((x) => x.at)) - Math.min(...injections.map((x) => x.at));
@@ -116,10 +119,15 @@ export async function runBurst({ c, proxy, native, completions, onRequest, choos
       waits,
       variant: choose ? arm : undefined,
       spread,
+      sizeDeferred,
       receipts,
       history: get("codex-bounded-history.1"),
     });
     if (native) assert.equal(get("ttft-injection").length, i === 0 ? 1 : 0);
+    if (i > 0 && process.env.FLUSH_STATE === "unmarked") {
+      assert.equal(lanes, 1);
+      assert.equal(sizeDeferred, 1, "verify the byte-triggered deferral on every measured turn");
+    }
     if (choose) {
       assert(
         receipts.length >= lanes && receipts.every((x) => x.arm === arm),

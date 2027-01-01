@@ -39,8 +39,17 @@ try {
   writeFileSync(reference, old, { flag: "wx" });
   phase = "open";
   const readers = { A: (await import(reference)).t, B: (await import(join(dist, name))).t };
-  const { i: readTail } = await import(join(dist, "session-accessor-K0XuW6ln.js"));
+  const {
+    i: readTail,
+    s: activeStats,
+    sessionTranscriptActiveBytesAtLeast: atLeast,
+  } = await import(join(dist, "session-accessor-K0XuW6ln.js"));
+  if (process.env.VERIFY_THRESHOLD === "1") assert.equal(typeof atLeast, "function");
   assert.equal(typeof readTail, "function");
+  const original =
+    process.env.VERIFY_THRESHOLD === "1"
+      ? await (await import("./original-accessor.mjs")).originalAccessor(dist)
+      : undefined;
   db = new DatabaseSync(file, { readOnly: true });
   const sessions = db
     .prepare(`
@@ -96,6 +105,14 @@ try {
     if (admission)
       cases.push(["fenced", { admission, limits: { maxEvents: 10000, maxBytes: 7840000 } }]);
     if (admission && events <= 10000) cases.push(["fencedFull", { admission }]);
+    if (process.env.VERIFY_THRESHOLD === "1") {
+      // Exercise the row and byte boundaries on small, uneven, real histories.
+      for (const maxEvents of [1, 2, 255, 256, 257]) {
+        cases.push(["window" + maxEvents, { limits: { maxEvents, maxBytes: 1048576 } }]);
+      }
+      if (admission)
+        cases.push(["fencedOdd", { admission, limits: { maxEvents: 513, maxBytes: 131071 } }]);
+    }
     for (const [mode, options] of cases) {
       phase = mode;
       const sequence = tested % 2 ? "AB" : "BA";
@@ -149,6 +166,22 @@ try {
       tailMs: Math.round((performance.now() - at) * 10) / 10,
     });
     assert(tail.length <= 512);
+    if (process.env.VERIFY_THRESHOLD === "1") {
+      phase = "active-size";
+      const first = performance.now();
+      const before = original.aggregate(target);
+      const { sizeBytes } = before;
+      const exactMs = Math.round((performance.now() - first) * 10) / 10;
+      const start = performance.now();
+      const trigger = 2097152;
+      assert.equal(atLeast(target, trigger), sizeBytes >= trigger);
+      const thresholdMs = Math.round((performance.now() - start) * 10) / 10;
+      assert.deepEqual(activeStats(target), before);
+      for (const threshold of [1, sizeBytes - 1, sizeBytes, sizeBytes + 1]) {
+        assert.equal(atLeast(target, threshold), sizeBytes >= threshold);
+      }
+      emit({ phase, i, events, cases: 5, equal: true, exactMs, thresholdMs });
+    }
   }
   assert(fences > 0);
   emit({ tested, fences, equal: true });

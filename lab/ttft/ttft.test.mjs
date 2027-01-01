@@ -2,7 +2,8 @@ import test from "node:test";
 import assert from "node:assert/strict";
 import { existsSync, readFileSync } from "node:fs";
 import { applyPatch, artifact, patches, sha } from "./build.mjs";
-import { memory, run, compareRoutes } from "./preflight.mjs";
+import { memory, thresholdMemory, run, compareRoutes } from "./preflight.mjs";
+import { thresholdPatches } from "./threshold.mjs";
 import { plan, presets } from "./plan.mjs";
 import { summary, distribution } from "./stats.mjs";
 import { prefixTrial } from "../candidate/ttft/prefix.mjs";
@@ -52,6 +53,8 @@ test("thresholds, native compaction cycles, deferred checks, stale usage and rea
   ];
   const stats = await compareRoutes(routes);
   assert.equal(stats.comparisons, 360);
+  assert.equal(stats.fastComparisons, 360);
+  assert(stats.thresholdChecks > 0);
   assert.equal(stats.wildcards, 1);
   assert(stats.tailsAvoided > 0);
 });
@@ -71,7 +74,10 @@ test("owner, active user boundary, network metadata, capped scans and errors sti
     assert.deepEqual(b, a);
     assert.equal(b.proof.result.outcome, "run");
     assert.equal(b.proof.result.taint, expected);
-    assert.deepEqual(b.counts, { tail: 1, stats: 1 });
+    assert.deepEqual(b.counts, { tail: 1, stats: 1, threshold: 0 });
+    const optimized = await run(thresholdMemory.output, { ...p, hookNeedsBytes: false });
+    assert.equal(optimized.proof.result.taint, expected);
+    assert.equal(optimized.counts.threshold, 1);
   }
 });
 test("only first nonempty text counts across UTF-8 splits, reasoning, SSE comments and tool events", () => {
@@ -162,8 +168,9 @@ test("all plans declare their local files and preserve the private delivery boun
     assert.equal(p.user, "lab-db91-parity");
     assert(p.support.includes(p.command.at(-1)));
     for (const path of p.support) assert(existsSync(new URL(path, root)), path);
-    if (!["snapshot", "encoding"].includes(name)) assert.equal(p.env.ISC_FEISHU_MODE, "mock");
-    if (name === "snapshot")
+    if (!["snapshot", "size-snapshot", "encoding"].includes(name))
+      assert.equal(p.env.ISC_FEISHU_MODE, "mock");
+    if (["snapshot", "size-snapshot"].includes(name))
       assert.deepEqual(p.databases, ["agents/makaron/agent/openclaw-agent.sqlite"]);
     else assert(!p.databases?.length);
     if (p.env.ARM === "neon") assert(p.support.includes("apps/v-antigravity/plugin/mcp-proxy.js"));
@@ -183,7 +190,7 @@ test("all plans declare their local files and preserve the private delivery boun
     else
       assert.deepEqual(
         p.files.map((f) => f.before),
-        patches.map((x) => x.before),
+        (kind === "threshold" ? thresholdPatches : patches).map((x) => x.before),
       );
     if (kind === "separate") assert(!plan(name, "baseline").files?.length);
   }
@@ -281,4 +288,86 @@ test("statistics use receive rather than send, keep warm-up separate and retain 
   });
   assert.equal(stats.groups["codex/arithmetic/cold/B"].acceptedToFirstTextMs.p50, 8000);
   assert.equal(distribution([undefined, NaN, Infinity]), undefined);
+});
+
+test("arithmetic mismatches are classified without saving model output", () => {
+  const check = (content, want = "842") =>
+    checkHistory([{ role: "user" }, { role: "assistant", content }], { want });
+  assert.equal(check("").mismatch, "no-text");
+  assert.equal(check("842。").mismatch, "expected-number-plus-other-content");
+  assert.equal(check("1842").mismatch, "expected-number-absent");
+  assert.equal(check("842").mismatch, undefined);
+  assert.equal(check("other", "non-numeric").mismatch, undefined);
+  assert.equal(check("842。").right, false);
+});
+test("threshold build keeps the history patch and pins all four exact artifacts", () => {
+  const expected = [
+    "5056cf1a4494df75aa1ed62b53f0f2b021a14e5d7e0a2d85721a856997875354",
+    "8c3bb7399cd626f94758d776909e5982c4e2199af5ffe5bbbb537d271f447e12",
+    "2becc6b2a3ca03eeae1003cedbbd4715722f94af3245dba3f0a3cf5018571731",
+    "b418e6bdc6a5f042b07d884b0cfcf22cc097953aa13f92456191f56d65e5702f",
+  ];
+  const run = plan("size-memory");
+  assert.equal(run.files.length, 4);
+  for (const [i, spec] of thresholdPatches.entries()) {
+    const { input, output } = artifact(spec);
+    assert.equal(sha(output), expected[i]);
+    assert.throws(() => applyPatch(spec, input + " "), /Unexpected source hash/);
+    assert.throws(() => applyPatch(spec, output), /Unexpected source hash/);
+    assert.equal(
+      readFileSync(new URL("../../" + run.files[i].source, import.meta.url), "utf8"),
+      output,
+    );
+  }
+  assert.equal(plan("size-unmarked", "baseline").files, undefined);
+  assert.throws(() => plan("size-snapshot", "baseline"));
+  assert.throws(() => plan("size-memory", "baseline"));
+  assert.throws(() => plan("size-quality", "candidate", "BAAB"));
+});
+test("custom callbacks, verbose diagnostics and fallback failures retain their original decisions", async () => {
+  for (const verbose of [false, true])
+    for (const hookNeedsBytes of [false, true])
+      for (const size of [0, 2097151, 2097152, 3000000, "fail"])
+        for (const defer of [true, false]) {
+          const cfg = { size, verbose, defer, hookNeedsBytes };
+          const base = await run(memory.input, cfg);
+          const candidate = await run(thresholdMemory.output, cfg);
+          assert.deepEqual(candidate.proof, base.proof);
+          assert.equal(candidate.counts.threshold, Number(!verbose && !hookNeedsBytes));
+          assert.equal(candidate.counts.stats, Number(verbose || hookNeedsBytes));
+          if (hookNeedsBytes && typeof size === "number" && size >= 2097152)
+            assert.equal(candidate.proof.hooks[0].transcriptBytes, size);
+          if (size === "fail")
+            assert.equal(candidate.proof.result.skipReason, "transcript-stats-unavailable");
+          if (size === 2097151) assert.equal(candidate.proof.result.skipReason, "below-trigger");
+        }
+  const cfg = {
+    session: { totalTokens: 990000 },
+    size: "fail",
+    defer: false,
+    hookNeedsBytes: false,
+  };
+  const base = await run(memory.input, cfg);
+  const candidate = await run(thresholdMemory.output, cfg);
+  assert.deepEqual(candidate.proof, base.proof);
+  assert.equal(candidate.proof.result.taint, true);
+});
+test("memory distributions omit warmup and keep state, arm, and operation separate", () => {
+  const stdout = [0, 1, 2, 3]
+    .map((i) =>
+      JSON.stringify({
+        phase: "memory",
+        mode: "unmarked",
+        arm: "AB"[i % 2],
+        i,
+        equal: true,
+        elapsed: i + 1,
+        counts: { statsMs: i, tailMs: 1 },
+      }),
+    )
+    .join("\n");
+  const result = summary({ id: "candidate-0", outcome: { stdout } });
+  assert.equal(result.groups["memory/unmarked/A"].gateMs.p50, 3);
+  assert.equal(result.groups["memory/unmarked/B"].gateMs.p50, 4);
+  assert.equal(result.failedChecks, 0);
 });

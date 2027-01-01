@@ -80,6 +80,16 @@ export function checkHistory(messages, { want, tool, secret }) {
   );
   return {
     right: answer(text) === want,
+    // Explain a failed numeric match without retaining any response or private readback value.
+    ...(!tool && /^[0-9]{1,5}$/u.test(want) && answer(text) !== want
+      ? {
+          mismatch: !answer(text)
+            ? "no-text"
+            : (answer(text).match(/[0-9]+/gu) ?? []).includes(want)
+              ? "expected-number-plus-other-content"
+              : "expected-number-absent",
+        }
+      : {}),
     tools: asks.map(nameOf),
     toolResults: results.length,
     toolOk: tool

@@ -37,7 +37,13 @@ export function summary(receipt) {
       });
     }
     if (row.fixture && row.ms != null) add([row.fixture, row.arm].join("/"), { readMs: row.ms });
-    if (row.mode && row.equal != null) {
+    if (row.phase === "memory" && row.i >= 2) {
+      add([row.phase, row.mode, row.arm].join("/"), {
+        gateMs: row.elapsed,
+        statsMs: row.counts.statsMs,
+        tailMs: row.counts.tailMs,
+      });
+    } else if (row.mode && row.equal != null && row.phase !== "memory") {
       for (const arm of ["A", "B"]) add([row.mode, arm].join("/"), { readMs: row[arm] });
     }
     for (const pair of row.pairs ?? []) {

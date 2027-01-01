@@ -3,6 +3,7 @@ import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import { fileURLToPath } from "node:url";
 import { artifact, patches, sha } from "./build.mjs";
+import { buildThreshold } from "./threshold.mjs";
 
 const single = { SCENARIO: "burst", COUNT: "17", LANES: "1", CROSSOVER: "1" };
 const large = { ...single, SEED_EVENTS: "87500" };
@@ -12,6 +13,36 @@ const direct = { SCENARIO: "burst", DIRECT: "1", LANES: "1", COUNT: "9", SEED_EV
 // "paired" installs the two pinned files and compares them with the base in the same run.
 // "separate" may run the untouched base and the exact build in separate fresh candidates.
 export const presets = {
+  "cold-heavy": ["probe", "paired", { ...concurrent, COLD_HINT: "1" }],
+  "import-control": ["probe", "control", { COUNT: "4", TTFT_IMPORT_PROBE: "noop" }],
+  "import-module": ["probe", "control", { COUNT: "4", TTFT_IMPORT_PROBE: "module" }],
+  "size-quality": ["probe", "threshold", { SCENARIO: "quality" }],
+  "size-quality-worker": ["probe", "threshold", { ARM: "worker", SCENARIO: "quality" }],
+  "size-neon": ["cli", "threshold", { ARM: "neon" }],
+  "size-gpt": ["fixtures", "threshold", { ARM: "openai-fixture" }],
+  "size-claude": ["fixtures", "threshold", { ARM: "vcc-fixture" }],
+  "size-snapshot": ["snapshot", "threshold", { VERIFY_THRESHOLD: "1" }],
+  "size-memory": [
+    "probe",
+    "threshold",
+    { ...full, SEED_EVENTS: "24000", FLUSH_FIXTURE: "1", COLD_HINT: "1" },
+  ],
+  "size-memory-long": [
+    "probe",
+    "threshold",
+    { ...full, SEED_EVENTS: "87500", FLUSH_FIXTURE: "1", COLD_HINT: "1" },
+  ],
+  "size-cold": ["probe", "threshold", { ...direct, COLD_HINT: "1" }],
+  "size-unmarked": [
+    "probe",
+    "threshold",
+    { ...direct, SEED_EVENTS: "24000", COLD_HINT: "1", FLUSH_STATE: "unmarked" },
+  ],
+  "size-unmarked-long": [
+    "probe",
+    "threshold",
+    { ...direct, COLD_HINT: "1", FLUSH_STATE: "unmarked" },
+  ],
   single: ["probe", "separate", { COUNT: "9" }],
   worker: ["probe", "separate", { ARM: "worker", COUNT: "9" }],
   quality: ["probe", "separate", { SCENARIO: "quality" }],
@@ -91,7 +122,32 @@ export function plan(name, side, order) {
   config.env = { ...config.env, ...env, ...(order ? { ORDER: order } : {}) };
   if (!["snapshot", "encoding"].includes(suite)) assert.equal(config.env.ISC_FEISHU_MODE, "mock");
   config.timeoutSeconds = Math.max(config.timeoutSeconds, 780);
-  if (side === "candidate") {
+  if (env.TTFT_IMPORT_PROBE) config.support.push("lab/candidate/ttft/import-probe.cjs");
+  if (kind === "threshold") {
+    assert(!config.env.CROSSOVER);
+    if (config.env.FLUSH_FIXTURE || config.env.VERIFY_THRESHOLD) {
+      config.support.push(
+        "lab/release-files/recovery-alias-narrow/session-accessor-K0XuW6ln.js",
+        "lab/candidate/ttft/original-accessor.mjs",
+      );
+    }
+    if (config.env.VERIFY_THRESHOLD) config.timeoutSeconds = 1800;
+    if (config.env.FLUSH_FIXTURE) {
+      config.support.push(
+        "lab/candidate/ttft/preflight-state.mjs",
+        "lab/memory-flush-test-helpers.mjs",
+      );
+      config.timeoutSeconds = 1200;
+    }
+    if (config.env.FLUSH_FIXTURE || config.env.VERIFY_THRESHOLD) assert.equal(side, "candidate");
+    if (side === "candidate") {
+      config.files = buildThreshold().map(({ source, target, before }) => ({
+        source,
+        target,
+        before,
+      }));
+    }
+  } else if (side === "candidate") {
     config.files = patches.map((spec) => {
       const source = "lab/release-files/ttft/" + spec.file;
       const { output } = artifact(spec);

@@ -93,7 +93,10 @@ export function addHistory(c, key, n) {
     const entry = JSON.parse(a.entry_json);
     const fresh = [entry.totalTokensFresh, entry.totalTokensVersion, entry.totalTokens];
     const compactions = entry.compactionCount ?? 0;
-    entry.memoryFlush = { kind: "succeeded", compactionCount: compactions };
+    if (process.env.FLUSH_STATE === "unmarked") {
+      assert.equal(process.env.SCENARIO, "burst");
+      delete entry.memoryFlush;
+    } else entry.memoryFlush = { kind: "succeeded", compactionCount: compactions };
     entry.totalTokensFresh = true;
     entry.totalTokensVersion = 1;
     entry.totalTokens ||= 32000;

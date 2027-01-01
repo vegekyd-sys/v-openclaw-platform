@@ -86,6 +86,22 @@ try {
     const { pairHistory } = await import("./paired-history.mjs");
     pairHistory(c);
   }
+  if (process.env.TTFT_IMPORT_PROBE) {
+    assert(["noop", "module"].includes(process.env.TTFT_IMPORT_PROBE));
+    assert(
+      ARM === "vds" &&
+        !direct &&
+        !profile &&
+        !quality &&
+        !choose &&
+        !native &&
+        c.fake &&
+        c.platformMode === "mock",
+    );
+    c.env.NODE_OPTIONS +=
+      " --require=" +
+      (await import("node:url")).fileURLToPath(new URL("./import-probe.cjs", import.meta.url));
+  }
   if (process.env.TTFT_WAITS === "1")
     c.env.NODE_OPTIONS +=
       " --require=" +
@@ -153,6 +169,25 @@ try {
     default: c.config.agents.defaults.thinkingDefault,
     ready: await c.start({ timeoutMs: 240000 }),
   });
+  if (process.env.TTFT_IMPORT_PROBE) {
+    const data = process.env.VLAB_CANDIDATE_DATA;
+    const start = Date.now();
+    fs.writeFileSync(path.join(data, "ttft-import-start"), "1", { flag: "wx" });
+    await S.sleep(5000);
+    const { finished, ...info } = JSON.parse(
+      fs.readFileSync(path.join(data, "ttft-import-finished"), "utf8"),
+    );
+    emit({
+      phase: "preload",
+      ...info,
+      settledMs: finished - start,
+      elapsedMs: Date.now() - start,
+      callsBeforeMessage: proxy.calls.length,
+    });
+    assert.equal(info.mode, process.env.TTFT_IMPORT_PROBE);
+    assert(info.ok && finished - start >= 0 && finished - start <= 5000);
+    assert.equal(proxy.calls.length, 0);
+  }
   if (process.env.SCENARIO === "burst") {
     const { runBurst } = await import("./burst.mjs");
     await runBurst({
@@ -268,7 +303,10 @@ try {
     if (process.env.SCENARIO === "full") {
       assert.equal(tests.length, 1);
       await c.stop();
-      const { fullProfile } = await import("./full.mjs");
+      const { fullProfile } =
+        process.env.FLUSH_FIXTURE === "1"
+          ? await import("./preflight-state.mjs")
+          : await import("./full.mjs");
       await fullProfile(c, S.dmKey(), Number(process.env.SEED_EVENTS), emit);
     }
     if (process.env.SCENARIO === "catalog") {
