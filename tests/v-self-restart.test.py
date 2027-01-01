@@ -44,6 +44,37 @@ class FeishuGapTests(unittest.TestCase):
                 self.assertEqual(json.load(f), dict(invocation=self.invocation, stopped=self.stopped,
                                                    connecting=1797697518789))
 
+    def test_clean_start_after_previous_auto_restart_publishes_gap(self):
+        # systemd 255 retains NRestarts while inactive, then resets it on manual start.
+        with mock.patch.object(mod, "unit_active", side_effect=["activating", "active"]), \
+                mock.patch.object(mod, "unit_prop", side_effect=[self.invocation, "0", self.invocation,
+                                                              "0", self.invocation]), \
+                mock.patch.object(mod, "journal_since_invocation", return_value=self.journal), \
+                mock.patch.object(mod.time, "sleep"), mock.patch.object(mod, "publish_feishu_gap") as publish:
+            self.assertEqual(mod.wait_ready(120, "1", self.stopped), (True, "ready"))
+            publish.assert_called_once_with(self.invocation, self.stopped, self.journal)
+
+    def test_previous_count_does_not_mask_a_fresh_crash_after_reset(self):
+        with mock.patch.object(mod, "unit_active", side_effect=["activating", "active"]), \
+                mock.patch.object(mod, "unit_prop", side_effect=[self.invocation, "0", self.invocation,
+                                                              "1", "b" * 32]), \
+                mock.patch.object(mod, "journal_since_invocation", return_value=self.journal), \
+                mock.patch.object(mod.time, "sleep"), mock.patch.object(mod, "publish_feishu_gap") as publish:
+            ok, why = mod.wait_ready(120, "1", self.stopped)
+            self.assertFalse(ok)
+            self.assertIn("NRestarts", why)
+            publish.assert_not_called()
+
+    def test_no_gap_without_a_known_counter_or_stable_invocation(self):
+        for baseline, current in [("", self.invocation), ("unknown", self.invocation), ("1", "b" * 32)]:
+            with self.subTest(baseline=baseline, current=current), \
+                    mock.patch.object(mod, "unit_active", return_value="active"), \
+                    mock.patch.object(mod, "unit_prop", side_effect=[self.invocation, "0", current]), \
+                    mock.patch.object(mod, "journal_since_invocation", return_value=self.journal), \
+                    mock.patch.object(mod, "publish_feishu_gap") as publish:
+                self.assertEqual(mod.wait_ready(120, baseline, self.stopped), (True, "ready"))
+                publish.assert_not_called()
+
     def test_ready_without_receipt_on_restart_or_write_failure(self):
         with mock.patch.object(mod, "unit_active", return_value="active"), \
                 mock.patch.object(mod, "journal_since_invocation", return_value=self.journal), \
