@@ -143,12 +143,22 @@ export async function runBurst({ c, proxy, native, completions, onRequest, choos
     const injections = await Promise.all(
       cases.map(async (x, n) => {
         if (x.follower && offset) await S.sleep(offset);
+        if (follower && x.lane === 0) {
+          return c.inject({
+            chatId: S.DM_CHAT,
+            chatType: "p2p",
+            sender: S.OWNER,
+            text: x.test.text,
+            freshConnection: true,
+          });
+        }
         return x.lane === 0
           ? c.dm(x.test.text)
           : c.inject({
               chatId: x.chat,
               chatType: "group",
               text: x.test.text,
+              freshConnection: Boolean(follower),
               mentionBot: true,
               messageId: refs[n].messageId,
             });
@@ -156,7 +166,7 @@ export async function runBurst({ c, proxy, native, completions, onRequest, choos
     );
     if (follower && i > 0) {
       const sentGapMs = injections[1].at - injections[0].at;
-      emit({ stagger: { i, offset, sentGapMs, follower } });
+      emit({ stagger: { i, offset, sentGapMs, follower, freshWebhook: true } });
       assert(
         Math.abs(sentGapMs - offset) <= 500,
         "staggered inbound injection missed its schedule",

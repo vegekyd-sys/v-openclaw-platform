@@ -940,3 +940,43 @@ test("the unique user question can precede later user context, but not come from
   assert.equal(lane(user("first"), user(" turn")), undefined);
   assert.equal(lane(user("first turn / second turn")), undefined);
 });
+test("a staggered mock webhook sends once per fresh connection and rejects non-mock use", async () => {
+  const { Candidate } = await import("../candidate/inter-session-support.mjs");
+  const { createServer } = await import("node:http");
+  const sockets = new Set();
+  let count = 0;
+  const server = createServer((req, res) => {
+    sockets.add(req.socket);
+    req.resume();
+    count++;
+    res.end("ok");
+  });
+  await new Promise((resolve, reject) => {
+    server.once("error", reject);
+    server.listen(0, "127.0.0.1", resolve);
+  });
+  try {
+    const client = new Candidate({
+      fake: {},
+      platformMode: "mock",
+      webhook: { port: server.address().port, path: "/private", token: "inert", key: "unit" },
+      feishu: { appId: "unit" },
+    });
+    const post = () =>
+      client.inject({
+        chatId: "local",
+        chatType: "p2p",
+        sender: "local",
+        text: "synthetic",
+        freshConnection: true,
+      });
+    await post();
+    await post();
+    assert.equal(sockets.size, 2);
+    client.fake = null;
+    await assert.rejects(post, /private mock/u);
+    assert.equal(count, 2);
+  } finally {
+    await new Promise((resolve) => server.close(resolve));
+  }
+});
