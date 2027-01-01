@@ -90,6 +90,20 @@ export function checkHistory(messages, { want, tool, secret }) {
               : "expected-number-absent",
         }
       : {}),
+    ...(!tool &&
+    /^[0-9A-F]{1,12}$/u.test(want) &&
+    !/^[0-9]{1,5}$/u.test(want) &&
+    answer(text) !== want
+      ? {
+          mismatch: !answer(text)
+            ? "no-text"
+            : answer(text).toUpperCase() === want
+              ? "case-only"
+              : (answer(text).match(/[0-9A-F]+/gu) ?? []).includes(want)
+                ? "expected-code-plus-other-content"
+                : "expected-code-absent",
+        }
+      : {}),
     tools: asks.map(nameOf),
     toolResults: results.length,
     toolOk: tool
@@ -107,10 +121,10 @@ export function shortTurn(i, lane = 0) {
     want: String(a + b),
   };
 }
-export function qualityTurns(workspace, arm) {
+export function qualityTurns(workspace, arm, pair) {
   const tool = arm === "vds" ? "bash" : "read";
-  const code = randomBytes(5).toString("hex").toUpperCase();
-  const secret = randomBytes(6).toString("hex").toUpperCase();
+  const code = pair?.code ?? randomBytes(5).toString("hex").toUpperCase();
+  const secret = pair?.secret ?? randomBytes(6).toString("hex").toUpperCase();
   assert(!workspace.includes("..") && path.isAbsolute(workspace));
   writeFileSync(path.join(workspace, "ticket.txt"), "本次仓单校验码为 " + secret + "。\n", {
     flag: "wx",

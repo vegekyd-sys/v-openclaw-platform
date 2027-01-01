@@ -71,11 +71,16 @@ const proxy = direct
 const write = (file, j) => fs.writeFileSync(file, JSON.stringify(j), { mode: 0o600 });
 const read = (file) => JSON.parse(fs.readFileSync(file, "utf8"));
 try {
-  let native;
+  let native, pair;
+  if (process.env.TTFT_PAIR) {
+    assert(process.env.TTFT_REGRESSION === "1" && !direct && process.env.SCENARIO === "burst");
+    const { matchedInputs } = await import("./paired-inputs.mjs");
+    pair = matchedInputs(process.env.TTFT_PAIR);
+  }
   if (process.env.NATIVE_ROWS) {
     assert(!direct);
     const { installNativeHistory } = await import("./native-history.mjs");
-    native = installNativeHistory(c, Number(process.env.NATIVE_ROWS));
+    native = installNativeHistory(c, Number(process.env.NATIVE_ROWS), pair);
   }
   if (process.env.CROSSOVER === "1") {
     assert.equal(process.env.SCENARIO, "burst");
@@ -201,6 +206,7 @@ try {
       c,
       proxy,
       native,
+      pair,
       completions,
       emit,
       choose,
@@ -360,12 +366,12 @@ try {
     at: e.stack
       ?.split("\n")
       .find((x) =>
-        /(burst|probe|history|paired-history|full|length|prompt|prefix|control|cold|catalog|native-history)[.]mjs:/u.test(
+        /(idle|paired-inputs|burst|probe|history|paired-history|full|length|prompt|prefix|control|cold|catalog|native-history)[.]mjs:/u.test(
           x,
         ),
       )
       ?.match(
-        /(?:burst|probe|history|paired-history|full|length|prompt|prefix|control|cold|catalog|native-history)[.]mjs:[0-9:]+/u,
+        /(?:idle|paired-inputs|burst|probe|history|paired-history|full|length|prompt|prefix|control|cold|catalog|native-history)[.]mjs:[0-9:]+/u,
       )?.[0],
     calls: proxy.calls.slice(-2),
   });

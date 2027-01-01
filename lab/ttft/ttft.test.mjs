@@ -1,6 +1,9 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import { existsSync, readFileSync } from "node:fs";
+import { existsSync, readFileSync, mkdtempSync, mkdirSync, rmSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { matchedInputs, policyHash } from "../candidate/ttft/paired-inputs.mjs";
 import { applyPatch, artifact, patches, sha } from "./build.mjs";
 import { memory, thresholdMemory, run, compareRoutes } from "./preflight.mjs";
 import { thresholdPatches } from "./threshold.mjs";
@@ -10,7 +13,12 @@ import { prefixTrial } from "../candidate/ttft/prefix.mjs";
 import { extendSyntheticCatalog, systemChars } from "../candidate/ttft/catalog.mjs";
 import { evictSyntheticPages } from "../candidate/ttft/cold.mjs";
 import { installNativeHistory } from "../candidate/ttft/native-history.mjs";
-import { displayParts, matchedCard, checkHistory } from "../candidate/ttft/checks.mjs";
+import {
+  displayParts,
+  matchedCard,
+  checkHistory,
+  qualityTurns,
+} from "../candidate/ttft/checks.mjs";
 import { describe, watchSse } from "../candidate/ttft/timing.mjs";
 
 test("the two overlays are reproducible, reject drift and cannot be applied twice", () => {
@@ -437,4 +445,113 @@ test("real memory trials also cover warm pages, Worker, Pro and long-context too
     assert(!a.files);
     assert.equal(b.files.length, 4);
   }
+});
+
+test("paired runs fix all synthetic questions, ticket values and archive lookups", () => {
+  const dir = mkdtempSync(join(tmpdir(), "ttft-pair-"));
+  try {
+    const first = matchedInputs("one"),
+      second = matchedInputs("two");
+    assert.deepEqual(first, matchedInputs("one"));
+    assert.notEqual(first.code, second.code);
+    assert.notEqual(first.secret, second.secret);
+    assert.equal(new Set([...first.archive, ...second.archive]).size, 4);
+    assert.throws(() => matchedInputs("not-a-dataset"));
+    for (const [i, arm] of ["vds", "worker"].entries()) {
+      const paths = [join(dir, "a" + i), join(dir, "b" + i)];
+      for (const path of paths) mkdirSync(path);
+      const [a, b] = paths.map((path) => qualityTurns(path, arm, first));
+      assert.deepEqual(a, b);
+      assert.deepEqual(
+        readFileSync(join(paths[0], "ticket.txt")),
+        readFileSync(join(paths[1], "ticket.txt")),
+      );
+      assert.equal(a[3].want, first.code);
+      assert.equal(a[4].want, first.secret);
+      assert.equal(a[7].want, first.code.slice(-4));
+    }
+  } finally {
+    rmSync(dir, { force: true, recursive: true });
+  }
+});
+
+test("paired instruction and parameter hashes ignore only test paths and timestamps", () => {
+  const first = "candidate-00000000-0000-0000-0000-000000000001",
+    second = "candidate-00000000-0000-0000-0000-000000000002";
+  const body = {
+    model: "model-1",
+    stream: true,
+    input: [{ role: "developer", content: "/a/" + first + "/work 2027-01-01T12:00:00Z" }],
+    tools: [{ name: "read" }],
+    reasoning: { effort: "high" },
+  };
+  const seed = policyHash(body, first);
+  const other = policyHash(
+    {
+      ...body,
+      input: [{ role: "developer", content: "/a/" + second + "/work 2027-01-01T16:30:10Z" }],
+    },
+    second,
+  );
+  assert.notEqual(seed.literal, other.literal);
+  assert.equal(seed.normalized, other.normalized);
+  assert.notEqual(
+    seed.normalized,
+    policyHash({ ...body, instructions: "new rules" }, first).normalized,
+  );
+  assert.notEqual(seed.tools, policyHash({ ...body, tools: [] }, first).tools);
+  assert.notEqual(
+    seed.parameters,
+    policyHash({ ...body, reasoning: { effort: "low" } }, first).parameters,
+  );
+  assert.throws(() => policyHash({ messages: [{ role: "user", content: "ignored" }] }, first));
+});
+
+test("matched quality and two-minute flush tests are private, independent A/B runs", () => {
+  for (const name of [
+    "size-idle",
+    "size-idle-worker",
+    ...["one", "two"].flatMap((k) => ["", "-worker", "-pro"].map((t) => "size-pair-" + k + t)),
+  ]) {
+    const a = plan(name, "baseline"),
+      b = plan(name, "candidate");
+    assert.deepEqual(a.env, b.env);
+    assert.deepEqual(a.support, b.support);
+    assert.equal(a.env.ISC_FEISHU_MODE, "mock");
+    assert.equal(a.env.TTFT_FIXTURE_MEMORY, "1");
+    assert.equal(a.env.FLUSH_STATE, "unmarked");
+    assert.equal(a.env.SEED_EVENTS, "24000");
+    assert(!a.env.CROSSOVER && !a.env.DIRECT && !a.databases?.length && !a.files);
+    assert.equal(b.files.length, 4);
+    if (name.startsWith("size-idle")) {
+      assert(a.support.includes("lab/candidate/ttft/idle.mjs"));
+      assert.equal(a.env.TTFT_IDLE, "1");
+      assert.equal(a.env.COUNT, "3");
+      assert.equal(a.env.COLD_HINT, "0");
+      assert(!a.env.NATIVE_ROWS && !a.env.TTFT_PAIR);
+      assert(a.timeoutSeconds >= 480);
+    } else {
+      assert(a.support.includes("lab/candidate/ttft/paired-inputs.mjs"));
+      assert.equal(a.env.TTFT_PAIR, name.split("-")[2]);
+      assert.equal(a.env.TTFT_REGRESSION, "1");
+      assert.equal(a.env.COLD_HINT, "1");
+      assert.equal(a.env.ARM, /-(?:pro|worker)$/u.test(name) ? "worker" : "vds");
+      assert.equal(a.env.NATIVE_ROWS, a.env.ARM === "vds" ? "21250" : undefined);
+    }
+  }
+});
+
+test("Gemini cold runs keep the same model and enable real memory checks in separate gateways", () => {
+  const a = plan("size-neon-cold", "baseline"),
+    b = plan("size-neon-cold", "candidate");
+  assert.deepEqual(a.env, b.env);
+  assert.deepEqual(a.support, b.support);
+  assert.equal(a.env.ARM, "neon");
+  assert.equal(a.env.TTFT_CLI_MEMORY, "1");
+  assert.equal(a.env.SEED_EVENTS, "24000");
+  assert.equal(a.env.FLUSH_STATE, "unmarked");
+  assert.equal(a.env.COLD_HINT, "1");
+  assert(!a.env.CROSSOVER && !a.databases?.length && !a.files);
+  assert.equal(b.files.length, 4);
+  assert(a.support.includes("lab/candidate/ttft/fixture-memory.mjs"));
 });

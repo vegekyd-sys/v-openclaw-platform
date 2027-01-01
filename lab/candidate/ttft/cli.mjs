@@ -71,6 +71,18 @@ try {
   }
   const choose =
     process.env.CROSSOVER === "1" ? (await import("./paired-history.mjs")).crossover(c) : null;
+  const cold = process.env.TTFT_CLI_MEMORY === "1";
+  if (cold) {
+    assert(
+      arm === "neon" &&
+        !choose &&
+        process.env.SEED_EVENTS === "24000" &&
+        process.env.COLD_HINT === "1",
+    );
+    assert.equal(process.env.FLUSH_STATE, "unmarked");
+    const { enableFixtureMemory } = await import("./fixture-memory.mjs");
+    enableFixtureMemory(c);
+  }
   if (arm === "neon")
     fs.cpSync(path.resolve("apps/v-antigravity/plugin"), pluginDir, { recursive: true });
   const w = c.config.plugins.entries["vlab-agent-worker-isolation"].config.workerConfigPath;
@@ -107,33 +119,38 @@ try {
     });
   assert(setup.ok);
   const code = randomBytes(5).toString("hex").toUpperCase();
-  const tasks = choose
-    ? Array.from({ length: 17 }, (_, i) => shortTurn(i))
-    : [
-        shortTurn(0),
-        {
-          task: "remember",
-          text:
-            "临时批次代号是 " +
-            code +
-            "。限本次对话使用，不写文件、不调用工具，只回复“记住了”这三个字。",
-          want: "记住了",
-        },
-        shortTurn(1),
-        shortTurn(2),
-        {
-          task: "recall",
-          text: "刚才的临时批次代号是什么？原样回复代号，不调用工具。",
-          want: code,
-        },
-        shortTurn(3),
-      ];
+  const tasks =
+    choose || cold
+      ? Array.from({ length: cold ? 9 : 17 }, (_, i) => shortTurn(i))
+      : [
+          shortTurn(0),
+          {
+            task: "remember",
+            text:
+              "临时批次代号是 " +
+              code +
+              "。限本次对话使用，不写文件、不调用工具，只回复“记住了”这三个字。",
+            want: "记住了",
+          },
+          shortTurn(1),
+          shortTurn(2),
+          {
+            task: "recall",
+            text: "刚才的临时批次代号是什么？原样回复代号，不调用工具。",
+            want: code,
+          },
+          shortTurn(3),
+        ];
   let passed = 0;
   for (const [i, test] of tasks.entries()) {
     if (i === 1 && process.env.SEED_EVENTS) {
-      assert(arm === "neon" && choose);
+      assert(arm === "neon" && (choose || cold));
       emit({ seed: addHistory(c, S.dmKey(), Number(process.env.SEED_EVENTS)) });
       await S.sleep(3500);
+    }
+    if (cold && i > 0) {
+      const { evictSyntheticPages } = await import("./cold.mjs");
+      emit({ beforeRound: i, residency: evictSyntheticPages(c) });
     }
     const sequence = process.env.ORDER === "BAAB" ? "BAABABBA" : "ABBABAAB";
     const variant = choose ? (i ? sequence[(i - 1) % 8] : "B") : undefined;
@@ -162,6 +179,24 @@ try {
       r.model === model.split("/")[1] &&
       r.agentRuntime === (arm === "neon" ? "antigravity-cli" : "claude-cli") &&
       r.firstAnswerTokenAtMs >= r.receivedAtMs;
+    if (cold) {
+      const decisions = get("memory-flush-deferred.1").filter((x) => x.phase === "deferred");
+      const [first] = decisions;
+      emit({
+        round: i,
+        sizeDeferred: decisions.length,
+        memoryPolicy: first && {
+          tokens: first.tokens,
+          threshold: first.threshold,
+          idleMs: first.idleMs,
+        },
+        history: get("codex-bounded-history.1"),
+      });
+      assert(
+        decisions.length <= 1 &&
+          decisions.every((x) => x.trigger === "transcript_bytes" && x.idleMs === 120000),
+      );
+    }
     const receipts = get("ttft-arm");
     if (choose) assert(receipts.length > 0 && receipts.every((x) => x.arm === variant));
     const detail = c.lines

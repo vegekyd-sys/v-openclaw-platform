@@ -6,7 +6,7 @@ import { join } from "node:path";
 import assert from "node:assert/strict";
 import { archive } from "./length.mjs";
 
-export function installNativeHistory(c, rows) {
+export function installNativeHistory(c, rows, pair) {
   assert(c.fake && c.platformMode === "mock");
   assert.equal(c.harness, "vds");
   assert.equal(process.env.SCENARIO, "burst");
@@ -31,9 +31,9 @@ export function installNativeHistory(c, rows) {
     createHash("sha256").update(original).digest("hex"),
     "afa303d5897515ee65c8a42c3c5c12bf547b95eba7c305ef9863e41443eaeb72",
   );
-  const tags = ["青桐", "蓝鹊"].map((name) => ({
+  const tags = ["青桐", "蓝鹊"].map((name, i) => ({
     name,
-    value: randomBytes(4).toString("hex").toUpperCase(),
+    value: pair?.archive[i] ?? randomBytes(4).toString("hex").toUpperCase(),
   }));
   const lines = archive(rows).split("\n");
   for (const [i, tag] of tags.entries())
@@ -63,6 +63,7 @@ export function installNativeHistory(c, rows) {
   writeFileSync(file, "let ttftPreloaded=false;\n" + original.replace(anchor, () => replacement));
   return {
     rows,
+    archiveDigest: pair && createHash("sha256").update(text).digest("hex"),
     check(body) {
       const messages = body.input ?? [];
       const present = messages.some(

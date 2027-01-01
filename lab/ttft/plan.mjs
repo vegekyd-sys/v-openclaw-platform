@@ -28,6 +28,18 @@ export const presets = {
   "import-module": ["probe", "control", { COUNT: "4", TTFT_IMPORT_PROBE: "module" }],
   "size-quality": ["probe", "threshold", { SCENARIO: "quality" }],
   "size-quality-worker": ["probe", "threshold", { ARM: "worker", SCENARIO: "quality" }],
+  "size-neon-cold": [
+    "cli",
+    "threshold",
+    {
+      ARM: "neon",
+      SCENARIO: "burst",
+      TTFT_CLI_MEMORY: "1",
+      FLUSH_STATE: "unmarked",
+      COLD_HINT: "1",
+      SEED_EVENTS: "24000",
+    },
+  ],
   "size-neon": ["cli", "threshold", { ARM: "neon" }],
   "size-gpt": ["fixtures", "threshold", { ARM: "openai-fixture" }],
   "size-claude": ["fixtures", "threshold", { ARM: "vcc-fixture" }],
@@ -49,6 +61,16 @@ export const presets = {
     "probe",
     "threshold",
     { ...mediumFixture, COLD_HINT: "0", NATIVE_ROWS: "21250", FLUSH_STATE: "marked" },
+  ],
+  "size-idle": [
+    "probe",
+    "threshold",
+    { ...mediumFixture, COUNT: "3", COLD_HINT: "0", TTFT_IDLE: "1" },
+  ],
+  "size-idle-worker": [
+    "probe",
+    "threshold",
+    { ...workerFixture, COUNT: "3", COLD_HINT: "0", TTFT_IDLE: "1" },
   ],
   "size-worker": ["probe", "threshold", workerFixture],
   "size-pro": ["probe", "threshold", proFixture],
@@ -150,6 +172,12 @@ export const presets = {
   length: ["probe", "control", { COUNT: "3", SCENARIO: "length" }],
   encoding: ["encoding", "control", {}],
 };
+for (const dataset of ["one", "two"]) {
+  for (const suffix of ["", "-worker", "-pro"]) {
+    const [suite, kind, env] = presets["size-recall" + suffix];
+    presets["size-pair-" + dataset + suffix] = [suite, kind, { ...env, TTFT_PAIR: dataset }];
+  }
+}
 export function plan(name, side, order) {
   assert(Object.hasOwn(presets, name), "Choose one of " + Object.keys(presets).join(", "));
   const [suite, kind, env] = presets[name];
@@ -172,6 +200,10 @@ export function plan(name, side, order) {
   if (env.TTFT_IMPORT_PROBE) config.support.push("lab/candidate/ttft/import-probe.cjs");
   if (kind === "threshold") {
     assert(!config.env.CROSSOVER);
+    if (env.TTFT_CLI_MEMORY) {
+      assert(suite === "cli" && config.env.ARM === "neon" && !config.databases?.length);
+      config.support.push("lab/candidate/ttft/fixture-memory.mjs");
+    }
     if (env.TTFT_FIXTURE_MEMORY) {
       assert.equal(config.env.SCENARIO, "burst");
       assert(["vds", "worker"].includes(config.env.ARM));
@@ -180,6 +212,8 @@ export function plan(name, side, order) {
         assert(!env.FLUSH_STATE && env.SEED_EVENTS === "0" && env.COLD_HINT === "0");
       else assert(["marked", "unmarked"].includes(config.env.FLUSH_STATE));
       config.support.push("lab/candidate/ttft/fixture-memory.mjs");
+      if (env.TTFT_IDLE) config.support.push("lab/candidate/ttft/idle.mjs");
+      if (env.TTFT_PAIR) config.support.push("lab/candidate/ttft/paired-inputs.mjs");
     }
     if (config.env.FLUSH_FIXTURE || config.env.VERIFY_THRESHOLD) {
       config.support.push(

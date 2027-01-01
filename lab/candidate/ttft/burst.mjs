@@ -15,7 +15,7 @@ export function record(lines, tag) {
   });
 }
 
-export async function runBurst({ c, proxy, native, completions, onRequest, choose, emit }) {
+export async function runBurst({ c, proxy, native, completions, onRequest, choose, emit, pair }) {
   const lanes = Number(process.env.LANES ?? 3);
   const count = Number(process.env.COUNT ?? 9);
   const rows = Number(process.env.SEED_EVENTS ?? 0);
@@ -32,7 +32,13 @@ export async function runBurst({ c, proxy, native, completions, onRequest, choos
   const requested = process.env.TEST_MODEL;
   const sequence = process.env.ORDER === "BAAB" ? "BAABABBA" : "ABBABAAB";
   const suite = process.env.TTFT_REGRESSION === "1";
-  let tests;
+  let tests, idle, compare;
+  if (process.env.TTFT_IDLE === "1") {
+    assert(!native && !choose && !suite && !pair);
+    const { idleCheck } = await import("./idle.mjs");
+    idle = idleCheck({ c, proxy, emit, record, count, lanes, rows });
+    tests = idle.tests;
+  }
   if (suite) {
     assert(
       lanes === 1 &&
@@ -43,7 +49,14 @@ export async function runBurst({ c, proxy, native, completions, onRequest, choos
         c.platformMode === "mock",
     );
     assert.equal(process.env.TTFT_FIXTURE_MEMORY, "1");
-    tests = [shortTurn(0), ...qualityTurns(c.config.agents.entries.makaron.workspace, c.harness)];
+    tests = [
+      shortTurn(0),
+      ...qualityTurns(c.config.agents.entries.makaron.workspace, c.harness, pair),
+    ];
+    if (pair) {
+      const { pairedTrial } = await import("./paired-inputs.mjs");
+      compare = pairedTrial(c, native, tests, { lanes, rows, emit });
+    }
     assert.equal(tests.length, count);
   }
   const total = count + (native ? 2 : 0);
@@ -75,6 +88,7 @@ export async function runBurst({ c, proxy, native, completions, onRequest, choos
     onRequest((body, t) => {
       // A single lane has its own Gateway, a single inbound message, no cron or
       // heartbeat. Accept exactly one upstream request and check the full answer.
+      compare?.(body, i, cases[0].batch.length);
       if (native) t.completeArchive = native.check(body);
       if (lanes === 1) {
         cases[0].batch.push(t);
@@ -157,7 +171,7 @@ export async function runBurst({ c, proxy, native, completions, onRequest, choos
       assert.equal(lanes, 1);
       assert.equal(
         sizeDeferred,
-        process.env.FLUSH_STATE === "unmarked" ? 1 : 0,
+        process.env.FLUSH_STATE === "unmarked" && !(idle && i === 2) ? 1 : 0,
         "verify the byte-triggered deferral on every measured turn",
       );
     }
@@ -251,6 +265,7 @@ export async function runBurst({ c, proxy, native, completions, onRequest, choos
       "cannot assign every upstream request to a unique question",
     );
     await S.sleep(600);
+    await idle?.inspect(i);
   }
   emit({ passed, total: lanes * total });
   assert.equal(passed, lanes * total);
