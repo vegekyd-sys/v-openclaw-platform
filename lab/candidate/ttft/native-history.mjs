@@ -11,7 +11,7 @@ export function installNativeHistory(c, rows) {
   assert.equal(c.harness, "vds");
   assert.equal(process.env.SCENARIO, "burst");
   assert.equal(process.env.LANES, "1");
-  assert([21250, 41250].includes(rows));
+  assert([21250, 41000, 41250].includes(rows));
   const id = process.env.VLAB_CANDIDATE_ID;
   assert.match(id, /^candidate-[a-f0-9-]{36}$/u);
   const root = "/srv/vlab-production-mirror/labs/candidate-tests/runs/" + id + "/data";

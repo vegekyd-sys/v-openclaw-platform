@@ -371,3 +371,36 @@ test("memory distributions omit warmup and keep state, arm, and operation separa
   assert.equal(result.groups["memory/unmarked/B"].gateMs.p50, 4);
   assert.equal(result.failedChecks, 0);
 });
+
+test("memory-enabled comparisons use the same isolated fixture and enforce its trigger in both arms", async () => {
+  const { enableFixtureMemory } = await import("../candidate/ttft/fixture-memory.mjs");
+  assert.throws(() => enableFixtureMemory({ platformMode: "live", fake: {}, harness: "vds" }));
+  assert.throws(() => enableFixtureMemory({ platformMode: "mock", fake: {}, harness: "worker" }));
+  for (const preset of [
+    "size-context",
+    "size-context-long",
+    "size-context-marked",
+    "size-context-long-marked",
+    "size-cold",
+    "size-unmarked",
+    "size-unmarked-long",
+  ]) {
+    const base = plan(preset, "baseline"),
+      candidate = plan(preset, "candidate");
+    assert.deepEqual(base.env, candidate.env);
+    assert.deepEqual(base.support, candidate.support);
+    assert(base.support.includes("lab/candidate/ttft/fixture-memory.mjs"));
+    assert.equal(base.env.TTFT_FIXTURE_MEMORY, "1");
+    assert.equal(
+      base.env.FLUSH_STATE,
+      preset.endsWith("-marked") || preset === "size-cold" ? "marked" : "unmarked",
+    );
+    assert(!base.files);
+    assert.equal(candidate.files.length, 4);
+    if (preset.startsWith("size-context")) {
+      assert(!base.env.DIRECT);
+      assert.equal(base.env.NATIVE_ROWS, preset.includes("long") ? "41000" : "21250");
+    } else assert.equal(base.env.DIRECT, "1");
+  }
+  assert.equal(plan("direct-cold").env.TTFT_FIXTURE_MEMORY, undefined);
+});

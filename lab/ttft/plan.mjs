@@ -6,6 +6,13 @@ import { artifact, patches, sha } from "./build.mjs";
 import { buildThreshold } from "./threshold.mjs";
 
 const single = { SCENARIO: "burst", COUNT: "17", LANES: "1", CROSSOVER: "1" };
+const measuredMemory = {
+  SCENARIO: "burst",
+  COUNT: "9",
+  LANES: "1",
+  COLD_HINT: "1",
+  TTFT_FIXTURE_MEMORY: "1",
+};
 const large = { ...single, SEED_EVENTS: "87500" };
 const concurrent = { ...large, COUNT: "9", LANES: "3" };
 const full = { SCENARIO: "full", COUNT: "1", SEED_EVENTS: "12000" };
@@ -32,16 +39,36 @@ export const presets = {
     "threshold",
     { ...full, SEED_EVENTS: "87500", FLUSH_FIXTURE: "1", COLD_HINT: "1" },
   ],
-  "size-cold": ["probe", "threshold", { ...direct, COLD_HINT: "1" }],
+  "size-context": [
+    "probe",
+    "threshold",
+    { ...measuredMemory, NATIVE_ROWS: "21250", SEED_EVENTS: "24000", FLUSH_STATE: "unmarked" },
+  ],
+  "size-context-long": [
+    "probe",
+    "threshold",
+    { ...measuredMemory, NATIVE_ROWS: "41000", SEED_EVENTS: "87500", FLUSH_STATE: "unmarked" },
+  ],
+  "size-context-marked": [
+    "probe",
+    "threshold",
+    { ...measuredMemory, NATIVE_ROWS: "21250", SEED_EVENTS: "24000", FLUSH_STATE: "marked" },
+  ],
+  "size-context-long-marked": [
+    "probe",
+    "threshold",
+    { ...measuredMemory, NATIVE_ROWS: "41000", SEED_EVENTS: "87500", FLUSH_STATE: "marked" },
+  ],
+  "size-cold": ["probe", "threshold", { ...direct, ...measuredMemory, FLUSH_STATE: "marked" }],
   "size-unmarked": [
     "probe",
     "threshold",
-    { ...direct, SEED_EVENTS: "24000", COLD_HINT: "1", FLUSH_STATE: "unmarked" },
+    { ...direct, ...measuredMemory, SEED_EVENTS: "24000", FLUSH_STATE: "unmarked" },
   ],
   "size-unmarked-long": [
     "probe",
     "threshold",
-    { ...direct, COLD_HINT: "1", FLUSH_STATE: "unmarked" },
+    { ...direct, ...measuredMemory, FLUSH_STATE: "unmarked" },
   ],
   single: ["probe", "separate", { COUNT: "9" }],
   worker: ["probe", "separate", { ARM: "worker", COUNT: "9" }],
@@ -125,6 +152,12 @@ export function plan(name, side, order) {
   if (env.TTFT_IMPORT_PROBE) config.support.push("lab/candidate/ttft/import-probe.cjs");
   if (kind === "threshold") {
     assert(!config.env.CROSSOVER);
+    if (env.TTFT_FIXTURE_MEMORY) {
+      assert.equal(config.env.SCENARIO, "burst");
+      assert.equal(config.env.ARM, "vds");
+      assert(["marked", "unmarked"].includes(config.env.FLUSH_STATE));
+      config.support.push("lab/candidate/ttft/fixture-memory.mjs");
+    }
     if (config.env.FLUSH_FIXTURE || config.env.VERIFY_THRESHOLD) {
       config.support.push(
         "lab/release-files/recovery-alias-narrow/session-accessor-K0XuW6ln.js",

@@ -124,6 +124,12 @@ try {
     path.join(workspace, "BOOTSTRAP.md"),
     "本测试环境已完成初始化。请直接回答，不询问身份。\n",
   );
+  if (process.env.TTFT_FIXTURE_MEMORY === "1") {
+    assert.equal(process.env.SCENARIO, "burst");
+    assert(!choose && !quality && !profile && !pro);
+    const { enableFixtureMemory } = await import("./fixture-memory.mjs");
+    enableFixtureMemory(c);
+  }
   const hs = path.join(a.agentDir, "codex-home/config.toml");
   if (ARM === "vds") {
     const text = fs.readFileSync(hs, "utf8");
