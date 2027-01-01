@@ -3198,6 +3198,20 @@
       "sha256": "20536eb4fd7e37dec96d7d18880ab4e2a2dbf08f48fc5fba6cd5fc2d6f0108a3",
       "source": "versa:4ff319ccab38ecb61ea784e00044420c90a8179a",
       "note": "PR #856 and openclaw-versa #18. Guard inherited profile before lifecycle and receipt access on bounded admission baseline c12b3126ba4; retain full verification and revocation."
+    },
+    {
+      "layer": "codex",
+      "path": "dist/index.js",
+      "sha256": "c27d988167f2bcbe4f0df7251b55ad234a270359de333d0b15a8913723b778c9",
+      "source": "versa:1d16f383dfaba359863dca504f9ca0e3c627d02a",
+      "note": "Discover managed Codex threads across explicitly configured agents during retention (#870)."
+    },
+    {
+      "layer": "core",
+      "path": "agent-runner-memory-7VF-zwNt.js",
+      "sha256": "b1b929b080325d6dd36e196b0249da0333942ebdad996ec65333bcfdd09abe10",
+      "source": "versa:e5d5e0e7200fe683c85fc407db086b4e34a46678",
+      "note": "Avoid computing active transcript bytes for a completed flush cycle when usage is fresh (#876)."
     }
   ]
 }
