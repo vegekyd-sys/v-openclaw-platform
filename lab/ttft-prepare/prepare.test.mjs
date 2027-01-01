@@ -1,0 +1,151 @@
+import test from "node:test";
+import assert from "node:assert/strict";
+import { basename, join } from "node:path";
+import { tmpdir } from "node:os";
+import { mkdirSync, mkdtempSync, realpathSync, readFileSync, rmSync } from "node:fs";
+import { contextTurns } from "./context-fixture.mjs";
+import { installRichFixture } from "./rich-fixture.mjs";
+import { EventEmitter } from "node:events";
+import { once, part, pinned, verifyScope } from "./build.mjs";
+import { control, environment, selectFiles } from "./plan.mjs";
+import { firstStablePrefix } from "./evidence.mjs";
+
+test("the final card must contain the entire expected answer, on the same route", () => {
+  const final = { message_id: "card", chat_id: "chat" };
+  const message = (at, body, extra = {}) => ({ at, message: { ...final, body, ...extra } });
+  const first = (snaps) => firstStablePrefix(snaps, final, "清晨，雨停了。", (m) => [m.body]);
+  const updates = [
+    message(1, "清", { chat_id: "other" }),
+    message(2, "清晨", { message_id: "temporary" }),
+    message(3, "查询中"),
+    message(4, "清晨"),
+    message(5, "清晨，雨停了。"),
+    message(6, "清晨，雨停了。"),
+  ];
+  assert.equal(first(updates), 4);
+  assert.equal(first(updates.slice(0, 4)), undefined);
+  assert.equal(first([...updates, message(8, "补充说明")]), undefined);
+  assert.equal(first([...updates, message(8, "清晨，"), message(9, "清晨，雨停了。")]), 8);
+  assert.equal(first([...updates, message(8, "处理中"), message(9, "清晨，雨停了。")]), 9);
+});
+
+test("an old numeric prefix does not qualify after a progress rewrite", () => {
+  const message = { message_id: "card", chat_id: "chat" };
+  const snaps = ["4", "44", "Thinking", "4", "442"].map((text, at) => ({
+    at,
+    message: { ...message, text },
+  }));
+  assert.equal(
+    firstStablePrefix(snaps, message, "442", (m) => [m.text]),
+    3,
+  );
+  assert.equal(
+    firstStablePrefix(snaps, message, "445", (m) => [m.text]),
+    undefined,
+  );
+});
+
+test("materialize a quoted message before taking the count of new cards", (t) => {
+  const prev = process.env.ISC_FEISHU_MODE;
+  process.env.ISC_FEISHU_MODE = "mock";
+  t.after(() => {
+    if (prev === undefined) delete process.env.ISC_FEISHU_MODE;
+    else process.env.ISC_FEISHU_MODE = prev;
+  });
+  const server = new EventEmitter();
+  server.address = () => ({ address: "127.0.0.1" });
+  server.on("request", () => assert.fail("no requests during setup"));
+  const snapshots = [];
+  const fake = {
+    server,
+    post() {
+      const m = { message_id: "seed" };
+      snapshots.push(m);
+      return m;
+    },
+  };
+  const rich = installRichFixture({ fake });
+  const input = rich.prepare("session", "123456");
+  const before = snapshots.length;
+  assert.equal(before, 1);
+  assert.equal(fake.quotedPosts.get(input.post), "seed");
+  assert(!JSON.stringify(input).includes("123456"));
+  snapshots.push({ message_id: "reply" });
+  assert.deepEqual(snapshots.slice(before), [{ message_id: "reply" }]);
+});
+
+test("explicit scenarios keep real Feishu off and do not silently change tiers", () => {
+  for (const arm of ["astra", "neon", "vds", "worker", "pro"]) {
+    const env = environment(arm, "C", "qa", 7);
+    assert.equal(env.ISC_FEISHU_MODE, "mock");
+    assert.equal(env.ISC_ALLOW_LIVE_FEISHU, undefined);
+    assert.equal(env.PRIORITY_SESSION, undefined);
+    assert.equal(env.LITE, "0");
+  }
+  assert.equal(environment("astra", "C", "fast", 8).PRIORITY_SESSION, "1");
+  assert.equal(environment("astra", "C", "standard", 8).PRIORITY_SESSION, "0");
+  assert.equal(environment("neon", "C", "cold87", 8).SEED_EVENTS, "87888");
+  assert.equal(environment("neon", "C", "slowcard", 4).LONG_TEXT, "1");
+  assert.equal(environment("neon", "C", "slowcard", 4).SLOW_CARD, "1");
+  assert.equal(environment("astra", "C", "context", 5).CONTEXT_TEST, "1");
+  assert.throws(() => environment("astra", "C", "context", 4));
+  assert.equal(environment("astra", "C", "cross", 4).SEED_EVENTS, "87888");
+  assert.equal(environment("astra", "C", "cross", 4).CROSS_TEST, "1");
+  assert.throws(() => environment("neon", "A", "cross", 4));
+  assert.throws(() => environment("neon", "C", "fast", 7));
+  assert.throws(() => environment("astra", "shared", "short", 7));
+  assert.throws(() => environment("worker", "A", "short", 1));
+  assert.throws(() => environment("worker", "A", "invalid", 4));
+});
+
+test("workspace fixtures keep random facts out of the inputs and replace a single fact", (t) => {
+  const root = realpathSync(mkdtempSync(join(tmpdir(), "context-test-")));
+  t.after(() => rmSync(root, { recursive: true, force: true }));
+  const workspace = join(root, "ws");
+  mkdirSync(workspace);
+  assert.throws(() => contextTurns(root, workspace));
+  const steps = contextTurns(workspace, root);
+  assert.equal(steps.length, 5);
+  const source = (name) => readFileSync(join(workspace, name + ".md"), "utf8");
+  for (const item of steps) {
+    assert.equal(item.text.includes(item.want), false);
+    assert(!item.tool);
+  }
+  for (const [i, name] of ["SOUL", "USER", "MEMORY"].entries())
+    assert(source(name).includes(steps[i].want));
+  assert.throws(() => contextTurns(workspace, root));
+  steps[3].refresh();
+  assert(!source("SOUL").includes(steps[0].want));
+  assert(source("SOUL").includes(steps[3].want));
+  assert.equal(steps[4].want, steps[3].want);
+});
+
+test("replacement cannot cross a neighbouring declaration or ignore ambiguous matches", () => {
+  const before = "function first() {}\nconst second = 1;\nasync function third() {}";
+  assert.doesNotThrow(() => verifyScope(before, once(before, "= 1;", "= 2;")));
+  assert.throws(() => verifyScope(before, once(before, "const second = 1;", "")));
+  assert.throws(() => once(before, "function", "updated"));
+  assert.throws(() => part(before, "function", "{}"));
+  assert.throws(() => part(before, "third", "first"));
+});
+
+test("C overlays supersede only their exact B targets, on verified paths", () => {
+  const files = Object.entries(pinned).map(([target, before]) => ({
+    target,
+    before,
+    after: "a".repeat(64),
+    source: join("tmp/prepare/C", basename(target)),
+  }));
+  assert.deepEqual(selectFiles("A"), []);
+  assert.deepEqual(selectFiles("B"), control);
+  const next = selectFiles("C", files);
+  assert.equal(next.length, 19);
+  assert.equal(new Set(next.map((f) => f.target)).size, next.length);
+  for (const f of control) assert(next.some((n) => n.target === f.target && n.before === f.before));
+  assert.throws(() => selectFiles("C", files.slice(1)));
+  assert.throws(() => selectFiles("C", files.concat(files[0])));
+  assert.throws(() => selectFiles("C", [{ ...files[0], source: "outside.js" }, ...files.slice(1)]));
+  assert.throws(() =>
+    selectFiles("C", [{ ...files[0], before: "a".repeat(64) }, ...files.slice(1)]),
+  );
+});
