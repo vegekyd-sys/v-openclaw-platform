@@ -1,0 +1,10 @@
+{
+  "tests": ["tests/worker-recycle-backoff.test.mjs"],
+  "support": ["lab/release-files/worker-start-isolation/worker-pool.mjs"],
+  "user": "lab-db91-parity",
+  "files": [{
+    "source": "lab/release-files/worker-recycle-backoff/worker-pool.mjs",
+    "target": "production-worker/worker-pool.mjs",
+    "before": "2c794a9ebd9739c38371471fd486428fec4c507894d15c1d17aa321dbc33e2b7"
+  }]
+}
