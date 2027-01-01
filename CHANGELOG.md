@@ -9,6 +9,17 @@
 
 流程见 `docs/vlab-v-sync-flow.md`。
 
+## worker-start-isolation-20270101
+
+#882 将默认 VDS 的启动与 Worker 预热分开。一个 Worker 启动超时时，池保留已就绪的进程并退避补位。两个都未就绪时，后台启动会重试。保留 180 秒启动期限和数据库校验。显式依赖 Worker 的会话仍需等到有可用容量。
+
+- VLab `worker-start-isolation-0101-v1`，集成提交 `fef523c05f45`。隔离验证覆盖单槽超时、全池重试和真实模型两条路径，共享验收确认两槽就绪及两条路径回复。
+- 对照 `voice-x-workspace-20270101` 的 11 份清单，仅 Worker 变更。配套自重启脚本单独部署，后台预热与最终容量分别核验。
+
+- `worker` index.mjs  90a5ee11 → 42a25d4b
+- `worker` worker-pool.mjs  1e79bb92 → 2c794a9e
+- `worker` worker-runtime-lifecycle.mjs  d5e5be65 → 6eb25715
+
 ## voice-x-workspace-20270101
 
 个人网页电话选择 X 时，工作区工具按绑定会话使用 OpenClaw 的执行策略。命令转入异步运行后保留原进程的执行许可，进程结束时释放。原有电话和其他调用方沿用各自的策略。
