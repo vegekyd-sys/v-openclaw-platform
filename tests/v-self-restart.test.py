@@ -549,13 +549,54 @@ class BusyReasons(unittest.TestCase):
         for data in ["{", "null", "[]", '{"sessionKey":[],"dispatcherAtMs":1}', '{}']:
             self.assertTrue(self.reasons(journal=busy + [(start + 5, "[firsttext-e2e.1] " + data)])[0])
 
-    def test_replaying_an_ambiguous_receipt_never_credits_a_different_turn(self):
+    def test_close_dispatches_need_two_independent_receipts_in_either_order(self):
+        t = self.NOW - 200
+        starts = [dispatch(OTHER, t), dispatch(OTHER, t + .586)]
+        first = finished(OTHER, t, t + 7.99)
+        second = finished(OTHER, t + .586, t + 8.17)
+        for a, b in [(first, second), (second, first)]:
+            tracker = mod.DispatchTracker()
+            for _ in range(2):
+                self.assertGreater(tracker.update(starts + a, t - 1, lambda *_: False), 0)
+            for _ in range(2):
+                self.assertEqual(tracker.update(starts + a + b, t - 1, lambda *_: False), 0)
+
+    def test_duplicate_receipt_under_another_journal_time_cannot_close_another_turn(self):
+        t = self.NOW - 200
+        starts = [dispatch(OTHER, t), dispatch(OTHER, t + .5)]
+        early = finished(OTHER, t, t + 5)
+        tracker = mod.DispatchTracker()
+        self.assertEqual(tracker.update(starts + early, 0, lambda *_: False), 2)
+        replay = [(t + 600, early[-1][1])]
+        self.assertEqual(tracker.update(replay, t + 300, lambda *_: False), 2)
+        self.assertEqual(tracker.update(finished(OTHER, t + .5, t + 601),
+                                        t + 300, lambda *_: False), 0)
+
+    def test_unresolved_ties_and_cross_session_receipts_stay_busy(self):
+        t = self.NOW - 200
+        starts = [dispatch(OTHER, t), dispatch(OTHER, t + .5)]
+        # Both dispatcher timestamps precede both starts. Neither is unique.
+        tied = finished(OTHER, t - .1, t + 3) + finished(OTHER, t, t + 4)
+        tracker = mod.DispatchTracker()
+        self.assertEqual(tracker.update(starts + tied + finished(OWN, t + .5, t + 7),
+                                        0, lambda *_: False), 2)
+
+    def test_distinct_late_receipt_resolves_chain_without_releasing_next_turn(self):
         t = self.NOW - 200
         tracker = mod.DispatchTracker()
-        journal = [dispatch(OTHER, t), dispatch(OTHER, t + .5)]
-        journal += finished(OTHER, t, t + 5) + finished(OTHER, t + .5, t + 10)
-        for _ in range(2):
-            self.assertEqual(tracker.update(journal, self.NOW - 240, lambda *_: False), 1)
+        starts = [dispatch(OTHER, t + i * .4) for i in range(3)]
+        lines = starts + finished(OTHER, t, t + 2) + finished(OTHER, t + .4, t + 3)
+        self.assertEqual(tracker.update(lines, 0, lambda *_: False), 3)
+        later = [dispatch(OTHER, t + 500)] + finished(OTHER, t + .8, t + 501)
+        self.assertEqual(tracker.update(later, t + 400, lambda *_: False), 1)
+        self.assertIn((t + 500, OTHER), tracker.pending)
+
+    def test_receipt_cannot_match_a_start_observed_after_it(self):
+        t = self.NOW - 200
+        early = finished(OTHER, t, t + .2)
+        tracker = mod.DispatchTracker()
+        self.assertEqual(tracker.update(early + [dispatch(OTHER, t + .3)], 0, lambda *_: False), 1)
+        self.assertEqual(tracker.update([(t + .5, early[-1][1])], 0, lambda *_: False), 1)
 
     def test_out_of_order_same_session_completions(self):
         t = self.NOW - 200
@@ -648,6 +689,33 @@ class IdleGate(Base):
         self.assertNotIn("--since", reads[0])
         self.assertTrue(all("--since" in a for a in reads[1:]))
         self.assertTrue(all("--grep" in a for a in reads))
+
+    def test_close_dispatches_wait_for_second_unique_receipt_before_stop(self):
+        h = self.host()
+        t = self.clock.time() - 600
+        h.recent = [dispatch(OTHER, t), dispatch(OTHER, t + .586)]
+        h.recent += finished(OTHER, t, t + 7.99)
+        query = h.gateway_query
+
+        def complete():
+            if self.clock.now == 15:
+                h.recent.extend(finished(OTHER, t + .586, t + 610))
+            return query()
+
+        with mock.patch.object(mod, "gateway_query", complete):
+            self.request("--delay", "0", "--if-busy", "abort", "--idle-timeout", "45")
+            rec = self.run_last()
+        self.assertEqual(rec["outcome"], "ok")
+        self.assertEqual(rec["idleGate"]["waitedS"], 15)
+
+    def test_close_dispatches_missing_one_completion_abort_without_stop(self):
+        h = self.host()
+        t = self.clock.time() - 600
+        h.recent = [dispatch(OTHER, t), dispatch(OTHER, t + .586)]
+        h.recent += finished(OTHER, t, t + 7.99) + finished(OTHER, t, t + 8.17)
+        self.request("--delay", "0", "--if-busy", "abort", "--idle-timeout", "45")
+        self.assertEqual(self.run_last()["outcome"], "busy-aborted")
+        self.assertNotIn(["systemctl", "stop", "--no-block", mod.UNIT], h.calls)
 
     def test_finished_old_dispatch_does_not_block_and_late_receipt_releases_the_other(self):
         h = self.host()
