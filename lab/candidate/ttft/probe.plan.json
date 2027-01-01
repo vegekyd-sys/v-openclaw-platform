@@ -1,0 +1,35 @@
+{
+  "support": [
+    "lab/candidate/ttft/probe.mjs",
+    "lab/candidate/ttft/timing.mjs",
+    "lab/candidate/inter-session-support.mjs",
+    "lab/candidate/inter-session-workspace.mjs",
+    "lab/candidate/lark-cli-shim/lark-cli",
+    "lab/candidate/feishu-fake-open-api.mjs",
+    "lab/candidate/feishu-no-live.cjs",
+    "lab/candidate/ttft/prompt.mjs",
+    "lab/candidate/ttft/history.mjs",
+    "lab/candidate/ttft/sql-observer.cjs",
+    "lab/candidate/ttft/profile.cjs",
+    "lab/candidate/ttft/checks.mjs",
+    "lab/candidate/ttft/paired-history.mjs",
+    "lab/release-files/context-window-read/session-manager-CNTG_BAJ.js",
+    "lab/candidate/ttft/burst.mjs",
+    "lab/release-files/flush-stats/agent-runner-memory-7VF-zwNt.js",
+    "lab/candidate/ttft/full.mjs",
+    "lab/candidate/ttft/length.mjs",
+    "lab/candidate/ttft/cold.mjs",
+    "lab/candidate/ttft/control.mjs",
+    "lab/candidate/ttft/prefix.mjs",
+    "lab/candidate/ttft/native-history.mjs",
+    "lab/candidate/ttft/waits.cjs",
+    "lab/candidate/ttft/catalog.mjs"
+  ],
+  "command": ["/opt/vlab/node-v22.23.1-linux-x64/bin/node", "lab/candidate/ttft/probe.mjs"],
+  "env": {
+    "ARM": "vds",
+    "ISC_FEISHU_MODE": "mock"
+  },
+  "timeoutSeconds": 420,
+  "user": "lab-db91-parity"
+}

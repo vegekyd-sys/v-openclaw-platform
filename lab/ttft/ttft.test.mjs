@@ -1,0 +1,284 @@
+import test from "node:test";
+import assert from "node:assert/strict";
+import { existsSync, readFileSync } from "node:fs";
+import { applyPatch, artifact, patches, sha } from "./build.mjs";
+import { memory, run, compareRoutes } from "./preflight.mjs";
+import { plan, presets } from "./plan.mjs";
+import { summary, distribution } from "./stats.mjs";
+import { prefixTrial } from "../candidate/ttft/prefix.mjs";
+import { extendSyntheticCatalog, systemChars } from "../candidate/ttft/catalog.mjs";
+import { evictSyntheticPages } from "../candidate/ttft/cold.mjs";
+import { installNativeHistory } from "../candidate/ttft/native-history.mjs";
+import { displayParts, matchedCard, checkHistory } from "../candidate/ttft/checks.mjs";
+import { describe, watchSse } from "../candidate/ttft/timing.mjs";
+
+test("the two overlays are reproducible, reject drift and cannot be applied twice", () => {
+  for (const spec of patches) {
+    const { input, output } = artifact(spec);
+    assert.equal(sha(input), spec.before);
+    assert.notEqual(input, output);
+    assert.equal(
+      readFileSync(new URL("../release-files/ttft/" + spec.file, import.meta.url), "utf8"),
+      output,
+    );
+    assert.throws(() => applyPatch(spec, input + " "), /Unexpected source hash/);
+    assert.throws(() => applyPatch(spec, output), /Unexpected source hash/);
+  }
+});
+const network = { message: { role: "toolResult", __openclaw: { resultContentSource: "network" } } };
+const user = { message: { role: "user" } };
+const safe = { message: { role: "assistant" } };
+test("untriggered fresh checks skip only irrelevant transcript tails", async () => {
+  for (const session of [
+    {},
+    { compactionCount: 4, memoryFlush: { kind: "succeeded", compactionCount: 4 } },
+  ]) {
+    const a = await run(memory.input, { session });
+    const b = await run(memory.output, { session });
+    assert.deepEqual(a.proof, b.proof);
+    assert.equal(a.proof.result.outcome, "skipped");
+    assert.equal(a.counts.tail, 1);
+    assert.equal(b.counts.tail, 0);
+    assert.equal(a.counts.stats, b.counts.stats);
+  }
+});
+test("thresholds, native compaction cycles, deferred checks, stale usage and read errors match the original runtime", async () => {
+  const routes = [
+    ["deepseek/vds-deepseek-flash", null, "codex", "high"],
+    ["deepseek/deepseek-flash", null, "vlab-worker", "high"],
+    ["anthropic/claude-opus-5-5", null, "claude-cli", "high"],
+    ["antigravity/gemini-4-neon", null, "antigravity-cli", "high"],
+    ["openai/*"],
+  ];
+  const stats = await compareRoutes(routes);
+  assert.equal(stats.comparisons, 360);
+  assert.equal(stats.wildcards, 1);
+  assert(stats.tailsAvoided > 0);
+});
+test("owner, active user boundary, network metadata, capped scans and errors still control the actual flush", async () => {
+  for (const [events, owner, expected] of [
+    [[user, safe], true, false],
+    [[network, user, safe], true, false],
+    [[user, network], true, true],
+    [[user, safe], false, true],
+    [Array(512).fill(safe), true, true],
+    ["fail", true, true],
+    [[user, { message: { role: "assistant", __openclaw: { turnTainted: true } } }], true, true],
+  ]) {
+    const p = { size: 3000000, owner, events, defer: false };
+    const a = await run(memory.input, p),
+      b = await run(memory.output, p);
+    assert.deepEqual(b, a);
+    assert.equal(b.proof.result.outcome, "run");
+    assert.equal(b.proof.result.taint, expected);
+    assert.deepEqual(b.counts, { tail: 1, stats: 1 });
+  }
+});
+test("only first nonempty text counts across UTF-8 splits, reasoning, SSE comments and tool events", () => {
+  for (const api of ["chat", "responses"]) {
+    const t = {};
+    let output = "";
+    const observer = watchSse(t, (part) => {
+      output += part;
+    });
+    const push = (d) => {
+      for (const v of Buffer.from("data: " + JSON.stringify(d) + "\r\n\r\n"))
+        observer.data(Buffer.from([v]));
+    };
+    observer.data(Buffer.from(": heartbeat\n"));
+    push({ choices: [{ delta: { reasoning_content: "reason", tool_calls: [{}], content: " " } }] });
+    assert(t.reasonAt && t.toolAt && !t.textAt);
+    push(
+      api === "chat"
+        ? { choices: [{ delta: { content: "您" } }] }
+        : { type: "response.output_text.delta", delta: "您" },
+    );
+    const first = t.textAt;
+    push({ type: "response.output_text.delta", delta: "好" });
+    push({
+      response: {
+        usage: {
+          input_tokens: 31415,
+          input_tokens_details: { cached_tokens: 31000 },
+          output_tokens: 2,
+        },
+      },
+    });
+    observer.data(Buffer.from("data: [DONE]"));
+    observer.end();
+    assert.equal(output.trim(), "您好");
+    assert(first && t.textAt === first && first <= t.doneAt);
+    assert.equal(t.cached, 31000);
+    assert.equal(t.input, 31415);
+  }
+});
+test("request summaries never carry user or schema content", () => {
+  const x = describe({
+    input: [{ role: "user", content: "private-a" }],
+    tools: [{ name: "private-b" }],
+    instructions: "private-c",
+  });
+  assert(!JSON.stringify(x).includes("private"));
+  assert.equal(x.tools, 1);
+});
+test("card evidence excludes unrelated chats, metadata and status text", () => {
+  const snap = (content) => ({
+    message: { chat_id: "a", body: { content: JSON.stringify(content) } },
+  });
+  const fail = snap({
+    config: { summary: { content: "842" } },
+    timestamp: "842",
+    header: { title: "842" },
+    body: { elements: [{ content: "正在运行 842" }] },
+  });
+  const good = snap({ updates: { "/elements/response/content": 842 } });
+  assert.deepEqual(displayParts(fail.message), ["正在运行 842"]);
+  assert(!matchedCard([fail], "a", "842"));
+  assert(!matchedCard([good], "b", "842"));
+  assert.equal(matchedCard([fail, good], "a", "842"), good);
+});
+test("a guessed secret or stale tool answer cannot pass the readback test", () => {
+  const want = "private";
+  const opts = { tool: "read", secret: want, want };
+  const msgs = [
+    { role: "user" },
+    { role: "assistant", content: [{ type: "toolCall", id: "abc", name: "read" }] },
+    { role: "toolResult", toolCallId: "abc", content: [{ type: "text", text: want }] },
+    { role: "assistant", content: want },
+  ];
+  assert(checkHistory(msgs, opts).toolOk);
+  for (const patch of [{ toolCallId: "mismatch" }, { isError: true }, { content: [] }]) {
+    const copy = structuredClone(msgs);
+    Object.assign(copy[2], patch);
+    assert.equal(checkHistory(copy, opts).toolOk, false);
+  }
+  assert.equal(checkHistory([...msgs, { role: "user" }, msgs.at(-1)], opts).toolOk, false);
+});
+
+test("all plans declare their local files and preserve the private delivery boundary", () => {
+  const root = new URL("../../", import.meta.url);
+  for (const name of Object.keys(presets)) {
+    const p = plan(name);
+    assert.equal(p.user, "lab-db91-parity");
+    assert(p.support.includes(p.command.at(-1)));
+    for (const path of p.support) assert(existsSync(new URL(path, root)), path);
+    if (!["snapshot", "encoding"].includes(name)) assert.equal(p.env.ISC_FEISHU_MODE, "mock");
+    if (name === "snapshot")
+      assert.deepEqual(p.databases, ["agents/makaron/agent/openclaw-agent.sqlite"]);
+    else assert(!p.databases?.length);
+    if (p.env.ARM === "neon") assert(p.support.includes("apps/v-antigravity/plugin/mcp-proxy.js"));
+    if (p.env.DIRECT)
+      for (const k of [
+        "CROSSOVER",
+        "SQL_TIMING",
+        "TTFT_WAITS",
+        "NATIVE_ROWS",
+        "PAIR_HISTORY",
+        "TTFT_CPU",
+      ])
+        assert(!p.env[k]);
+    assert(!Object.keys(p.env).some((x) => /KEY|SECRET|TOKEN|LIVE/u.test(x)));
+    const kind = presets[name][1];
+    if (kind === "control") assert(!p.files?.length);
+    else
+      assert.deepEqual(
+        p.files.map((f) => f.before),
+        patches.map((x) => x.before),
+      );
+    if (kind === "separate") assert(!plan(name, "baseline").files?.length);
+  }
+  assert.equal(plan("long-pro").env.ARM, "worker");
+  assert.equal(plan("long-pro").env.TEST_MODEL, "deepseek-v4-pro");
+  assert.equal(plan("cold-native").env.NATIVE_ROWS, "41250");
+  assert.equal(plan("direct-cold", "baseline").files, undefined);
+  assert.throws(() => plan("snapshot", "baseline"));
+  assert.throws(() => plan("prefix", "candidate"));
+  assert.throws(() => plan("quality", "candidate", "BAAB"));
+  assert.throws(() => plan("__proto__"));
+  assert.equal(plan("long", "candidate", "BAAB").env.ORDER, "BAAB");
+  assert.throws(() => evictSyntheticPages({ platformMode: "live" }));
+  assert.throws(() => installNativeHistory({ platformMode: "live" }, 21250));
+});
+test("stream timestamps ignore blank deltas without joining separate words in the answer", () => {
+  let output = "";
+  const t = {},
+    s = watchSse(t, (x) => (output += x));
+  const send = (text) =>
+    s.data(
+      Buffer.from(
+        "data: " + JSON.stringify({ type: "response.output_text.delta", delta: text }) + "\n\n",
+      ),
+    );
+  send(" ");
+  assert(!t.textAt);
+  for (const v of ["a", " ", "b"]) send(v);
+  s.end();
+  assert(t.textAt);
+  assert.equal(output, " a b");
+});
+test("control trials change the intended prefix while preserving the schema and original request", () => {
+  for (const responses of [false, true]) {
+    const k = responses ? "input" : "messages";
+    const item = {
+      role: responses ? "developer" : "system",
+      content: responses ? [{ type: "input_text", text: "ORIGINAL" }] : "ORIGINAL",
+    };
+    const body = { tools: [{ name: "lookup" }], [k]: [item, { role: "user", content: "old" }] };
+    const saved = structuredClone(body);
+    for (const kind of ["stable", "front", "tail"]) {
+      const req = prefixTrial(body, kind, "ID", "question");
+      assert.deepEqual(req.tools, body.tools);
+      const text = responses ? req.input[0].content[0].text : req.messages[0].content;
+      assert.equal(text, { stable: "ORIGINAL", front: "ID\nORIGINAL", tail: "ORIGINAL\nID" }[kind]);
+      extendSyntheticCatalog(req[k]);
+      assert.equal(systemChars(req[k]), 81200);
+      assert.deepEqual(body, saved);
+    }
+    assert.throws(() => prefixTrial(body, "unrecognized", "ID", "question"));
+  }
+});
+test("message metadata, note updates and status elements cannot substitute for an answer", () => {
+  const display = {
+    body: {
+      content: JSON.stringify({
+        body: {
+          elements: [
+            { element_id: "note", content: "123" },
+            { tag: "status", text: "123" },
+          ],
+        },
+        updates: { "/elements/note/content": "123", "/elements/status/content": "123" },
+        metadata: { text: "123" },
+      }),
+    },
+  };
+  assert.deepEqual(displayParts(display), []);
+});
+test("statistics use receive rather than send, keep warm-up separate and retain failures", () => {
+  const rows = [0, 1, 2].map((i) => ({
+    timeline: {
+      receivedAtMs: 15,
+      runStartAtMs: 65,
+      firstAnswerTokenAtMs: i ? 100 * i + 15 : 8015,
+      firstStatusPushAtMs: 25,
+    },
+    calls: [{ at: 75, textAt: 105 }],
+    i,
+    variant: "B",
+    task: "arithmetic",
+    runtime: "codex",
+    good: i !== 1,
+  }));
+  const stats = summary({
+    id: "candidate-test",
+    outcome: { stdout: rows.map((x) => JSON.stringify(x)).join("\n") },
+  });
+  assert.equal(stats.failedChecks, 1);
+  assert.deepEqual(stats.groups["codex/arithmetic/warm/B"].acceptedToFirstTextMs, {
+    n: 2,
+    p50: 150,
+    p95: 200,
+  });
+  assert.equal(stats.groups["codex/arithmetic/cold/B"].acceptedToFirstTextMs.p50, 8000);
+  assert.equal(distribution([undefined, NaN, Infinity]), undefined);
+});
