@@ -149,6 +149,7 @@
         "tests/worker-generations.test.mjs",
         "tests/worker-pending-timeout.test.mjs",
         "tests/worker-cold-start.test.mjs",
+        "tests/worker-recycle-backoff.test.mjs",
         "tests/worker-vds-startup.test.mjs",
         "tests/worker-config-roll.test.mjs",
         "tests/worker-roll-readiness.test.mjs",
