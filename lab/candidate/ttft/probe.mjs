@@ -143,6 +143,16 @@ try {
     if (!direct) fs.writeFileSync(hs, text.replace("https://api.deepseek.com/v1", proxy.url));
   }
   for (const cfg of [c.config, wc]) {
+    if (process.env.TTFT_FOLLOWER === "worker") {
+      assert(ARM === "vds" && c.fake && c.platformMode === "mock" && !pro && !direct);
+      const model = S.HARNESS_MODELS.worker;
+      const allow = cfg.agents.defaults.modelPolicy?.allow;
+      if (Array.isArray(allow) && !allow.includes(model)) allow.push(model);
+      const agent = cfg.agents.entries.makaron;
+      agent.models ??= {};
+      const base = agent.models[model] ?? cfg.agents.defaults.models?.[model] ?? {};
+      agent.models[model] = { ...structuredClone(base), agentRuntime: { id: S.RUNTIME_OF.worker } };
+    }
     if (pro) {
       const models = cfg.models.providers.deepseek.models;
       if (!models.some((m) => m.id === pro)) {

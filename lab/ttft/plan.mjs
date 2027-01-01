@@ -73,6 +73,28 @@ export const presets = {
     "threshold",
     { ...workerFixture, COUNT: "3", COLD_HINT: "0", TTFT_IDLE: "1" },
   ],
+  "stagger-vds": [
+    "probe",
+    "threshold",
+    {
+      ...measuredMemory,
+      LANES: "2",
+      SEED_EVENTS: "87500",
+      FLUSH_STATE: "marked",
+      TTFT_FOLLOWER: "vds",
+    },
+  ],
+  "stagger-worker": [
+    "probe",
+    "threshold",
+    {
+      ...measuredMemory,
+      LANES: "2",
+      SEED_EVENTS: "87500",
+      FLUSH_STATE: "marked",
+      TTFT_FOLLOWER: "worker",
+    },
+  ],
   "size-worker": ["probe", "threshold", workerFixture],
   "size-pro": ["probe", "threshold", proFixture],
   "size-recall": [

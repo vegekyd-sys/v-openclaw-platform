@@ -521,6 +521,72 @@ test("paired instruction and parameter hashes ignore only test paths and timesta
   assert.throws(() => policyHash({ messages: [{ role: "user", content: "ignored" }] }, first));
 });
 
+test("scoped hashes keep clocks, nested fields, message linkage, roles, and non-path IDs", () => {
+  const a = "candidate-00000000-0000-0000-0000-000000000001",
+    b = "candidate-00000000-0000-0000-0000-000000000002",
+    m1 = "msg_00112233-4455-6677-8899-aabbccddeeff",
+    m2 = "msg_99990000-4455-6677-8899-aabbccddeeff";
+  const block = (dir, id, extra = {}) => ({
+    type: "message",
+    id,
+    role: "developer",
+    content: [{ text: "/x/" + dir + "/root folder 2027-01-01T00:00:00Z" }],
+    ...extra,
+  });
+  const hash = (r, ...items) => policyHash({ input: items }, r);
+  const first = Object.freeze(block(a, m1));
+  const x = hash(a, first),
+    y = hash(b, block(b, m2));
+  assert.equal(x.messageIds, 1);
+  assert.equal(x.workspaceRefs, 1);
+  assert.equal(x.scoped, y.scoped);
+  assert.notEqual(x.envelope, y.envelope);
+  assert.notEqual(x.normalized, y.normalized);
+  assert.equal(x.envelope, hash(a, block(a, m2)).envelope);
+  assert.equal(first.id, m1);
+  for (const override of [
+    { role: "system" },
+    { id: "item1" },
+    { id: "msg_00112233-4455-6677-8899-aabbccddeefz" },
+    { type: "other" },
+    { content: [{ text: "/x/" + a + "/root folder 2027-01-01T00:00:01Z" }] },
+    { nested: { id: m1 } },
+  ])
+    assert.notEqual(hash(a, block(a, m1, override)).scoped, x.scoped);
+  assert.notEqual(hash(a, first, first).scoped, hash(a, first, block(a, m2)).scoped);
+  assert.notEqual(
+    hash(a, block(a, m1, { nested: { id: m1 } })).scoped,
+    hash(a, block(a, m2, { nested: { id: m2 } })).scoped,
+  );
+  assert.notEqual(
+    hash(a, { ...first, content: a }).scoped,
+    hash(b, { ...first, content: b }).scoped,
+  );
+  assert.equal(hash(a, { role: "system", content: "text" }).messageIds, 0);
+});
+
+test("runtime digest recognizes only this session in the generated system runtime field", () => {
+  const run = "candidate-00000000-0000-0000-0000-000000000001";
+  const a = "00000000-0000-0000-0000-000000000001",
+    b = "00000000-0000-0000-0000-000000000002";
+  const hash = (s, expected = s, line = "Runtime: agent=test", role = "system", host = "here") => {
+    const content = "intent stays\n" + line + " | sessionId=" + s + " | host=" + host;
+    return policyHash({ messages: [{ role, content }] }, run, expected);
+  };
+  assert.notEqual(hash(a).scoped, hash(b).scoped);
+  assert.equal(hash(a).runtimeRefs, 1);
+  assert.equal(hash(a).runtimeScoped, hash(b).runtimeScoped);
+  assert.notEqual(hash(a).runtimeScoped, hash(b, a).runtimeScoped);
+  assert.notEqual(
+    hash(a).runtimeScoped,
+    hash(b, b, undefined, undefined, "elsewhere").runtimeScoped,
+  );
+  assert.equal(hash(a, b).runtimeRefs, 0);
+  assert.equal(hash(a, a, "text Runtime: agent=test").runtimeRefs, 0);
+  assert.equal(hash(a, a, undefined, "developer").runtimeRefs, 0);
+  assert.equal(hash("bad").runtimeRefs, 0);
+});
+
 test("matched quality and two-minute flush tests are private, independent A/B runs", () => {
   for (const name of [
     "size-idle",
@@ -776,5 +842,30 @@ test("Worker ownership trials are private, strict and independent from the other
       assert.equal(b.env.ARM, "worker");
       assert.equal(b.env.TEST_MODEL, suffix === "pro" ? "deepseek-v4-pro" : undefined);
     }
+  }
+});
+
+test("staggered trials cover a short concurrent caller on both the original and a second runtime", () => {
+  for (const route of ["worker", "vds"]) {
+    const a = plan("stagger-" + route, "baseline"),
+      b = plan("stagger-" + route, "candidate");
+    assert.deepEqual(a.env, b.env);
+    assert.deepEqual(a.support, b.support);
+    assert.equal(a.env.ARM, "vds");
+    assert.equal(a.env.TTFT_FOLLOWER, route);
+    assert.equal(a.env.SEED_EVENTS, "87500");
+    assert.equal(a.env.LANES, "2");
+    assert.equal(a.env.COUNT, "9");
+    assert.equal(a.env.COLD_HINT, "1");
+    assert.equal(a.env.TTFT_FIXTURE_MEMORY, "1");
+    assert.equal(a.env.FLUSH_STATE, "marked");
+    assert(
+      !a.files &&
+        !b.env.NATIVE_ROWS &&
+        !b.env.DIRECT &&
+        !b.env.CROSSOVER &&
+        !b.env.TTFT_OWNER_TRIAL,
+    );
+    assert.deepEqual(b.files, plan("size-unmarked").files);
   }
 });

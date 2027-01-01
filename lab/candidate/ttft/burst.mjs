@@ -27,7 +27,22 @@ export async function runBurst({ c, proxy, native, completions, onRequest, choos
       ? { key: S.dmKey(), chat: S.DM_CHAT }
       : { key: S.groupKey(S.ROOMS[n - 1]), chat: S.ROOMS[n - 1] },
   );
-  for (const room of rooms) assert((await c.ensureSession(room.key, {})).ok);
+  const follower = process.env.TTFT_FOLLOWER;
+  if (follower) {
+    assert(["vds", "worker"].includes(follower));
+    assert(!native && !choose && !pair && !proxy.direct && c.fake && c.platformMode === "mock");
+    assert.equal(c.harness, "vds");
+    assert.equal(process.env.FLUSH_STATE, "marked");
+    assert.equal(process.env.TTFT_FIXTURE_MEMORY, "1");
+    assert.equal(process.env.COLD_HINT, "1");
+    assert(rows === 87500 && lanes === 2 && count === 9);
+    rooms[1].follower = follower;
+    await c.botInfo(); // keep the timer in the external test process, independent of Gateway stalls
+  }
+  for (const room of rooms) {
+    const model = room.follower ? S.HARNESS_MODELS[room.follower] : c.model;
+    assert((await c.ensureSession(room.key, { model })).ok);
+  }
   let passed = 0;
   const requested = process.env.TEST_MODEL;
   const sequence = process.env.ORDER === "BAAB" ? "BAABABBA" : "ABBABAAB";
@@ -59,7 +74,8 @@ export async function runBurst({ c, proxy, native, completions, onRequest, choos
     ];
     if (pair) {
       const { pairedTrial } = await import("./paired-inputs.mjs");
-      compare = pairedTrial(c, native, tests, { lanes, rows, emit });
+      const sessionId = native ? undefined : (await c.sessionEntry(rooms[0].key))?.sessionId;
+      compare = pairedTrial(c, native, tests, { lanes, rows, emit, sessionId });
     }
     assert.equal(tests.length, count);
   }
@@ -67,6 +83,7 @@ export async function runBurst({ c, proxy, native, completions, onRequest, choos
   for (let i = 0; i < total; i++) {
     if (i === 1 && rows) {
       for (const [lane, room] of rooms.entries()) {
+        if (room.follower) continue;
         emit({ lane, seed: addHistory(c, room.key, rows) });
         await S.sleep(700);
       }
@@ -106,9 +123,13 @@ export async function runBurst({ c, proxy, native, completions, onRequest, choos
     const refs = await Promise.all(
       cases.map(async (x) => (x.lane === 0 ? undefined : await c.seedMessage(x.chat, "测算"))),
     );
+    // Inbound offset reflects the lower quartile / median of preceding starts.
+    // Do not wait for the first webhook to acknowledge before starting the second.
+    const offset = follower && i > 0 ? [2501, 7420, 7420, 2501, 7420, 2501, 2501, 7420][i - 1] : 0;
     const injections = await Promise.all(
-      cases.map((x, n) =>
-        x.lane === 0
+      cases.map(async (x, n) => {
+        if (x.follower && offset) await S.sleep(offset);
+        return x.lane === 0
           ? c.dm(x.test.text)
           : c.inject({
               chatId: x.chat,
@@ -116,9 +137,17 @@ export async function runBurst({ c, proxy, native, completions, onRequest, choos
               text: x.test.text,
               mentionBot: true,
               messageId: refs[n].messageId,
-            }),
-      ),
+            });
+      }),
     );
+    if (follower && i > 0) {
+      const sentGapMs = injections[1].at - injections[0].at;
+      emit({ stagger: { i, offset, sentGapMs, follower } });
+      assert(
+        Math.abs(sentGapMs - offset) <= 500,
+        "staggered inbound injection missed its schedule",
+      );
+    }
     const get = (tag) => record(c.lines.slice(mark), tag);
     try {
       await S.until(
@@ -172,7 +201,7 @@ export async function runBurst({ c, proxy, native, completions, onRequest, choos
       if (pending)
         assert(pending.tokens > 0 && pending.threshold > pending.tokens && pending.idleMs > 0);
       assert(["marked", "unmarked"].includes(process.env.FLUSH_STATE));
-      assert.equal(lanes, 1);
+      assert.equal(lanes, follower ? 2 : 1);
       assert.equal(
         sizeDeferred,
         cycle
@@ -230,14 +259,16 @@ export async function runBurst({ c, proxy, native, completions, onRequest, choos
         !native ||
         (x.batch.length > 0 &&
           x.batch.every((call) => call.completeArchive === true && call.input > native.rows * 15));
+      const expectedHarness = x.follower ?? process.env.ARM;
+      const expectedModel = x.follower ? S.HARNESS_MODELS[x.follower] : c.model;
       const good =
         archiveOk &&
         Boolean(match) &&
         proof.right &&
         proof.toolOk &&
         sourceOk &&
-        r.model === c.model.split("/")[1] &&
-        r.agentRuntime === (process.env.ARM === "worker" ? "vlab-worker" : "codex") &&
+        r.model === expectedModel.split("/")[1] &&
+        r.agentRuntime === (expectedHarness === "worker" ? "vlab-worker" : "codex") &&
         Number.isFinite(r.receivedAtMs) &&
         r.firstAnswerTokenAtMs >= r.receivedAtMs;
       // An answer visible in another session counts as failure even if the intended answer is correct.
