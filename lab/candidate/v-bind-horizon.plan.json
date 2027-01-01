@@ -1,0 +1,12 @@
+{
+  "support": [
+    "scripts/v-storage/flow.py", "scripts/v-storage/archive.py",
+    "scripts/v-storage/bind_move.py", "scripts/v-storage/cos.py",
+    "scripts/v-storage/policy.json", "tests/v-storage-flow.test.py",
+    "tests/v-storage-archive.test.py", "tests/v-bind-move.test.py"
+  ],
+  "command": ["sh", "-ec", "python3 -B tests/v-storage-flow.test.py && python3 -B tests/v-storage-archive.test.py BindMonths && python3 -B tests/v-bind-move.test.py"],
+  "user": "lab-db91-parity",
+  "databases": [],
+  "timeoutSeconds": 90
+}

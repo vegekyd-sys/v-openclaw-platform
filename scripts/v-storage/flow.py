@@ -11,7 +11,7 @@ categories, bytes moved between tiers and deleted (from the movers' receipts),
 and the monthly cost. It alerts only when something is wrong:
 
   * T0 will be full within `t0_full_days` at the 7-day rate
-  * T1 will hit the autogrow cap within `t1_cap_days`
+  * T1 will run out of usable space at the autogrow cap within `t1_cap_days`
   * a mover that is supposed to run (policy `movers`) has not succeeded for
     `mover_stale_hours`, or a category that should drain keeps growing on T0
   * projected monthly storage cost exceeds `budget_cny`
@@ -99,7 +99,9 @@ DEFAULTS = {
 def load_policy():
     p = json.loads(json.dumps(DEFAULTS))
     if POLICY_PATH.exists():
-        p.update(json.loads(POLICY_PATH.read_text()).get("flow", {}))
+        config = json.loads(POLICY_PATH.read_text())
+        p.update(config.get("flow", {}))
+        p["archive"] = config.get("archive", {})
     return p
 
 
@@ -253,10 +255,13 @@ def measure(now, policy=None):
     cos = json.loads(COS_USAGE.read_text()) if COS_USAGE.exists() else None
     try:
         binds = t1_binds(Path(MOUNTINFO).read_text()) if t1 else []
+        unavailable = False
     except OSError:
         binds = []
+        unavailable = True
     tiers = {c: tier_of_path(CAT_PATHS[c], binds) for c in cats if c in CAT_PATHS}
     return {"at": int(now), "day": datetime.datetime.fromtimestamp(now, TZ).strftime("%Y-%m-%d"),
+            "mountInfoUnavailable": unavailable,
             "t0": t0, "t1": t1, "t2": cos, "cats": cats, "inventoryAt": inv_at,
             "catTier": {c: t for c, t in tiers.items() if t},
             "binds": measure_binds(binds, inv_paths, set(policy.get("bind_du_skip", [])))}
@@ -299,10 +304,24 @@ def problems(rec, history, autogrow, policy, now, cost, mover_status):
                         % (t0_rate / GB, days, rec["t0"]["free"] / GB, growers or "无记录")))
     if rec.get("t1") and autogrow and autogrow.get("capGiB"):
         t1_rate = rate_per_day(hist, now, lambda r: (r.get("t1") or {}).get("used"))
-        room = autogrow["capGiB"] * GIB - rec["t1"]["used"]
+        # Device capacity includes filesystem metadata and reserved blocks. Once at
+        # cap, only f_bavail is usable. Below cap, extra capacity is an upper bound.
+        cap = autogrow["capGiB"]
+        size = autogrow.get("sizeGiB")
+        room = rec["t1"]["free"]
+        fresh = 0 <= now - autogrow.get("at", 0) <= 1800
+        if (fresh and size and size < cap and autogrow.get("action") == "ok"
+                and not (autogrow.get("paused") or autogrow.get("error") or autogrow.get("failures"))):
+            room += (cap - size) * GIB
         if t1_rate and t1_rate > 0 and room / t1_rate < policy["t1_cap_days"]:
-            out.append(("t1-cap", "数据盘按每天 +%.1f GB，%.0f 天后到自动扩容上限 %d GiB。冷数据没有及时归档，或者需要调高上限。"
-                        % (t1_rate / GB, room / t1_rate, autogrow["capGiB"])))
+            if fresh and size and size >= cap:
+                status = "已到自动扩容上限 %d GiB" % cap
+            elif size and room > rec["t1"]["free"]:
+                status = "即使扩到上限 %d GiB" % cap
+            else:
+                status = "只计当前可用量"
+            out.append(("t1-cap", "数据盘可用 %.1f GiB，%s，按近 7 天每天 +%.1f GiB 估算，约 %.1f 天后写满。"
+                        % (rec["t1"]["free"] / GIB, status, t1_rate / GIB, max(0, room) / t1_rate)))
     if autogrow is None or now - autogrow.get("at", 0) > 1800:
         out.append(("autogrow-silent", "自动扩容 30 分钟没有上报状态（v-disk-autogrow.timer）。"))
     elif autogrow.get("error") or autogrow.get("paused"):
@@ -338,6 +357,63 @@ def top_growers(history, now, days=7, n=3, tier=None):
     return "、".join("%s +%.1f GB/天" % (c, r / GB) for r, c in sorted(rates, reverse=True)[:n])
 
 
+def bind_outlook(hist, policy, now):
+    """Estimate the pending Codex move from daily observations, without walking sessions.
+    Never credit a prospective move or assume a paid expansion. Use the oldest
+    outstanding month first; previous moves and nested mounts invalidate the estimate.
+    """
+    config = policy.get("archive", {})
+    root = str(CAT_PATHS["codex-rollout-yesterday"])
+    cat = next((c for c in config.get("categories", []) if c.get("root") == root
+                and c.get("action") == "bind-t1" and c.get("group") == "month-dir"), None)
+    rec = hist[-1]
+    if not cat or not rec.get("t1") or rec.get("mountInfoUnavailable"):
+        return []
+
+    # One observation per CST day even when the job was retried. Late writes,
+    # missing observations and sparse files make this an estimate, not a manifest.
+    months = {}
+    for r in hist:
+        size = r.get("cats", {}).get("codex-rollout-yesterday")
+        if size is not None and 0 <= now - r["at"] <= 62 * DAY:
+            day = datetime.datetime.fromtimestamp(r["at"] - DAY, TZ).date()
+            months.setdefault(day.strftime("%Y-%m"), {})[day] = size
+    mounts = [b["path"] for b in rec.get("binds", [])]
+    for month, daily in sorted(months.items()):
+        path = root + "/" + month.replace("-", "/")
+        if any(path == p or path.startswith(p + "/") for p in mounts):
+            continue
+        if any(p.startswith(path + "/") for p in mounts):
+            return ["Codex %s 月目录内已有挂载，整月迁移会被拒绝。请先核查挂载。" % month]
+        total = sum(daily.values())
+        if not total or total < cat.get("min_bytes", 0):
+            continue
+        import archive
+        eligible = archive.month_end(month) + cat.get("min_age_days", 0) * DAY
+        wait = max(0, eligible - now) / DAY
+        cool = config.get("cool_hours", archive.DEFAULTS["cool_hours"])
+        # Same 2x gate as bind_move.cmd_plan. The source remains on T0 until
+        # a subsequent successful purge, at least cool_hours after cutover.
+        need = 2 * total
+        start = datetime.datetime.fromtimestamp(eligible, TZ).strftime("%Y-%m-%d")
+        lines = ["Codex %s（%d 天历史样本合计 %.1f GiB，非实时盘点）%s 起才允许整月迁移。"
+                 "切换不腾空间，还须冷却至少 %g 小时并通过后续复验，进程占用会推迟迁移。"
+                 % (month, len(daily), total / GIB, start, cool)]
+        for tier, days, target, label in (
+                ("t0", wait + cool / 24, 0, "系统盘至最早冷却结束时"),
+                ("t1", wait, need, "数据盘在迁移前需预留约 %.1f GiB（两倍空间）" % (need / GIB))):
+            rate = rate_per_day(hist, now, lambda r: (r.get(tier) or {}).get("used"),
+                                days=1 if tier == "t0" else 7)
+            free = rec[tier]["free"]
+            deficit = target + days * max(0, rate or 0) - free
+            if deficit > 0:
+                basis = "近 1 天" if tier == "t0" else "近 7 天"
+                estimate = "按%s日增 %.1f GiB" % (basis, rate / GIB) if rate and rate > 0 else "按当前余量"
+                lines.append("  %s，%s，估计还缺 %.1f GiB。" % (label, estimate, deficit / GIB))
+        return lines
+    return []
+
+
 def summary(rec, history, autogrow, cost, policy, now):
     hist = history + [rec]
     week = receipts_since(now - 7 * DAY)
@@ -360,6 +436,11 @@ def summary(rec, history, autogrow, cost, policy, now):
                                                if k in policy["cos_price"]))
     else:
         lines.append("冷 T2 COS：未启用")
+    try:
+        lines += bind_outlook(hist, policy, now)
+    except (ImportError, AttributeError, KeyError, TypeError, ValueError, OverflowError, OSError) as exc:
+        # A missing archive module or invalid policy must not suppress disk alerts.
+        lines.append("Codex 整月迁移估算不可用（%s），请检查归档模块与策略。" % type(exc).__name__)
     lines += by_disk_lines(rec)
     if week:
         lines.append("近 7 天流转：" + "，".join("%s %s GB" % (k, gb(v)) for k, v in sorted(week.items())))

@@ -439,6 +439,21 @@ class BindMonths(Base):
         self.run_at(jan4)
         self.assertEqual([c[1] for c in self.fake.calls if c[0] == "copy"], ["codex-sessions-2026-12"])
 
+    def test_next_nightly_pass_can_be_too_early_after_a_long_copy(self):
+        self.mounted.update(str(self.root / m) for m in ("2026/06", "2026/11"))
+        start = A.datetime.datetime(2027, 1, 4, 2, 18, tzinfo=A.TZ).timestamp()
+        # The clock starts at cutover, not at the beginning of the timer's run.
+        with mock.patch.object(time, "time", return_value=start + 8 * 60):
+            r = self.run_at(start)
+        self.assertEqual(len(r["moved"]), 1)
+        self.assertFalse(r["deleted"])
+        self.mounted.add(str(self.root / "2026/12"))
+        for days, expected in [(1, 0), (2, 1)]:
+            tick = start + days * DAY - 5 * 60
+            with mock.patch.object(time, "time", return_value=tick):
+                r = self.run_at(tick)
+            self.assertEqual(len(r["deleted"]), expected)
+
     def test_cutover_reuses_the_archive_lock_and_records_the_category(self):
         self.run_at(self.jan2)
         self.assertIn(("cutover", "codex-sessions-2026-11", False), self.fake.calls)
