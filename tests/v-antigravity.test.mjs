@@ -139,7 +139,7 @@ function setup(t, { config: extra = {}, deps: extraDeps = {} } = {}) {
   const read = (f) => (fs.existsSync(f) ? fs.readFileSync(f, 'utf8').trim().split('\n').filter(Boolean).map((l) => JSON.parse(l)) : []);
   const logs = () => read(log);
   const rpcs = () => read(`${log}.rpc`);
-  return { dir, ctx, run, logs, rpcs, capability, handles };
+  return { dir, ctx, run, execute, logs, rpcs, capability, handles };
 }
 
 // What OpenClaw's Claude stream-json parser reads from the yielded records.
@@ -390,6 +390,10 @@ test('agy text before a tool call becomes commentary and the reply is the text a
   const tr = createClaudeStreamTranslator();
   const records = [...tr.init('c'), ...TOOL_TURN.flatMap((e) => tr.translate(e)), ...tr.finish({ stopReason: 'end_turn', usage: { inputTokens: 7, outputTokens: 3, thoughtTokens: 2 } })];
   assert(records.every((r) => typeof r.type === 'string'));
+  const drafts = records.filter((r) => r.event?.delta?.openclawPreview);
+  assert.deepEqual(drafts.map((r) => r.event.delta.text),
+    TOOL_TURN.filter((e) => e.sessionUpdate === 'agent_message_chunk').map((e) => e.content.text));
+  assert(drafts.every((r) => r.event.delta.type === 'text_delta'));
   const c = classify(records);
   assert.deepEqual(c.commentary, ['I will run `hostname` first, then `date`.', 'I will now run `date`.'], 'the card shows the process');
   assert.deepEqual(c.tools, [['run_command', { CommandLine: 'hostname' }], ['run_command', { CommandLine: 'date' }]]);
@@ -565,10 +569,15 @@ test('a steer behind a hung background command still reaches the model, and its 
 
 test('a steer the model never got to before the runtime ended the turn is named in the reply', async (t) => {
   const s = setup(t, bgConfig({ settleMs: 300, waitMs: 60_000 }));
-  const pending = s.run(s.ctx({ prompt: 'BGDEAF deploy' }));
-  await new Promise((r) => setTimeout(r, 400));
-  await s.handles.get('k').queueMessage('STEER make it blue');
-  const records = await pending;
+  const records = [];
+  // A busy host can still be starting the child after 400 ms. Queue only
+  // after the last answer chunk, so it cannot acknowledge the new input.
+  for await (const r of s.execute(s.ctx({ prompt: 'BGDEAF deploy' }))) {
+    records.push(r);
+    if (view([r]).text[0] === 'ANS<BGDEAF deploy>') {
+      await s.handles.get('k').queueMessage('STEER make it blue');
+    }
+  }
   const [reply] = view(records).results;
   assert.match(reply, /^ANS<BGDEAF deploy>\n\n（这一轮结束时，后台命令 `node qc_render\.mjs`[^\n]*\n（你在这一轮进行中发的 「STEER make it blue」还没来得及处理，请再发一次。）$/u);
   await s.handles.get('k').waitForExit();

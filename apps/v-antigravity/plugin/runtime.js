@@ -538,7 +538,9 @@ export function createClaudeStreamTranslator({ now = Date.now } = {}) {
           return out;
         }
         if (s.textIndex === null) out.push(...openText());
-        out.push(evt({ type: 'content_block_delta', index: s.textIndex, delta: { type: 'text_delta', text } }));
+        // Only public ACP messages can be shown as replaceable drafts while
+        // waiting for the next tool/answer boundary. Do not classify them here.
+        out.push(evt({ type: 'content_block_delta', index: s.textIndex, delta: { type: 'text_delta', text, openclawPreview: true } }));
         s.segment += text;
         if (text.trim()) s.textInResponse = true;
         return out;
