@@ -4,6 +4,7 @@ import { readFileSync } from "node:fs";
 import { fileURLToPath } from "node:url";
 import { artifact, patches, sha } from "./build.mjs";
 import { buildThreshold } from "./threshold.mjs";
+import { buildOwner } from "./worker-ownership.mjs";
 
 const single = { SCENARIO: "burst", COUNT: "17", LANES: "1", CROSSOVER: "1" };
 const measuredMemory = {
@@ -178,6 +179,20 @@ for (const dataset of ["one", "two"]) {
     presets["size-pair-" + dataset + suffix] = [suite, kind, { ...env, TTFT_PAIR: dataset }];
   }
 }
+// Isolate the Worker ownership fix. The old controls remain runnable on their own.
+for (const suffix of ["worker", "pro"]) {
+  for (const type of ["", "-recall", "-pair-one", "-pair-two"]) {
+    const [suite, kind, env] = presets["size" + type + "-" + suffix];
+    presets["owner" + type + "-" + suffix] = [suite, kind, { ...env, TTFT_OWNER_TRIAL: "1" }];
+  }
+  const [suite, kind, env] = presets["owner-" + suffix];
+  presets["owner-marked-" + suffix] = [suite, kind, { ...env, FLUSH_STATE: "marked" }];
+  presets["owner-idle-" + suffix] = [
+    suite,
+    kind,
+    { ...env, TTFT_IDLE: "1", COUNT: "6", COLD_HINT: "0" },
+  ];
+}
 export function plan(name, side, order) {
   assert(Object.hasOwn(presets, name), "Choose one of " + Object.keys(presets).join(", "));
   const [suite, kind, env] = presets[name];
@@ -212,6 +227,10 @@ export function plan(name, side, order) {
         assert(!env.FLUSH_STATE && env.SEED_EVENTS === "0" && env.COLD_HINT === "0");
       else assert(["marked", "unmarked"].includes(config.env.FLUSH_STATE));
       config.support.push("lab/candidate/ttft/fixture-memory.mjs");
+      if (env.TTFT_OWNER_TRIAL) {
+        assert(config.env.ARM === "worker" && env.SEED_EVENTS === "24000" && !env.CROSSOVER);
+        config.support.push("lab/candidate/ttft/worker-cycle.mjs");
+      }
       if (env.TTFT_IDLE) config.support.push("lab/candidate/ttft/idle.mjs");
       if (env.TTFT_PAIR) config.support.push("lab/candidate/ttft/paired-inputs.mjs");
     }
@@ -231,11 +250,13 @@ export function plan(name, side, order) {
     }
     if (config.env.FLUSH_FIXTURE || config.env.VERIFY_THRESHOLD) assert.equal(side, "candidate");
     if (side === "candidate") {
-      config.files = buildThreshold().map(({ source, target, before }) => ({
-        source,
-        target,
-        before,
-      }));
+      config.files = (env.TTFT_OWNER_TRIAL ? buildOwner() : buildThreshold()).map(
+        ({ source, target, before }) => ({
+          source,
+          target,
+          before,
+        }),
+      );
     }
   } else if (side === "candidate") {
     config.files = patches.map((spec) => {

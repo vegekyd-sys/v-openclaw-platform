@@ -32,11 +32,15 @@ export async function runBurst({ c, proxy, native, completions, onRequest, choos
   const requested = process.env.TEST_MODEL;
   const sequence = process.env.ORDER === "BAAB" ? "BAABABBA" : "ABBABAAB";
   const suite = process.env.TTFT_REGRESSION === "1";
-  let tests, idle, compare;
+  let tests, idle, compare, cycle;
+  if (process.env.TTFT_OWNER_TRIAL === "1") {
+    const { workerCycle } = await import("./worker-cycle.mjs");
+    cycle = workerCycle({ c, emit, lanes, rows, count });
+  }
   if (process.env.TTFT_IDLE === "1") {
     assert(!native && !choose && !suite && !pair);
     const { idleCheck } = await import("./idle.mjs");
-    idle = idleCheck({ c, proxy, emit, record, count, lanes, rows });
+    idle = idleCheck({ c, proxy, emit, record, count, lanes, rows, cycle });
     tests = idle.tests;
   }
   if (suite) {
@@ -171,7 +175,11 @@ export async function runBurst({ c, proxy, native, completions, onRequest, choos
       assert.equal(lanes, 1);
       assert.equal(
         sizeDeferred,
-        process.env.FLUSH_STATE === "unmarked" && !(idle && i === 2) ? 1 : 0,
+        cycle
+          ? cycle.deferred(i)
+          : process.env.FLUSH_STATE === "unmarked" && !(idle && i === 2)
+            ? 1
+            : 0,
         "verify the byte-triggered deferral on every measured turn",
       );
     }
@@ -265,6 +273,7 @@ export async function runBurst({ c, proxy, native, completions, onRequest, choos
       "cannot assign every upstream request to a unique question",
     );
     await S.sleep(600);
+    cycle?.inspect(i);
     await idle?.inspect(i);
   }
   emit({ passed, total: lanes * total });

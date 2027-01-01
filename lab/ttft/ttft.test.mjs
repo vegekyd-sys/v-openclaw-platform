@@ -1,3 +1,9 @@
+import {
+  buildOwner,
+  vGatewayMemoryOwner,
+  vForwardMemoryOwner,
+  vWorkerFlushOptions,
+} from "./worker-ownership.mjs";
 import test from "node:test";
 import assert from "node:assert/strict";
 import { existsSync, readFileSync, mkdtempSync, mkdirSync, rmSync } from "node:fs";
@@ -198,7 +204,15 @@ test("all plans declare their local files and preserve the private delivery boun
     else
       assert.deepEqual(
         p.files.map((f) => f.before),
-        (kind === "threshold" ? thresholdPatches : patches).map((x) => x.before),
+        [
+          ...(kind === "threshold" ? thresholdPatches : patches).map((x) => x.before),
+          ...(name.startsWith("owner-")
+            ? [
+                "a7811ac05c817e98de881195e18407af3e485b2b8b242ed3465064ba72c680d1",
+                "02457ef22d9849a619797390733b8c8a015bc2c52045251eb442636603013bf3",
+              ]
+            : []),
+        ],
       );
     if (kind === "separate") assert(!plan(name, "baseline").files?.length);
   }
@@ -554,4 +568,213 @@ test("Gemini cold runs keep the same model and enable real memory checks in sepa
   assert(!a.env.CROSSOVER && !a.databases?.length && !a.files);
   assert.equal(b.files.length, 4);
   assert(a.support.includes("lab/candidate/ttft/fixture-memory.mjs"));
+});
+
+function ownershipFixture() {
+  const params = { sessionId: "s", sessionKey: "k", agentId: "agent", trigger: "user", runId: "r" };
+  const state = {
+    sessionEntry: { sessionId: "s", compactionCount: 2 },
+    tokenTriggered: false,
+    flushThreshold: 200000,
+    forceFlushTranscriptBytes: 2000000,
+    tokenCount: 149999,
+  };
+  const op = { abortSignal: { aborted: false }, sessionId: "s" };
+  const job = {
+    key: "k",
+    state: "waiting-reply",
+    ctx: {
+      sessionKey: "k",
+      replyOperation: op,
+      flushState: state,
+      followupRun: { run: { sessionId: "s", agentId: "agent" } },
+    },
+  };
+  const owner = vGatewayMemoryOwner(params, job, op, "r");
+  const opts = { ...params, vGatewayMemoryOwner: owner, abortSignal: { aborted: false } };
+  const bridge = {
+    assertPrepared(id) {
+      assert.equal(id, "r");
+    },
+  };
+  return { params, state, op, job, owner, opts, bridge };
+}
+
+test("Gateway stamps a deferred user turn only for a matching live reply operation and run", () => {
+  const { params, job, op, owner } = ownershipFixture();
+  assert.deepEqual(owner, { ...params, cycle: 2, threshold: 200000, byteLimit: 2000000 });
+  const check = (p = params, j = job, o = op, r = "r") => vGatewayMemoryOwner(p, j, o, r);
+  for (const patch of [
+    { sessionKey: "other" },
+    { sessionId: "new" },
+    { agentId: "another" },
+    { runId: "other" },
+    { trigger: "heartbeat" },
+    { trigger: "memory" },
+    { abortSignal: { aborted: true } },
+  ])
+    assert.equal(check({ ...params, ...patch }), undefined);
+  for (const replacement of [
+    null,
+    { ...job, state: "running" },
+    { ...job, key: "other" },
+    { ...job, ctx: null },
+    { ...job, ctx: { ...job.ctx, isHeartbeat: true } },
+  ])
+    assert.equal(check(params, replacement), undefined);
+  assert.equal(check(params, job, { ...op }), undefined);
+  assert.equal(check(params, job, op, "previous"), undefined);
+  op.sessionId = "changed";
+  assert.equal(check(), undefined);
+  op.sessionId = "s";
+  op.abortSignal.aborted = true;
+  assert.equal(check(), undefined);
+  op.abortSignal.aborted = false;
+  op.result = { kind: "aborted" };
+  assert.equal(check(), undefined);
+  delete op.result;
+  job.ctx.flushState.tokenTriggered = true;
+  assert.equal(check(), undefined);
+  job.ctx.flushState.tokenTriggered = false;
+  job.ctx.flushState.forceFlushTranscriptBytes = NaN;
+  assert.equal(check(), undefined);
+});
+
+test("An idle memory run needs the actual active job and registered deferred run", () => {
+  const { params, job, owner } = ownershipFixture();
+  const memory = { ...params, trigger: "memory", runId: "flush" };
+  const check = (pending) => vGatewayMemoryOwner(memory, job, undefined, undefined, pending);
+  const pending = { sessionKey: "k" };
+  assert.equal(check(pending), undefined);
+  job.state = "running";
+  assert.equal(check(pending), undefined);
+  job.controller = new AbortController();
+  assert.equal(check(), undefined);
+  assert.equal(check({ sessionKey: "alien" }), undefined);
+  assert.deepEqual(check(pending), { ...owner, trigger: "memory", runId: "flush" });
+  job.controller.abort();
+  assert.equal(check(pending), undefined);
+});
+
+test("Harness does not accept a caller-provided memory owner or widen its forwarding allowlist", async () => {
+  const { params, owner } = ownershipFixture();
+  const input = { ...params, vGatewayMemoryOwner: { runId: "forged" } };
+  assert.deepEqual(vForwardMemoryOwner(input), {});
+  assert.deepEqual(vForwardMemoryOwner(input, { v: 2, ownerForWorker: () => owner }), {});
+  assert.deepEqual(
+    vForwardMemoryOwner(input, {
+      v: 1,
+      ownerForWorker() {
+        throw Error("bad");
+      },
+    }),
+    {},
+  );
+  assert.deepEqual(vForwardMemoryOwner(input, { v: 1, ownerForWorker: () => owner }), {
+    vGatewayMemoryOwner: owner,
+  });
+  const file = buildOwner().find((x) => x.target.endsWith("/harness-event-contract.mjs"));
+  const { buildForwardedHarnessOptions } = await import(
+    new URL("../../" + file.source, import.meta.url)
+  );
+  const base = await import("../release-files/model-switch-thinking/harness-event-contract.mjs");
+  assert.deepEqual(buildForwardedHarnessOptions(input), base.buildForwardedHarnessOptions(input));
+  assert(!("vGatewayMemoryOwner" in buildForwardedHarnessOptions(input)));
+});
+
+test("Worker makes no change without a live native admission matching the active session, agent and cycle", () => {
+  const { opts, bridge, state } = ownershipFixture();
+  const run = (o = opts, e = state.sessionEntry, k = "k", a = "agent", h = false, b = bridge) =>
+    vWorkerFlushOptions(o, e, k, a, h, b);
+  for (const patch of [
+    { sessionKey: "other" },
+    { sessionId: "another" },
+    { agentId: "other" },
+    { runId: "x" },
+    { trigger: "memory" },
+    { vGatewayMemoryOwner: undefined },
+    { abortSignal: { aborted: true } },
+  ])
+    assert.deepEqual(run({ ...opts, ...patch }), {});
+  for (const entry of [
+    null,
+    { ...state.sessionEntry, compactionCount: 3 },
+    { ...state.sessionEntry, sessionId: "other" },
+  ])
+    assert.deepEqual(run(opts, entry), {});
+  assert.deepEqual(run(opts, undefined, "other"), {});
+  assert.deepEqual(run(opts, undefined, "k", "other"), {});
+  assert.deepEqual(run(opts, undefined, "k", "agent", true), {});
+  assert.deepEqual(run(opts, undefined, "k", "agent", false, null), {});
+  bridge.assertPrepared = () => {
+    throw Error("not active");
+  };
+  assert.deepEqual(run(), {});
+});
+
+test("Worker coalesces only an unchanged housekeeping decision and checks admission again after the read", () => {
+  const { opts, bridge, state } = ownershipFixture();
+  const hook = vWorkerFlushOptions(opts, state.sessionEntry, "k", "agent", false, bridge);
+  assert.equal(hook.deferPreReplyFlushNeedsByteCount, false);
+  assert.equal(hook.deferPreReplyFlush(state), true);
+  assert.equal(hook.deferPreReplyFlush({ ...state, tokenCount: 150000 }), true);
+  for (const patch of [
+    { sessionEntry: null },
+    { sessionEntry: { sessionId: "s", compactionCount: 3 } },
+    { sessionEntry: { sessionId: "other", compactionCount: 2 } },
+    { tokenTriggered: true },
+    { tokenTriggered: undefined },
+    { forceFlushTranscriptBytes: 100 },
+    { flushThreshold: 210000 },
+    { tokenCount: 0 },
+    { tokenCount: NaN },
+    { tokenCount: 150001 },
+  ])
+    assert.equal(hook.deferPreReplyFlush({ ...state, ...patch }), false);
+  const small = vWorkerFlushOptions(
+    { ...opts, vGatewayMemoryOwner: { ...opts.vGatewayMemoryOwner, threshold: 100000 } },
+    state.sessionEntry,
+    "k",
+    "agent",
+    false,
+    bridge,
+  );
+  for (const [n, want] of [
+    [67232, true],
+    [67233, false],
+  ])
+    assert.equal(
+      small.deferPreReplyFlush({ ...state, flushThreshold: 100000, tokenCount: n }),
+      want,
+    );
+  opts.abortSignal.aborted = true;
+  assert.equal(hook.deferPreReplyFlush(state), false);
+  opts.abortSignal.aborted = false;
+  bridge.assertPrepared = () => {
+    throw Error("retired");
+  };
+  assert.equal(hook.deferPreReplyFlush(state), false);
+});
+
+test("Worker ownership trials are private, strict and independent from the other builds", () => {
+  for (const suffix of ["worker", "pro"]) {
+    for (const kind of ["", "-marked", "-recall", "-pair-one", "-pair-two", "-idle"]) {
+      const name = "owner" + kind + "-" + suffix;
+      const a = plan(name, "baseline"),
+        b = plan(name, "candidate");
+      assert.deepEqual(a.env, b.env);
+      assert.deepEqual(a.support, b.support);
+      assert(!a.files && b.files.length === 6);
+      assert.deepEqual(b.files.slice(0, 3), plan("size-" + suffix).files.slice(0, 3));
+      assert(b.support.includes("lab/candidate/ttft/worker-cycle.mjs"));
+      assert(b.files.every((f) => !f.target.includes("native-attempt-bridge")));
+      assert.equal(b.env.ISC_FEISHU_MODE, "mock");
+      assert.equal(b.env.COUNT, kind === "-idle" ? "6" : "9");
+      assert.equal(b.env.FLUSH_STATE, kind === "-marked" ? "marked" : "unmarked");
+      assert.equal(b.env.TTFT_FIXTURE_MEMORY, "1");
+      assert.equal(b.env.TTFT_OWNER_TRIAL, "1");
+      assert.equal(b.env.ARM, "worker");
+      assert.equal(b.env.TEST_MODEL, suffix === "pro" ? "deepseek-v4-pro" : undefined);
+    }
+  }
 });
