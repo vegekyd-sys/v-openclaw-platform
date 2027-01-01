@@ -178,3 +178,24 @@ export function qualityTurns(workspace, arm, pair) {
     },
   ];
 }
+
+// Worker may append a second user-role block after the actual message. Accept only
+// one complete synthetic question in user content, never a tool/schema/assistant echo.
+export function questionLane(messages, questions) {
+  const match = new Set();
+  for (const message of messages) {
+    if (message?.role !== "user") continue;
+    const text =
+      typeof message.content === "string"
+        ? message.content
+        : Array.isArray(message.content)
+          ? message.content
+              .map((x) => (typeof x === "string" ? x : typeof x?.text === "string" ? x.text : ""))
+              .join("")
+          : "";
+    questions.forEach((question, i) => {
+      if (question && text.includes(question)) match.add(i);
+    });
+  }
+  return match.size === 1 ? [...match][0] : undefined;
+}

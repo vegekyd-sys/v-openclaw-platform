@@ -94,7 +94,10 @@ export async function observeDeepSeek({ onRequest, onText } = {}) {
     req.on("data", (c) => chunks.push(c));
     req.on("end", () => {
       try {
-        const body = JSON.parse(Buffer.concat(chunks));
+        const raw = Buffer.concat(chunks);
+        const body = JSON.parse(raw);
+        if (process.env.TTFT_VERIFY_INPUT === "1")
+          timing.originalDigest = createHash("sha256").update(raw).digest("hex");
         Object.assign(timing, describe(body));
         onRequest?.(body, timing);
       } catch {

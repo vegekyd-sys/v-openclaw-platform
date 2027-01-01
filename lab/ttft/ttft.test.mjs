@@ -9,7 +9,7 @@ import assert from "node:assert/strict";
 import { existsSync, readFileSync, mkdtempSync, mkdirSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { matchedInputs, policyHash } from "../candidate/ttft/paired-inputs.mjs";
+import { matchedInputs, policyHash, historyCheck } from "../candidate/ttft/paired-inputs.mjs";
 import { applyPatch, artifact, patches, sha } from "./build.mjs";
 import { memory, thresholdMemory, run, compareRoutes } from "./preflight.mjs";
 import { thresholdPatches } from "./threshold.mjs";
@@ -21,6 +21,7 @@ import { evictSyntheticPages } from "../candidate/ttft/cold.mjs";
 import { installNativeHistory } from "../candidate/ttft/native-history.mjs";
 import {
   displayParts,
+  questionLane,
   matchedCard,
   checkHistory,
   qualityTurns,
@@ -868,4 +869,74 @@ test("staggered trials cover a short concurrent caller on both the original and 
     );
     assert.deepEqual(b.files, plan("size-unmarked").files);
   }
+});
+
+test("history observation checks original user and tool roles, in order, without exporting their text", () => {
+  const pair = { code: "FRESH-BATCH", secret: "TICKET-VALUE" };
+  const tests = [
+    {},
+    { text: "remember " + pair.code },
+    { text: 'read "the record"' },
+    { text: "last task" },
+  ];
+  const input = [
+    { role: "user", content: [{ text: tests[1].text }] },
+    { role: "user", content: JSON.stringify(tests[2].text) },
+    { type: "function_call_output", output: [{ text: pair.secret }] },
+    { role: "user", content: tests[3].text },
+  ];
+  const record = historyCheck({ input }, tests, pair, 8);
+  assert.deepEqual(record, {
+    expected: 3,
+    covered: 3,
+    ordered: true,
+    mask: "111",
+    codeInUser: true,
+    codeInTool: true,
+  });
+  assert.equal(historyCheck({ input }, tests, pair, 2).expected, 2);
+  assert.equal(historyCheck({ input: input.toReversed() }, tests, pair, 3).ordered, false);
+  const counterfeit = input.map((x) => ({ ...x, role: "assistant", type: "message" }));
+  const absent = historyCheck({ input: counterfeit }, tests, pair, 3);
+  assert.equal(absent.covered, 0);
+  assert.equal(absent.codeInUser, false);
+  assert.equal(absent.codeInTool, false);
+  assert.equal(absent.ordered, false);
+  assert.equal(historyCheck({ input: [input[0], input[3]] }, tests, pair, 3).mask, "101");
+  assert(
+    !JSON.stringify(record).includes(pair.code) && !JSON.stringify(record).includes(pair.secret),
+  );
+});
+test("same-input readback checks are opt-in and only run after the private VDS suite", () => {
+  for (const sample of ["one", "two"]) {
+    for (const side of ["baseline", "candidate"]) {
+      const p = plan("recall-check-" + sample, side);
+      assert.equal(p.env.TTFT_VERIFY_INPUT, "1");
+      assert.equal(p.env.TTFT_PAIR, sample);
+      assert.equal(p.env.ARM, "vds");
+      assert.equal(p.env.TTFT_REGRESSION, "1");
+      assert.equal(p.env.ISC_FEISHU_MODE, "mock");
+      assert(p.support.includes("lab/candidate/ttft/control.mjs"));
+      assert(p.support.includes("lab/candidate/ttft/paired-inputs.mjs"));
+      assert(!plan("size-pair-" + sample, side).env.TTFT_VERIFY_INPUT);
+    }
+  }
+});
+
+test("the unique user question can precede later user context, but not come from a tool, reply or metadata", () => {
+  const questions = ["first turn", "second turn"];
+  const lane = (...items) => questionLane(items, questions);
+  const user = (content) => ({ role: "user", content });
+  const one = user("prefix first turn"),
+    two = user([{ type: "input_text", text: "second turn" }]);
+  const extra = user([{ type: "text", text: "extra context" }]);
+  assert.equal(lane(one, extra), 0);
+  assert.equal(lane(extra, two, extra), 1);
+  assert.equal(lane(user([{ text: "sec" }, { text: "ond turn" }])), 1);
+  assert.equal(lane(one, two), undefined);
+  for (const role of ["system", "assistant", "tool", "developer"])
+    assert.equal(lane({ role, content: "second turn" }, extra), undefined);
+  assert.equal(lane({ ...extra, note: "first turn" }), undefined);
+  assert.equal(lane(user("first"), user(" turn")), undefined);
+  assert.equal(lane(user("first turn / second turn")), undefined);
 });

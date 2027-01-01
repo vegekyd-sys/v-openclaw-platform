@@ -114,9 +114,113 @@ export function pairedTrial(c, native, tests, params) {
     archive: native?.archiveDigest,
   };
   params.emit({ fixtureMatch: fixture });
-  return (body, round, call) => {
+  const audit =
+    process.env.TTFT_VERIFY_INPUT === "1"
+      ? repeatedReadback(c, tests, fixture, params.emit)
+      : undefined;
+  const record = (body, round, call, wire) => {
+    audit?.sample(body, round, call, wire);
     params.emit({
       policy: { round, call, ...policyHash(body, process.env.VLAB_CANDIDATE_ID, params.sessionId) },
     });
+  };
+  if (audit) record.confirm = audit.run;
+  return record;
+}
+
+// We never extract a real user session. Only the explicitly selected private fixture
+// has a deterministic batch, tool file and known set of synthetic user messages.
+export function historyCheck(body, tests, pair, round) {
+  const items = body.input ?? body.messages ?? [];
+  const count = Math.min(tests.length - 1, round);
+  const content = (x) =>
+    typeof x === "string" ? x : Array.isArray(x) ? x.map(content).join("") : (x?.text ?? "");
+  const users = items.filter((x) => x.role === "user").map((x) => content(x.content));
+  const outputs = items
+    .filter(
+      (x) =>
+        x.role === "tool" || ["function_call_output", "custom_tool_call_output"].includes(x.type),
+    )
+    .map((x) => content(x.output ?? x.content));
+  let covered = 0,
+    last = -1,
+    ordered = true;
+  const mask = [];
+  for (const test of tests.slice(1, count + 1)) {
+    const plain = test.text;
+    const encoded = JSON.stringify(plain).slice(1, -1);
+    const index = users.findIndex((s) => s.includes(plain) || s.includes(encoded));
+    mask.push(index >= 0 ? "1" : "0");
+    if (index >= 0) covered++;
+    if (index <= last) ordered = false;
+    last = index;
+  }
+  return {
+    expected: count,
+    covered,
+    ordered,
+    mask: mask.join(""),
+    codeInUser: users.some((s) => s.includes(pair.code)),
+    codeInTool: outputs.some((s) => s.includes(pair.secret)),
+  };
+}
+
+// Re-evaluate the exact captured synthetic JSON in memory. Only the response text
+// is scored. No follow-up, tool execution, channel delivery or history write.
+export function repeatedReadback(c, tests, fixture, emit) {
+  assert.equal(process.env.TTFT_VERIFY_INPUT, "1");
+  assert.equal(process.env.ISC_FEISHU_MODE, "mock");
+  assert.equal(process.env.SCENARIO, "burst");
+  assert.equal(c.harness, "vds");
+  assert(c.fake && c.platformMode === "mock" && fixture.archive);
+  const pair = matchedInputs(fixture.sample);
+  assert(
+    tests.length === 9 && tests[1].text.includes(pair.code) && tests[5].secret === pair.secret,
+  );
+  const cases = [];
+  let seen = 0;
+  return {
+    sample(body, round, call, wire) {
+      assert.equal(wire.route, "/v1/responses");
+      assert.equal(body.model, "deepseek-flash");
+      assert.equal(body.stream, true);
+      assert.equal(wire.effort, "high");
+      assert.match(wire.originalDigest, /^[a-f0-9]{64}$/u);
+      const text = JSON.stringify(body);
+      const payload = digest(text);
+      const row = {
+        round,
+        call,
+        original: wire.originalDigest,
+        payload,
+        ...historyCheck(body, tests, pair, round),
+      };
+      seen++;
+      emit({ delivery: row });
+      if (call === 0 && ["constraints", "after-distraction"].includes(tests[round]?.task)) {
+        cases.push({ round, text, wire, payload });
+      }
+    },
+    async run() {
+      assert.equal(cases.length, 2);
+      assert.equal(seen, 12);
+      const { measureControl } = await import("./control.mjs");
+      for (const { round, text, wire, payload } of cases) {
+        assert.equal(wire.status, 200);
+        assert(wire.completeArchive && wire.textAt);
+        const req = JSON.parse(text);
+        for (let replicate = 1; replicate <= 3; replicate++) {
+          assert(digest(JSON.stringify(req)) === payload);
+          await measureControl({
+            req,
+            route: wire.route,
+            key: c.env.DEEPSEEK_API_KEY,
+            want: tests[round].want,
+            fields: { round, replicate, payload },
+            emit: (t) => emit({ repeated: t }),
+          });
+        }
+      }
+    },
   };
 }

@@ -1,5 +1,12 @@
 import * as S from "../inter-session-support.mjs";
-import { matchedCard, checkHistory, shortTurn, answer, qualityTurns } from "./checks.mjs";
+import {
+  questionLane,
+  matchedCard,
+  checkHistory,
+  shortTurn,
+  answer,
+  qualityTurns,
+} from "./checks.mjs";
 import { addHistory } from "./history.mjs";
 import assert from "node:assert/strict";
 
@@ -109,16 +116,23 @@ export async function runBurst({ c, proxy, native, completions, onRequest, choos
     onRequest((body, t) => {
       // A single lane has its own Gateway, a single inbound message, no cron or
       // heartbeat. Accept exactly one upstream request and check the full answer.
-      compare?.(body, i, cases[0].batch.length);
+      compare?.(body, i, cases[0].batch.length, t);
       if (native) t.completeArchive = native.check(body);
       if (lanes === 1) {
         cases[0].batch.push(t);
         return;
       }
-      const msg = (body.input ?? body.messages ?? []).findLast((x) => x.role === "user");
-      const text = JSON.stringify(msg ?? null);
-      const found = cases.filter((x) => text.includes(x.test.text));
-      if (found.length === 1) found[0].batch.push(t);
+      const lane = questionLane(
+        body.input ?? body.messages ?? [],
+        cases.map((x) => x.test.text),
+      );
+      if (lane === undefined) return;
+      if (
+        follower &&
+        t.route !== (cases[lane].follower === "worker" ? "/v1/chat/completions" : "/v1/responses")
+      )
+        return;
+      cases[lane].batch.push(t);
     });
     const refs = await Promise.all(
       cases.map(async (x) => (x.lane === 0 ? undefined : await c.seedMessage(x.chat, "测算"))),
@@ -307,6 +321,7 @@ export async function runBurst({ c, proxy, native, completions, onRequest, choos
     cycle?.inspect(i);
     await idle?.inspect(i);
   }
+  if (compare?.confirm) await compare.confirm();
   emit({ passed, total: lanes * total });
   assert.equal(passed, lanes * total);
 }

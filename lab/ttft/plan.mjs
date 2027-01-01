@@ -201,6 +201,10 @@ for (const dataset of ["one", "two"]) {
     presets["size-pair-" + dataset + suffix] = [suite, kind, { ...env, TTFT_PAIR: dataset }];
   }
 }
+for (const sample of ["one", "two"]) {
+  const [suite, kind, env] = presets["size-pair-" + sample];
+  presets["recall-check-" + sample] = [suite, kind, { ...env, TTFT_VERIFY_INPUT: "1" }];
+}
 // Isolate the Worker ownership fix. The old controls remain runnable on their own.
 for (const suffix of ["worker", "pro"]) {
   for (const type of ["", "-recall", "-pair-one", "-pair-two"]) {
