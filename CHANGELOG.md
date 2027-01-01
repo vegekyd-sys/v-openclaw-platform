@@ -9,6 +9,18 @@
 
 流程见 `docs/vlab-v-sync-flow.md`。
 
+## voice-x-workspace-20270101
+
+个人网页电话选择 X 时，工作区工具按绑定会话使用 OpenClaw 的执行策略。命令转入异步运行后保留原进程的执行许可，进程结束时释放。原有电话和其他调用方沿用各自的策略。
+
+- 平台 #884，配套源码 openclaw-versa #24（`6b4c591249fd`），共享 VLab 版本 `voice-x-workspace-0101-v1`，集成提交 `6b74f78a0483`。
+- 隔离 Gateway 开启生产同款出站保护后，验证前台命令、异步轮询和拒绝路径。共享 VLab 双人语音验收中，电话接力修改工作区文件，后台读回，结果只追加一次。
+- 与 `workboard-sweep-20270101` 对比，11 份清单共 3 个核心文件变化。这里只登记生产文件，Gateway 与 Worker 修复共用一次重启，网页电话独立发布。
+
+- `core` bash-process-registry-BIq3VUFD.js  9533f4eb → 85394a79
+- `core` tool-resolution-Con11qMn.js  055335eb → 5dc77d0f
+- `core` tools-invoke-shared-CjpflNGO.js  f327eda6 → 91e20654
+
 ## workboard-sweep-20270101
 
 工作板巡检通过独立的只读 SQLite 连接读取关联和状态，每批最多 256 行。主线程保留解码、归属检查和状态写入，巡检读取失败时终止本轮。后台读取仍会使用磁盘带宽。
