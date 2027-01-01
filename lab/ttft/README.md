@@ -85,6 +85,12 @@ node lab/ttft/stats.mjs tmp/ttft/size.json
 - size-context-marked 和 size-context-long-marked 用相同历史，已有当前周期的记忆标记。此时要求 0 次字节触发的延迟决定。未标记组每条测量必须恰好 1 次。不能将已排队等价于完成落盘。
 - 独立实例按 ABBA 或 BAAB 顺序比较 baseline 与 candidate，保持同一份基础配置。首轮未通过、延迟断言不符或存在额外模型请求的场次不进入正式速度统计。
 
+### 其他上下文和 Worker 路径
+
+- `size-fresh` 仅有新会话和自然增长的短题。`size-warm`、`size-warm-marked` 保留约 37 万输入、2.4 万条本地事件，正常使用文件缓存。分别验证无标记与有标记。
+- `size-worker`、`size-pro` 在私有 Worker 中走真实 Flash 和 Pro，检查实际模型、推理档、响应流和每次的字节触发决定。只使用合成历史和本地飞书。
+- `size-recall`、`size-recall-worker`、`size-recall-pro` 用独立会话，首轮热身后放入 2.4 万条合成事件。每轮还原指令遵循、回忆、干扰与真实私有文件读取。仅文件题可发两次模型请求，首个请求必须有工具调用，工具返回与最终答复都须含本次随机校验值。VDS 的每次请求还须完整带上原生线程内约 37 万 token 的合成档案，最后再抽查两个中段值。此组不混入速度样本。
+
 ## 首次加载的单独试验
 
 `import-control`、`import-module` 只用 baseline。独立 Gateway 就绪后都静置 5 秒，实验组在此期间只导入原生 Codex 处理模块。两组都只用合成输入，检查模型代理在第一轮之前没有请求。计时从第一条消息算起。额外的静置窗口和导入成本单列。该诊断不进入任一候选的运行时文件。

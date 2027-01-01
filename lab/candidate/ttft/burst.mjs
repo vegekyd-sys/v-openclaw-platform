@@ -1,5 +1,5 @@
 import * as S from "../inter-session-support.mjs";
-import { matchedCard, checkHistory, shortTurn, answer } from "./checks.mjs";
+import { matchedCard, checkHistory, shortTurn, answer, qualityTurns } from "./checks.mjs";
 import { addHistory } from "./history.mjs";
 import assert from "node:assert/strict";
 
@@ -31,6 +31,21 @@ export async function runBurst({ c, proxy, native, completions, onRequest, choos
   let passed = 0;
   const requested = process.env.TEST_MODEL;
   const sequence = process.env.ORDER === "BAAB" ? "BAABABBA" : "ABBABAAB";
+  const suite = process.env.TTFT_REGRESSION === "1";
+  let tests;
+  if (suite) {
+    assert(
+      lanes === 1 &&
+        rows === 24000 &&
+        !choose &&
+        !proxy.direct &&
+        c.fake &&
+        c.platformMode === "mock",
+    );
+    assert.equal(process.env.TTFT_FIXTURE_MEMORY, "1");
+    tests = [shortTurn(0), ...qualityTurns(c.config.agents.entries.makaron.workspace, c.harness)];
+    assert.equal(tests.length, count);
+  }
   const total = count + (native ? 2 : 0);
   for (let i = 0; i < total; i++) {
     if (i === 1 && rows) {
@@ -50,7 +65,7 @@ export async function runBurst({ c, proxy, native, completions, onRequest, choos
     const cases = rooms.map((room, lane) => ({
       ...room,
       lane,
-      test: i < count ? shortTurn(i, lane) : native.query(i - count),
+      test: i < count ? (tests?.[i] ?? shortTurn(i, lane)) : native.query(i - count),
       batch: [],
     }));
     const mark = c.mark(),
@@ -129,6 +144,10 @@ export async function runBurst({ c, proxy, native, completions, onRequest, choos
       history: get("codex-bounded-history.1"),
     });
     if (native) assert.equal(get("ttft-injection").length, i === 0 ? 1 : 0);
+    if (process.env.TTFT_FIXTURE_MEMORY === "1" && !process.env.FLUSH_STATE) {
+      assert.equal(rows, 0);
+      assert.equal(decisions.length, 0);
+    }
     if (i > 0 && process.env.FLUSH_STATE) {
       assert.equal(process.env.TTFT_FIXTURE_MEMORY, "1");
       assert.equal(decisions.length, sizeDeferred, "unexpected deferral reason");
@@ -176,13 +195,19 @@ export async function runBurst({ c, proxy, native, completions, onRequest, choos
       const sourceOk = proxy.direct
         ? x.batch.length === 0
         : streamOk &&
-          x.batch.length === 1 &&
-          x.batch[0]?.status === 200 &&
-          x.batch[0]?.textAt > at &&
-          x.batch[0]?.effort === "high" &&
-          x.batch[0]?.model === (requested ?? "deepseek-flash");
+          x.batch.length === (x.test.tool ? 2 : 1) &&
+          (!x.test.tool || x.batch[0]?.toolAt > at) &&
+          x.batch.at(-1)?.textAt > at &&
+          x.batch.every(
+            (call) =>
+              call.status === 200 &&
+              call.effort === "high" &&
+              call.model === (requested ?? "deepseek-flash"),
+          );
       const archiveOk =
-        !native || (x.batch[0]?.completeArchive === true && x.batch[0]?.input > native.rows * 15);
+        !native ||
+        (x.batch.length > 0 &&
+          x.batch.every((call) => call.completeArchive === true && call.input > native.rows * 15));
       const good =
         archiveOk &&
         Boolean(match) &&

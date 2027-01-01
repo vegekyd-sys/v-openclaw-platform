@@ -13,6 +13,9 @@ const measuredMemory = {
   COLD_HINT: "1",
   TTFT_FIXTURE_MEMORY: "1",
 };
+const mediumFixture = { ...measuredMemory, FLUSH_STATE: "unmarked", SEED_EVENTS: "24000" };
+const workerFixture = { ...mediumFixture, ARM: "worker" };
+const proFixture = { ...workerFixture, TEST_MODEL: "deepseek-v4-pro" };
 const large = { ...single, SEED_EVENTS: "87500" };
 const concurrent = { ...large, COUNT: "9", LANES: "3" };
 const full = { SCENARIO: "full", COUNT: "1", SEED_EVENTS: "12000" };
@@ -39,6 +42,23 @@ export const presets = {
     "threshold",
     { ...full, SEED_EVENTS: "87500", FLUSH_FIXTURE: "1", COLD_HINT: "1" },
   ],
+  // Same plugins and guards for baseline and candidate. Change only the input or the provider.
+  "size-fresh": ["probe", "threshold", { ...measuredMemory, COLD_HINT: "0", SEED_EVENTS: "0" }],
+  "size-warm": ["probe", "threshold", { ...mediumFixture, COLD_HINT: "0", NATIVE_ROWS: "21250" }],
+  "size-warm-marked": [
+    "probe",
+    "threshold",
+    { ...mediumFixture, COLD_HINT: "0", NATIVE_ROWS: "21250", FLUSH_STATE: "marked" },
+  ],
+  "size-worker": ["probe", "threshold", workerFixture],
+  "size-pro": ["probe", "threshold", proFixture],
+  "size-recall": [
+    "probe",
+    "threshold",
+    { ...mediumFixture, NATIVE_ROWS: "21250", TTFT_REGRESSION: "1" },
+  ],
+  "size-recall-worker": ["probe", "threshold", { ...workerFixture, TTFT_REGRESSION: "1" }],
+  "size-recall-pro": ["probe", "threshold", { ...proFixture, TTFT_REGRESSION: "1" }],
   "size-context": [
     "probe",
     "threshold",
@@ -154,8 +174,11 @@ export function plan(name, side, order) {
     assert(!config.env.CROSSOVER);
     if (env.TTFT_FIXTURE_MEMORY) {
       assert.equal(config.env.SCENARIO, "burst");
-      assert.equal(config.env.ARM, "vds");
-      assert(["marked", "unmarked"].includes(config.env.FLUSH_STATE));
+      assert(["vds", "worker"].includes(config.env.ARM));
+      if (config.env.ARM === "worker") assert(!env.NATIVE_ROWS && !env.DIRECT);
+      if (name === "size-fresh")
+        assert(!env.FLUSH_STATE && env.SEED_EVENTS === "0" && env.COLD_HINT === "0");
+      else assert(["marked", "unmarked"].includes(config.env.FLUSH_STATE));
       config.support.push("lab/candidate/ttft/fixture-memory.mjs");
     }
     if (config.env.FLUSH_FIXTURE || config.env.VERIFY_THRESHOLD) {

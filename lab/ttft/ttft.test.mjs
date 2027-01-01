@@ -375,7 +375,7 @@ test("memory distributions omit warmup and keep state, arm, and operation separa
 test("memory-enabled comparisons use the same isolated fixture and enforce its trigger in both arms", async () => {
   const { enableFixtureMemory } = await import("../candidate/ttft/fixture-memory.mjs");
   assert.throws(() => enableFixtureMemory({ platformMode: "live", fake: {}, harness: "vds" }));
-  assert.throws(() => enableFixtureMemory({ platformMode: "mock", fake: {}, harness: "worker" }));
+  assert.throws(() => enableFixtureMemory({ platformMode: "mock", fake: {}, harness: "unknown" }));
   for (const preset of [
     "size-context",
     "size-context-long",
@@ -403,4 +403,38 @@ test("memory-enabled comparisons use the same isolated fixture and enforce its t
     } else assert.equal(base.env.DIRECT, "1");
   }
   assert.equal(plan("direct-cold").env.TTFT_FIXTURE_MEMORY, undefined);
+});
+
+test("real memory trials also cover warm pages, Worker, Pro and long-context tool reads", () => {
+  for (const preset of [
+    "size-fresh",
+    "size-warm",
+    "size-warm-marked",
+    "size-worker",
+    "size-pro",
+    "size-recall",
+    "size-recall-worker",
+    "size-recall-pro",
+  ]) {
+    const a = plan(preset, "baseline"),
+      b = plan(preset, "candidate");
+    assert.deepEqual(a.env, b.env);
+    assert.deepEqual(a.support, b.support);
+    assert(a.support.includes("lab/candidate/ttft/fixture-memory.mjs"));
+    assert.equal(a.env.TTFT_FIXTURE_MEMORY, "1");
+    const worker = /-(?:worker|pro)$/u.test(preset);
+    assert.equal(a.env.ARM, worker ? "worker" : "vds");
+    assert.equal(a.env.ISC_FEISHU_MODE, "mock");
+    assert.equal(a.env.TEST_MODEL, preset.endsWith("-pro") ? "deepseek-v4-pro" : undefined);
+    assert.equal(a.env.TTFT_REGRESSION, preset.startsWith("size-recall") ? "1" : undefined);
+    assert.equal(
+      a.env.COLD_HINT,
+      preset.startsWith("size-warm") || preset === "size-fresh" ? "0" : "1",
+    );
+    assert.equal(a.env.SEED_EVENTS, preset === "size-fresh" ? "0" : "24000");
+    assert.equal(a.env.NATIVE_ROWS, worker || preset === "size-fresh" ? undefined : "21250");
+    assert(!a.env.DIRECT && !a.env.CROSSOVER);
+    assert(!a.files);
+    assert.equal(b.files.length, 4);
+  }
 });

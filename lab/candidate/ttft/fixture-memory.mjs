@@ -5,7 +5,7 @@ import { realpathSync } from "node:fs";
 import { join } from "node:path";
 
 export function enableFixtureMemory(c) {
-  assert(c.fake && c.platformMode === "mock" && c.harness === "vds");
+  assert(c.fake && c.platformMode === "mock" && ["vds", "worker"].includes(c.harness));
   const id = process.env.VLAB_CANDIDATE_ID;
   assert.match(id, /^candidate-[a-f0-9-]{36}$/u);
   const root = join("/srv/vlab-production-mirror/labs/candidate-tests/runs", id, "data/state");

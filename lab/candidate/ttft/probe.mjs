@@ -36,7 +36,7 @@ if (pro) {
   assert.equal(pro, "deepseek-v4-pro");
   assert.equal(ARM, "worker");
   assert.equal(process.env.SCENARIO, "burst");
-  assert(!direct && process.env.CROSSOVER === "1");
+  assert(!direct && (process.env.CROSSOVER === "1" || process.env.TTFT_FIXTURE_MEMORY === "1"));
   c.model = "deepseek/" + pro;
 }
 if (direct) {
@@ -126,7 +126,8 @@ try {
   );
   if (process.env.TTFT_FIXTURE_MEMORY === "1") {
     assert.equal(process.env.SCENARIO, "burst");
-    assert(!choose && !quality && !profile && !pro);
+    assert(!choose && !quality && !profile);
+    if (process.env.TTFT_REGRESSION === "1") assert(!direct);
     const { enableFixtureMemory } = await import("./fixture-memory.mjs");
     enableFixtureMemory(c);
   }
