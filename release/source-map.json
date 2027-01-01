@@ -3233,6 +3233,27 @@
       "sha256": "116270c42a49600f95d5c453803d783396102a6fbe6010adca82c4b272dec20a",
       "source": "versa:5356f216d2c2dcbb92ee527f870f3d6cf2390dda",
       "note": "Workboard lifecycle sweep reads fixed queries in bounded batches on a read-only SQLite worker (#880)."
+    },
+    {
+      "layer": "core",
+      "path": "tools-invoke-shared-CjpflNGO.js",
+      "sha256": "91e2065485ceba943b24a7e907053242db395cad23de9ea31a7d6b44ad01d3dd",
+      "source": "versa:6b4c591249fdb5cf5ae77f0872a3b5e332f5428a",
+      "note": "Voice X owner workspace tools use OpenClaw session policy and exec admission through process exit (#884)."
+    },
+    {
+      "layer": "core",
+      "path": "bash-process-registry-BIq3VUFD.js",
+      "sha256": "85394a79ace0ecd40aac2513fc61441f4de05579bd9800460d31190e83b9eb5f",
+      "source": "versa:6b4c591249fdb5cf5ae77f0872a3b5e332f5428a",
+      "note": "Voice X owner workspace tools use OpenClaw session policy and exec admission through process exit (#884)."
+    },
+    {
+      "layer": "core",
+      "path": "tool-resolution-Con11qMn.js",
+      "sha256": "5dc77d0ff784aef5933a98bb7d79b6e8e7b3b5a80f9d76d1201c8543ceeae7ed",
+      "source": "versa:6b4c591249fdb5cf5ae77f0872a3b5e332f5428a",
+      "note": "Voice X owner workspace tools use OpenClaw session policy and exec admission through process exit (#884)."
     }
   ]
 }
