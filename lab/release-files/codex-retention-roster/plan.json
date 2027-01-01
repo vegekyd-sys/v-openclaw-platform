@@ -1,0 +1,10 @@
+{
+  "baseRelease": "phone-worker-db91-1229-v1",
+  "files": [
+    {
+      "target": "npm/projects/openclaw-codex-8902d781d4__openclaw-generation__g-b42d646e5561ece2/node_modules/@openclaw/codex/dist/index.js",
+      "source": "lab/release-files/codex-retention-roster/index.js",
+      "before": "980fa9b82a617f6a0b92342264d78206836283f17656b00a1e322a5464f935a4"
+    }
+  ]
+}
