@@ -3254,6 +3254,27 @@
       "sha256": "5dc77d0ff784aef5933a98bb7d79b6e8e7b3b5a80f9d76d1201c8543ceeae7ed",
       "source": "versa:6b4c591249fdb5cf5ae77f0872a3b5e332f5428a",
       "note": "Voice X owner workspace tools use OpenClaw session policy and exec admission through process exit (#884)."
+    },
+    {
+      "layer": "core",
+      "path": "runtime-api-1CCazqtv.js",
+      "sha256": "23ede62ab6a35329b9c19b61a2b5c7e8b6d244cdf25be821f06d31049bf76b08",
+      "source": "versa:cd2bd797abcb7f18a7f2e77bf59e70e8102d8adb",
+      "note": "DB91 Workboard stats aggregate by status and assignee on the read-only worker (adapted from openclaw/openclaw#146237)."
+    },
+    {
+      "layer": "core",
+      "path": "sqlite-store-CH-caj1l.js",
+      "sha256": "8d9bde16263d19ad2695a8045f1205f9363b26eaeadd66293aff163770bd23bd",
+      "source": "versa:cd2bd797abcb7f18a7f2e77bf59e70e8102d8adb",
+      "note": "DB91 Workboard stats aggregate by status and assignee on the read-only worker (adapted from openclaw/openclaw#146237)."
+    },
+    {
+      "layer": "core",
+      "path": "workboard-sweep-reader.worker.mjs",
+      "sha256": "cac63d55223181a513b102a9225a0012241d52699078808467d89c3fa4fba53a",
+      "source": "versa:cd2bd797abcb7f18a7f2e77bf59e70e8102d8adb",
+      "note": "DB91 Workboard stats aggregate by status and assignee on the read-only worker (adapted from openclaw/openclaw#146237)."
     }
   ]
 }
