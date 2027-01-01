@@ -3212,6 +3212,27 @@
       "sha256": "b1b929b080325d6dd36e196b0249da0333942ebdad996ec65333bcfdd09abe10",
       "source": "versa:e5d5e0e7200fe683c85fc407db086b4e34a46678",
       "note": "Avoid computing active transcript bytes for a completed flush cycle when usage is fresh (#876)."
+    },
+    {
+      "layer": "core",
+      "path": "sqlite-store-CH-caj1l.js",
+      "sha256": "57211f874e6e7bf698d251012550fdcdf41137074cbc0cb59a3e6d7a93e1eece",
+      "source": "versa:5356f216d2c2dcbb92ee527f870f3d6cf2390dda",
+      "note": "Workboard lifecycle sweep reads fixed queries in bounded batches on a read-only SQLite worker (#880)."
+    },
+    {
+      "layer": "core",
+      "path": "extensions/workboard/index.js",
+      "sha256": "68664f86622a1f8de5fb6b2c93e0cc0e7d8baec82808dbe9d33fb961d5342d28",
+      "source": "versa:5356f216d2c2dcbb92ee527f870f3d6cf2390dda",
+      "note": "Workboard lifecycle sweep reads fixed queries in bounded batches on a read-only SQLite worker (#880)."
+    },
+    {
+      "layer": "core",
+      "path": "workboard-sweep-reader.worker.mjs",
+      "sha256": "116270c42a49600f95d5c453803d783396102a6fbe6010adca82c4b272dec20a",
+      "source": "versa:5356f216d2c2dcbb92ee527f870f3d6cf2390dda",
+      "note": "Workboard lifecycle sweep reads fixed queries in bounded batches on a read-only SQLite worker (#880)."
     }
   ]
 }

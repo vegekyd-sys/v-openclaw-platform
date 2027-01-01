@@ -1,0 +1,58 @@
+{
+  "release": "workboard-sweep-20270101.node-tool-guard",
+  "capturedAt": "2027-01-01T03:19:01.157Z",
+  "capturedFrom": {
+    "host": "v",
+    "runtimeDir": "/home/openclaw/.openclaw/extensions/v-node-tool-guard",
+    "baseDir": "none"
+  },
+  "upstream": null,
+  "platformCommit": null,
+  "note": "Point-in-time capture of how the live runtime diverges from its upstream base. These bytes are the existing production state, not a reviewed source build. Entries with alsoInRepo=null had no copy anywhere except the server.",
+  "counts": {
+    "runtimeFiles": 4,
+    "baseFiles": 0,
+    "modified": 0,
+    "added": 4,
+    "removedFromBase": 0,
+    "alreadyInRepo": 0,
+    "capturedOnly": 4,
+    "residue": 0
+  },
+  "removedFromBase": [],
+  "files": [
+    {
+      "path": "./core/policy.js",
+      "sha256": "c49f85bf11a9e64392629bed995d4bad7ced9c6aff1b9033c1d83ad495f38a12",
+      "kind": "added",
+      "bytes": 10101,
+      "hostMtime": "2026-12-29T14:37:21.000Z",
+      "alsoInRepo": null
+    },
+    {
+      "path": "./index.js",
+      "sha256": "2e510faf493d029d1ccb785424fdbb7c3a5717d98bd1483d5dc63f8071d84346",
+      "kind": "added",
+      "bytes": 7739,
+      "hostMtime": "2026-12-29T14:37:21.000Z",
+      "alsoInRepo": null
+    },
+    {
+      "path": "./openclaw.plugin.json",
+      "sha256": "0f6cf59956ff034899050d427cb79ca5fe4ace35e0d218c577180fa44c42534e",
+      "kind": "added",
+      "bytes": 1108,
+      "hostMtime": "2026-12-20T10:57:34.000Z",
+      "alsoInRepo": null
+    },
+    {
+      "path": "./package.json",
+      "sha256": "8cf9ee5ba85f287e1247520c9414e886d34d4f13a373580e1a14f92dc8311527",
+      "kind": "added",
+      "bytes": 403,
+      "hostMtime": "2026-12-07T14:06:10.000Z",
+      "alsoInRepo": null
+    }
+  ],
+  "residue": []
+}
