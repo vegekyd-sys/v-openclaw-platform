@@ -1,0 +1,10 @@
+{
+  "files": [
+    {
+      "source": "lab/release-files/task-page-slices/task-registry-B4-CJZk7.js",
+      "target": "openclaw/dist/task-registry-B4-CJZk7.js",
+      "before": "7d1871ccd23f833d37e4f2e4ab3d1abfdfb72423c87246ff0f470348f3a40bf0",
+      "after": "f41b5639ce36dcfefc39cf8bb94d67675f38b43ae7613475865559731f83e6d0"
+    }
+  ]
+}

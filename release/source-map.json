@@ -3254,6 +3254,13 @@
       "sha256": "5dc77d0ff784aef5933a98bb7d79b6e8e7b3b5a80f9d76d1201c8543ceeae7ed",
       "source": "versa:6b4c591249fdb5cf5ae77f0872a3b5e332f5428a",
       "note": "Voice X owner workspace tools use OpenClaw session policy and exec admission through process exit (#884)."
+    },
+    {
+      "layer": "core",
+      "path": "task-registry-B4-CJZk7.js",
+      "sha256": "f41b5639ce36dcfefc39cf8bb94d67675f38b43ae7613475865559731f83e6d0",
+      "source": "versa:356e3eca9129fedf698577bdb3183b2970e5e8c5",
+      "note": "Session-filtered tasks.list: keep short authorization slices, coalesce unrelated rows. Candidate only."
     }
   ]
 }

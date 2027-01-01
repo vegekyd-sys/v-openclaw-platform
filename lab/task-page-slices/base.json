@@ -1,0 +1,10 @@
+{
+  "support": ["lab/task-page-slices/candidate.mjs"],
+  "user": "lab-db91-parity",
+  "command": [
+    "/opt/vlab/node-v22.23.1-linux-x64/bin/node",
+    "lab/task-page-slices/candidate.mjs",
+    "base"
+  ],
+  "timeoutSeconds": 90
+}
