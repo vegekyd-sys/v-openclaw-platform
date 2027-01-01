@@ -15,6 +15,7 @@
 //             a message sent while the Gateway was down is NOT pulled (documented limit)
 //   gap       current plugin, planned restart receipt, loopback provider, original push + restart
 //   late-gap  delayed success receipt, isolated DB91, loopback Feishu and model only
+//   ready-gap receipt after the original deadline, with the real producer and a private Gateway
 //   phone-gap same case starting from the supplied phone-control release bytes
 //   load      patched: 200 chats × 150 listed items over a 2-minute gap; API calls and main thread
 import assert from "node:assert/strict";
@@ -57,7 +58,8 @@ function readSecretsEnv() {
 }
 
 // ---------------------------------------------------------------- Feishu plugin bytes
-const phoneReceipt = PHASE === "phone-gap";
+const readyReceipt = PHASE === "ready-gap";
+const phoneReceipt = PHASE === "phone-gap" || readyReceipt;
 const lateReceipt = PHASE === "late-gap" || phoneReceipt;
 async function loopbackFixture() {
   // The plan starts with env -i. Never open the runner's config snapshot or
@@ -98,7 +100,10 @@ if (gapTest) {
   let built;
   if (phoneReceipt) {
     assert.equal(sha256(original), "4fbf250f73d0f11da6452ec90fc57d749f9b0cbc0f3b60897fb6822d3f149b46");
-    built = original.toString("utf8");
+    built = readyReceipt
+      ? fs.readFileSync(new URL("../release-files/feishu-ready-gap/monitor.account-WFdlCDhR.js", import.meta.url), "utf8")
+      : original.toString("utf8");
+    if (readyReceipt) assert.equal(sha256(built), "13cb38345ee230a3b00a66628cd6be04b1527d498d4745574bfbd6577a31576a");
   } else {
     assert.equal(sha256(original), "9e3ef844912b47e5b5bcb2b89b2ef790ebf877be9d4c9733928999358f5fd63c");
     built = fs.readFileSync(new URL("../release-files/feishu-receipt-recheck/monitor.account-WFdlCDhR.js", import.meta.url), "utf8");
@@ -681,7 +686,7 @@ async function scenarioGap() {
   if (lateReceipt) {
     // Keep the observed delay from WS readiness, with the same 1.570s
     // connecting-to-ready offset. No producer receipt exists at +60s.
-    await sleep(Math.max(0, fake.connectedAt + 76463 - Date.now()));
+    await sleep(Math.max(0, fake.connectedAt + (readyReceipt ? 125000 : 76463) - Date.now()));
     assert(!fs.existsSync(receipt));
     assert.equal(evidence.scopeChecks ?? 0, 0);
     assert.equal(fake.lists.length, 0);
@@ -706,7 +711,11 @@ publish(sys.argv[2],int(sys.argv[3]),sys.argv[4])
   assert(fs.existsSync(receipt));
   if (lateReceipt) {
     const delayMs = fs.statSync(receipt).mtimeMs - fake.connectedAt;
-    check("receipt after first check, still in lifetime", delayMs >= 76000 && delayMs <= 118430, {delayMs});
+    if (readyReceipt) {
+      const gap = JSON.parse(fs.readFileSync(receipt, "utf8"));
+      check("ready after both old deadlines", delayMs >= 125000 && gap.issuedAt - connecting > 120000 &&
+        gap.connecting === connecting && gap.stopped === stopped, {delayMs});
+    } else check("receipt after first check, still in lifetime", delayMs >= 76000 && delayMs <= 118430, {delayMs});
   }
   assert(await waitFor("restart catch-up",()=>logMatches(/ingress catch-up \(planned restart/u).length,85000));
   step("restart pass",{lists:fake.lists,log:logMatches(/ingress catch-up|recent chat store|restart catch-up/u)});

@@ -42,7 +42,39 @@ class FeishuGapTests(unittest.TestCase):
             mod.publish_feishu_gap(self.invocation, self.stopped, self.journal)
             with open(mod.FEISHU_RECEIPT) as f:
                 self.assertEqual(json.load(f), dict(invocation=self.invocation, stopped=self.stopped,
-                                                   connecting=1797697518789))
+                                                   connecting=1797697518789, issuedAt=1797697550000))
+
+    def test_slow_ready_preserves_interval_and_stamps_only_success(self):
+        connecting = 1797697518789
+        for delay in (78033, 121323, 308707, 600000):
+            stopped = connecting - (497512 if delay == 121323 else 210000)
+            with self.subTest(delay=delay), tempfile.TemporaryDirectory() as tmp, \
+                    mock.patch.object(mod, "FEISHU_RECEIPT", os.path.join(tmp, "receipt")), \
+                    mock.patch.object(mod, "unit_active", return_value="active"), \
+                    mock.patch.object(mod, "unit_prop", side_effect=lambda k: "0" if k == "NRestarts" else self.invocation), \
+                    mock.patch.object(mod.time, "time", return_value=(connecting + delay) / 1000), \
+                    mock.patch.object(mod.time, "sleep"), \
+                    mock.patch.object(mod, "journal_since_invocation", side_effect=[
+                        self.journal.splitlines()[0], self.journal]):
+                self.assertEqual(mod.wait_ready(1200, "0", stopped), (True, "ready"))
+                if delay == 600000:
+                    self.assertFalse(os.path.exists(mod.FEISHU_RECEIPT))
+                    continue
+                with open(mod.FEISHU_RECEIPT) as f:
+                    self.assertEqual(json.load(f), dict(invocation=self.invocation, stopped=stopped,
+                                                       connecting=connecting, issuedAt=connecting + delay))
+                self.assertEqual(os.stat(mod.FEISHU_RECEIPT).st_mode & 0o777, 0o644)
+
+    def test_no_receipt_if_journal_outlives_healthy_generation(self):
+        for state, count, current in [("failed", "0", self.invocation), ("active", "1", self.invocation),
+                                      ("active", "0", "c" * 32)]:
+            with mock.patch.object(mod, "unit_active", side_effect=["active", state]), \
+                    mock.patch.object(mod, "unit_prop", side_effect=[self.invocation, "0", self.invocation,
+                                                                    count, current]), \
+                    mock.patch.object(mod, "journal_since_invocation", return_value=self.journal), \
+                    mock.patch.object(mod, "publish_feishu_gap") as publish:
+                mod.wait_ready(1200, "0", self.stopped)
+                publish.assert_not_called()
 
     def test_ready_without_receipt_on_restart_or_write_failure(self):
         with mock.patch.object(mod, "unit_active", return_value="active"), \
@@ -52,7 +84,7 @@ class FeishuGapTests(unittest.TestCase):
                                             (self.invocation, "1", self.stopped),
                                             (self.invocation, "0", None),
                                             (self.invocation, "0", self.stopped)]:
-                with mock.patch.object(mod, "unit_prop", side_effect=[self.invocation, count, current]):
+                with mock.patch.object(mod, "unit_prop", side_effect=[self.invocation, count, current, count, current]):
                     self.assertEqual(mod.wait_ready(120, count, stopped), (True, "ready"))
             publish.assert_called_once_with(self.invocation, self.stopped, self.journal)
 
@@ -357,7 +389,8 @@ class Execute(Base):
     def test_deactivating_stop_waits_for_pid_zero_before_config_write(self):
         h = self.host()
         self.request("--set", 'plugins.t={"mac":1}')
-        with mock.patch.object(mod, "unit_active", side_effect=["active", "deactivating", "inactive", "active", "active"]):
+        with mock.patch.object(mod, "unit_active", side_effect=[
+                "active", "deactivating", "inactive", "active", "active", "active"]):
             rec = self.run_last()
         self.assertEqual(rec["outcome"], "ok", rec)
         self.assertEqual(self.read_config()["plugins.t"], {"mac": 1})

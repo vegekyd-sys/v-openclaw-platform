@@ -50,6 +50,8 @@ sudo v-self-restart --reason "激活 DeepSeek web search" --requested-by "releas
 5. 有 `--set` 或 `--while-stopped` 时，先备份两份配置：`openclaw.json` 和 worker 自己那份 `experiments/agent-worker-isolation-v1/worker-openclaw.json`（各自旁边的 `.bak-self-restart-<ID>`，属主不变）。然后在 Gateway 停止期间用 CLI 写入 `--set`，再跑 `--while-stopped`。写在运行中的 Gateway 上会触发热重载，甚至触发需要重启的键自动重启，所以一定等它停了再写。
 6. 清理 Codex app-server 的旧登记：只删 parent 和 child 两个进程都已经不在的行。没有这一步，重启后第一次 Codex 回合会报 `Cannot reap registered Codex process`。
 7. `systemctl start`，等这次启动的日志里出现 `[gateway] ready`（最多 20 分钟）。systemd 自动重启过（崩溃循环）就立刻判为失败。
+   - 仅计划启动成功、同一 InvocationID 且自动重启计数始终为零时，复核服务状态并原子写入 `/run/v-self-restart-feishu.json`。停服至首次默认飞书 WebSocket 连接须大于 65 秒且不超过 600 秒。记录只含启动身份、停服时间、连接起点和签发时间 `issuedAt`（毫秒）。写入失败不触发 Gateway 回滚。
+   - 飞书插件首次连上后第 60 秒起只重查本地文件，前 120 秒每秒一次，此后每 5 秒一次。新凭证最迟在签发后 120 秒或连接起点后 600 秒失效，取先到者。旧格式仍按连接起点后 120 秒失效。只检查停服后 5 秒至连接起点前 60 秒，沿用原权限与去重，单次启动最多一次。超过边界的慢启动不会自动补收，不要改写或重放旧记录。
 8. **重启后核对**（下一节）：stream cron、worker 池、启动后日志里的已知错误。
 9. 失败时：恢复两份配置备份，再启动一次。结果记为 `rolled-back`，或者 `down`（需要人工处理）。
 10. 结果绕开 Gateway，直接发到 `--chat` 群（复用 sentinel 的飞书通道）；没给 `--chat` 时，只有失败或有告警才发到 sentinel 的告警群。再用 `openclaw agent --session-key ... --deliver` 唤醒发起的那个会话，把结果和 `--then` 交给它。

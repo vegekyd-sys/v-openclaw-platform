@@ -12,6 +12,8 @@ const patched = read('./release-files/feishu-ingress-catchup/monitor.account-WFd
 
 const shipped = read('./release-files/feishu-restart-gap/monitor.account-WFdlCDhR.js');
 const combined = read('./release-files/feishu-receipt-recheck/monitor.account-WFdlCDhR.js');
+const phone = read('./release-files/feishu-phone-control/monitor.account-WFdlCDhR.js');
+const ready = read('./release-files/feishu-ready-gap/monitor.account-WFdlCDhR.js');
 const BOT = 'ou_bot';
 // objects built inside the vm context have that realm's prototypes
 const plain = (v) => JSON.parse(JSON.stringify(v));
@@ -42,6 +44,11 @@ test('planned restart changes only the catch-up module on the owner-grant-1224 m
   assert.deepEqual(rest(previous, '// v-feishu-ingress-catchup-v1'), rest(combined, '// v-feishu-restart-gap-v1'));
   assert.equal(sha(shipped), '9e3ef844912b47e5b5bcb2b89b2ef790ebf877be9d4c9733928999358f5fd63c');
   assert.deepEqual(rest(shipped, '// v-feishu-restart-gap-v1'), rest(combined, '// v-feishu-restart-gap-v1'));
+  assert.equal(sha(phone), '4fbf250f73d0f11da6452ec90fc57d749f9b0cbc0f3b60897fb6822d3f149b46');
+  assert.deepEqual(rest(phone, '// v-feishu-restart-gap-v1'), rest(ready, '// v-feishu-restart-gap-v1'));
+  const candidate = JSON.parse(read('../release/source-map.json')).entries.find(row =>
+    row.layer === 'feishu' && row.path === 'dist/monitor.account-WFdlCDhR.js' && row.sha256 === sha(ready));
+  assert.match(candidate.source, /^versa:[a-f0-9]{40}$/);
   const mapped = JSON.parse(read('../release/source-map.json')).entries.find(row =>
     row.layer === 'feishu' && row.path === 'dist/monitor.account-WFdlCDhR.js' && row.sha256 === sha(combined));
   assert.match(mapped.source, /^versa:[a-f0-9]{40}$/);
@@ -79,8 +86,9 @@ function harness({ env = {}, listed = {}, failInvoke = false, store = new Map(),
   };
   let moduleText = CATCHUP_MODULE;
   if (restart) {
-    moduleText = combined.slice(combined.indexOf('// v-feishu-restart-gap-v1'),
-      combined.indexOf('// v-feishu-inter-session-bridge-v1'));
+    const monitor = restart.monitor ?? ready;
+    moduleText = monitor.slice(monitor.indexOf('// v-feishu-restart-gap-v1'),
+      monitor.indexOf('// v-feishu-inter-session-bridge-v1'));
     Object.assign(context, {
       isRecord: context.isRecord$1,
       fs: { readFileSync: restart.receipt },
@@ -225,10 +233,12 @@ test('Dec 26: only a confirmed, current receipt can start one pass, even after t
     if (mode === 'stop during wait') h.catchup.stop();
     h.catchup.connectionUp();
     for (let i = 0; i < 65; i++) await h.fire(1000);
+    for (let i = 0; i < 100; i++) await h.fire(5000);
     const count = reads.length;
     await h.fire(180000);
     assert.equal(reads.length, count, mode);
-    assert.ok(count <= 61 && reads.at(-1) <= up + 120000, mode);
+    assert.ok(reads.filter(t => t <= up + 120000).length <= 61, mode);
+    assert.ok(count <= 157 && reads.at(-1) <= up + 600000, mode);
     assert.equal(h.scopeChecks, expected, mode);
     assert.equal(h.lists.length, expected, mode);
     assert.equal(h.invoked.length, expected, mode);
@@ -261,8 +271,10 @@ test('a delayed check uses the original connecting time and a frozen clock canno
   const h = harness({ env: { INVOCATION_ID: invocation }, restart });
   h.catchup.connectionUp();
   await h.fire(60000);
-  for (let i = 0; i < 90; i++) await h.fire(1000);
+  for (let i = 0; i < 60; i++) await h.fire(1000);
   assert.equal(reads, 61);
+  for (let i = 0; i < 110; i++) await h.fire(5000);
+  assert.equal(reads, 157);
   assert.equal(h.scopeChecks, 0);
   assert.equal(h.lists.length, 0);
   h.catchup.stop();
@@ -396,4 +408,93 @@ test('OPENCLAW_FEISHU_INGRESS_CATCHUP=0 and webhook mode leave the dispatcher un
   assert(patched.includes('const VFEISHU_INGRESS_CATCHUP_ENABLED = process.env.OPENCLAW_FEISHU_INGRESS_CATCHUP !== "0";'));
   assert(patched.includes('durableIngress && connectionMode !== "webhook" && VFEISHU_INGRESS_CATCHUP_ENABLED ? createVFeishuIngressCatchup'));
   assert(patched.includes(`// ${MARKER}`));
+});
+
+test('Jan 1: the same closed interval remains eligible once after a slow successful start', async () => {
+  for (const [delay, downtime] of [[78033, 274307], [121323, 497512], [308707, 210000]]) {
+    for (const monitor of [phone, ready]) {
+      const invocation = 'a'.repeat(32);
+      const connecting = T0;
+      const stopped = connecting - downtime;
+      const issuedAt = connecting + delay;
+      const restart = {
+        monitor,
+        receipt: () => {
+          if (h.clock.now < issuedAt) throw new Error('ENOENT');
+          return JSON.stringify({ invocation, stopped, connecting, issuedAt });
+        },
+        rows: [{ key: 'default:cli_x:ou_bot:oc_dm', value: {
+          chatType: 'p2p', chatId: 'oc_dm', peer: 'ou_user', at: stopped - 5000,
+        } }],
+      };
+      const dm = { ...item('om_synthetic', 'oc_dm', stopped + 10000), updated: false, deleted: false };
+      const h = harness({ env: { INVOCATION_ID: invocation }, restart, listed: { oc_dm: [dm, dm] } });
+      h.clock.now += 1570;
+      h.catchup.connectionUp();
+      await h.fire(60000);
+      while (h.clock.now + 1000 < issuedAt) await h.fire(1000);
+      assert.equal(h.scopeChecks, 0);
+      h.catchup.connectionUp();
+      for (let i = 0; i < 15; i++) await h.fire(1000);
+      await h.fire(600000);
+      h.catchup.stop();
+      const expected = monitor === phone && delay > 120000 ? 0 : 1;
+      assert.equal(h.scopeChecks, expected);
+      assert.equal(h.lists.length, expected);
+      assert.equal(h.invoked.length, expected);
+      if (expected) {
+        assert.equal(h.lists[0].start_time, String(Math.floor((stopped + 5000) / 1000)));
+        assert.equal(h.lists[0].end_time, String(Math.ceil((connecting - 60000) / 1000)));
+      }
+    }
+  }
+});
+
+test('a stale, malformed or replaced receipt cannot trigger late external work', async () => {
+  const invocation = 'a'.repeat(32);
+  const stopped = T0 - 497512;
+  const issuedAt = T0 + 308707;
+  for (const [mode, fields, at, lists, injections] of [
+    ['last fresh ms', { issuedAt }, issuedAt + 120000, 1, 1],
+    ['stalled timer', { issuedAt }, issuedAt + 120001, 0, 0],
+    ['stalled history', { issuedAt }, issuedAt + 120000, 1, 0],
+    ['stalled receipt read', { issuedAt }, issuedAt + 120000, 0, 0],
+    ['stalled store', { issuedAt }, issuedAt + 120000, 0, 0],
+    ['legacy', {}, T0 + 120001, 0, 0],
+    ['future', { issuedAt }, issuedAt - 1, 0, 0],
+    ['bad type', { issuedAt: String(issuedAt) }, issuedAt, 0, 0],
+    ['before connecting', { issuedAt: T0 - 1 }, T0 + 60000, 0, 0],
+    ['wrong generation', { issuedAt, invocation: 'f'.repeat(32) }, issuedAt, 0, 0],
+    ['changed during list', { issuedAt }, issuedAt, 1, 0],
+    ['outside startup', { issuedAt: T0 + 599999 }, T0 + 600001, 0, 0],
+    ['oversize gap', { issuedAt, stopped: T0 - 600001 }, issuedAt, 0, 0],
+    ['no interior', { issuedAt, stopped: T0 - 65000 }, issuedAt, 0, 0],
+  ]) {
+    const env = { INVOCATION_ID: invocation };
+    const restart = {
+      receipt() {
+        if (mode === 'stalled receipt read') h.clock.now++;
+        return JSON.stringify({ invocation, stopped, connecting: T0, ...fields });
+      },
+      get rows() {
+        if (mode === 'stalled store') h.clock.now++;
+        return [{ key: 'default:cli_x:ou_bot:oc_dm', value: {
+          chatType: 'p2p', chatId: 'oc_dm', peer: 'ou_user', at: stopped - 5000,
+        } }];
+      },
+      duringList() {
+        if (mode === 'stalled history') h.clock.now++;
+        if (mode === 'changed during list') env.INVOCATION_ID = 'd'.repeat(32);
+      },
+    };
+    const dm = { ...item('om_late', 'oc_dm', stopped + 10000), updated: false, deleted: false };
+    const h = harness({ env, restart, listed: { oc_dm: [dm] } });
+    h.catchup.connectionUp();
+    await h.fire(at - T0);
+    await h.fire(5000);
+    assert.equal(h.scopeChecks, lists, mode);
+    assert.equal(h.lists.length, lists, mode);
+    assert.equal(h.invoked.length, injections, mode);
+    h.catchup.stop();
+  }
 });
