@@ -1,0 +1,20 @@
+{
+  "baseRelease": "REPLACE_AT_STAGE",
+  "files": [
+    {
+      "source": "lab/release-files/voice-x-admission/tools-invoke-shared-CjpflNGO.js",
+      "target": "openclaw/dist/tools-invoke-shared-CjpflNGO.js",
+      "before": "f327eda68270be7b98bca2217fba2767a2a105c850de0625071ab2e2faf8c949"
+    },
+    {
+      "source": "lab/release-files/voice-x-admission/bash-process-registry-BIq3VUFD.js",
+      "target": "openclaw/dist/bash-process-registry-BIq3VUFD.js",
+      "before": "9533f4ebceb0e7e7154e727f73f43eefe42781ec82ae5794da6018e548aa6d9e"
+    },
+    {
+      "source": "lab/release-files/voice-x-admission/tool-resolution-Con11qMn.js",
+      "target": "openclaw/dist/tool-resolution-Con11qMn.js",
+      "before": "055335ebf0286c2763e9e4f99e3620d81b752efebeb63dafdddc88dcdff87741"
+    }
+  ]
+}
