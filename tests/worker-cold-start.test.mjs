@@ -247,3 +247,59 @@ test('captured child prepare budget does not preempt synchronous command prepara
     assert.equal(prewarm.sessionStorePrepared, true);
     assert.ok(prewarm.ms >= 1200);
   });
+
+test('idle sweep cannot retire the survivor or bypass refill backoff through recycling', async t => {
+  const f = await degraded(t);
+  const survivor = f.pool.workers.get(1);
+  f.pool.maxWorkers = 3;
+  f.pool.idleTimeoutMs = 0;
+  f.pool.recycleMinAgeMs = 0;
+  f.pool.recycleMaxSessions = 1;
+  assert.equal(f.pool.isFullyIdle(survivor, Date.now()), true);
+  assert.ok(f.pool.recycleReason(survivor, Date.now()));
+  const recycling = f.pool.recycleOverGrownWorker();
+  assert.equal(f.pool.workers.size, 1);
+  await recycling;
+  f.slow.push(2);
+  const cold = [0, 2].map(slot => f.pool.spawn(slot).catch(() => {}));
+  assert.equal(f.pool.workers.size, 3);
+  f.pool.reapIdleWorkers();
+  assert.equal(survivor.retiring, false);
+  await f.pool.recycleOverGrownWorker();
+  assert.equal(survivor.retiring, false);
+  assert.equal((await ping(f.pool)).workerPid, survivor.pid);
+  await f.pool.close();
+  await Promise.all(cold);
+});
+
+test('a ready floor plus a starting child cannot lose a resident to recycling', async t => {
+  const f = fixture(t, fixed, { slow: [2] });
+  await f.start;
+  await ping(f.pool);
+  f.pool.maxWorkers = 3;
+  f.pool.idleTimeoutMs = 0;
+  f.pool.recycleMinAgeMs = 0;
+  f.pool.recycleMaxSessions = 1;
+  const cold = f.pool.spawn(2).catch(() => {});
+  await f.pool.recycleOverGrownWorker();
+  assert.equal(f.pool.liveReadyCount(), 2);
+  assert.equal(f.pool.recycledWorkerCount, 0);
+  f.pool.reapIdleWorkers();
+  assert.equal(f.pool.liveReadyCount(), 2);
+  await f.pool.close();
+  await cold;
+});
+
+test('captured idle sweep counts an unready spare towards the two-resident minimum', async t => {
+  const f = fixture(t, previous, { slow: [2] });
+  await f.start;
+  f.pool.maxWorkers = 3;
+  f.pool.idleTimeoutMs = 0;
+  const cold = f.pool.spawn(2).catch(() => {});
+  assert.equal(f.pool.workers.get(2).ready, false);
+  f.pool.reapIdleWorkers();
+  assert.equal(f.pool.retiringWorkerCount(), 1);
+  assert.equal([...f.pool.workers.values()].filter(w => w.ready && !w.retiring).length, 1);
+  await f.pool.close();
+  await cold;
+});

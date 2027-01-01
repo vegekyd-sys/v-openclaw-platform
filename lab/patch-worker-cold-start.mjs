@@ -82,6 +82,19 @@ export function patch(file, source) {
       if (this.liveReadyCount()) return this.requestPump();
       this.clearFloorRetry();
     }`);
+  // Starting processes occupy slots but cannot replace the surviving
+  // resident. Neither periodic path may trade it for unready capacity.
+  const idle = '      this.workers.size - this.capacityFloor() - this.retiringWorkerCount();';
+  out = once(out, idle, idle + `
+    if (this.isServingGeneration?.()) {
+      removable = Math.min(removable, this.liveReadyCount() - this.minWorkers);
+    }`);
+  const recycle = '  async recycleOverGrownWorker() {';
+  out = once(out, recycle, recycle + `
+    if (this.isServingGeneration?.() && this.liveReadyCount() < this.minWorkers) return;`);
+  const retire = '      this.recycledWorkerCount += 1;';
+  out = once(out, retire, `      if (this.isServingGeneration?.() && this.liveReadyCount() <= this.minWorkers) return;
+` + retire);
   out = once(out, '      started: this.started,', `      started: this.started,
       belowMinimum: this.liveReadyCount() < this.minWorkers,
       floorRetryDelayMs: this.floorRetryTimer ? this.floorRetryDelayMs : 0,`);
