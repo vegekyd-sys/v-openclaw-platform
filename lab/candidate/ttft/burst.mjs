@@ -35,6 +35,15 @@ export async function runBurst({ c, proxy, native, completions, onRequest, choos
       : { key: S.groupKey(S.ROOMS[n - 1]), chat: S.ROOMS[n - 1] },
   );
   const follower = process.env.TTFT_FOLLOWER;
+  const three = lanes === 3 && process.env.TTFT_FIXTURE_MEMORY === "1";
+  let verifyThreeDeferrals;
+  if (three) {
+    assert(c.fake && c.platformMode === "mock" && c.harness === "vds");
+    assert(!native && !choose && !pair && !proxy.direct && !follower);
+    assert(rows === 87500 && count === 9 && process.env.COLD_HINT === "1");
+    assert(["marked", "unmarked"].includes(process.env.FLUSH_STATE));
+    ({ verifyThreeDeferrals } = await import("./fixture-memory.mjs"));
+  }
   if (follower) {
     assert(["vds", "worker"].includes(follower));
     assert(!native && !choose && !pair && !proxy.direct && c.fake && c.platformMode === "mock");
@@ -199,12 +208,23 @@ export async function runBurst({ c, proxy, native, completions, onRequest, choos
     const served = new Set(cases.flatMap((x) => x.batch));
     const spread =
       Math.max(...injections.map((x) => x.at)) - Math.min(...injections.map((x) => x.at));
+    const perSession = verifyThreeDeferrals?.(
+      rooms,
+      decisions,
+      i > 0 && process.env.FLUSH_STATE === "unmarked",
+    );
+    if (three) {
+      assert.equal(served.size, lanes);
+      assert(cases.every((x) => x.batch.length === 1));
+      assert(spread >= 0 && spread <= 250, "three requests were not injected together");
+    }
     const waits = get("ttft-wait").map((x) => ({ ...x, at: x.at - injections[0].at }));
     emit({
       round: i,
       waits,
       variant: choose ? arm : undefined,
       spread,
+      perSession,
       sizeDeferred,
       memoryPolicy: pending && {
         threshold: pending.threshold,
@@ -225,13 +245,13 @@ export async function runBurst({ c, proxy, native, completions, onRequest, choos
       if (pending)
         assert(pending.tokens > 0 && pending.threshold > pending.tokens && pending.idleMs > 0);
       assert(["marked", "unmarked"].includes(process.env.FLUSH_STATE));
-      assert.equal(lanes, follower ? 2 : 1);
+      assert.equal(lanes, three ? 3 : follower ? 2 : 1);
       assert.equal(
         sizeDeferred,
         cycle
           ? cycle.deferred(i)
           : process.env.FLUSH_STATE === "unmarked" && !(idle && i === 2)
-            ? 1
+            ? lanes
             : 0,
         "verify the byte-triggered deferral on every measured turn",
       );

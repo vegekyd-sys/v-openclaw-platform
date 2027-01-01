@@ -95,6 +95,16 @@ export const presets = {
       TTFT_FOLLOWER: "worker",
     },
   ],
+  "size-three-marked": [
+    "probe",
+    "threshold",
+    { ...measuredMemory, LANES: "3", SEED_EVENTS: "87500", FLUSH_STATE: "marked" },
+  ],
+  "size-three-unmarked": [
+    "probe",
+    "threshold",
+    { ...measuredMemory, LANES: "3", SEED_EVENTS: "87500", FLUSH_STATE: "unmarked" },
+  ],
   "size-worker": ["probe", "threshold", workerFixture],
   "size-pro": ["probe", "threshold", proFixture],
   "size-recall": [

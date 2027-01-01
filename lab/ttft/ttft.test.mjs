@@ -980,3 +980,65 @@ test("a staggered mock webhook sends once per fresh connection and rejects non-m
     await new Promise((resolve) => server.close(resolve));
   }
 });
+
+test("three cold sessions keep the same memory settings and upstream checks in separate gateways", () => {
+  for (const state of ["marked", "unmarked"]) {
+    const preset = "size-three-" + state;
+    const a = plan(preset, "baseline"),
+      b = plan(preset, "candidate");
+    assert.deepEqual(a.env, b.env);
+    assert.deepEqual(a.support, b.support);
+    assert(a.support.includes("lab/candidate/ttft/fixture-memory.mjs"));
+    assert(
+      !a.files && !b.env.DIRECT && !b.env.NATIVE_ROWS && !b.env.CROSSOVER && !b.env.TTFT_FOLLOWER,
+    );
+    assert.equal(a.env.ARM, "vds");
+    assert.equal(a.env.FLUSH_STATE, state);
+    assert.equal(a.env.LANES, "3");
+    assert.equal(a.env.SEED_EVENTS, "87500");
+    assert.equal(a.env.COUNT, "9");
+    assert.equal(a.env.COLD_HINT, "1");
+    assert.equal(a.env.TTFT_FIXTURE_MEMORY, "1");
+    assert.deepEqual(b.files, plan("size-unmarked").files);
+    assert.throws(() => plan(preset, "candidate", "ABBA"));
+  }
+});
+
+test("simultaneous memory checks require each distinct session and its actual byte trigger", async () => {
+  const { verifyThreeDeferrals } = await import("../candidate/ttft/fixture-memory.mjs");
+  const { createHash } = await import("node:crypto");
+  const rooms = ["direct", "group1", "group2"].map((key) => ({ key }));
+  const ds = rooms.map(({ key }, n) => ({
+    phase: "deferred",
+    trigger: "transcript_bytes",
+    session: createHash("sha256").update(key).digest("hex").slice(0, 12),
+    tokens: 500 + n,
+    threshold: 20000,
+    idleMs: 120000,
+  }));
+  const ok = verifyThreeDeferrals(rooms, [ds[2], ds[0], ds[1]], true);
+  assert.deepEqual(
+    ok.map((r) => r.memoryPolicy.tokens),
+    [500, 501, 502],
+  );
+  assert(ok.every((r) => r.sizeDeferred === 1 && !Object.hasOwn(r, "session")));
+  assert.deepEqual(
+    verifyThreeDeferrals(rooms, [], false),
+    rooms.map(() => ({ sizeDeferred: 0 })),
+  );
+  assert.throws(() => verifyThreeDeferrals(rooms, ds, false));
+  assert.throws(() => verifyThreeDeferrals(rooms, [], true));
+  assert.throws(() => verifyThreeDeferrals(rooms, [ds[0], ds[2], ds[0]], true));
+  assert.throws(() => verifyThreeDeferrals([rooms[0], rooms[0], rooms[2]], ds, true));
+  for (const patch of [
+    { trigger: "tokens" },
+    { session: "different" },
+    { phase: "ran" },
+    { tokens: 0 },
+    { tokens: 20000 },
+    { threshold: null },
+    { idleMs: 1 },
+  ]) {
+    assert.throws(() => verifyThreeDeferrals(rooms, [ds[0], { ...ds[1], ...patch }, ds[2]], true));
+  }
+});
