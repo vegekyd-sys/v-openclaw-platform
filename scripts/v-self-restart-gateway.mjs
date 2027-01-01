@@ -67,6 +67,10 @@ async function main() {
   try {
     const w = await client.request('vlab.workers.status', {}, {timeoutMs: 20000});
     out.workers = {
+      // Only an explicit live service declaration relaxes post-start settlement.
+      ...(w.startupMode === 'background-vds' &&
+          ['warming', 'retrying', 'degraded', 'closed', 'ready'].includes(w.startupPhase)
+        ? {startupMode: w.startupMode, startupPhase: w.startupPhase} : {}),
       minWorkers: w.minWorkers, pending: w.pending ?? 0, closing: Boolean(w.closing),
       workers: (w.workers ?? []).map((x) => ({
         slot: x.slot, ready: Boolean(x.ready), retiring: Boolean(x.retiring),

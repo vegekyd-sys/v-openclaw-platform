@@ -29,7 +29,7 @@ sudo v-self-restart \
 - 命令本身只做校验，然后立即返回。真正的操作放在一个独立的 systemd 单元（`v-self-restart-<ID>.service`）里执行，不在 Gateway 的 cgroup 中。
 - `--idle-timeout 秒`（默认 300）和 `--if-busy wait-then-proceed|abort`（默认 wait-then-proceed）：见下面「空闲闸门」。`--idle-timeout 0` 跳过闸门，只用于 Gateway 已经卡死、必须马上重启的情况。
 - `--while-stopped "命令"`：Gateway 停着的时候以 root 跑这条 shell 命令，`--while-stopped-timeout`（默认 900 秒）超时就杀掉整个进程组。见下面「停服期间命令」。
-- `--settle-timeout 秒`（默认 180）：就绪之后最多等这么久，让 stream cron 和 worker 池回来。
+- `--settle-timeout 秒`（默认 180）：就绪之后最多等这么久，等 stream cron 和前台 Worker 池恢复。后台 Worker 单独报告。
 
 发版或激活（不是 V 自己发起的）这样用：
 
@@ -94,7 +94,9 @@ sudo v-self-restart --reason "激活 DeepSeek web search" --requested-by "releas
 就绪之后，在 `--settle-timeout`（默认 180 秒）内每 5 秒查一次，直到全部满足：
 
 - 所有 enabled 的 stream cron 都回到 `streamStatus: running`；重启前在跑、重启后不见了或被停用的也算没恢复。
-- worker 池就绪的 worker 数不少于 `minWorkers`。
+- 前台 Worker 池至少有 `minWorkers` 个就绪且未退役的进程，池处于开放状态。仅在运行中的插件通过 `vlab.workers.status` 明确返回 `startupMode=background-vds` 和已知阶段时，停止等待 Worker 容量。未知阶段、旧插件或查询失败沿用原判断。
+
+`workerPool` 保留实际计数和自身的 `ok`。后台模式下 `warming` 显示为启动中，`retrying`、`degraded` 和 `closed` 会告警。它们不延长主流程，仍然检查 stream cron。这个快照只说明当时的备用容量，不证明 VDS 真正回包或后续补位成功。重启前的在途和排队保护保持原样。
 
 然后统计这次启动（同一个 InvocationID）以来日志里的已知错误：`Cannot reap registered Codex process`、`InvalidConfigError`、`restart recovery claim changed`、`Worker stream acknowledgement timed out`（stream-ack）、`Cannot inspect Codex processes`、`is rebuilding`，以及 `"stage":"pool-ready"` 的 worker 数。
 
