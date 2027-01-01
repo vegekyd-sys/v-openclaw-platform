@@ -525,6 +525,7 @@
         "lab/subagent-active-precheck.test.mjs",
         "lab/subagent-restore-narrow.test.mjs",
         "lab/registry-lazy-first-turn.test.mjs",
+        "lab/task-page-slices/index.test.mjs",
         "lab/harness-tasks-filter-first.test.mjs",
         "lab/subagent-row-index.test.mjs",
         "lab/cli-startup-fast.test.mjs",
