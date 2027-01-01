@@ -190,9 +190,9 @@ export function toAgyMcpConfig(claudeConfig, { disallowed = [], toolNames = {} }
 }
 
 /** tools/list over MCP Streamable HTTP, so the tools can be loaded eagerly. Best effort. */
-export async function listHttpMcpTools(server, fetchImpl = fetch) {
+async function inspectHttpMcpTools(server, fetchImpl = fetch) {
   const url = server.url ?? server.serverUrl;
-  if (!url) return [];
+  if (!url) return { tools: [] };
   const headers = { 'content-type': 'application/json', accept: 'application/json, text/event-stream', ...(server.headers ?? {}) };
   const rpc = async (body, session) => {
     const res = await fetchImpl(url, { method: 'POST', headers: { ...headers, ...(session ? { 'mcp-session-id': session } : {}) }, body: JSON.stringify(body), signal: AbortSignal.timeout(10_000) });
@@ -204,16 +204,34 @@ export async function listHttpMcpTools(server, fetchImpl = fetch) {
     const init = await rpc({ jsonrpc: '2.0', id: 1, method: 'initialize', params: { protocolVersion: '2025-03-26', capabilities: {}, clientInfo: { name: 'v-antigravity', version: '1' } } });
     await fetchImpl(url, { method: 'POST', headers: { ...headers, ...(init.session ? { 'mcp-session-id': init.session } : {}) }, body: JSON.stringify({ jsonrpc: '2.0', method: 'notifications/initialized' }), signal: AbortSignal.timeout(10_000) }).then((r) => r.text()).catch(() => {});
     const list = await rpc({ jsonrpc: '2.0', id: 2, method: 'tools/list', params: {} }, init.session);
-    listHttpMcpTools.lastError = list.json?.error ? JSON.stringify(list.json.error).slice(0, 200) : init.json?.error ? `init ${JSON.stringify(init.json.error).slice(0, 200)}` : undefined;
+    const error = list.json?.error ? 'tools/list failed' : init.json?.error ? 'initialize failed' : undefined;
     const tools = (list.json?.result?.tools ?? []).filter((t) => typeof t?.name === 'string');
-    // Schema sizes, so what the tool list costs every model call is visible in the log.
-    listHttpMcpTools.lastSizes = Object.fromEntries(tools.map((t) => [t.name, JSON.stringify(t).length]));
-    listHttpMcpTools.lastTools = tools;
-    return tools.map((t) => t.name);
+    return { tools, error };
   } catch (error) {
-    listHttpMcpTools.lastError = String(error?.message ?? error).slice(0, 120);
-    return [];
+    return { tools: [], error: error?.name === 'TimeoutError' ? 'timeout' : 'discovery failed' };
   }
+}
+
+export async function listHttpMcpTools(server, fetchImpl = fetch) {
+  const { tools } = await inspectHttpMcpTools(server, fetchImpl);
+  return tools.map((tool) => tool.name);
+}
+
+// Keep each endpoint's handshake ordered. Bound independent network work and
+// return results in declaration order so the fitting budget and manuals are stable.
+async function discoverMcpServers(servers, fetchImpl) {
+  const results = new Array(servers.length);
+  let cursor = 0;
+  const worker = async () => {
+    while (cursor < servers.length) {
+      const index = cursor++;
+      const [name, server] = servers[index];
+      const { tools, error } = await inspectHttpMcpTools(server, fetchImpl);
+      results[index] = { name, server, tools, error };
+    }
+  };
+  await Promise.all(Array.from({ length: Math.min(3, servers.length) }, worker));
+  return results;
 }
 
 // agy's native tools the agent keeps, like Claude Code keeps Bash and its file
@@ -359,19 +377,17 @@ export async function prepareRunDir({ runRoot, systemPrompt, hostArgs, fetchImpl
   let prompt = absolutizeHome(systemPrompt, userHome);
   if (hostArgs.mcpConfig) {
     const claude = JSON.parse(fs.readFileSync(hostArgs.mcpConfig, 'utf8'));
-    const toolNames = {};
-    const listedTools = {};
-    for (const [name, server] of Object.entries(claude.mcpServers ?? {})) {
-      listHttpMcpTools.lastSizes = {};
-      listHttpMcpTools.lastTools = [];
-      const listed = await listHttpMcpTools(server, fetchImpl);
-      // mcpTools (plugin config): only these OpenClaw tools are declared to the model.
-      toolNames[name] = Array.isArray(mcpTools) ? listed.filter((t) => mcpTools.includes(t)) : listed;
-      listedTools[name] = (listHttpMcpTools.lastTools ?? []).filter((t) => toolNames[name].includes(t.name));
-      const sizes = listHttpMcpTools.lastSizes ?? {};
+    const toolNames = Object.create(null);
+    const listedTools = Object.create(null);
+    const discoveries = await discoverMcpServers(Object.entries(claude.mcpServers ?? {}), fetchImpl);
+    for (const { name, server, tools, error } of discoveries) {
+      // Derive names, schemas and diagnostics from this run's own result.
+      listedTools[name] = Array.isArray(mcpTools) ? tools.filter((tool) => mcpTools.includes(tool.name)) : tools;
+      toolNames[name] = listedTools[name].map((tool) => tool.name);
+      const sizes = Object.fromEntries(tools.map((tool) => [tool.name, JSON.stringify(tool).length]));
       const bytes = toolNames[name].reduce((n, t) => n + (sizes[t] ?? 0), 0);
       const largest = Object.entries(sizes).sort((a, b) => b[1] - a[1]).slice(0, 8).map(([t, b]) => `${t}:${b}`).join(',');
-      process.stderr.write(`[v-antigravity] mcp server ${name}: ${server.url || server.serverUrl ? 'http' : 'stdio'} listed=${listed.length} eagerTools=${toolNames[name].length} schemaBytes=${bytes}/${Object.values(sizes).reduce((a, b) => a + b, 0)} largest=${largest}${listHttpMcpTools.lastError ? ` listError=${listHttpMcpTools.lastError}` : ''}\n`);
+      process.stderr.write(`[v-antigravity] mcp server ${name}: ${server.url || server.serverUrl ? 'http' : 'stdio'} listed=${tools.length} eagerTools=${toolNames[name].length} schemaBytes=${bytes}/${Object.values(sizes).reduce((a, b) => a + b, 0)} largest=${largest}${error ? ` listError=${error}` : ''}\n`);
     }
     // agy demotes the largest tools past its declaration budget out of the model's
     // sight (see mcp-proxy.js); fit them, and serve the fitted list through a proxy.
