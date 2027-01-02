@@ -75,6 +75,8 @@ def units(args, ids):
         "NAME": args.name, "APP": args.app, "PYTHON": args.python, "STAGE": stage, "STATE": state,
         "OPENCLAW_USER": ids["openclaw"], "OPENCLAW_GROUP": ids["openclaw_group"],
         "OPENCLAW_HOME": ids["openclaw_home"], "OPENCLAW_ROOT": args.openclaw_root,
+        "GUARDED": " --guarded-incremental" if getattr(args, "guarded_incremental", False) else "",
+        "FULL_WINDOW": str(getattr(args, "full_window", 24)),
         "FULL_HOUR": str(args.full_hour), "PUBLISHER": args.publisher, "INTERVAL": str(args.interval),
         "FEISHU": "\n".join(line for line in (
             f"EnvironmentFile=-{args.feishu_env}" if args.feishu_env else "",
@@ -105,6 +107,12 @@ def units(args, ids):
         f"{args.name}-publish.service": render("publish.service", values),
         f"{args.name}.timer": render("timer", values),
     }
+    if getattr(args, "check_host", None):
+        if not publish or args.access != "public" or not re.fullmatch(r"[a-z0-9][a-z0-9.-]+[a-z0-9]", args.check_host):
+            fail("--check-host requires a public dashboard hostname and publishing")
+        values.update(CHECK_HOST=args.check_host, MAX_AGE=str(max(45, 3 * args.interval) * 60))
+        for ext in ("timer", "service"):
+            files[f"{args.name}-freshness.{ext}"] = render("freshness." + ext, values)
     if publish and not getattr(args, "no_deploy", False):
         files[f"{args.name}-deploy.service"] = render("deploy.service", values)
     return files
@@ -189,12 +197,16 @@ def cmd_install(args):
     if not 5 <= args.interval <= 1440 or not 0 <= args.full_hour <= 23:
         fail("--interval 5-1440 minutes, --full-hour 0-23")
     args.app = safe_path(Path(args.app).resolve(), "--app")
+    if not 1 <= args.full_window <= 24:
+        fail("--full-window 1-24 hours")
     if args.global_lock:
         args.global_lock = safe_path(args.global_lock, "--global-lock")
     for key in ("dir", "python", "cloudflare_env"):
         setattr(args, key, safe_path(getattr(args, key), "--" + key.replace("_", "-")))
     if not (Path(args.app) / "local_snapshot.py").is_file():
         fail(f"{args.app} is not the token-usage app (no local_snapshot.py)")
+    if args.guarded_incremental and not (Path(args.app) / "delta.py").is_file():
+        fail("--guarded-incremental needs delta.py in the app directory")
     try:
         user = pwd.getpwnam(args.openclaw_user)
     except KeyError:
@@ -276,6 +288,9 @@ def cmd_install(args):
                   "before the first deploy and publication", file=sys.stderr)
     written = units(args, ids)
     old = [p.name for p in Path(args.units_dir).glob(f"{args.name}[-.]*") if p.name not in written]
+    if f"{args.name}-freshness.timer" in old and not args.no_systemctl:
+        systemctl(args, "disable", "--now", f"{args.name}-freshness.timer")
+        systemctl(args, "stop", f"{args.name}-freshness.service")
     for name in old:
         (Path(args.units_dir) / name).unlink()
     for name, text in written.items():
@@ -283,6 +298,8 @@ def cmd_install(args):
     systemctl(args, "daemon-reload")
     if not args.no_start:
         systemctl(args, "enable", "--now", f"{args.name}.timer")
+        if args.check_host:
+            systemctl(args, "enable", "--now", f"{args.name}-freshness.timer")
     print(json.dumps({"installed": sorted(written), "removed": old, "publish": publish,
                       "interval": args.interval, "wrangler": args.wrangler if publish else None,
                       "url": f"https://{args.domain}/" if publish and args.domain else None}))
@@ -379,7 +396,10 @@ def main(argv=None):
     p.add_argument("--openclaw-root", help="default: ~OPENCLAW_USER/.openclaw")
     p.add_argument("--python", default="/usr/bin/python3")
     p.add_argument("--interval", type=int, default=15, help="minutes between rounds")
+    p.add_argument("--guarded-incremental", action="store_true",
+                   help="use per-source aggregation and require host IO/memory PSI")
     p.add_argument("--full-hour", type=int, default=4, help="local hour of the daily full collection")
+    p.add_argument("--full-window", type=int, default=24, help="hours after --full-hour for scheduled rebuilds")
     p.add_argument("--feishu-env", help="EnvironmentFile with the Feishu app for name lookups "
                    "(LARKSUITE_CLI_APP_ID/SECRET or V_USAGE_FEISHU_APP_ID/SECRET)")
     p.add_argument("--feishu-domain", help="feishu or lark (default: openclaw.json's, else feishu)")
@@ -389,6 +409,7 @@ def main(argv=None):
     p.add_argument("--install-wrangler", metavar="TOOLS_DIR", help="npm ci the pinned Wrangler into TOOLS_DIR")
     p.add_argument("--registry", help="npm registry for --install-wrangler")
     p.add_argument("--cloudflare-env", default="/etc/v-usage/cloudflare.env")
+    p.add_argument("--check-host", help="public usage hostname to probe every 5 minutes, leaving retries to the main timer")
     p.add_argument("--domain", help="the page's host name, e.g. usage.example.com")
     p.add_argument("--worker", help="Worker name")
     p.add_argument("--bucket", help="private R2 bucket name")

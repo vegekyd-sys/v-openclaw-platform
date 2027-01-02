@@ -38,7 +38,27 @@ node --check apps/v-token-dashboard/ui.js
 node --test apps/v-token-dashboard/edge/test.mjs
 ```
 
-## 正式版更新（现行：采集 Mac 经 SSH）
+## 正式版更新与故障恢复
+
+V 生产看板由独立的 systemd 单元在 V 本机运行。发布完成后约 15 分钟再采集。安装参数沿用文末第 5 步，复用已安装的 Wrangler 时用 `--wrangler <路径>`，在增量候选验收时加 `--guarded-incremental --full-window 3 --check-host v-usage.tianyi.live`。使用 `--no-start` 时需单独执行 `systemctl enable --now v-usage.timer v-usage-freshness.timer`。停机维护时先停检查定时器，否则检查会重新启动主定时器。
+
+- 每五分钟独立读取公开首页的截止时间和带版本的明细文件头，成功后写入 `/run/v-usage-freshness/ok.json`。数据超过 45 分钟、版本错误或读取失败时，检查失败并保留上次成功回执，等主定时器下一轮重试。检查服务仍会拉起未运行的主定时器，不能单独停主定时器做维护。检查进程无发布凭据。查看 `journalctl -u v-usage-freshness -u v-usage-collect -u v-usage-publish`，单独的发布进程正常退出也可能只是没有新快照。
+- Codex 日志中无法解析且已换行的记录计入 `stats.malformedRolloutLines` 和采集摘要，原始日志不改动。未写完的尾行仍从原位置续读。损坏记录的用量可能缺失。核对 `stage/collect.json`、`state/published-public.json` 和公网截止时间，避免把旧快照当成新结果。
+- 旧版 pickle 模式中断超过一小时优先用已有缓存补采。全量失败后自动退回增量，三小时内不重复定时全量。V 的定时全量只在本地时间 04 至 07 点启动。手动要求全量或缓存不可读仍直接全量。检查长期未成功的全量时注意磁盘、采集超时与源库错误。
+
+### 有负载保护的增量采集
+
+`systemd/install.py install` 或 `local_snapshot.py` 使用 `--guarded-incremental` 进入新模式。仅设置旧的 `V_USAGE_GUARDED_SCAN` 不会切换缓存。发布方继续读取相同格式的 `snapshot.gz`。启用前，以服务账户核对沙箱能读取主机 I/O、内存 PSI，确认数据盘能同时容纳旧缓存、新缓存和事务日志。首次在低峰建新库，先对比全量快照、归属、合计、末次截止时间及前台回复延迟，勿与重启、数据库校验并排。此说明不代表已部署。
+
+- 采集端只写 stage。新库 `usage-v2.sqlite` 为 0600，含归属信息，不上传、不共享。旧 `cache.pickle` 保留供回滚。新模式不定时全量重建，`--full` 或 `full-requested` 才强制重建。无缓存首次建立基线。源库、标签、活跃 Claude 绑定仍按只读路径核对。
+- 日志和会话逐源标记。支持原生 `transcript_rewrite_watermarks` 的会话按 generation 和末尾序号续读，替换历史时读取新一代，读取中换代则本轮失败。归档使用现有摘要。旧库缺标记时用末尾、计数和时间检测变化。旧库有变化但未增长时重算该来源，增长时验证先前完整事件序列。文件依赖 inode、大小、mtime 和 ctime，增长时分块核对已提交的全部前缀。仅核对变化的来源，较长的活跃文件会增加读取成本。每轮最多额外复核 128 个超过一天的弱标记来源，无法保证未按协议写入的原地修改即时可见。
+- `delta.py` 用会话、响应、回合、子任务发起关系和 Claude 归属连接需要共同去重的来源。只重算成员、顺序、归属或时间窗口有效性变化的组。删除来源会撤销贡献，跨日过期和将来时间戳进入窗口也会重算。仍要枚举元数据、合并分组结果、补标签、输出完整快照。已有姓名沿用上次有效结果，需要刷新全部外部姓名时使用显式全量。活跃 Claude 仍检查宽表，`studies/claude-index.sql` 仅用于合成评测，不由安装器或采集端执行。
+- 普通增量每完成 128 个变更来源或累计约 8 MiB 来源数据，提交已完成的输入。来源替换会生成新 ID，旧小计不会命中。中止后再检查所有标记，可继续用已提交的来源。当前未提交批次、单个未完成来源及强制全量不保证续跑。遇到损坏缓存停止，不自动连续重建。保留旧结果，在低峰核实缓存后另行重建。
+- 启动前 3 秒采样 4 次。主机 PSI avg10 达到 I/O full 10%、内存 full 2%、可用的 CPU some 50% 时退让。I/O 或内存信号缺失时也跳过。运行中在读取、合并及发布前按约一秒检查。仅 WAL 绑定查询在 I/O 为 10% 至不足 15% 且无其他压力时，允许整轮最多两次一秒等待。系统调用、压缩或外部请求不能被瞬间打断。入口退让不记失败，进入重活后异常或中断按 15、30、60 分钟最小启动间隔退避，成功重置。持续高压可导致看板超时，保留告警与上次成功快照。
+- `--guarded-incremental` 和 `V_USAGE_GUARDED_SCAN=1` 都会额外避让正式重启。采集器只读观察 systemd 默认 `system.slice/v-self-restart-YYYYMMDD-HHMMSS-xxxx.service/cgroup.events`，其中 xxxx 为四位小写十六进制。只要任一匹配单元显示 `populated 1`，即使压力不高也返回 75。无需新增锁、root 或 systemctl 权限。启动时每次准入采样都核对，运行中的检查点按 250 毫秒间隔核对，快照临时文件写完且即将替换时强制复查。维护结束后自动解除，已经进入重活的尝试仍受原冷却限制。控制器目录已消失或没有 system.slice 时不阻断本地采集，仍按所选模式执行原压力检查。遇到权限错误或匹配单元的 populated 格式异常，保留旧快照并报告。该机制不覆盖其他命名或切片的手工重启。它不提供互斥保证，内核阻塞、长操作及最后一次检查到替换之间的竞态仍存在。
+- 验收看 `collect.json` 的 `last.cacheVersion=2`、`last.sources` 下的 `groupsComputed`、`groupsReused`、`sourcesWritten`、`inputCheckpoints`、`payloadBytesRead/Written`。字节数仅计序列化来源块，不代表进程实际磁盘读写。另查服务 cgroup 的 io.stat、内存峰值、前台收件到可见回复及发布截止时间。回退时恢复配套旧程序与单元参数，保留新库及现有快照，勿在拥塞时强制全量。
+
+## 备用方式（采集 Mac 经 SSH）
 
 正式入口为 https://v-usage.tianyi.live/ ，公众可直接查看姓名和用量统计。Cloudflare Worker 从私有 R2 桶读取专门生成的公开快照。公开链接与普通看板使用相同的用户显示名、群聊和私聊标题、模型、渠道及用量。用于关联的原始渠道身份和内部会话 ID 在发布时转换为稳定代号。页面保留 noindex。
 
@@ -109,9 +129,9 @@ V 共有 8 个 Agent 库、约 24,400 个会话和 20,200 个 rollout。
 
 缓存文件约 385 MB。V 的网关本身就有 0.3–5 秒的延迟尖峰，全量采集期间尖峰更多，所以全量只在每天 4 点运行一次；原来 Mac 每 6 小时就做一次全量。增量每 15 分钟一轮，只占约 3% 的时间，对网关没有可测出的影响。默认 15 分钟间隔合适。
 
-## V 切换到本机采集（需用户批准后执行）
+## V 本机采集安装与回退参考
 
-切换会改动生产环境。以下步骤尚未执行，留待用户批准。切换后 V 本机每 15 分钟发布一次，替代采集 Mac 上的 launchd。
+首次迁移的参考步骤如下。升级已有安装时沿用现有密钥、快照和登录，不再从 Mac 初始化。
 
 1. 在 V 上以 root 放置已合并的应用，例如 `/opt/v-usage/app-<commit>`，并建立软链接 `/opt/v-usage/app`。目录须为 root 所有，其他用户不可写。
 2. 先只采集：`install.py install --app /opt/v-usage/app --no-publish --no-start --global-lock /tmp/v-dashboard-global.lock`（与 Mac 的 SSH 采集共用全局锁，两边不会同时扫描），然后执行 `systemctl start v-usage-collect.service`，用 `install.py status` 查看耗时和内存。V 的 `openclaw.json` 含明文飞书应用配置，不需要 `--feishu-env`。

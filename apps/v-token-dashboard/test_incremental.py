@@ -78,6 +78,26 @@ class IncrementalTest(unittest.TestCase):
         self.assertEqual(json.dumps(got, sort_keys=True), json.dumps(collect(self.root, start, end), sort_keys=True))
         return cache
 
+    def test_damaged_complete_lines_do_not_block_current_or_later_usage(self):
+        path = self.fx.logs / "a.jsonl"
+        cache = Cache(now=100)
+        before = collect(self.root, 30, 60, cache)
+        with path.open("ab") as out:
+            out.write(b'{"type":"token_usage_record","payload":{\n{"type":"event_msg","type":"token_count","x":"\xff"}\n')
+            out.write(line("token_usage_record", turn_id="turn1", response_id="r2", usage=dict(input_tokens=7)).encode())
+            out.write(b'{"type":"token_usage_record"')
+        again = self.same(cache)
+        self.assertEqual(again.counts["malformedRolloutLines"], 2)
+        reused = self.same(again)
+        self.assertEqual(reused.counts["malformedRolloutLines"], 2)
+        report = collect(self.root, 30, 60)
+        self.assertEqual(report["stats"]["malformedRolloutLines"], 2)
+        self.assertEqual(report["stats"]["partialLines"], 1)
+        self.assertEqual(sum(r[-2] for r in report["rows"]), sum(r[-2] for r in before["rows"]) + 7)
+        with path.open("a") as out:
+            out.write(',"timestamp":50,"payload":{"turn_id":"turn1","response_id":"r3","usage":{"input_tokens":3}}}\n')
+        self.assertEqual(self.same(reused).counts["malformedRolloutLines"], 2)
+
     def test_unchanged_sources_are_replayed(self):
         first = Cache(now=100)
         full = collect(self.root, 30, 60, first)

@@ -11,7 +11,8 @@ import sqlite3
 import subprocess
 import sys
 import time
-from contextlib import closing
+from contextlib import closing, contextmanager
+from contextvars import ContextVar
 from pathlib import Path
 
 BEIJING = dt.timezone(dt.timedelta(hours=8))
@@ -25,8 +26,48 @@ def timestamp(value):
     return dt.datetime.fromisoformat(value.replace("Z", "+00:00")).timestamp()
 
 
-def database(path):
-    return closing(sqlite3.connect(path.resolve().as_uri() + "?mode=ro", uri=True, timeout=3))
+checkpoint = ContextVar("usage_checkpoint", default=None)
+
+
+@contextmanager
+def database(path, *, timeout=3, steps=10000, binding_scan=False):
+    check = checkpoint.get()
+    with closing(sqlite3.connect(path.resolve().as_uri() + "?mode=ro", uri=True, timeout=timeout)) as db:
+        if not check:
+            yield db
+            return
+        # Never pause inside a rollback-journal read or outside the wide scan.
+        if binding_scan and getattr(check, "pause_left", 0):
+            if db.execute("PRAGMA journal_mode").fetchone()[0].lower() == "wal":
+                check = check.wal_step
+        # SQLite translates callback exceptions into "interrupted". Preserve the reason.
+        stopped = []
+
+        def progress():
+            try:
+                check()
+            except Exception as exc:
+                stopped.append(exc)
+                return 1
+            return 0
+
+        db.set_progress_handler(progress, steps)
+        try:
+            yield db
+        except sqlite3.Error:
+            if stopped:
+                raise stopped[0] from None
+            raise
+
+
+def guarded(rows):
+    check = checkpoint.get()
+    if check is None:
+        yield from rows
+        return
+    for row in rows:
+        check()
+        yield row
 
 
 def token_counts(usage, native=False):
@@ -71,7 +112,7 @@ def claude_turns(path, cli_id):
     current = {}
     tools = set()
     with path.open("rb") as stream:
-        for line in stream:
+        for line in guarded(stream):
             if not line.endswith(b"\n"):
                 break
             event = json.loads(line)
@@ -109,11 +150,19 @@ def claude_turns(path, cli_id):
     return turns
 
 
+def claude_logs(projects, start):
+    for path in guarded(sorted(projects.glob("*/*.jsonl"))):
+        children = sorted((path.with_suffix("") / "subagents").rglob("*.jsonl"))
+        if max(p.stat().st_mtime for p in [path, *children]) >= start:
+            yield path, children
+
+
 class Ledger:
     def __init__(self, start, end):
         self.start, self.end = start, end
         self.openclaw, self.native, self.legacy = {}, {}, {}
         self.routes = collections.defaultdict(set)
+        self.binding_sources = []
         self.claude_bindings = collections.defaultdict(set)
         self.claude_defaults = {}
         self.claude_summaries = {}
@@ -177,14 +226,12 @@ class Ledger:
     def replay(self, ops):
         if isinstance(ops, bytes):
             ops = unpack(ops)
-        for op, args in ops:
+        for op, args in guarded(ops):
             getattr(Ledger, op)(self, *args)
 
-    def read_agent(self, path):
+    def read_bindings(self, path):
         agent = path.parent.parent.name
-        cache = self.cache
-        with database(path) as db:
-            self.stats["agentDatabases"] += 1
+        with database(path, steps=256, binding_scan=True) as db:
             if db.execute("SELECT 1 FROM sqlite_master WHERE type='table' AND name='session_nodes'").fetchone():
                 for sid, entry in db.execute("""SELECT current_session_id,entry_json FROM session_nodes
                         WHERE entry_json LIKE '%claude-cli%' OR entry_json LIKE '%claudeCliSessionId%'"""):
@@ -193,6 +240,14 @@ class Ledger:
                            or ((node.get("cliSessionBindings") or {}).get("claude-cli") or {}).get("sessionId"))
                     if sid and cid:
                         self.claude_bindings[cid].add(agent + "/" + sid)
+
+    def read_agent(self, path):
+        agent = path.parent.parent.name
+        cache = self.cache
+        with database(path) as db:
+            self.stats["agentDatabases"] += 1
+            self.binding_sources.append(path)
+            cache.prepare_agent(db)
             rows = db.execute("""
                 SELECT w.session_id,w.channel,w.account_id,w.session_key,c.channel,c.account_id,
                        c.kind,c.native_direct_user_id,w.transcript_updated_at,w.updated_at
@@ -202,14 +257,20 @@ class Ledger:
             """, (self.start * 1000,)).fetchall()
             windows = [row[:8] for row in rows]
             metadata = {row[0]: row for row in windows}
-            for window, row in zip(windows, rows):
+            for window, row in guarded(zip(windows, rows)):
                 self.replay(cache.session(db, path, agent, window, row[8:]))
-            for rowid, sid, key, encoding, created, size in db.execute("""
-                    SELECT rowid,session_id,session_key,encoding,created_at,length(archive_blob)
+            archive_hash = "archive_sha256" if cache.has_archive_hash else "NULL"
+            for rowid, sid, key, encoding, created, size, checksum in db.execute(f"""
+                    SELECT rowid,session_id,session_key,encoding,created_at,length(archive_blob),{archive_hash}
                     FROM session_transcript_archives WHERE created_at>=? ORDER BY created_at DESC
                     """, (self.start * 1000,)).fetchall():
+                check = checkpoint.get()
+                if check:
+                    check()
                 window = metadata.get(sid, (sid, None, None, key, None, None, None, None))
                 ident = (str(path), rowid, sid, created, size, encoding, window)
+                if checksum is not None:
+                    ident += (checksum,)
                 ops = cache.get("archive", ident)
                 if ops is None:
                     blob, = db.execute("SELECT archive_blob FROM session_transcript_archives WHERE rowid=?",
@@ -242,7 +303,7 @@ class Ledger:
         default = self.route(base, account or caccount, peer if kind == "direct" else None, None, session)
         self.default_route(session, default)
         parents, runs = state if state is not None else ({}, {})
-        for seq, raw in events:
+        for seq, raw in guarded(events):
             event = json.loads(raw)
             m = event.get("message") or {}
             meta = m.get("__openclaw") or {}
@@ -313,7 +374,7 @@ class Ledger:
         candidates = corroborated or timely or metered or direct
         return candidates if len(candidates) == 1 else set()
 
-    def read_claude(self, projects):
+    def read_claude(self, projects, logs=None):
         # Index transcript summaries by time and model. A fingerprint match also
         # recovers an older CLI binding after OpenClaw has rotated the session.
         by_model = collections.defaultdict(list)
@@ -324,11 +385,15 @@ class Ledger:
             entries.sort(key=lambda item: item[0])
         times = {model: [ts for ts, _ in entries] for model, entries in by_model.items()}
 
-        for path in sorted(projects.glob("*/*.jsonl")):
+        for path, children in (claude_logs(projects, self.start) if logs is None else logs):
             cid = path.stem
-            children = sorted((path.with_suffix("") / "subagents").rglob("*.jsonl"))
-            if max(p.stat().st_mtime for p in [path, *children]) < self.start:
-                continue
+            # Bindings are consumed only here. Defer all wide JSON scans until
+            # the existing parent-or-child mtime gate admits the first log.
+            # Old nodes can still own a new response, so never filter by updated_at.
+            if self.binding_sources:
+                for source in self.binding_sources:
+                    self.read_bindings(source)
+                self.binding_sources.clear()
             turns = self.cache.turns(path, cid)
             bindings = self.claude_bindings.get(cid, set())
             matches = []
@@ -367,7 +432,7 @@ class Ledger:
             if self.start <= ts < self.end:
                 self.claude_responses.setdefault(mid, (ts, route, model, counts, child))
 
-    def read_rollout(self, path, agent, resume=None):
+    def read_rollout(self, path, agent, resume=None, *, prefix):
         """Read a Codex rollout from resume's offset. Returns where to continue and whether
         the file ended in a partial line."""
         offset, state, previous = resume or (0, {}, None)
@@ -376,10 +441,11 @@ class Ledger:
         # Skip large tool/output lines before JSON decoding. Only top-level type headers qualify.
         with path.open("rb") as stream:
             stream.seek(offset)
-            for line in stream:
+            for line in guarded(stream):
                 if not line.endswith(b"\n"):
                     partial = True
                     break
+                prefix.update(line)
                 offset += len(line)
                 if not any(tag in line[:160] for tag in (b'"session_meta"', b'"turn_context"',
                                                         b'"event_msg"', b'"token_usage_record"')):
@@ -387,7 +453,19 @@ class Ledger:
                 if b'"event_msg"' in line[:160] and not any(tag in line[:240] for tag in
                         (b'"task_started"', b'"token_count"')):
                     continue
-                d = json.loads(line)
+                try:
+                    d = json.loads(line)
+                except (ValueError, RecursionError):
+                    # A newline commits even a damaged record. Never log private content.
+                    # An unterminated tail above is different: retry it on the next append.
+                    self.stats["malformedRolloutLines"] += 1
+                    if b'"turn_context"' in line[:160] or b'"task_started"' in line[:240]:
+                        state.pop("turn", None)
+                        state.pop("model", None)
+                        state.pop("started", None)
+                    if b'"token_count"' in line[:240]:
+                        previous = None
+                    continue
                 p = d["payload"]
                 kind = d["type"]
                 ts = timestamp(d["timestamp"])
@@ -549,8 +627,14 @@ def pack(ops):
 unpack = pickle.loads
 
 
-def digest(text):
-    return hashlib.sha256(text.encode() if isinstance(text, str) else text).digest()
+def hashed_events(rows, prefix):
+    """Frame seq and payload, including non-billable events that affect routing."""
+    for seq, raw in guarded(rows):
+        data = raw.encode() if isinstance(raw, str) else raw
+        prefix.update(seq.to_bytes(8, "big", signed=True))
+        prefix.update(len(data).to_bytes(8, "big"))
+        prefix.update(data)
+        yield seq, raw
 
 
 class Cache:
@@ -569,8 +653,14 @@ class Cache:
         self.now = time.time() if now is None else now
         self.counts = collections.Counter()
 
+    def prepare_agent(self, db):
+        self.has_archive_hash = False
+
     def get(self, kind, key):
         return self.old.get(kind, {}).get(key)
+
+    def lookup(self, kind, key, mark):
+        return self.get(kind, key)
 
     def put(self, kind, key, value):
         self.new.setdefault(kind, {})[key] = value
@@ -581,72 +671,94 @@ class Cache:
         last, count = db.execute("SELECT max(seq),count(*) FROM transcript_events WHERE session_id=?",
                                  (sid,)).fetchone()
         mark = (window, last, count, marks)
-        entry = self.get("session", ident)
+        entry = self.lookup("session", ident, mark)
         query = "SELECT seq,event_json FROM transcript_events WHERE session_id=? AND seq>? ORDER BY seq"
         if entry and entry["mark"] == mark:
             self.counts["sessionsReused"] += 1
         else:
+            # No trusted generation in this path. A new last seq does not
+            # exclude a rewrite of an earlier event, even with the same tail.
             resume = entry and entry["mark"][0] == window and entry["resume"]
-            if resume and last is not None and last >= resume[0] and self.appended(db, sid, resume):
+            prefix = hashlib.sha256()
+            if resume and last is not None and last > resume[0]:
+                rows = db.execute("""SELECT seq,event_json FROM transcript_events
+                                     WHERE session_id=? AND seq<=? ORDER BY seq""", (sid, resume[0]))
+                for _ in hashed_events(rows, prefix):
+                    pass
+                self.counts["sessionPrefixesChecked"] += 1
+                if prefix.digest() != resume[2]:
+                    resume = None
+            else:
+                resume = None
+            if resume:
                 recorder = Recorder(unpack(entry["ops"]))
-                state = recorder.read_events(agent, window, db.execute(query, (sid, resume[0])), unpack(resume[3]))
+                after, state = resume[0], unpack(resume[3])
                 self.counts["sessionsResumed"] += 1
             else:
+                prefix = hashlib.sha256()
                 recorder = Recorder()
-                state = recorder.read_events(agent, window, db.execute(query, (sid, -2**63)))
+                after, state = -2**63, None
                 self.counts["sessionsRead"] += 1
+            events = hashed_events(db.execute(query, (sid, after)), prefix)
+            state = recorder.read_events(agent, window, events, state)
             updated = max((value or 0) for value in marks) / 1000
             resume = None
             if last is not None and updated >= self.now - self.RESUME:
-                tail, = db.execute("SELECT event_json FROM transcript_events WHERE session_id=? AND seq=?",
-                                   (sid, last)).fetchone()
-                resume = (last, count, digest(tail), pack(state))
+                resume = (last, count, prefix.digest(), pack(state))
             entry = {"mark": mark, "ops": pack(recorder.ops), "resume": resume}
         self.put("session", ident, entry)
         return entry["ops"]
 
-    @staticmethod
-    def appended(db, sid, resume):
-        last, count, tail, _ = resume
-        seen, = db.execute("SELECT count(*) FROM transcript_events WHERE session_id=? AND seq<=?",
-                           (sid, last)).fetchone()
-        row = db.execute("SELECT event_json FROM transcript_events WHERE session_id=? AND seq=?",
-                         (sid, last)).fetchone()
-        return seen == count and row is not None and digest(row[0]) == tail
-
     def rollout(self, path, agent):
         info = path.stat()
         ident = (str(path), agent)
-        mark = (info.st_ino, info.st_size, info.st_mtime_ns)
-        entry = self.get("rollout", ident)
-        if entry and entry["mark"] == mark:
+        mark = (info.st_ino, info.st_size, info.st_mtime_ns, info.st_ctime_ns)
+        entry = self.lookup("rollout", ident, mark)
+        if entry and entry["mark"] in (mark, mark[:3]):
             self.counts["rolloutsReused"] += 1
         else:
             recorder = Recorder()
             resume = None
-            if entry and entry["mark"][0] == info.st_ino and info.st_size >= entry["resume"][0] \
-                    and self.prefix(path, entry["resume"][0]) == entry["prefix"]:
+            prefix = None
+            if entry and entry["mark"][0] == info.st_ino and info.st_size > entry["mark"][1]:
+                prefix = self.prefix(path, entry["resume"][0])
+            if prefix is not None and prefix.digest() == entry["prefix"]:
                 recorder.ops, resume = unpack(entry["ops"]), entry["resume"]
                 self.counts["rolloutsResumed"] += 1
             else:
+                prefix = hashlib.sha256()
                 self.counts["rolloutsRead"] += 1
-            resume, partial = recorder.read_rollout(path, agent, resume)
+            if resume:
+                recorder.stats["malformedRolloutLines"] = entry.get("malformed", 0)
+            resume, partial = recorder.read_rollout(path, agent, resume, prefix=prefix)
             entry = {"mark": mark, "ops": pack(recorder.ops), "resume": resume, "partial": partial,
-                     "prefix": self.prefix(path, resume[0])}
+                     "malformed": recorder.stats["malformedRolloutLines"],
+                     "prefix": prefix.digest()}
+        if entry.get("malformed"):
+            self.counts["malformedRolloutLines"] += entry["malformed"]
         self.put("rollout", ident, entry)
         return entry["ops"], entry["partial"]
 
-    @staticmethod
-    def prefix(path, offset):
-        """A cheap check that the bytes before offset are the ones read last time."""
+    def prefix(self, path, offset):
+        """Only a growing file needs a second look at its committed prefix."""
+        result = hashlib.sha256()
+        check = checkpoint.get()
         with path.open("rb") as stream:
-            stream.seek(max(0, offset - 4096))
-            return digest(stream.read(min(offset, 4096)))
+            while offset:
+                if check:
+                    check()
+                block = stream.read(min(offset, 1024 * 1024))
+                if not block:
+                    return None
+                result.update(block)
+                self.counts["rolloutPrefixBytesChecked"] += len(block)
+                offset -= len(block)
+        return result
 
     def turns(self, path, cid):
         info = path.stat()
         ident = (str(path), cid)
-        mark = (info.st_ino, info.st_size, info.st_mtime_ns)
+        mark = (info.st_ino, info.st_size, info.st_mtime_ns, info.st_ctime_ns)
         entry = self.get("claude", ident)
         if not entry or entry[0] != mark:
             entry = (mark, claude_turns(path, cid))
@@ -655,8 +767,9 @@ class Cache:
         return entry[1]
 
 
-def collect(root, start, end, cache=None):
-    ledger = Ledger(start, end)
+def collect(root, start, end, cache=None, *, ledger=None):
+    if ledger is None:
+        ledger = Ledger(start, end)
     if cache is not None:
         ledger.cache = cache
     sources = sorted((root / "agents").glob("*/agent/openclaw-agent.sqlite"))
@@ -666,6 +779,8 @@ def collect(root, start, end, cache=None):
         ledger.read_agent(p)
     for home in sorted((root / "agents").glob("*/agent/codex-home")):
         ledger.read_home(home, home.parent.parent.name)
+    if ledger.cache.counts["malformedRolloutLines"]:
+        ledger.stats["malformedRolloutLines"] = ledger.cache.counts["malformedRolloutLines"]
     ledger.read_claude(root.parent / ".claude" / "projects")
     return ledger.report()
 
