@@ -66,6 +66,7 @@ class RetryClock(unittest.TestCase):
 
     def test_only_committed_disk_deferrals_return_to_normal_timer(self):
         for progress, reason, expected in [(True, app.DiskPressure('io'), 1),
+                                            (True, app.ProgressTimeout('time'), 1),
                                             (False, app.DiskPressure('io'), 3),
                                             (True, app.Deferred('memory'), 3)]:
             def interrupt(*args, **kw):

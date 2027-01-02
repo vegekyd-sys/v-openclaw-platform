@@ -210,7 +210,14 @@ class DeltaCache(Cache):
             state = ({}, {})
         events = generation_events(db, sid, after, last,
                                    save if getattr(pacing.get(), "recover", False) else None)
+        meter = pacing.get()
+        profile = getattr(getattr(meter, "guard", None), "park_io", False)
+        if profile:
+            phase("generationTail" if after > -2**63 else "generationBuild")
+            meter.counts["generationTails" if after > -2**63 else "generationBuilds"] += 1
         state = recorder.read_events(agent, window, events, state)
+        if profile:
+            phase("sessions")
         if db.execute("SELECT generation FROM transcript_rewrite_watermarks WHERE session_id=?",
                       (sid,)).fetchone() != (generation,):
             raise RuntimeError("transcript generation changed during collection")

@@ -323,3 +323,81 @@ class ColdReads(unittest.TestCase):
                 raise app.Deferred('fixture')
         self.assertEqual(json.loads(output.getvalue().split(' ', 2)[2])['readBytes'],
                          dict(cache=10, sessions=4, archives=6))
+
+    def test_severe_io_waits_only_outside_sql_and_preserves_limits(self):
+        signal = app.Pressure()
+        signal.enable_parking()
+        io = iter([14, 17.99, 20.79, 25.36, 31.34, 48.7, 8, 11, 3.7, 1.4, 0])
+        signal.signal = lambda kind: next(io) if kind == 'io' else 0
+        elapsed = []
+        with patch.object(app.time, 'sleep', lambda n: elapsed.append(n)):
+            signal.between_reads(lambda: elapsed.append("commit"))
+        self.assertEqual(elapsed, ["commit"] + [1]*10)
+        self.assertEqual(signal.idle_seconds, 10)
+        signal.signal = lambda kind: 58.77 if kind == 'io' else 0
+        with patch.object(app.time, 'sleep') as sleep, self.assertRaises(app.DiskPressure):
+            signal.recheck()
+        sleep.assert_not_called()
+
+    def test_parking_releases_wal_and_private_write_before_sleep(self):
+        for i in range(5, 50):
+            self.fx.emit("sid", i, "assistant", {}, 1, usage=dict(input=i))
+        signal = app.Pressure()
+        levels = iter([11, 26, 32, 8, 5, 0])
+        signal.signal = lambda kind: next(levels, 0) if kind == 'io' else 0
+        signal.enable_parking()
+        token = collect.checkpoint.set(signal)
+        self.addCleanup(collect.checkpoint.reset, token)
+        cache = self.out/'cache'
+        with delta.store(cache) as db, collect.database(self.path) as reader, \
+                patch.dict(os.environ, V_USAGE_RESUME_COLD='1'), \
+                patch.object(pacing, 'physical_bytes', return_value=0), pacing.paced(db, signal):
+            def idle(_):
+                self.assertFalse(db.in_transaction)
+                with closing(sqlite3.connect(cache, timeout=0)) as other:
+                    other.execute('BEGIN IMMEDIATE')
+                self.assertEqual(self.db.execute('PRAGMA wal_checkpoint(TRUNCATE)').fetchone(), (0, 0, 0))
+            with patch.object(app.time, 'sleep', idle):
+                rows = list(delta.generation_events(reader, 'sid', 0, 49))
+        self.assertEqual(len(rows), 49)
+        self.assertEqual(signal.idle_seconds, 5)
+
+    def test_maintenance_memory_and_cpu_cancel_parking(self):
+        for kind in ['restart', 'memory', 'cpu']:
+            guard = app.Pressure(steady=True)
+            guard.enable_parking()
+            readings = iter([0, 60])
+            guard.signal = lambda name, *args: (next(readings) if name == kind else
+                                               45 if name == 'io' else 0)
+            with patch.object(app, 'maintenance_active', side_effect=[False, True] if kind == 'restart'
+                              else lambda path: False), patch.object(app.time, 'sleep') as sleep, \
+                    self.assertRaisesRegex(app.Deferred, 'maintenance' if kind == 'restart' else kind):
+                guard.between_reads(lambda: None)
+            self.assertEqual(sleep.call_count, 1 if kind == 'restart' else 4)
+
+    def test_parking_bounded_no_reads_admitted_after_timeout(self):
+        guard = app.Pressure()
+        guard.enable_parking()
+        guard.signal = lambda kind: 58 if kind == 'io' else 0
+        with patch.object(app.time, 'sleep') as sleep:
+            for _ in range(6):
+                with self.assertRaisesRegex(app.DiskPressure, 'quiet period'):
+                    guard.between_reads(lambda: None)
+            self.assertEqual(sleep.call_count, 900)
+        guard.deadline = 0
+        with patch.object(app.time, 'sleep') as sleep, self.assertRaisesRegex(app.ProgressTimeout, 'time budget'):
+            guard.between_reads(lambda: self.fail('deadline caught as I/O'))
+        sleep.assert_not_called()
+
+    def test_paced_parking_mode_requires_all_options(self):
+        for paced, resume, park in [('0','1','1'), ('1','0','1'), ('1','1','0'), ('1','1','1')]:
+            guard = app.Pressure()
+            guard.signal = lambda *args: 0
+            token = collect.checkpoint.set(guard)
+            try:
+                with patch.dict(os.environ, V_USAGE_PACED_READ=paced, V_USAGE_RESUME_COLD=resume,
+                                V_USAGE_PARK_IO=park), patch.object(pacing, 'physical_bytes', return_value=0):
+                    self.compare_full()
+                self.assertEqual(guard.park_io, '0' not in (paced, resume, park))
+            finally:
+                collect.checkpoint.reset(token)
