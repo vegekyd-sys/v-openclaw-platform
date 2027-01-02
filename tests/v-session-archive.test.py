@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""ops/v-session-archive keeps V's unarchived sessions under the Workboard sweep window.
+"""Archive eligibility, bounded writes and the separate sentinel volume alert.
 
 2026-11-18: makaron had 22,869 unarchived sessions (20,507 Night Shift
 sub-agent rows) against a 10,000-session Workboard sweep. The job archives
@@ -158,34 +158,101 @@ class SentinelRule(unittest.TestCase):
         with mock.patch.object(sen, "SESSION_STORES_ROOT", os.path.join(root, "agents")):
             self.assertEqual(sen.count_unarchived_sessions(), [("makaron", 9)])
 
-    def test_fires_above_8000_and_recovers(self):
-        state = {}
+    def test_failed_store_is_unknown_alongside_a_valid_store(self):
+        root = make_state(SESSIONS, CARDS)
+        agents = os.path.join(root, "agents")
+        broken = os.path.join(agents, "other", "agent")
+        os.makedirs(broken)
+        os.makedirs(os.path.join(agents, "no-database"))
+        sqlite3.connect(os.path.join(broken, "openclaw-agent.sqlite")).close()
+        with mock.patch.object(sen, "SESSION_STORES_ROOT", agents):
+            self.assertEqual(sen.count_unarchived_sessions(), [("makaron", 9), ("other", None)])
+
+    def test_inaccessible_store_is_not_silently_skipped(self):
+        root = make_state(SESSIONS, CARDS)
+        agents = os.path.join(root, "agents")
+        real_stat = os.stat
+
+        def deny_store(path, *args, **kwargs):
+            if str(path).endswith("openclaw-agent.sqlite"):
+                raise PermissionError()
+            return real_stat(path, *args, **kwargs)
+
+        with mock.patch.object(sen, "SESSION_STORES_ROOT", agents), mock.patch.object(os, "stat", deny_store):
+            self.assertEqual(sen.count_unarchived_sessions(), [("makaron", None)])
+
+    def setUp(self):
+        self.state = {}
+        self.now = 1794960000
+        self.last_measurement = 0
+
+    def tick(self, counts, after=700):
+        self.now += after
+        now = self.now
         base = {"pool": 5, "active": "active", "nrestarts": "0", "gw_up_s": 9000, "closing": 0, "stall": 0,
                 "complete": 3, "cutoff_ids": [], "cutoff_cause": "", "compact_fail": 0, "cutoff": 0, "received": 4,
                 "worker_fail": 0, "worker_invalid": 0, "cfg_missing": {"main": [], "worker": []},
                 "crash_lines": [], "disk_mb": 90000, "mem_mb": 9000, "saturated": [], "freezes": [],
                 "dispatch_fail": [], "waits": [], "ingress_stalled": 0, "budget_exhausted": 0}
 
-        def tick(now, counts):
-            sent = []
-            st = {"cfg_validated_at": now, "cfg_valid": {"main": (True, ""), "worker": (True, "")}}
-            st.update(state)
-            with mock.patch.object(sen, "sample", return_value=dict(base, journal_cursor="c")), \
-                    mock.patch.object(sen, "load_state", return_value=st), \
-                    mock.patch.object(sen, "save_state", side_effect=lambda s: state.update(s)), \
-                    mock.patch.object(sen, "feishu", side_effect=lambda t: sent.append(t) or True), \
-                    mock.patch.object(sen, "measure_session_budgets", return_value=[]), \
-                    mock.patch.object(sen, "count_unarchived_sessions", return_value=counts), \
-                    mock.patch.object(sen.time, "time", return_value=now), mock.patch("builtins.print"):
-                sen.main()
-            return sent
+        sent = []
+        st = dict(self.state, cfg_validated_at=now, cfg_valid={"main": (True, ""), "worker": (True, "")})
+        with mock.patch.object(sen, "sample", return_value=dict(base, journal_cursor="c")), \
+                mock.patch.object(sen, "load_state", return_value=st), \
+                mock.patch.object(sen, "save_state", side_effect=lambda s: self.state.update(s)), \
+                mock.patch.object(sen, "feishu", side_effect=lambda t: sent.append(t) or True), \
+                mock.patch.object(sen, "find_big_new_files", return_value=[]), \
+                mock.patch.object(sen, "measure_session_budgets", return_value=[]), \
+                mock.patch.object(sen, "count_unarchived_sessions", side_effect=[counts]) as count, \
+                mock.patch.object(sen.time, "time", return_value=now), mock.patch("builtins.print"):
+            sen.main()
+        elapsed = now - self.last_measurement
+        self.assertEqual(count.call_count, int(elapsed >= sen.DISK_BUDGET_EVERY_S))
+        if count.called:
+            self.last_measurement = now
+        return sent
 
-        t0 = 1794960000
-        self.assertEqual(tick(t0, [("makaron", 6800)]), [])
-        sent = tick(t0 + 700, [("makaron", 8100)])
-        self.assertTrue(any("未归档会话超过 8000" in m and "makaron 8100" in m for m in sent))
-        self.assertEqual(tick(t0 + 1400, [("makaron", 8200)]), [], "latched")
-        self.assertTrue(any("回到 8000 以下" in m for m in tick(t0 + 2100, [("makaron", 6900)])))
+    def test_fires_above_8000_without_diagnosing_sweep_or_archive_failure(self):
+        self.assertEqual(self.tick([("makaron", 8000)]), [])
+        alert, = self.tick([("makaron", 14325), ("other", 8000)])
+        for part in ("未归档会话超过 8000", "makaron 14325", "v-session-archive.timer", "last-run.json", "eligible", "archived", "failed"):
+            self.assertIn(part, alert)
+        for part in ("other", "最多读", "1 万", "没在跑"):
+            self.assertNotIn(part, alert)
+        self.assertEqual(self.tick([("makaron", 8100)]), [], "latched")
+        clear, = self.tick([("makaron", 8000)])
+        self.assertIn("未超过 8000", clear)
+        self.assertEqual(self.tick([("makaron", 0)]), [])
+        self.assertEqual(len(self.tick([("makaron", 8001)])), 1)
+
+    def test_partial_sample_can_alert_but_never_proves_recovery(self):
+        alert, = self.tick([("a", None), ("b", 8100)])
+        self.assertIn("b 8100", alert)
+        self.assertEqual(self.state["unarchived"], [["b", 8100]], "old readers expect numeric rows")
+        self.assertIs(type(self.state["unarchived_read_errors"]), int, "booleans are incident flags")
+        self.assertEqual(self.state["unarchived_read_errors"], 1)
+        for sample in ([("a", 0), ("b", None)], [], OSError("unavailable")):
+            self.assertEqual(self.tick(sample), [])
+            self.assertEqual(self.tick([], after=120), [], "cached tick")
+            self.assertTrue(self.state["unarchived_sessions"])
+        self.assertEqual(len(self.tick([("a", 0), ("b", 7999)])), 1)
+        self.assertFalse(self.state["unarchived_sessions"])
+        self.assertEqual(self.state["unarchived_read_errors"], 0)
+
+    def test_empty_sample_never_clears_existing_alert(self):
+        self.state.update(unarchived_sessions=True, unarchived=[["makaron", 9900]])
+        self.assertEqual(self.tick([]), [])
+        self.assertTrue(self.state["unarchived_sessions"])
+        self.assertEqual(self.tick(OSError("unavailable")), [])
+        self.assertTrue(self.state["unarchived_sessions"])
+        self.assertEqual(len(self.tick([("makaron", 0)])), 1)
+
+    def test_legacy_cached_rows_wait_for_a_fresh_measurement_before_recovery(self):
+        self.state.update(unarchived_sessions=True, unarchived=[["other", 0]], budget_measured_at=self.now)
+        self.last_measurement = self.now
+        self.assertEqual(self.tick([], after=120), [])
+        self.assertTrue(self.state["unarchived_sessions"])
+        self.assertEqual(len(self.tick([("makaron", 0)], after=480)), 1)
 
 
 if __name__ == "__main__":

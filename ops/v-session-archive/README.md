@@ -1,8 +1,7 @@
 # V session archive
 
-Daily job on V that archives finished Night Shift sub-agent sessions older than
-7 days, so the number of unarchived sessions stays well under the 10,000 the
-Workboard lifecycle sweep reads.
+This daily job reduces the active catalog by archiving eligible Night Shift
+sub-agent sessions older than 7 days. It preserves their history.
 
 Installed at `/opt/v-session-archive/`. It runs as `openclaw` from
 `v-session-archive.timer` at 05:50 CST. The last run's summary is in
@@ -11,12 +10,15 @@ Installed at `/opt/v-session-archive/`. It runs as `openclaw` from
 
 ## Why it exists
 
-The Workboard lifecycle sweep (`extensions/workboard`, `WORKBOARD_SESSION_SWEEP_LIMIT = 1e4`)
-lists at most 10,000 sessions. Only a sweep that saw every session can fail a
-prepared card whose session never appeared.
+The November 2026 Workboard lifecycle sweep listed up to 10,000 sessions.
+Only a sweep that saw every session could fail a prepared card whose session
+never appeared. The [current Workboard implementation](../../lab/release-files/workboard-sweep-io/extensions/workboard/index.js)
+uses separate partial and full requests. The default full request asks for up to
+1,000,000 entries and checks the Gateway's boolean `hasMore`. The fallback
+requires fewer than 10,000 entries when whole-catalog mode is disabled or
+`hasMore` is unavailable. A partial request never proves completeness.
 
-OpenClaw keeps the unarchived count under that with `session.maintenance`, whose
-defaults are `mode: enforce` and `maxEntries: 5000`. Since 2026-10-15, V has run
+Since 2026-10-15, V has run `session.maintenance` in
 `mode: warn` to stop the disk-budget enforcement from holding the session
 writer queue (the 10-15 ingress stall). That also stopped count and age cleanup.
 
@@ -64,8 +66,11 @@ Each nightly run:
 ## Watching it
 
 The sentinel (`scripts/v-sentinel`) counts unarchived sessions per agent every
-10 minutes, read-only. It alerts above 8,000. That means this job has stopped
-working while there is still room before 10,000.
+10 minutes, read-only. The 8,000 threshold measures volume across all session
+types, including recent work and ordinary chats. A successful archive can
+leave the count above it. Check the timer and match the agent and run time
+in `last-run.json` before comparing `eligible`, `archived`, `failed` and
+`stopped`. Check the lifecycle snapshot separately for sweep completeness.
 
 ## Install
 
