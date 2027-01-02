@@ -1,0 +1,11 @@
+[Unit]
+Description=Check public token usage every five minutes (@NAME@)
+
+[Timer]
+OnBootSec=3min
+OnCalendar=*:0/5
+AccuracySec=15s
+Unit=@NAME@-freshness.service
+
+[Install]
+WantedBy=timers.target

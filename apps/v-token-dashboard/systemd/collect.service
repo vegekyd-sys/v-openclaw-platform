@@ -13,8 +13,8 @@ Group=@OPENCLAW_GROUP@
 UMask=0027
 Environment=PYTHONDONTWRITEBYTECODE=1 PYTHONUNBUFFERED=1 HOME=@OPENCLAW_HOME@
 @FEISHU@
-ExecStart=@PYTHON@ -B @APP@/local_snapshot.py --root @OPENCLAW_ROOT@ --out @STAGE@ --full-hour @FULL_HOUR@@GLOBAL_LOCK@
-# 75: another collection still runs (its lock); not a failure.
+ExecStart=@PYTHON@ -B @APP@/local_snapshot.py --root @OPENCLAW_ROOT@ --out @STAGE@ --full-hour @FULL_HOUR@ --full-window @FULL_WINDOW@@GLOBAL_LOCK@@GUARDED@
+# 75: lock busy, host pressure or cooldown. Keep the last successful cutoff.
 SuccessExitStatus=75
 TimeoutStartSec=40min
 Nice=15

@@ -9,7 +9,7 @@ import urllib.error
 import urllib.parse
 import urllib.request
 from collections import defaultdict
-from contextlib import closing
+from collect import checkpoint, database
 from pathlib import Path
 
 ROOT = Path.home() / ".openclaw"
@@ -32,7 +32,7 @@ def session_labels(snapshot, root):
     for path in (root / "agents").glob("*/agent/openclaw-agent.sqlite"):
         agent = path.parent.parent.name
         ids = sorted(selected.get(agent, ()))
-        with closing(sqlite3.connect(path.as_uri() + "?mode=ro", uri=True)) as db:
+        with database(path, timeout=5) as db:
             for offset in range(0, len(ids), 300):
                 batch = ids[offset:offset+300]
                 sql = """SELECT w.session_id,w.session_key,coalesce(c.kind,w.chat_type),w.display_name,c.label,
@@ -90,6 +90,9 @@ def feishu_app(root, environ=os.environ):
 
 
 def api(path, token=None, payload=None, base=BASES["feishu"]):
+    check = checkpoint.get()
+    if check:
+        check()
     headers = {"Content-Type": "application/json"}
     if token:
         headers["Authorization"] = "Bearer " + token
@@ -102,13 +105,25 @@ def api(path, token=None, payload=None, base=BASES["feishu"]):
     return result
 
 
+def subagent_sessions(db, ids):
+    # The live side already uses a covering index. Bound archive probes
+    # to one small batch; dense lookups cost more than the original scan.
+    sql = """SELECT session_id,session_key FROM session_windows WHERE session_key LIKE '%:subagent:%'
+             UNION ALL SELECT session_id,session_key FROM session_transcript_archives
+             WHERE session_key LIKE '%:subagent:%'"""
+    if len(ids) <= 300:
+        sql += " AND session_id IN (" + ",".join("?" for _ in ids) + ")"
+        return db.execute(sql, tuple(ids))
+    return db.execute(sql)
+
+
 def nightshift_sessions(snapshot, root):
     """Join dedicated workboard execution sessions to cards recorded by Night Shift."""
     source = root / "nightshift/nightshift.sqlite"
     if not source.exists():
         return None
     keys = defaultdict(set)
-    with closing(sqlite3.connect(source.as_uri() + "?mode=ro", uri=True)) as db:
+    with database(source, timeout=5) as db:
         # The collector runs with ProtectSystem=strict, so /tmp is read-only. Once Night Shift's
         # audit_events outgrew the page cache (2026-12-04) the UNION below needed a temp file and
         # failed with "disk I/O error" every round. Keep temp b-trees in memory (~46k card ids).
@@ -125,7 +140,7 @@ def nightshift_sessions(snapshot, root):
             if card and key and ":subagent:" in key:
                 cards.add(card)
                 keys[key].add(card)
-    with closing(sqlite3.connect((root / "state/openclaw.sqlite").as_uri() + "?mode=ro", uri=True)) as db:
+    with database(root / "state/openclaw.sqlite", timeout=5) as db:
         for run, key in db.execute("""
             SELECT run_id,child_session_key FROM subagent_runs WHERE run_id LIKE 'workboard:%'
             UNION ALL SELECT run_id,child_session_key FROM task_runs WHERE run_id LIKE 'workboard:%'
@@ -133,19 +148,22 @@ def nightshift_sessions(snapshot, root):
             parts = run.split(":")
             if len(parts) == 3 and key and ":subagent:" in key:
                 keys[key].add(parts[1])
-    wanted = {r[3] for r in snapshot["rows"]}
+    wanted = defaultdict(set)
+    for row in snapshot["rows"]:
+        agent, sep, sid = row[3].partition("/")
+        if sep:
+            wanted[agent].add(sid)
     refs = defaultdict(set)
     for path in (root / "agents").glob("*/agent/openclaw-agent.sqlite"):
         agent = path.parent.parent.name
-        with closing(sqlite3.connect(path.as_uri() + "?mode=ro", uri=True)) as db:
-            for sid, key in db.execute("""
-                SELECT session_id,session_key FROM session_windows WHERE session_key LIKE '%:subagent:%'
-                UNION ALL SELECT session_id,session_key FROM session_transcript_archives
-                WHERE session_key LIKE '%:subagent:%'
-            """):
-                ref = agent + "/" + sid
-                if ref not in wanted:
+        ids = wanted.get(agent)
+        if not ids:
+            continue
+        with database(path, timeout=5) as db:
+            for sid, key in subagent_sessions(db, ids):
+                if sid not in ids:
                     continue
+                ref = agent + "/" + sid
                 matches = set(keys.get(key, ()))
                 prefix = f"agent:{agent}:subagent:workboard-nightshift-"
                 if key.startswith(prefix) and key[len(prefix):] in cards:
@@ -162,9 +180,20 @@ def nightshift_or_none(snapshot, root, attempts=3):
     read-only /tmp, fixed there), nothing was written and the public page stayed at 12-04. Any
     other read error now costs only the Night Shift labels of that round."""
     for attempt in range(1, attempts + 1):
+        check = checkpoint.get()
+        if check:
+            check()
         try:
             return nightshift_sessions(snapshot, root)
         except sqlite3.Error as error:
+            # Retrying the entire join cannot fix a missing table, corrupt
+            # database, or interrupted read. Preserve retries for transient errors.
+            code = getattr(error, "sqlite_errorcode", None)
+            if code is not None and (code & 255) in (
+                    sqlite3.SQLITE_ERROR, sqlite3.SQLITE_ABORT, sqlite3.SQLITE_INTERRUPT,
+                    sqlite3.SQLITE_CORRUPT, sqlite3.SQLITE_NOTADB):
+                print(f"nightshift labels: non-retryable SQLite code {code}", file=sys.stderr)
+                return None
             print(f"nightshift labels: attempt {attempt}/{attempts} failed: {error}", file=sys.stderr)
     return None
 

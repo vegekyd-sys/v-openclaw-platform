@@ -1,0 +1,21 @@
+[Unit]
+Description=Check published token usage (@NAME@)
+Wants=@NAME@.timer
+After=network-online.target
+# Keep the regular timer enabled at runtime. A failed probe must not bypass its delay.
+
+[Service]
+Type=oneshot
+DynamicUser=yes
+RuntimeDirectory=@NAME@-freshness
+RuntimeDirectoryPreserve=yes
+ExecStart=@PYTHON@ -B @APP@/freshness.py @CHECK_HOST@ @MAX_AGE@ /run/@NAME@-freshness/ok.json
+TimeoutStartSec=40s
+MemoryMax=192M
+ProtectSystem=strict
+ProtectHome=yes
+PrivateTmp=yes
+PrivateDevices=yes
+NoNewPrivileges=yes
+CapabilityBoundingSet=
+RestrictAddressFamilies=AF_UNIX AF_INET AF_INET6

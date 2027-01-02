@@ -51,6 +51,25 @@ class CollectorTest(unittest.TestCase):
         self.assertFalse((self.out / "full-requested").exists())
         self.assertEqual(run(self.root, self.out, now=60)["mode"], "incremental")
 
+    def test_catch_up_before_rebuild_and_back_off_after_failed_rebuild(self):
+        run(self.root, self.out, now=60)
+        now = 2 * 86400
+        self.assertEqual(run(self.root, self.out, now=now)["mode"], "incremental")
+        with patch.object(local_snapshot, "collect", side_effect=RuntimeError), self.assertRaises(RuntimeError):
+            run(self.root, self.out, now=now+900)
+        self.assertEqual(run(self.root, self.out, now=now+1800)["mode"], "incremental")
+        self.assertEqual(json.loads((self.out / "collect.json").read_text())["lastFull"], 60)
+        run(self.root, self.out, now=now+11400)
+        self.assertEqual(run(self.root, self.out, now=now+12000)["mode"], "full")
+        self.assertFalse((self.out / "full-attempt.json").exists())
+
+    def test_recovery_does_not_trigger_a_daytime_full_scan(self):
+        now = dt.datetime(2026, 12, 20, 21, 0).timestamp()
+        self.assertEqual(run(self.root, self.out, now=now-86400, full_window=3)["mode"], "full")
+        for t in (now, now+900, now+7*3600-900):
+            self.assertEqual(run(self.root, self.out, now=t, full_window=3)["mode"], "incremental")
+        self.assertEqual(run(self.root, self.out, now=now+7*3600, full_window=3)["mode"], "full")
+
     def test_a_damaged_cache_means_a_full_run(self):
         run(self.root, self.out, now=60)
         (self.out / "cache.pickle").write_bytes(b"not a pickle")
