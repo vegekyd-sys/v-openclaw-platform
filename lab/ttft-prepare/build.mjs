@@ -31,7 +31,7 @@ export const pinned = {
   "npm/projects/openclaw-feishu-dc69f44688__openclaw-generation__g-f7df18f5e5ab9a05/node_modules/@openclaw/feishu/dist/monitor.account-WFdlCDhR.js":
     "4fbf250f73d0f11da6452ec90fc57d749f9b0cbc0f3b60897fb6822d3f149b46",
 };
-const phaseTwoMonitor = "61ef0ff75e65f19a1d85d10d66f99f834f559db217c58e224760b7416e8a5b45";
+const phaseTwoMonitor = "7c8626a1c2a2c7e64d755000a649472441b3ae4a4d8ec6d06b9b334cd0ffc822";
 export const sha = (value) => createHash("sha256").update(value).digest("hex");
 
 // A physical bundle contains many source files. Never let one replacement
@@ -209,6 +209,12 @@ export function build({ live, source, previous, output, previousRunner }) {
         const from = 'pendingClaudeText = "";\n\t\t' + field;
         s = once(s, from, 'pendingClaudeText = "";\n\t\tpendingPreview?.reset();\n\t\t' + field);
       }
+      const finish = "finish() {\n\t\t\tif (parseErrorText) return;";
+      s = once(
+        s,
+        finish,
+        "revokePendingPreview() { pendingPreview?.revoke(); },\n\t\tfinish() {\n\t\t\tpendingPreview?.revoke();\n\t\t\tif (parseErrorText) return;",
+      );
       const body = part(
         parsed,
         "const previousLength = pendingClaudeText.length;",
@@ -222,6 +228,10 @@ export function build({ live, source, previous, output, previousRunner }) {
     });
     change("execute.runtime-DRmvah87.js", (s) => {
       const at = "onSessionId: params.observeForkSuccessor,";
+      const failed = "if (runParams.abortSignal?.aborted || params.events.hasObservedCliActivity()) throw error;";
+      s = once(s, failed, "streamingParser?.revokePendingPreview();\n\t\t" + failed);
+      const abort = 'result.reason === "manual-cancel" && !terminalInterruption) throw createCliAbortError();';
+      s = once(s, abort, 'result.reason === "manual-cancel" && !terminalInterruption) { streamingParser?.revokePendingPreview(); throw createCliAbortError(); }');
       return once(
         s,
         at,
@@ -284,11 +294,73 @@ export function build({ live, source, previous, output, previousRunner }) {
       // Keep the mirror's ask card and split-completion guards. An ephemeral
       // update must never be marked as an answer before classification.
       const at = "onPartialReply: previewStreamingEnabled";
-      let hook = part(ts("extensions/feishu/src/reply-dispatcher.ts"), "onPendingTextPreview:", at);
+      // Carry the draft guard through the actual queue, token wait and V's
+      // ask-user wrapper. Keep the bundle's image-link normalization.
+      const oldCard = part(s, "async replaceCardContent(text, onError) {", "async updateNoteContent(note) {");
+      const card = ts("extensions/feishu/src/streaming-card.ts");
+      const cardState = ts("extensions/feishu/src/streaming-card-state.ts");
+      const helpers = part(
+        cardState, "export function markUnacknowledgedReplacement(", "const STREAMING_SIGNIFICANT_DELTA_CHARS",
+      ).replaceAll("export function ", "function ");
+      const session = "var FeishuStreamingSession = class {";
+      s = once(s, session, helpers + session);
+      const newCard = part(
+        card,
+        "async replaceCardContent(text, onError, isCurrent) {",
+        "async updateNoteContent(note) {",
+      );
+      assert(oldCard.includes("text = cardImageLinks(text);"));
+      assert(newCard.includes("getCardWriteToken") && newCard.includes("preview?.isCurrent"));
+      const update = "async update(text, isCurrent) {";
+      s = once(s, oldCard, once(newCard, update, update + "\n        text = cardImageLinks(text);").replaceAll("FEISHU_HTTP_TIMEOUT_MS", "3e4"));
+      // V's finalization always replaces the content element and has its
+      // own batch eligibility gate. Only transplant the draft disposition.
+      const disposition = part(card, "const body = inspectCardBody(", "const batchOutcome =");
+      const batch = "options?.batchFinal && finalText !== undefined && options?.note";
+      s = once(s, "const batchOutcome =", disposition + "const batchOutcome =");
+      s = once(s, batch, "!unresolvedPreview && " + batch);
+      s = once(s, "let visibleContentSent = Boolean(this.state.sentText.trim());",
+        "let visibleContentSent = body.visible;");
+      s = once(s, "if ((text || finalText !== void 0) && text !== this.state.sentText) {",
+        "if (unresolvedPreview || ((text || finalText !== void 0) && text !== this.state.sentText)) {");
+      const bodyAccepted = "visibleContentSent = Boolean(text.trim());";
+      const failure = part(card, "} else if (body.onlyDraft && text", "if (options?.note) {").trimEnd();
+      assert(failure.includes("Draft cleanup failed"));
+      const tail = part(s, bodyAccepted, "if (options?.note) await ocCardPhaseAwait");
+      assert.match(tail.slice(bodyAccepted.length), /^\s*\}\s*\}\s*$/);
+      s = once(s, tail, "unresolvedPreview = false; " + bodyAccepted + "\n" + failure + "\n");
+      const oldReceipt = part(s, "const bodyUncertain =", "this.state.sequence += 1;");
+      const newReceipt = part(card, "const bodyUncertain =", "this.state.sequence += 1;");
+      assert(oldReceipt.includes("const acceptedText = bodyUncertain ?"));
+      assert(newReceipt.includes("const acceptedText = unresolvedPreview || bodyUncertain ?"));
+      s = once(s, oldReceipt, newReceipt);
+      s = once(s, "Session.prototype.replaceCardContent = function (text, onError) {",
+          "Session.prototype.replaceCardContent = function (text, onError, isCurrent) {");
+      s = once(s,
+          "return replace.call(this, this.vAskAttached ? continuation(this, text) : text, onError);",
+          "return replace.call(this, this.vAskAttached ? continuation(this, text) : text, onError, isCurrent);");
+      s = once(s, "await next.session.update(next.combined);",
+          "await next.session.update(next.combined, next.isCurrent);");
+      // A draft may be revoked before the precreated entity or ordinary
+      // CardKit create resolves. Keep the source guard and allow a confirmed
+      // update to claim the pending send. V's bound task already owns its card.
+      const dispatcher = ts("extensions/feishu/src/reply-dispatcher.ts");
+      const pendingStart = part(dispatcher, "const draftStarts =", "if (!streamingEnabled || streamingStartPromise");
+      const gateSend = part(dispatcher, "activeStreamingGeneration = generation;", "try {");
+      s = once(s, "const startStreaming = () => {", pendingStart.trimEnd());
+      s = once(s, "activeStreamingGeneration = generation;", gateSend.trimEnd());
+      const initial = "initialText: () => buildCombinedStreamText(reasoningText, streamText)";
+      s = once(s, initial, "...previewAllowed && !params.boundTaskPresentation ? {shouldSend} : {},\n" + initial);
+      const beforePost = 'const vInitialText = cardImageLinks(';
+      s = once(s, beforePost,
+        "if (options?.shouldSend && !this.vAskAttached && !options.shouldSend()) { this.state = null; return; }\n" + beforePost);
+      const afterPost = "// the model may have been picked after the entity was made";
+      s = once(s, afterPost, "if (streaming !== session) return;\n" + afterPost);
+      let hook = part(dispatcher, "onPendingTextPreview:", at);
       hook = once(
         hook,
         "separateCompletion",
-        "vCompletion || streaming?.vAskAttached || vModelCardShownCount",
+        "vCompletion || streaming?.vAskAttached || vModelCardShownCount || idleRequestedForReply",
       );
       hook = once(hook, "commentary.isClosed()", "vlab91Commentary.isClosed()");
       hook = once(

@@ -12,13 +12,13 @@ const manifest = new URL("./card-overlap-files.json", import.meta.url);
 const files = JSON.parse(readFileSync(manifest, "utf8"));
 assert.equal(
   sha(JSON.stringify(files)),
-  "c97d79658fb5adaf8ce09c9e52b5644ecea732554c8df08db626ece100f63c60",
+  "f8d9fbddbd10ec11f4f522030509294eff34b80852fdee3cecdfddeeadfa4d87",
 );
 for (const f of files) assert.equal(sha(readFileSync(f.source)), f.after, f.source);
 const runtime = (f) => sha(readFileSync("apps/v-antigravity/plugin/" + f + ".js"));
 assert.equal(
   runtime("runtime"),
-  "91d0c0892b970b7106695448dd083297b1caffe30f88b756f61a19cdeeffc7de",
+  "c00a6efec906c916b3b5f99c14cd5b6f9dcf08ff3d0383f0579894cfa7ff2e58",
 );
 assert.equal(
   runtime("backend"),

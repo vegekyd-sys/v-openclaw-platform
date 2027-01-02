@@ -23,7 +23,7 @@ export const control = [
     source: "tmp/ttft/threshold-build/session-accessor-K0XuW6ln.js",
     target: "openclaw/dist/session-accessor-K0XuW6ln.js",
     before: "1e8c641dea0e3df52b5f340131ca86e9c96c3abab88af2154e2787ee604f5d87",
-    after: "2becc6b2a3ca03eeae1003cedbbd4715722f94af3245dba3f0a3cf5018571731",
+    after: "06cfb021c7845224607ee21acc4c2ebbc92ded684de74b2e33385ac3d5a512bb",
   },
   {
     source: "tmp/ttft/threshold-build/agent-runner.runtime-CAdsMsQt.js",
@@ -36,7 +36,7 @@ export const control = [
     target:
       "npm/projects/openclaw-feishu-dc69f44688__openclaw-generation__g-f7df18f5e5ab9a05/node_modules/@openclaw/feishu/dist/monitor.account-WFdlCDhR.js",
     before: "4fbf250f73d0f11da6452ec90fc57d749f9b0cbc0f3b60897fb6822d3f149b46",
-    after: "61ef0ff75e65f19a1d85d10d66f99f834f559db217c58e224760b7416e8a5b45",
+    after: "7c8626a1c2a2c7e64d755000a649472441b3ae4a4d8ec6d06b9b334cd0ffc822",
   },
   {
     source: "tmp/e2e/pl/registry-lifecycle-yJcZYGGM.js",
@@ -70,14 +70,16 @@ export const control = [
   },
 ];
 const helpers = {
+  "apps/v-antigravity/plugin/backend.js":
+    "844e3c26a3c751fcf6f077cf3e89daf956059be844f2bdd74a3c9a91f9eaaf2f",
   "apps/v-antigravity/plugin/runtime.js":
     "86fe387de62d003ce75331fab626621f6985757987e5276058f5bc09a5a0669d",
-  "lab/feishu-ttft/wire.mjs": "e9777ec12f1a1cbdf95429070aaa66cbc9ab74e3f388c018e66f48d2be8923ba",
+  "lab/feishu-ttft/wire.mjs": "6025bc97004244130cf0ffb22b9bf408d048d2f662d06c25c6b846793ed90cc1",
   "lab/candidate/ttft/history.mjs":
     "85319a846af0fd2bd2b80ee1b62e374b3eae49e4e8a4f0955ce0b7b668b44552",
   "lab/candidate/ttft/cold.mjs": "3005c9101594e78a2ce355e2640cfe856ecb7d33eaa7e6a6c4fc56289a2add53",
   "lab/candidate/ttft/checks.mjs":
-    "95c7a75ed1e1924af91c4cf1a3ef793af2499aa89518bcc6cb1f0f6ce2b59d46",
+    "3d4fd972d4a628c9cea9317d4abc923833f0dc05ff8442bb5068427248cc3707",
 };
 const staticSupport = [
   "lab/candidate/inter-session-support.mjs",
@@ -188,7 +190,10 @@ export function plan(arm, variant, scenario, count, lane) {
   const next = ["C", "prep"].includes(variant)
     ? JSON.parse(readFileSync("tmp/prepare/" + variant + "/files.json", "utf8"))
     : [];
-  const files = selectFiles(variant, next);
+  return candidate(env, selectFiles(variant, next));
+}
+export function candidate(env, files) {
+  const arm = env.ARM;
   for (const f of files) readChecked(f.source, f.after);
   const codex = files.filter((f) => f.target.includes("/@openclaw/codex/dist/"));
   if (codex.length && ["astra", "vds"].includes(arm)) {

@@ -13,9 +13,9 @@ import {
   qualityTurns,
   shortTurn,
 } from "../../tmp/prepare/base/checks.mjs";
-import { watchCards, classifyTiming } from "../../tmp/prepare/base/wire.mjs";
+import { watchCards, classifyTiming, corroboratePush } from "../../tmp/prepare/base/wire.mjs";
 import { NEW_REF as astraModel } from "../../scripts/gpt63-astra-alias.mjs";
-import { firstStablePrefix } from "./evidence.mjs";
+import { firstVisibleBody, scenarioTurns, verifiedViewFile } from "./evidence.mjs";
 import { contextTurns, delayCardDelivery } from "./context-fixture.mjs";
 const arm = process.env.ARM;
 const variant = process.env.TTFT_VARIANT;
@@ -135,10 +135,9 @@ try {
   if (arm === "neon" || cross) {
     fs.cpSync(path.resolve("apps/v-antigravity/plugin"), pluginDir, { recursive: true });
     if (variant !== "C") {
-      fs.copyFileSync(
-        path.resolve("tmp/prepare/base/runtime.js"),
-        path.join(pluginDir, "runtime.js"),
-      );
+      for (const file of ["backend.js", "runtime.js"]) {
+        fs.copyFileSync(path.resolve("tmp/prepare/base", file), path.join(pluginDir, file));
+      }
     }
   }
   for (const [out, cfg] of [
@@ -227,7 +226,7 @@ try {
     shortTurn(i, Number(process.env.MATH_SET ?? 0)),
   );
   const code = randomBytes(5).toString("hex").toUpperCase();
-  const tasks =
+  const standard =
     process.env.LITE === "1"
       ? [
           ...mathTasks,
@@ -256,23 +255,23 @@ try {
         ];
   if (rich)
     for (let j = 1; j < count; j++)
-      tasks[j] = { task: "rich", want: String(100000 + (randomBytes(4).readUInt32LE() % 900000)) };
+      standard[j] = {
+        task: "rich",
+        want: String(100000 + (randomBytes(4).readUInt32LE() % 900000)),
+      };
   if (process.env.LONG_TEXT === "1") {
     const story =
       "清晨，雨停了，窗台上还挂着一排水珠。林师傅把一张旧纸铺在桌上，照着上面的尺寸，替街角的书店做一个新的木牌。第一刀落下去时，屋里只有小收音机的声音。隔壁卖馄饨的阿姨来借凳子，看了几眼，说这个字的右边好像窄了。他退后两步，拿铅笔又画了一遍。到了中午，店主推着自行车过来，车筐里放着一本教孩子认树的小书。他们坐在门口吃面，聊起路口那棵去年冬天倒下的梧桐。收拾完碗筷，师傅把木牌搬到院子里，在字的凹处刷上深绿色的漆。风把几片小叶子吹进院里，他用手指轻轻捡出来。傍晚，书店重新打开大门，两个小学生站在门外念新牌子上的字。店主把那本小书放在靠窗的桌上，翻到有梧桐树叶的那一页。";
     for (let j = 1; j < count; j++) {
       const want = j % 2 ? story : story.split("。").reverse().filter(Boolean).join("。") + "。";
-      tasks[j] = {
+      standard[j] = {
         task: "long",
         want,
         text: "逐字抄录下一行文字，只输出原文，不要前后缀，不用工具。\n" + want,
       };
     }
   }
-  if (context) {
-    assert.equal(context.length, count);
-    tasks.splice(0, count, ...context);
-  }
+  const tasks = scenarioTurns(standard, context, count);
   emit({
     arm,
     phase: "ready",
@@ -304,11 +303,16 @@ try {
       const { evictSyntheticPages } = await import("../../tmp/prepare/base/cold.mjs");
       residency = evictSyntheticPages(c);
     }
-    if (item.tool)
-      fs.writeFileSync(d + "/verify", createHash("sha256").update(item.secret).digest("hex"), {
-        flag: "wx",
-      });
     const proofPath = path.join(a.workspace, "ticket.txt");
+    if (item.tool)
+      fs.writeFileSync(
+        d + "/verify",
+        JSON.stringify({
+          secretHash: createHash("sha256").update(item.secret).digest("hex"),
+          pathHash: createHash("sha256").update(proofPath).digest("hex"),
+        }),
+        { flag: "wx" },
+      );
     if (item.tool && arm === "neon") fs.utimesSync(proofPath, new Date(0), new Date());
     // The quoted input is an ordinary mock message with a snapshot.
     // Create it before counting replies, keeping the one-card check strict.
@@ -353,7 +357,13 @@ try {
       item.want,
     );
     const { messages } = await c.rpc("chat.history", { sessionKey: S.dmKey(), limit: 24 });
-    const h = checkHistory(messages, item);
+    const turn = {
+      ...item,
+      messageId,
+      at,
+      text: item.text ?? quotedInput?.post.content[0][0].text,
+    };
+    const h = checkHistory(messages, turn);
     const expected = arm === "neon" ? "antigravity-cli" : S.RUNTIME_OF[harness];
     const correctModel = r.model === model.split("/").at(-1) && r.agentRuntime === expected;
     const logs = c.lines
@@ -387,11 +397,11 @@ try {
           .map((m) => [m[1], Number(m[2])]),
       ),
     );
-    const timing = classifyTiming(t);
     const numeric = ["rich", "arithmetic"].includes(item.task);
     const timed = numeric || item.task === "long" || !!context;
+    // Wrong answers are still visible. The expected value is a quality check only.
     const body = timed
-      ? firstStablePrefix(snaps, final?.message, item.want, (message) =>
+      ? firstVisibleBody(snaps, finalCards, S.DM_CHAT, (message) =>
           displayParts(message).map(answer),
         )
       : undefined;
@@ -401,13 +411,8 @@ try {
     const lowerBound = arm === "neon" ? nativeText?.t - at : t.firstAnswerToken;
     const album = item.task === "rich" ? rich.metrics(at) : undefined;
     const bodyAt = Number.isFinite(body) ? body - at : undefined;
-    const clockOk =
-      !timed ||
-      (timing === "ordered" &&
-        Number.isFinite(bodyAt) &&
-        Number.isFinite(lowerBound) &&
-        bodyAt >= lowerBound &&
-        bodyAt <= t.end);
+    const timing = timed ? corroboratePush(t, bodyAt, lowerBound) : classifyTiming(t);
+    const clockOk = !timed || timing === "ordered";
     const accessed =
       arm === "neon" && item.tool ? fs.statSync(proofPath).atimeMs >= at - 1000 : undefined;
     const proof = events()
@@ -416,13 +421,7 @@ try {
     const verified =
       arm === "neon"
         ? item.tool
-          ? new Set(proof.map((x) => x.ref)).size === 1 &&
-            proof.some((x) => x.call) &&
-            proof.some((x) => x.read) &&
-            proof.some((x) => x.file) &&
-            proof.some((x) => x.status === "completed" && (x.ok || accessed)) &&
-            !proof.some((x) => x.status === "failed") &&
-            (h.toolOk || (h.tools.length === 0 && h.toolResults === 0))
+          ? verifiedViewFile(proof, h, accessed)
           : proof.length === 0 && h.toolOk
         : h.toolOk;
     const wire = events()
@@ -500,9 +499,9 @@ try {
       mismatch: h.mismatch,
       contextAnswer:
         context && !h.right
-          ? checkHistory(messages, { want: context[0].want }).right
+          ? checkHistory(messages, { ...turn, want: context[0].want }).right
             ? "initial"
-            : checkHistory(messages, { want: "未知" }).right
+            : checkHistory(messages, { ...turn, want: "未知" }).right
               ? "unknown"
               : "other"
           : undefined,
@@ -523,7 +522,8 @@ try {
     if (!ok)
       emit({
         phase: "why",
-        errors: [
+        // Substrings matched in the gateway log are diagnostic hints only.
+        logHints: [
           "unauthorized",
           "auth profile",
           "access token",

@@ -15,7 +15,7 @@
     "source": "tmp/prepare/identity/session-accessor-K0XuW6ln.js",
     "target": "openclaw/dist/session-accessor-K0XuW6ln.js",
     "before": "1e8c641dea0e3df52b5f340131ca86e9c96c3abab88af2154e2787ee604f5d87",
-    "after": "835234f14dca61de9ab74f1327441d4ddda2a6581577ea4894c1ac0ed4b79374"
+    "after": "582e14d57616816bc5d3616d3d2ead0d3fa050ddc5c3831813c991084993e924"
   },
   {
     "source": "tmp/e2e/pl/registry-lifecycle-yJcZYGGM.js",
@@ -87,13 +87,13 @@
     "source": "tmp/prepare/C/cli-live-session-registry-Bux1JHPe.js",
     "target": "openclaw/dist/cli-live-session-registry-Bux1JHPe.js",
     "before": "83fe2b9f43ec2d5f98e95fe00db477e4f6a22e9f94e2ab5fed12cf2b301c9a98",
-    "after": "94d0f6d7e8b31dbe20b5a678bd8ecbec231ab7e2ce4c55ee5f40f22be089cecf"
+    "after": "6921a49cddfb145d909cd73c9f835be9f6e3b82aece1fc62e207a4844a10a716"
   },
   {
     "source": "tmp/prepare/union-parts1/execute.runtime-DRmvah87.js",
     "target": "openclaw/dist/execute.runtime-DRmvah87.js",
     "before": "cc425ab521d1771125cf666a13c2d1d72299a6a7a3224dafe9deb95f0c55f553",
-    "after": "7718c37fd5641d743694fb696cc788efb2988df736c6f8c60b157647063889f0"
+    "after": "68459b5dee4729368cbcb79249141f4d0363f1bba4a009f8672ef0aca02fd4f2"
   },
   {
     "source": "tmp/prepare/C/dispatch-from-config-DOJq_7CI.js",
@@ -111,7 +111,7 @@
     "source": "tmp/prepare/C/monitor.account-WFdlCDhR.js",
     "target": "npm/projects/openclaw-feishu-dc69f44688__openclaw-generation__g-f7df18f5e5ab9a05/node_modules/@openclaw/feishu/dist/monitor.account-WFdlCDhR.js",
     "before": "4fbf250f73d0f11da6452ec90fc57d749f9b0cbc0f3b60897fb6822d3f149b46",
-    "after": "c5e2c06ca2485afa4d8b9fa0826fe1d6e60ff67a2bb545f606ae9e5f9313b239"
+    "after": "a5c7be95c20e3b742feb94c7e91de0736a8f1372569d887e92104079d0c3bfeb"
   },
   {
     "source": "tmp/prepare/union-parts1/helpers-DOW8wsDw.js",

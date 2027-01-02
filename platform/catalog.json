@@ -395,6 +395,7 @@
         "lab/image-hold.test.mjs",
         "lab/gateway-first-message.test.mjs",
         "lab/ttft-prepare/prepare.test.mjs",
+        "lab/ttft-prepare/release.test.mjs",
         "lab/memory-flush-defer.test.mjs",
         "lab/flush-stats.test.mjs",
         "lab/ttft/ttft.test.mjs",

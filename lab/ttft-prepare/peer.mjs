@@ -11,7 +11,7 @@ import {
   answer,
   checkHistory,
 } from "../../tmp/prepare/base/checks.mjs";
-import { firstStablePrefix } from "./evidence.mjs";
+import { firstVisibleBody } from "./evidence.mjs";
 
 export async function peerProbe(candidate, events) {
   const { fake } = candidate;
@@ -62,11 +62,11 @@ export async function peerProbe(candidate, events) {
       S.GROUP_B,
       item.want,
     );
-    const prefix = firstStablePrefix(snapshots, final?.message, item.want, (message) =>
+    const prefix = firstVisibleBody(snapshots, cards, S.GROUP_B, (message) =>
       displayParts(message).map(answer),
     );
     const { messages } = await candidate.rpc("chat.history", { sessionKey: key, limit: 12 });
-    const h = checkHistory(messages, item);
+    const h = checkHistory(messages, { ...item, messageId, at });
     const send = starts[0]?.t;
     const ordered =
       receipt.receivedAtMs >= at &&

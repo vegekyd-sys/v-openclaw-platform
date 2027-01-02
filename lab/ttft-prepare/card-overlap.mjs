@@ -7,7 +7,7 @@ import { resolve } from "node:path";
 import { pathToFileURL } from "node:url";
 import { once, part, sha, verifyScope } from "./build.mjs";
 
-export const original = "c5e2c06ca2485afa4d8b9fa0826fe1d6e60ff67a2bb545f606ae9e5f9313b239";
+export const original = "a5c7be95c20e3b742feb94c7e91de0736a8f1372569d887e92104079d0c3bfeb";
 
 // A short-lived slot belongs to one session and one card send. It accepts only
 // the normal partial-reply queue's classified text. No pending payload, tool
@@ -87,29 +87,27 @@ export function buildCardOverlap(base) {
   // Allocation is limited to a public Neon preview that actually initiated
   // a new, non-task stream. Weak ownership avoids carrying this into a retry.
   patch(
-    "const startStreaming = () => {",
+    "const draftStarts = new WeakMap();",
     `const vAnswerSlots = new WeakMap();
     const vMakeFirstAnswerSlot = ${makeFirstAnswerSlot.toString()};
-    const startStreaming = (fromPending = false) => {`,
+    const draftStarts = new WeakMap();`,
   );
   patch(
     "activeStreamingGeneration = generation;",
     `activeStreamingGeneration = generation;
-      if (fromPending === true && !params.boundTaskPresentation &&
+      if (previewAllowed && !params.boundTaskPresentation &&
           responsePrefixContextProvider().agentRuntime === "antigravity-cli") {
         vAnswerSlots.set(session, vMakeFirstAnswerSlot(generation));
       }`,
   );
   const initial = "initialText: () => buildCombinedStreamText(reasoningText, streamText)";
   patch(initial, `vAnswerSlot: vAnswerSlots.get(session),\n          ${initial}`);
-  const preview =
-    'flushStreamingCardUpdate(buildCombinedStreamText("", cleaned), payload.isCurrent);';
+  const preview = 'flushStreamingCardUpdate(buildCombinedStreamText("", cleaned), canWritePreview);';
   patch(
-    "startStreaming();\n                    " + preview,
-    `startStreaming(true);
-                    const slot = vAnswerSlots.get(streaming);
+    preview,
+    `const slot = vAnswerSlots.get(owner);
                     flushStreamingCardUpdate(buildCombinedStreamText("", cleaned),
-                      slot ? () => slot.stillPending() && payload.isCurrent() : payload.isCurrent);`,
+                      slot ? () => slot.stillPending() && canWritePreview() : canWritePreview);`,
   );
   const classified = part(base, "queueStreamingUpdate(cleaned, {", "return false;");
   patch(

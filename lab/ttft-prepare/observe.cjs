@@ -1,6 +1,50 @@
 "use strict";
 const fs = require("node:fs"),
   crypto = require("node:crypto");
+const digest = (v) =>
+  crypto.createHash("sha256").update(JSON.stringify(v)).digest("hex").slice(0, 20);
+
+// The ACP kind describes a category, and the title and arguments can contain
+// arbitrary text. Preserve only the exact identity under test and a hashed ID.
+function nativeToolEvidence(u, expected) {
+  const paths = [u.rawInput, u.args]
+    .flatMap((a) => [a?.Path, a?.AbsolutePath, a?.path])
+    .filter((p) => p != null);
+  const result = JSON.stringify([u.rawOutput, u.content]);
+  const codes = result.length < 2000000 ? result.match(/[0-9A-F]{12}/g) || [] : [];
+  return {
+    present: !!u.content,
+    raw: !!u.rawOutput,
+    len: result.length,
+    code: codes.length,
+    ref: typeof u.toolCallId === "string" && u.toolCallId.trim() ? digest(u.toolCallId) : undefined,
+    call: u.sessionUpdate === "tool_call",
+    file: paths.length
+      ? paths.every(
+          (p) =>
+            typeof p === "string" &&
+            crypto.createHash("sha256").update(p).digest("hex") === expected?.pathHash,
+        )
+      : undefined,
+    identity:
+      u.name == null
+        ? "unknown"
+        : ["view_file", "read_file"].includes(u.name)
+          ? u.name
+          : "other",
+    kind: ["read", "execute", "search"].includes(u.kind) ? u.kind : "other",
+    status: ["completed", "failed", "pending", "in_progress"].includes(u.status)
+      ? u.status
+      : "unknown",
+    ok:
+      !!expected?.secretHash &&
+      codes.some(
+        (code) => crypto.createHash("sha256").update(code).digest("hex") === expected.secretHash,
+      ),
+  };
+}
+module.exports = { nativeToolEvidence };
+
 const dir = process.env.VLAB_CANDIDATE_DATA;
 if (
   dir ===
@@ -16,8 +60,6 @@ if (
     fs.appendFileSync(log, JSON.stringify({ t: Date.now(), event: name, ...props }) + "\n", {
       mode: 0o600,
     });
-  const digest = (v) =>
-    crypto.createHash("sha256").update(JSON.stringify(v)).digest("hex").slice(0, 20);
   const cp = require("node:child_process"),
     orig = cp.spawn;
   const now = () => Date.now();
@@ -143,32 +185,11 @@ if (
               continue;
             }
             const k = o.params?.update?.sessionUpdate;
-            if ((k === "tool_call" || k === "tool_call_update") && o.params?.update?.toolCallId) {
-              const u = o.params.update;
-              const target = JSON.stringify([u.rawInput, u.args, u.title, u.locations]);
-              const result = JSON.stringify(u);
-              let ok = false;
-              if (result.length < 2000000 && fs.existsSync(root + "/verify")) {
-                const digestOnly = fs.readFileSync(root + "/verify", "utf8").trim();
-                ok = (result.match(/[0-9A-F]{12}/g) || []).some(
-                  (code) => crypto.createHash("sha256").update(code).digest("hex") === digestOnly,
-                );
-              }
-              event("native-tool", {
-                present: !!u.content,
-                raw: !!u.rawOutput,
-                len: result.length,
-                code: (result.match(/[0-9A-F]{12}/g) || []).length,
-                ref: digest(u.toolCallId),
-                call: k === "tool_call",
-                file: target.includes("ticket.txt"),
-                read: u.name === "view_file" || u.kind === "read" || target.includes("view_file"),
-                kind: ["read", "execute", "search"].includes(u.kind) ? u.kind : "other",
-                status: ["completed", "failed", "pending", "in_progress"].includes(u.status)
-                  ? u.status
-                  : "unknown",
-                ok,
-              });
+            if (k === "tool_call" || k === "tool_call_update") {
+              const hashes = fs.existsSync(root + "/verify")
+                ? JSON.parse(fs.readFileSync(root + "/verify", "utf8"))
+                : undefined;
+              event("native-tool", nativeToolEvidence(o.params.update, hashes));
             }
             if (
               !first &&

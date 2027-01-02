@@ -27,6 +27,7 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import readline from 'node:readline';
+import { crc32 } from 'node:zlib';
 import { fitToolDeclarations, manualNote, MANUAL_DIR_NAME, startMcpProxy, TOOL_BUDGET } from './mcp-proxy.js';
 
 export const AGENT_NAME = 'v';
@@ -190,19 +191,24 @@ export function toAgyMcpConfig(claudeConfig, { disallowed = [], toolNames = {} }
 }
 
 /** tools/list over MCP Streamable HTTP, so the tools can be loaded eagerly. Best effort. */
-async function inspectHttpMcpTools(server, fetchImpl = fetch) {
+async function inspectHttpMcpTools(server, fetchImpl = fetch, signal) {
+  const requestSignal = () => {
+    signal?.throwIfAborted();
+    const deadline = AbortSignal.timeout(10_000);
+    return signal ? AbortSignal.any([signal, deadline]) : deadline;
+  };
   const url = server.url ?? server.serverUrl;
   if (!url) return { tools: [] };
   const headers = { 'content-type': 'application/json', accept: 'application/json, text/event-stream', ...(server.headers ?? {}) };
   const rpc = async (body, session) => {
-    const res = await fetchImpl(url, { method: 'POST', headers: { ...headers, ...(session ? { 'mcp-session-id': session } : {}) }, body: JSON.stringify(body), signal: AbortSignal.timeout(10_000) });
+    const res = await fetchImpl(url, { method: 'POST', headers: { ...headers, ...(session ? { 'mcp-session-id': session } : {}) }, body: JSON.stringify(body), signal: requestSignal() });
     const text = await res.text();
     const json = text.trim().startsWith('{') ? JSON.parse(text) : JSON.parse(text.split('\n').find((l) => l.startsWith('data:'))?.slice(5) ?? '{}');
     return { json, session: res.headers.get('mcp-session-id') ?? session };
   };
   try {
     const init = await rpc({ jsonrpc: '2.0', id: 1, method: 'initialize', params: { protocolVersion: '2025-03-26', capabilities: {}, clientInfo: { name: 'v-antigravity', version: '1' } } });
-    await fetchImpl(url, { method: 'POST', headers: { ...headers, ...(init.session ? { 'mcp-session-id': init.session } : {}) }, body: JSON.stringify({ jsonrpc: '2.0', method: 'notifications/initialized' }), signal: AbortSignal.timeout(10_000) }).then((r) => r.text()).catch(() => {});
+    await fetchImpl(url, { method: 'POST', headers: { ...headers, ...(init.session ? { 'mcp-session-id': init.session } : {}) }, body: JSON.stringify({ jsonrpc: '2.0', method: 'notifications/initialized' }), signal: requestSignal() }).then((r) => r.text()).catch(() => {});
     const list = await rpc({ jsonrpc: '2.0', id: 2, method: 'tools/list', params: {} }, init.session);
     const error = list.json?.error ? 'tools/list failed' : init.json?.error ? 'initialize failed' : undefined;
     const tools = (list.json?.result?.tools ?? []).filter((t) => typeof t?.name === 'string');
@@ -219,14 +225,15 @@ export async function listHttpMcpTools(server, fetchImpl = fetch) {
 
 // Keep each endpoint's handshake ordered. Bound independent network work and
 // return results in declaration order so the fitting budget and manuals are stable.
-async function discoverMcpServers(servers, fetchImpl) {
+async function discoverMcpServers(servers, fetchImpl, signal) {
   const results = new Array(servers.length);
   let cursor = 0;
   const worker = async () => {
     while (cursor < servers.length) {
       const index = cursor++;
       const [name, server] = servers[index];
-      const { tools, error } = await inspectHttpMcpTools(server, fetchImpl);
+      const { tools, error } = await inspectHttpMcpTools(server, fetchImpl, signal);
+      signal?.throwIfAborted();
       results[index] = { name, server, tools, error };
     }
   };
@@ -367,7 +374,8 @@ function pruneRunDirs(runRoot, keep, now = Date.now()) {
   } catch {}
 }
 
-export async function prepareRunDir({ runRoot, systemPrompt, hostArgs, fetchImpl, conversation, mcpTools, userHome, toolBudget = TOOL_BUDGET, proxies = [], acpServers = [] }) {
+export async function prepareRunDir({ runRoot, systemPrompt, hostArgs, fetchImpl, conversation, mcpTools, userHome, toolBudget = TOOL_BUDGET, proxies = [], acpServers = [], signal, startProxy = startMcpProxy }) {
+  signal?.throwIfAborted();
   fs.mkdirSync(runRoot, { recursive: true, mode: 0o700 });
   let runDir = knownRunDir(runRoot, conversation);
   if (runDir) { const now = new Date(); fs.utimesSync(runDir, now, now); } else runDir = fs.mkdtempSync(path.join(runRoot, 'session-'));
@@ -379,7 +387,8 @@ export async function prepareRunDir({ runRoot, systemPrompt, hostArgs, fetchImpl
     const claude = JSON.parse(fs.readFileSync(hostArgs.mcpConfig, 'utf8'));
     const toolNames = Object.create(null);
     const listedTools = Object.create(null);
-    const discoveries = await discoverMcpServers(Object.entries(claude.mcpServers ?? {}), fetchImpl);
+    const discoveries = await discoverMcpServers(Object.entries(claude.mcpServers ?? {}), fetchImpl, signal);
+    signal?.throwIfAborted();
     for (const { name, server, tools, error } of discoveries) {
       // Derive names, schemas and diagnostics from this run's own result.
       listedTools[name] = Array.isArray(mcpTools) ? tools.filter((tool) => mcpTools.includes(tool.name)) : tools;
@@ -401,7 +410,14 @@ export async function prepareRunDir({ runRoot, systemPrompt, hostArgs, fetchImpl
     for (const [name, server] of Object.entries(claude.mcpServers ?? {})) {
       const url = server.url ?? server.serverUrl;
       if (!url) continue;
-      const proxy = await startMcpProxy({ upstreamUrl: url, upstreamHeaders: server.headers ?? {}, declared: () => fitted.servers[name] ?? new Map() });
+      signal?.throwIfAborted();
+      const proxy = await startProxy({ upstreamUrl: url, upstreamHeaders: server.headers ?? {}, declared: () => fitted.servers[name] ?? new Map() });
+      // finish() may already have drained the session's list while listen()
+      // was pending. An unclaimed proxy belongs to this continuation.
+      if (signal?.aborted) {
+        await proxy.close();
+        signal.throwIfAborted();
+      }
       proxies.push(proxy);
       agyServers[name] = { ...server, url: proxy.url, serverUrl: undefined, headers: proxy.headers };
       // Also handed to session/new: agy acp connects a workspace mcp_config.json server only once the
@@ -624,8 +640,14 @@ function onAcpMessage(session, message) {
     const pending = session.pending.get(message.id);
     if (!pending) return;
     session.pending.delete(message.id);
-    if (message.error) pending.reject(Object.assign(new Error(`Antigravity ACP ${pending.method}: ${message.error.message ?? JSON.stringify(message.error)}`), { rpcError: message.error }));
-    else pending.resolve(message.result ?? {});
+    // ACP may echo an earlier image on any later request of the same process,
+    // including a steer. Keep the RPC code, never the echoed data or cause.
+    if (message.error && session.sentImages) {
+      const code = Number.isSafeInteger(message.error.code) ? message.error.code : 'unknown';
+      pending.reject(new Error(`Antigravity ACP ${pending.method} failed after image input (RPC ${code})`));
+    } else if (message.error) {
+      pending.reject(Object.assign(new Error(`Antigravity ACP ${pending.method}: ${message.error.message ?? JSON.stringify(message.error)}`), { rpcError: message.error }));
+    } else pending.resolve(message.result ?? {});
     return;
   }
   if (message.method && message.id !== undefined) {
@@ -670,6 +692,64 @@ export function guardSlashCommand(text) {
 // in argv or in the prompt. Fall back as a unit to preserve image order.
 const MAX_INLINE_BASE64 = 8 * 1024 * 1024;
 
+// Check container framing without allocating a bitmap or decompressing on the
+// gateway thread. Unknown layouts keep the original attachment transport.
+function hasPngFrame(raw) {
+  if (raw.length < 57 || raw.toString('hex', 0, 8) !== '89504e470d0a1a0a') return false;
+  let hasData = false;
+  for (let i = 8; i + 12 <= raw.length;) {
+    const n = raw.readUInt32BE(i);
+    const end = i + 8 + n;
+    if (end + 4 > raw.length || crc32(raw.subarray(i + 4, end)) !== raw.readUInt32BE(end)) return false;
+    const type = raw.toString('latin1', i + 4, i + 8);
+    if (i === 8) {
+      if (type !== 'IHDR' || n !== 13 || !raw.readUInt32BE(16) || !raw.readUInt32BE(20)) return false;
+    } else if (type === 'IHDR') return false;
+    if (type === 'IDAT' && n) hasData = true;
+    if (type === 'IEND') return hasData && n === 0 && end + 4 === raw.length;
+    i = end + 4;
+  }
+  return false;
+}
+
+function hasJpegFrame(raw) {
+  if (raw.length < 20 || raw.readUInt16BE(0) !== 0xffd8 || raw.readUInt16BE(raw.length - 2) !== 0xffd9) return false;
+  let frame = false;
+  for (let i = 2; i + 4 <= raw.length - 2;) {
+    if (raw[i++] !== 0xff) return false;
+    while (raw[i] === 0xff) i++;
+    if (i + 3 > raw.length - 2) return false;
+    const marker = raw[i++];
+    const length = raw.readUInt16BE(i);
+    if (length < 2 || i + length > raw.length - 2) return false;
+    if (marker >= 0xc0 && marker <= 0xc3) {
+      frame = length >= 11 && !!raw.readUInt16BE(i + 3) && !!raw.readUInt16BE(i + 5);
+    }
+    if (marker === 0xda) return frame && length >= 8 && i + length < raw.length - 2;
+    i += length;
+  }
+  return false;
+}
+
+function hasWebpFrame(raw) {
+  if (raw.length < 26 || raw.toString('latin1', 0, 4) !== 'RIFF' ||
+      raw.readUInt32LE(4) !== raw.length - 8 || raw.toString('latin1', 8, 12) !== 'WEBP') return false;
+  let frame = false;
+  let i = 12;
+  while (i + 8 <= raw.length) {
+    const type = raw.toString('latin1', i, i + 4);
+    const n = raw.readUInt32LE(i + 4);
+    i += 8;
+    if (i + n > raw.length) return false;
+    if (type === 'VP8 ') {
+      frame = n > 10 && raw.toString('hex', i + 3, i + 6) === '9d012a' &&
+        !!(raw.readUInt16LE(i + 6) & 0x3fff) && !!(raw.readUInt16LE(i + 8) & 0x3fff);
+    } else if (type === 'VP8L') frame = n > 5 && raw[i] === 0x2f;
+    i += n + (n & 1);
+  }
+  return frame && i === raw.length;
+}
+
 function imageBlocks(input, paths, prompt) {
   if (typeof input?.prompt !== 'string' || !Array.isArray(input.images) ||
       !input.images.length || input.images.length > 8) return;
@@ -691,9 +771,9 @@ function imageBlocks(input, paths, prompt) {
     remaining -= data.length;
     const raw = Buffer.from(data, 'base64');
     if (raw.toString('base64') !== data) return;
-    if (mimeType === 'image/png' && raw.toString('hex', 0, 8) !== '89504e470d0a1a0a') return;
-    if (mimeType === 'image/jpeg' && raw.toString('hex', 0, 3) !== 'ffd8ff') return;
-    if (mimeType === 'image/webp' && (raw.toString('ascii', 0, 4) !== 'RIFF' || raw.toString('ascii', 8, 12) !== 'WEBP')) return;
+    if (mimeType === 'image/png' && !hasPngFrame(raw)) return;
+    if (mimeType === 'image/jpeg' && !hasJpegFrame(raw)) return;
+    if (mimeType === 'image/webp' && !hasWebpFrame(raw)) return;
     blocks.push({ type: 'image', mimeType, data });
   }
   return blocks;
@@ -702,16 +782,10 @@ function imageBlocks(input, paths, prompt) {
 function sendPrompt(session, turn, text, images = []) {
   const entry = { at: Date.now() };
   turn.prompts.add(entry);
+  if (images.length) session.sentImages = true;
   rpc(session, 'session/prompt', { sessionId: session.conversationId, prompt: [{ type: 'text', text: guardSlashCommand(text) }, ...images] })
-    .then((result) => promptDone(session, turn, entry, result), (error) => {
-      // A server can echo input in its RPC error. Never return attachment
-      // bytes in diagnostics or replay a possibly accepted prompt.
-      if (images.length && error?.rpcError) {
-        const code = Number.isInteger(error.rpcError.code) ? error.rpcError.code : 'unknown';
-        error = new Error(`Antigravity ACP session/prompt failed for image input (RPC ${code})`);
-      }
-      promptDone(session, turn, entry, undefined, error);
-    });
+    .then((result) => promptDone(session, turn, entry, result),
+      (error) => promptDone(session, turn, entry, undefined, error));
 }
 
 function addUsage(total, usage) {
@@ -889,14 +963,15 @@ function createSession(capability, options) {
   const session = {
     capability, closed: false, exited, resolveExit, conversationId: options.conversation,
     idleTimeoutMs: options.idleTimeoutMs ?? LIVE_IDLE_TIMEOUT_MS,
-    stderr: '', proxies: [], rpcSeq: 0, pending: new Map(),
+    preparation: new AbortController(), sentImages: false, proxies: [], rpcSeq: 0, pending: new Map(),
   };
   const finish = (reason) => {
     if (!session.closed) {
       session.closed = true;
+      session.preparation.abort();
       const turn = session.currentTurn;
       if (turn) {
-        turn.error = new Error(`Antigravity CLI exited during a turn (${reason})${session.stderr ? `: ${session.stderr.trim().split('\n').slice(-3).join(' | ')}` : ''}`);
+        turn.error = new Error(`Antigravity CLI exited during a turn (${reason})`);
         session.currentTurn = undefined;
         turn.events.end();
       }
@@ -954,11 +1029,11 @@ function createSession(capability, options) {
 
 function spawnSession(session, { command, argv, env, runDir }) {
   session.runDir = runDir;
-  const child = spawn(command, argv, { cwd: runDir, env, stdio: ['pipe', 'pipe', 'pipe'] });
+  // The long-lived child can write prompt or attachment bytes to stderr.
+  // Its exit status and structured ACP errors are the diagnostic boundary.
+  const child = spawn(command, argv, { cwd: runDir, env, stdio: ['pipe', 'pipe', 'ignore'] });
   session.child = child;
   child.stdin.on('error', () => {});
-  child.stderr.setEncoding('utf8');
-  child.stderr.on('data', (chunk) => { session.stderr = (session.stderr + chunk).slice(-4000); });
   readline.createInterface({ input: child.stdout }).on('line', (line) => {
     let message;
     try { message = JSON.parse(line); } catch { return; }
@@ -1009,7 +1084,7 @@ export function createAntigravityExecutor(config = {}, deps = {}) {
       capability.activate?.(session.handle);
       if (fresh) {
         const acpServers = [];
-        const runDir = await prepareRunDir({ runRoot, systemPrompt: ctx.systemPrompt, hostArgs, fetchImpl, conversation, mcpTools: config.mcpTools, userHome: userHome !== agyHome ? userHome : undefined, ...(config.toolBudget ? { toolBudget: { ...TOOL_BUDGET, ...config.toolBudget } } : {}), proxies: session.proxies, acpServers });
+        const runDir = await prepareRunDir({ runRoot, systemPrompt: ctx.systemPrompt, hostArgs, fetchImpl, conversation, mcpTools: config.mcpTools, userHome: userHome !== agyHome ? userHome : undefined, ...(config.toolBudget ? { toolBudget: { ...TOOL_BUDGET, ...config.toolBudget } } : {}), proxies: session.proxies, acpServers, signal: session.preparation.signal, startProxy: deps.startProxy });
         if (userHome && userHome !== agyHome) Object.assign(env, shellEnvVars(runDir, { home: userHome, env }));
         session.runRoot = runRoot;
         if (conversation) rememberRunDir(runRoot, conversation, runDir);

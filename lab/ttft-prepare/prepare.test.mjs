@@ -1,5 +1,6 @@
 import test from "node:test";
 import assert from "node:assert/strict";
+import { createHash } from "node:crypto";
 import { basename, join } from "node:path";
 import { tmpdir } from "node:os";
 import { mkdirSync, mkdtempSync, realpathSync, readFileSync, rmSync } from "node:fs";
@@ -8,7 +9,14 @@ import { installRichFixture } from "./rich-fixture.mjs";
 import { EventEmitter } from "node:events";
 import { once, part, pinned, verifyScope } from "./build.mjs";
 import { control, environment, selectFiles } from "./plan.mjs";
-import { firstStablePrefix } from "./evidence.mjs";
+import { answer, displayParts, matchedCard } from "../candidate/ttft/checks.mjs";
+import {
+  firstStablePrefix,
+  firstVisibleBody,
+  scenarioTurns,
+  verifiedViewFile,
+} from "./evidence.mjs";
+import { nativeToolEvidence } from "./observe.cjs";
 import { makeFirstAnswerSlot } from "./card-overlap.mjs";
 import { installCardDelays } from "./card-overlap-fixture.mjs";
 
@@ -127,6 +135,95 @@ test("an old numeric prefix does not qualify after a progress rewrite", () => {
   );
 });
 
+test("a wrong visible answer keeps its latency independently of quality", () => {
+  const card = { message_id: "reply", chat_id: "dm" };
+  const frame = (at, updates) => ({
+    at,
+    message: {
+      ...card,
+      body: {
+        content: JSON.stringify({
+          header: { content: "443" },
+          body: { elements: [{ element_id: "content", content: "working" }] },
+          updates,
+        }),
+      },
+    },
+  });
+  const snapshots = [
+    frame(10, { "/elements/content/content": "4" }),
+    frame(20, { "/elements/content/content": "working" }),
+    frame(30, { "/elements/content/content": 44 }),
+    frame(40, { "/elements/content": { element_id: "content", content: "442" } }),
+  ];
+  const final = snapshots.at(-1).message;
+  const first = (messages, chat = "dm") =>
+    firstVisibleBody(snapshots, messages, chat, (message) => displayParts(message).map(answer));
+  assert.equal(matchedCard(snapshots, "dm", "443"), undefined);
+  assert.equal(first([final]), 30);
+  assert.equal(first([final], "other"), undefined);
+  assert.equal(first([]), undefined);
+  assert.equal(first([final, final]), undefined);
+  assert.equal(first([{ ...final, message_id: "another" }]), undefined);
+  assert.equal(first([{ ...final, body: { content: "bad-json" } }]), undefined);
+  assert.equal(first([frame(50, { "/elements/content/content": "444" }).message]), undefined);
+});
+
+test("Neon requires exactly one named view_file call and its own completed read", () => {
+  const secret = "012345ABCDEF";
+  const path = "/private/fixture/ticket.txt";
+  const hash = {
+    secretHash: createHash("sha256").update(secret).digest("hex"),
+    pathHash: createHash("sha256").update(path).digest("hex"),
+  };
+  const call = {
+    sessionUpdate: "tool_call",
+    toolCallId: "synthetic-id",
+    name: "view_file",
+    kind: "read",
+    title: "view_file ticket.txt",
+    rawInput: { path, hint: "view_file" },
+  };
+  const done = {
+    sessionUpdate: "tool_call_update",
+    toolCallId: call.toolCallId,
+    status: "completed",
+    rawOutput: { output: secret },
+  };
+  const history = { tools: [], toolResults: 0, toolOk: false };
+  const evidence = (updates) => updates.map((u) => nativeToolEvidence(u, hash));
+  const verify = (updates, accessed = false) =>
+    verifiedViewFile(evidence(updates), history, accessed);
+  assert(verify([call, done]));
+  const native = { ...call, name: "read_file", rawInput: { Path: path } };
+  const completed = { ...done, name: "read_file", rawOutput: undefined };
+  assert(verify([native, completed], true));
+  assert(!verify([native, completed], false));
+  assert(!verify([call, completed], true));
+  assert(!verify([{ ...native, rawInput: { Path: "/other/ticket.txt" } }, completed], true));
+  assert(!verify([{ ...native, rawInput: {} }, completed], true));
+  assert(!verify([native, { ...completed, rawInput: { Path: "other" } }], true));
+  assert(!JSON.stringify(evidence([native, completed])).includes(path));
+  assert(
+    verify([
+      { ...call, name: undefined },
+      { ...done, name: "view_file" },
+    ]),
+  );
+  const wire = JSON.stringify(evidence([call, done]));
+  assert(!wire.includes(secret) && !wire.includes(call.toolCallId));
+  for (const name of [undefined, "read", "other_view_file", "VIEW_FILE"]) {
+    assert(!verify([{ ...call, name }, done], true));
+  }
+  assert(!verify([call, { ...done, name: "read" }]));
+  assert(!verify([call, { ...done, toolCallId: "unrelated" }]));
+  assert(!verify([call, { ...done, toolCallId: undefined }]));
+  assert(!verify([call, call, done]));
+  assert(!verify([call, { ...done, status: "failed" }], true));
+  assert(!verify([call, { ...done, rawInput: { secret }, rawOutput: undefined }]));
+  assert(!verifiedViewFile(evidence([call, done]), { ...history, tools: ["read"] }, true));
+});
+
 test("materialize a quoted message before taking the count of new cards", (t) => {
   const prev = process.env.ISC_FEISHU_MODE;
   process.env.ISC_FEISHU_MODE = "mock";
@@ -188,6 +285,14 @@ test("workspace fixtures keep random facts out of the inputs and replace a singl
   assert.throws(() => contextTurns(root, workspace));
   const steps = contextTurns(workspace, root);
   assert.equal(steps.length, 5);
+  const lite = [...Array(5).fill("arithmetic"), "remember", "recall"];
+  assert.deepEqual(
+    scenarioTurns(lite, steps, 5).map((step) => step.task),
+    ["soul", "user", "memory", "soul-changed", "soul-recall"],
+  );
+  assert.equal(scenarioTurns(lite, undefined, 5), lite);
+  assert.throws(() => scenarioTurns(lite, steps, 4));
+  assert.throws(() => scenarioTurns(lite, steps.slice(1), 4));
   const source = (name) => readFileSync(join(workspace, name + ".md"), "utf8");
   for (const item of steps) {
     assert.equal(item.text.includes(item.want), false);

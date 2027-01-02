@@ -65,3 +65,23 @@ node "$VLAB_DEV/lab/vlab.mjs" candidate --owner "$THREAD_ID" --repo "$PWD" \
 实际对照按 F1、G1、G2、F2、F3、G3 执行。编号 1 跑短答和记忆，2 加入指令、工具和干扰项，3 测长文。预设同样的消息时序，约 500 毫秒写入模拟会话，约 620 毫秒返回。正文更新约 340 毫秒返回，第 1 组在约 220 毫秒应用更新，第 2、3 组按约 340 毫秒应用。用两组假设观察对发卡及正文生效先后的敏感性。真实服务器的更新生效点未被直接测到。
 
 核查 `cardRequests` 的开始、应用、返回和状态，单独统计已确认正文到同一张卡片首字的等待。不能将模拟延迟折算为真实飞书或客户端的收益。
+
+## 三阶段合入验收
+
+`lab/gateway-ttft-0102.plan.json` 对应三阶段合入后的 26 个文件。包含核心 21 个、Codex 2 个、飞书 1 个、Neon 2 个。核心与官方插件的对应源码为 `versa:67ec9db9911f11d14d6fb6e207e0703ea0d448a6`。Neon 来自本次平台提交的 `apps/v-antigravity/plugin`。发布文件保留 V 当前构建的模块路径和已有补丁。运行 `release.mjs` 会验证清单本身及其列出的全部 SHA-256。
+
+在平台仓库的本次提交上运行。将 `SECOND_PLATFORM` 指向平台第二阶段合入版本 `e66060db581991d637bc0a5b8ca8097e2136edcd` 的工作树，提供已锁定的验证脚本和旧版 Neon。以下命令生成隔离候选，使用本地回环飞书和 VLab 已有模型授权。
+
+```sh
+set -eu
+node lab/ttft-prepare/release.mjs > /dev/null
+mkdir -p tmp/prepare
+node lab/ttft-prepare/release.mjs neon qa 5 346 > tmp/prepare/combined.json
+node /Users/tianyicai/vlab-dev/lab/vlab.mjs candidate --repo "$PWD" --owner "$OWNER" --plan tmp/prepare/combined.json
+```
+
+- 可用 `astra`、`neon`、`vds`、`worker`。隔离候选通过 24 个文件覆盖 Gateway 和官方插件，另外核对并装载两份 Neon 源文件。基准 A 同时还原 Neon 的 backend 和 runtime。共享部署一次交付清单里的全部 26 个文件。
+- 验收私有文件时，agy 配置使用 `view_file`，实测 ACP 事件为 `read_file`。只认这两个明确工具名之一、同一调用 ID、完整路径散列和完成信号。还要有校验码散列匹配或该文件本轮实际被访问的证据，并检查随机答案、最终卡片和持久化历史。诊断日志中的关键词仅供排查。
+- 端到端另用 VLab 测试账号。隔离回环的时点是飞书模拟端首次出现持续保留的正文。真实飞书的 API 读回、卡片更新回执和客户端渲染分别记录，不能互相代替。
+
+共享验收前按 [同步流程](../../docs/vlab-v-sync-flow.md) 将 Neon 加载路径移入受管目录，登记 `neon-in-runtime-0102-v1` 基线。确认共享工作流已安装随本次合入的 `lab/shared/files.mjs`，校验 Codex 两个目录。持有租约后只从干净的 dev 打包，按 package、stage、deploy、parity、真实消息和 accept 的顺序验收。若尚未获准上线，回滚到基线并复查 ALIGNED。保留已验收产物和 SHA 供正式发布复用。
