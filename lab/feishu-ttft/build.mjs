@@ -22,16 +22,21 @@ function part(source, from, to) {
 
 // The fork's TypeScript is the source of the batch protocol. Keep the deployed
 // ask-user, task, iPhone, precreation and image handling on top of that code.
-export function buildBatch(base, source) {
+export function buildBatch(base, source, api) {
   assert.equal(digest(base), baseline, "recheck the active Feishu build");
   const impl = stripTypeScriptTypes(source, { mode: "strip" });
+  const responseApi = part(
+    stripTypeScriptTypes(api, { mode: "strip" }),
+    "export class CardKitRejection",
+    "export async function getToken(",
+  ).replaceAll("export ", "");
   const method = part(impl, "async tryBatchClose(", "async closeWithResult(")
     .trim()
     .replaceAll("startCardPhase(", "ocCardPhaseStart(")
     .replaceAll("FEISHU_HTTP_TIMEOUT_MS", "3e4");
   assert(method.includes("batch_update") && method.includes("partial_update_setting"));
   const close = part(impl, "async closeWithResult(", "// A failed final rewrite");
-  const fast = part(close + "// end", "if (\n      finalText !== undefined", "// end").trim();
+  const fast = part(close + "// end", "const batchOutcome =", "// end").trim();
   const safe = once(
     fast,
     "finalText !== undefined",
@@ -41,6 +46,24 @@ export function buildBatch(base, source) {
   const before = "\t\tlet visibleContentSent = Boolean(this.state.sentText.trim());";
   const call = "streamingToClose.closeWithResult(text, { note: finalNote })";
   let out = once(base, check, "  " + method + "\n" + check);
+  const oldApi = part(
+    out,
+    "async function assertSuccessfulCardKitResponse(",
+    "async function getToken(",
+  );
+  out = once(out, oldApi, responseApi);
+  const replaceStart = "async replaceCardContent(text, onError) {";
+  const deployedWrite = part(out, replaceStart, "clearFlushTimer() {");
+  const guardedWrite = once(
+    once(
+      once(deployedWrite, "await getToken(this.creds,", "await getCardWriteToken(this.creds,"),
+      "await release();",
+      'await release().catch(() => this.log?.("CardKit body cleanup failed"));',
+    ),
+    "onError?.(error);",
+    'onError?.(error ?? new Error("CardKit body acknowledgement failed"));',
+  );
+  out = once(out, deployedWrite, guardedWrite);
   out = once(out, before, "\t\t" + safe + "\n" + before);
   out = once(
     out,
@@ -52,6 +75,23 @@ export function buildBatch(base, source) {
                   !vTaskLine?.inserted && !vTaskLine?.lineActive && !vTaskLine?.writtenLine
               })`,
   );
+  // The deployed card also normalizes image links and always replaces its
+  // element. Preserve that path, adapting only the acknowledgement contract.
+  out = once(
+    out,
+    "const acceptedText = this.state.sentText;",
+    part(impl, "const bodyUncertain =", "this.state.sequence += 1;").trim(),
+  );
+  out = once(
+    out,
+    "summary: { content: truncateSummary(acceptedText) }",
+    "...(acceptedText !== undefined ? { summary: { content: truncateSummary(acceptedText) } } : {})",
+  );
+  out = once(
+    out,
+    "...visibleContentSent ? { content: finalState.sentText } : {}",
+    "...(visibleContentSent && acceptedText !== undefined ? { content: acceptedText } : {})",
+  );
   return out;
 }
 if (process.argv[1] && resolve(process.argv[1]) === fileURLToPath(import.meta.url)) {
@@ -59,8 +99,16 @@ if (process.argv[1] && resolve(process.argv[1]) === fileURLToPath(import.meta.ur
   assert(root && fork && dest, "build.mjs <runtime root> <fork root> <output file>");
   const raw = readFileSync(join(root, monitor), "utf8");
   const src = readFileSync(join(fork, "extensions/feishu/src/streaming-card.ts"), "utf8");
-  const result = buildBatch(raw, src);
+  const api = readFileSync(join(fork, "extensions/feishu/src/streaming-card-api.ts"), "utf8");
+  const result = buildBatch(raw, src, api);
   mkdirSync(dirname(dest), { recursive: true });
   writeFileSync(dest, result);
-  console.log(JSON.stringify({ before: baseline, source: digest(src), after: digest(result) }));
+  console.log(
+    JSON.stringify({
+      before: baseline,
+      source: digest(src),
+      api: digest(api),
+      after: digest(result),
+    }),
+  );
 }
