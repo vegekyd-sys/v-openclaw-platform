@@ -46,7 +46,7 @@ node lab/ttft/stats.mjs tmp/ttft/native.json
 
 ## 第二版的字节阈值检查
 
-源码提交 `33db8bf5c475bb44fb92617d2b911c91c767cfb9` 追加在第一版上。现有生命周期内尚未刷新记忆，或者用量需要更新时，旧版会汇总全部可见记录的 JSONL 长度。第二版保留原查询范围，先算重置后的保留前缀，再从活动分支的最新记录逐个累计 UTF-8 字节和换行。达到原阈值后只返回布尔值。未达到时检查到末尾，仍会有逐行读取成本。精确统计、压缩判断、详细日志和需要精确字节数的回调继续汇总。读取失败时保持保守权限。
+源码提交 `33db8bf5c475bb44fb92617d2b911c91c767cfb9` 引入字节阈值判断。复审修订 `e5a92fa11a16349ad4a2b7b6aab979d7853538b7` 改为分段汇总。当前候选保留原有可见范围，先计入重置后的保留前缀，再从最新的活动位置向前分段。首段 32 个位置，随后逐段翻倍，最多 2048 个位置。SQLite 对每段可见记录的 UTF-8 字节和换行求和，达到阈值即返回。总量低于阈值时仍需读完可见范围，每段只向 JS 返回一个合计值。精确统计、压缩判断、详细日志和需要精确字节数的回调继续使用完整汇总。读取失败时保持保守权限。
 
 V 的延迟写入钩子仅使用当前会话、token 数、阈值和触发种类。构建时校验对应文件的全部字节和这些字段，再允许它用布尔结果。只在私有测试目录生成四个文件，必须作为同一组使用。两个版本都不变更数据结构。回退实验时重新选择 baseline，不改共享目录。
 
@@ -58,13 +58,15 @@ node /Users/tianyicai/vlab-dev/lab/vlab.mjs candidate --repo "$PWD" \
 node lab/ttft/stats.mjs tmp/ttft/size.json
 ```
 
+离线测试在独立的系统临时目录中生成阈值和 Worker 文件，结束时自动清理。测试可以在只读工作树中运行。
+
 `threshold.mjs` 先校验输入，再将文件写入 `tmp/ttft/threshold-build/`。每份 `size-*` 计划也会执行同样的构建。完整校验值由生成器和单测固定。不要在第一版的进程内交叉测试上挂载第二版文件。
 
 | 文件                             | 基线 SHA-256                                                       | 第二版 SHA-256                                                     |
 | -------------------------------- | ------------------------------------------------------------------ | ------------------------------------------------------------------ |
 | session-manager-CNTG_BAJ.js      | `84317e326ad0f19575f7d6cfc5482f2a6f8c5b9f29004411a51ede68e4935edf` | `5056cf1a4494df75aa1ed62b53f0f2b021a14e5d7e0a2d85721a856997875354` |
 | agent-runner-memory-7VF-zwNt.js  | `b1b929b080325d6dd36e196b0249da0333942ebdad996ec65333bcfdd09abe10` | `8c3bb7399cd626f94758d776909e5982c4e2199af5ffe5bbbb537d271f447e12` |
-| session-accessor-K0XuW6ln.js     | `1e8c641dea0e3df52b5f340131ca86e9c96c3abab88af2154e2787ee604f5d87` | `2becc6b2a3ca03eeae1003cedbbd4715722f94af3245dba3f0a3cf5018571731` |
+| session-accessor-K0XuW6ln.js     | `1e8c641dea0e3df52b5f340131ca86e9c96c3abab88af2154e2787ee604f5d87` | `06cfb021c7845224607ee21acc4c2ebbc92ded684de74b2e33385ac3d5a512bb` |
 | agent-runner.runtime-CAdsMsQt.js | `94b1522e19098deddd841ce1816b8ce63e45e50c38cddf5b40615aa976d2f0ab` | `b418e6bdc6a5f042b07d884b0cfcf22cc097953aa13f92456191f56d65e5702f` |
 
 | 计划                                                                          | 范围                                                                                                                                                                                              |
@@ -105,6 +107,9 @@ node lab/ttft/stats.mjs tmp/ttft/size.json
 
 ## 读数
 
+- 持久化检查先核对本轮最新用户记录的飞书消息 ID。历史投影隐藏 ID 时核对输入原文，用户记录的时间戳早于注入时也会拒绝。只用该用户记录之后的回复和工具结果验收。
+- 错时实验按 `lane-0` 长会话、`lane-1` 短会话及预定间隔分组。`injectionOffsetMs` 记录相对首条注入的实际时间差。`injectToAcceptedMs` 记录各消息从注入到网关接收的耗时。
+- 三路实验中，`batch-3` 每批取一个样本。`maxAcceptedToFirstTextMs` 和 `maxInjectToMockDisplayMs` 分别取单条等待时间的最大值。`batchStartToLastFirstTextMs` 和 `batchStartToLastMockDisplayMs` 从全批最早注入计到最后一路首字和模拟卡片正文。旧收据缺少各路时间差时仅报告单条等待时间的最大值。缺路或重复的批次计入 `incompleteBatches`，不计入整批分布。
 - `acceptedToFirstTextMs` 从 receivedAtMs 到 firstAnswerTokenAtMs。该线上标记写于第一次带文本的回复回调、清理推理标签之前。代理测试另从 SSE 跳过思考、工具参数和空白，验证首段正文到达。另报入站到上游、上游到首段正文、入站到卡片首推、注入到本地卡片出现正确完整答案。模拟卡片不含真实飞书网络和客户端渲染。
 - 交叉测试用本地透明代理观察 SSE。独立直连测试不测上游分段。首次启动、算术与记忆分开，P50 取中位数，P95 取向上取整的秩。小样本的 P95 往往就是最大值。控制实验的严格匹配失败单独打印。不要因收据成功而忽略这些失败。
 - 路由回放可用 `node lab/ttft/preflight.mjs < 本地脱敏路由.json`。输入只含 `{"models":[["provider/model",null,"codex","high"]]}` 这一结构的路由元信息。它替换数据库和执行依赖，比较真实记忆决策与回调，不会调用列举的模型。

@@ -208,9 +208,8 @@ try {
     const snap = c.fake.snapshots.length,
       mark = c.mark();
     const want = label + "_ANSWER";
-    const { messageId } = await c.dm(
-      claude ? "回环验收。\nFAKECC final " + want + "\n" : label + "_QUESTION",
-    );
+    const text = claude ? "回环验收。\nFAKECC final " + want + "\n" : label + "_QUESTION";
+    const { at, messageId } = await c.dm(text);
     const get = (tag) => record(c.lines.slice(mark), tag);
     const find = () => get("firsttext-e2e.1").find((x) => x.inboundMessageId === messageId);
     await S.until(find, { timeoutMs: 100000, intervalMs: 80, label: "reply" });
@@ -218,7 +217,7 @@ try {
     const r = find(),
       match = matchedCard(c.fake.snapshots.slice(snap), S.DM_CHAT, want);
     const { messages } = await c.rpc("chat.history", { sessionKey: S.dmKey(), limit: 10 });
-    const proof = checkHistory(messages, { want });
+    const proof = checkHistory(messages, { want, text, messageId, at });
     const replies =
       claude && fs.existsSync(log)
         ? fs

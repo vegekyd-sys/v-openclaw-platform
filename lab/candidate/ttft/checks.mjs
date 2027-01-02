@@ -44,12 +44,43 @@ export function matchedCard(snaps, chatId, want, exclude) {
 const nameOf = (t) => String(t.name ?? t.toolName ?? "").replace(/^mcp__openclaw__/u, "");
 const content = (m) => (Array.isArray(m?.content) ? m.content : []);
 
+// chat.history may strip the Feishu envelope and its message_id. In that case require
+// the injected question itself, allowing the sender prefix and surrounding lines.
+function isInjectedUser(message, { messageId, text, at }) {
+  if (!message) return false;
+  if (Number.isFinite(at) && Number.isFinite(message.timestamp) && message.timestamp < at)
+    return false;
+  const body = (
+    typeof message.content === "string"
+      ? message.content
+      : content(message)
+          .filter((t) => t.type === "text" || t.type === "input_text")
+          .map((t) => t.text)
+          .join("")
+  ).trim();
+  const id =
+    message.inboundMessageId ??
+    message.message_id ??
+    body.match(/^\[message_id:\s*([^\]\s]+)\]$/mu)?.[1];
+  if (messageId && id) return id === messageId;
+  const question = text?.trim();
+  if (!question) return false;
+  const start = body.indexOf(question);
+  if (start < 0) return false;
+  const end = start + question.length;
+  return (
+    (start === 0 || body[start - 1] === "\n" || body.slice(0, start).endsWith(": ")) &&
+    (end === body.length || body[end] === "\n")
+  );
+}
+
 // Check the persisted response to this user turn independently from the card and the SSE stream.
-export function checkHistory(messages, { want, tool, secret }) {
+export function checkHistory(messages, { want, tool, secret, ...injected }) {
   const ix = messages.findLastIndex(
     (m) => m.role === "user" && !content(m).some((t) => t.type === "tool_result"),
   );
-  const scope = ix < 0 ? [] : messages.slice(ix + 1);
+  const hasUser = ix >= 0 && isInjectedUser(messages[ix], injected);
+  const scope = hasUser ? messages.slice(ix + 1) : [];
   const reply = scope.findLast((m) => m.role === "assistant");
   const text =
     typeof reply?.content === "string"
@@ -79,7 +110,7 @@ export function checkHistory(messages, { want, tool, secret }) {
     ),
   );
   return {
-    right: answer(text) === want,
+    right: hasUser && answer(text) === want,
     // Explain a failed numeric match without retaining any response or private readback value.
     ...(!tool && /^[0-9]{1,5}$/u.test(want) && answer(text) !== want
       ? {
@@ -106,10 +137,12 @@ export function checkHistory(messages, { want, tool, secret }) {
       : {}),
     tools: asks.map(nameOf),
     toolResults: results.length,
-    toolOk: tool
-      ? proof && asks.length === 1 && results.length === 1
-      : asks.length === 0 && results.length === 0,
-    hasUser: ix !== -1,
+    toolOk:
+      hasUser &&
+      (tool
+        ? proof && asks.length === 1 && results.length === 1
+        : asks.length === 0 && results.length === 0),
+    hasUser,
   };
 }
 export function shortTurn(i, lane = 0) {

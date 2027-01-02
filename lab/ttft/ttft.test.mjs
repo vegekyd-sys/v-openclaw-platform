@@ -4,16 +4,17 @@ import {
   vForwardMemoryOwner,
   vWorkerFlushOptions,
 } from "./worker-ownership.mjs";
-import test from "node:test";
+import test, { after } from "node:test";
 import assert from "node:assert/strict";
 import { existsSync, readFileSync, mkdtempSync, mkdirSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
+import { pathToFileURL } from "node:url";
 import { matchedInputs, policyHash, historyCheck } from "../candidate/ttft/paired-inputs.mjs";
 import { applyPatch, artifact, patches, sha } from "./build.mjs";
 import { memory, thresholdMemory, run, compareRoutes } from "./preflight.mjs";
 import { thresholdPatches } from "./threshold.mjs";
-import { plan, presets } from "./plan.mjs";
+import { plan as candidatePlan, presets } from "./plan.mjs";
 import { summary, distribution } from "./stats.mjs";
 import { prefixTrial } from "../candidate/ttft/prefix.mjs";
 import { extendSyntheticCatalog, systemChars } from "../candidate/ttft/catalog.mjs";
@@ -25,8 +26,24 @@ import {
   matchedCard,
   checkHistory,
   qualityTurns,
+  shortTurn,
 } from "../candidate/ttft/checks.mjs";
 import { describe, watchSse } from "../candidate/ttft/timing.mjs";
+
+// Plans keep repository-relative paths, but tests must never overwrite a staged plan's files.
+const outputRoot = mkdtempSync(join(tmpdir(), "ttft-plans-"));
+after(() => rmSync(outputRoot, { force: true, recursive: true }));
+const plan = (name, side, order) => candidatePlan(name, side, order, outputRoot);
+
+test("both generated overlay sets resolve entirely inside the caller's output directory", () => {
+  const dir = mkdtempSync(join(outputRoot, "isolated-"));
+  const owner = candidatePlan("owner-worker", "candidate", undefined, dir);
+  const threshold = candidatePlan("size-memory", "candidate", undefined, dir);
+  for (const file of [...owner.files, ...threshold.files]) {
+    assert.match(file.source, /^tmp\/ttft\/(?:owner|threshold)-build\/[^/]+$/u);
+    assert(existsSync(join(dir, file.source)), file.source);
+  }
+});
 
 test("the two overlays are reproducible, reject drift and cannot be applied twice", () => {
   for (const spec of patches) {
@@ -158,16 +175,45 @@ test("card evidence excludes unrelated chats, metadata and status text", () => {
   assert(!matchedCard([good], "b", "842"));
   assert.equal(matchedCard([fail, good], "a", "842"), good);
 });
+test("a correct answer cannot hide a missing or stale injected user turn", () => {
+  const opts = { ...shortTurn(1), messageId: "om_current", at: 500 };
+  const reply = { role: "assistant", content: opts.want };
+  const current = { role: "user", content: opts.text, timestamp: 500 };
+  for (const row of [
+    current,
+    { ...current, content: "sender: " + opts.text + "\n\n[System: mention]" },
+    { role: "user", content: [{ type: "text", text: opts.text }] },
+    { role: "user", content: "[message_id: om_current]\nsender: " + opts.text },
+  ]) {
+    const proof = checkHistory([row, reply], opts);
+    assert(proof.hasUser && proof.right && proof.toolOk);
+  }
+  for (const row of [
+    { role: "user", content: shortTurn(0).text },
+    { ...current, timestamp: 499 },
+    { ...current, inboundMessageId: "om_other" },
+    { ...current, content: "[message_id: om_current2]\n" + opts.text },
+    { ...current, content: "prefix" + opts.text },
+    { ...current, content: opts.text + "suffix" },
+    { ...current, content: [{ type: "metadata", text: opts.text }] },
+  ]) {
+    const proof = checkHistory([current, reply, row, reply], opts);
+    assert(!proof.hasUser && !proof.right && !proof.toolOk);
+  }
+  assert(!checkHistory([reply], opts).right);
+  assert(!checkHistory([current, reply], { want: opts.want }).right);
+});
 test("a guessed secret or stale tool answer cannot pass the readback test", () => {
   const want = "private";
-  const opts = { tool: "read", secret: want, want };
+  const opts = { text: "read the ticket", tool: "read", secret: want, want };
   const msgs = [
-    { role: "user" },
+    { role: "user", content: opts.text },
     { role: "assistant", content: [{ type: "toolCall", id: "abc", name: "read" }] },
     { role: "toolResult", toolCallId: "abc", content: [{ type: "text", text: want }] },
     { role: "assistant", content: want },
   ];
   assert(checkHistory(msgs, opts).toolOk);
+  assert(!checkHistory(msgs, { ...opts, text: "another ticket" }).toolOk);
   for (const patch of [{ toolCallId: "mismatch" }, { isError: true }, { content: [] }]) {
     const copy = structuredClone(msgs);
     Object.assign(copy[2], patch);
@@ -313,9 +359,86 @@ test("statistics use receive rather than send, keep warm-up separate and retain 
   assert.equal(distribution([undefined, NaN, Infinity]), undefined);
 });
 
+function burstStats(rows) {
+  return summary({
+    id: "candidate-burst",
+    outcome: { stdout: rows.map((row) => JSON.stringify(row)).join("\n") },
+  });
+}
+function burstTurn(i, lane, wait, injectionOffsetMs) {
+  return {
+    i,
+    lane,
+    injectionOffsetMs,
+    runtime: "codex",
+    task: "arithmetic",
+    timeline: { receivedAtMs: 10, firstAnswerTokenAtMs: 10 + wait },
+    visible: wait + 30,
+    good: true,
+  };
+}
+test("staggered receipts separate the short follower, both delays and the measured send gap", () => {
+  const { groups } = burstStats([
+    { stagger: { i: 1, offset: 2501, sentGapMs: 2515 } },
+    burstTurn(1, 0, 5200),
+    burstTurn(1, 1, 400),
+    { stagger: { i: 2, offset: 7420, sentGapMs: 7430 } },
+    burstTurn(2, 0, 8000),
+    burstTurn(2, 1, 530),
+  ]);
+  const base = "codex/arithmetic/warm/A";
+  assert.equal(groups[base], undefined);
+  assert.equal(groups[base + "/lane-0/stagger-2501ms"].acceptedToFirstTextMs.p50, 5200);
+  const follower = groups[base + "/lane-1/stagger-2501ms"];
+  assert.deepEqual(follower.acceptedToFirstTextMs, { n: 1, p50: 400, p95: 400 });
+  assert.equal(follower.injectToAcceptedMs.p50, 10);
+  assert.equal(follower.injectionOffsetMs.p50, 2515);
+  assert.equal(groups[base + "/lane-1/stagger-7420ms"].acceptedToFirstTextMs.p50, 530);
+});
+test("a three-way batch counts once and uses the actual earliest injection as its clock", () => {
+  const turns = [
+    burstTurn(1, 0, 100, 0),
+    burstTurn(1, 1, 170, 50),
+    burstTurn(1, 2, 200, 10),
+    burstTurn(2, 0, 300, 0),
+    burstTurn(2, 1, 120, 5),
+    burstTurn(2, 2, 140, 10),
+  ];
+  const { groups, incompleteBatches } = burstStats([
+    ...turns,
+    ...turns.slice(0, 2).map((x) => ({ ...x, i: 3 })),
+    ...turns.slice(0, 3).map((x) => ({ ...x, i: 4, lane: 1 })),
+  ]);
+  const key = "codex/arithmetic/warm/A/batch-3";
+  const batch = groups[key];
+  assert.equal(incompleteBatches, 2);
+  assert.deepEqual(batch.maxAcceptedToFirstTextMs, { n: 2, p50: 250, p95: 300 });
+  assert.deepEqual(batch.maxInjectToMockDisplayMs, { n: 2, p50: 280, p95: 330 });
+  assert.deepEqual(batch.batchStartToLastFirstTextMs, { n: 2, p50: 270, p95: 310 });
+  assert.deepEqual(batch.batchStartToLastMockDisplayMs, { n: 2, p50: 290, p95: 330 });
+  const old = burstStats(turns.map((x) => ({ ...x, injectionOffsetMs: undefined }))).groups[key];
+  assert.deepEqual(old.maxAcceptedToFirstTextMs, batch.maxAcceptedToFirstTextMs);
+  assert.equal(old.batchStartToLastFirstTextMs, undefined);
+  assert.equal(old.batchStartToLastMockDisplayMs, undefined);
+  const missing = structuredClone(turns);
+  missing[0].timeline.firstAnswerTokenAtMs = null;
+  missing[0].visible = null;
+  const partial = burstStats(missing).groups[key];
+  assert.equal(partial.maxAcceptedToFirstTextMs.n, 1);
+  assert.equal(partial.batchStartToLastMockDisplayMs.n, 1);
+});
 test("arithmetic mismatches are classified without saving model output", () => {
   const check = (content, want = "842") =>
-    checkHistory([{ role: "user" }, { role: "assistant", content }], { want });
+    checkHistory(
+      [
+        { role: "user", content: "x" },
+        { role: "assistant", content },
+      ],
+      {
+        want,
+        text: "x",
+      },
+    );
   assert.equal(check("").mismatch, "no-text");
   assert.equal(check("842。").mismatch, "expected-number-plus-other-content");
   assert.equal(check("1842").mismatch, "expected-number-absent");
@@ -327,7 +450,7 @@ test("threshold build keeps the history patch and pins all four exact artifacts"
   const expected = [
     "5056cf1a4494df75aa1ed62b53f0f2b021a14e5d7e0a2d85721a856997875354",
     "8c3bb7399cd626f94758d776909e5982c4e2199af5ffe5bbbb537d271f447e12",
-    "2becc6b2a3ca03eeae1003cedbbd4715722f94af3245dba3f0a3cf5018571731",
+    "06cfb021c7845224607ee21acc4c2ebbc92ded684de74b2e33385ac3d5a512bb",
     "b418e6bdc6a5f042b07d884b0cfcf22cc097953aa13f92456191f56d65e5702f",
   ];
   const run = plan("size-memory");
@@ -337,10 +460,7 @@ test("threshold build keeps the history patch and pins all four exact artifacts"
     assert.equal(sha(output), expected[i]);
     assert.throws(() => applyPatch(spec, input + " "), /Unexpected source hash/);
     assert.throws(() => applyPatch(spec, output), /Unexpected source hash/);
-    assert.equal(
-      readFileSync(new URL("../../" + run.files[i].source, import.meta.url), "utf8"),
-      output,
-    );
+    assert.equal(readFileSync(join(outputRoot, run.files[i].source), "utf8"), output);
   }
   assert.equal(plan("size-unmarked", "baseline").files, undefined);
   assert.throws(() => plan("size-snapshot", "baseline"));
@@ -740,9 +860,9 @@ test("Harness does not accept a caller-provided memory owner or widen its forwar
   assert.deepEqual(vForwardMemoryOwner(input, { v: 1, ownerForWorker: () => owner }), {
     vGatewayMemoryOwner: owner,
   });
-  const file = buildOwner().find((x) => x.target.endsWith("/harness-event-contract.mjs"));
+  const file = buildOwner(outputRoot).find((x) => x.target.endsWith("/harness-event-contract.mjs"));
   const { buildForwardedHarnessOptions } = await import(
-    new URL("../../" + file.source, import.meta.url)
+    pathToFileURL(join(outputRoot, file.source))
   );
   const base = await import("../release-files/model-switch-thinking/harness-event-contract.mjs");
   assert.deepEqual(buildForwardedHarnessOptions(input), base.buildForwardedHarnessOptions(input));

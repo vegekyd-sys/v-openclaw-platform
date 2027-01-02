@@ -171,7 +171,7 @@ try {
     );
     const match = matchedCard(c.fake.snapshots.slice(snap), S.DM_CHAT, test.want);
     const { messages } = await c.rpc("chat.history", { sessionKey: S.dmKey(), limit: 12 });
-    const proof = checkHistory(messages, test);
+    const proof = checkHistory(messages, { ...test, messageId, at });
     const good =
       Boolean(match) &&
       proof.right &&
