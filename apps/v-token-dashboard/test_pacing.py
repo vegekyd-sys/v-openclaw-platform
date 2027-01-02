@@ -184,3 +184,142 @@ class ColdReads(unittest.TestCase):
         self.db.execute("INSERT INTO session_nodes VALUES('no-rowid',?)", (text,))
         self.db.commit()
         self.assertEqual(list(collect.binding_rows(self.db)), [('no-rowid','cid')])
+
+    def interrupted(self, kind):
+        env = patch.dict(os.environ, V_USAGE_PACED_READ='1', V_USAGE_RESUME_COLD='1')
+        env.start()
+        self.addCleanup(env.stop)
+        signal = app.Pressure()
+        signal.signal = lambda *args: 0
+        token = collect.checkpoint.set(signal)
+        self.addCleanup(collect.checkpoint.reset, token)
+        counter = patch.object(pacing, 'physical_bytes', return_value=0)
+        counter.start()
+        self.addCleanup(counter.stop)
+        snap = self.out/'snapshot.gz'
+        snap.write_bytes(b'prior')
+        original = pacing.ReadPacer.progress
+
+        def stop(meter):
+            original(meter)
+            self.assertFalse(meter.db.in_transaction)
+            self.assertTrue(signal.saved_progress)
+            self.assertEqual(meter.counts["partialCheckpoints"], 1)
+            raise app.DiskPressure('interrupted')
+
+        with patch.object(delta if kind == 'session' else collect, 'PROGRESS_BYTES', 1), \
+                patch.object(pacing.ReadPacer, 'progress', stop):
+            with self.assertRaises(app.DiskPressure):
+                app.run(self.root, self.out, now=60, incremental=True)
+        self.assertEqual(snap.read_bytes(), b'prior')
+        with closing(sqlite3.connect(self.out/'usage-v2.sqlite')) as cache:
+            self.assertTrue(any(collect.unpack(h)['mark'][-1] == 'incomplete'
+                                for h, in cache.execute('SELECT header FROM source WHERE kind=?', (kind,))))
+            self.assertFalse(cache.execute('SELECT 1 FROM subtotal').fetchone())
+
+    def compare_full(self):
+        full = self.base/'full'
+        full.mkdir(exist_ok=True)
+        result = app.run(self.root, self.out, now=61, incremental=True)
+        app.run(self.root, full, now=61, full=True)
+        def read(d):
+            return json.loads(gzip.decompress((d/'snapshot.gz').read_bytes()))
+        self.assertEqual(read(self.out), read(full))
+        return result['sources']
+
+    def make_session(self):
+        for i in range(5, 42):
+            self.fx.emit('sid', i, 'assistant', {}, 1, usage=dict(input=i))
+        self.interrupted('session')
+
+    def test_resume_incomplete_generation_with_new_append(self):
+        self.make_session()
+        self.fx.emit('sid', 42, 'assistant', {}, 1, usage=dict(input=42))
+        self.assertEqual(self.compare_full()['sessionsResumed'], 1)
+        self.assertEqual(self.compare_full()['sessionsReused'], 2)
+
+    def test_generation_replacement_rejects_partial(self):
+        self.make_session()
+        self.db.execute("UPDATE transcript_rewrite_watermarks SET generation='g2'")
+        self.fx.emit('sid', 6, 'assistant', {}, 1, usage=dict(input=666))
+        self.assertNotIn('sessionsResumed', self.compare_full())
+
+    def test_rollout_partial_then_growth_cannot_trust_tail_digest(self):
+        self.interrupted('rollout')
+        self.assertEqual(self.compare_full()['rolloutCheckpointsResumed'], 1)
+        self.rewrite_rollout()
+        self.assertEqual(self.compare_full()['rolloutsRead'], 1)
+
+    def rewrite_rollout(self):
+        path = self.fx.logs/'a.jsonl'
+        text = path.read_text()
+        changed = text.replace('70', '92') + '{}\n'
+        self.assertNotEqual(changed, text + '{}\n')
+        path.write_text(changed)
+
+    def test_rollout_changed_during_deferral_rejects_partial(self):
+        self.interrupted('rollout')
+        self.rewrite_rollout()
+        self.assertEqual(self.compare_full()['rolloutsRead'], 1)
+
+    def test_disk_blip_parks_only_after_commit_then_requires_three_quiet_samples(self):
+        signal = app.Pressure()
+        io = iter([11.33, 0, 0, 13, 0, 0, 0])
+        signal.signal = lambda kind: next(io) if kind == 'io' else 0
+        with closing(sqlite3.connect(':memory:')) as cache, \
+                patch.object(pacing, 'physical_bytes', return_value=0), \
+                patch.dict(os.environ, V_USAGE_RESUME_COLD='1'):
+            cache.execute('BEGIN')
+            meter = pacing.ReadPacer(cache, signal)
+            meter.pending_new = 1
+            with patch.object(app.time, 'sleep', lambda _: self.assertFalse(cache.in_transaction)):
+                meter()
+            self.assertTrue(signal.saved_progress)
+            self.assertEqual(signal.idle_left, 174)
+
+    def test_hard_stop_and_budget_exhaustion(self):
+        for kind, value, idle in [('memory', 2, 0), ('io', 25, 0), ('io', 11, 45)]:
+            signal = app.Pressure()
+            signal.signal = lambda name: value if name == kind else 0
+            with patch.object(app.time, 'sleep') as sleep, self.assertRaises(app.Deferred):
+                signal.between_reads(lambda: None)
+            self.assertEqual(sleep.call_count, idle)
+        with patch.object(app.time, 'sleep') as sleep, self.assertRaises(app.DiskPressure):
+            signal()
+        sleep.assert_not_called()
+
+    def test_binding_predicate_index_when_available(self):
+        self.db.executescript("""
+            CREATE INDEX bindings ON session_nodes(current_session_id)
+                 WHERE entry_json LIKE '%claude-cli%' OR entry_json LIKE '%claudeCliSessionId%';
+            INSERT INTO session_nodes VALUES('a','{"claudeCliSessionId":"a"}');
+            INSERT INTO session_nodes VALUES('b','{"cliSessionIds":{"claude-cli":"b"}}');
+            INSERT INTO session_nodes VALUES('c','{}');
+        """)
+        self.pace(type('Meter', (), {'recover': True})())
+        with patch.object(collect, 'paged_scan', side_effect=AssertionError):
+            self.assertEqual(sorted(collect.binding_rows(self.db)), [('a','a'), ('b','b')])
+
+    def test_revert_can_use_partial_generation(self):
+        self.make_session()
+        with patch.dict(os.environ, V_USAGE_RESUME_COLD='0'):
+            self.assertEqual(self.compare_full()['sessionsResumed'], 1)
+
+    def test_revert_without_checkpoint_support_rereads_partial_file(self):
+        self.interrupted('rollout')
+        with patch.dict(os.environ, V_USAGE_RESUME_COLD='0'):
+            self.assertEqual(self.compare_full()['rolloutsRead'], 1)
+
+    def test_phase_counters_exclude_identifiers_and_sum_exactly_on_abort(self):
+        from contextlib import redirect_stdout
+        output = io.StringIO()
+        with closing(sqlite3.connect(':memory:')) as db, \
+                patch.dict(os.environ, V_USAGE_RESUME_COLD='1'), \
+                patch.object(pacing, 'physical_bytes', side_effect=[10, 20, 24, 30]), \
+                redirect_stdout(output), self.assertRaises(app.Deferred):
+            with pacing.paced(db, app.Pressure()):
+                collect.phase('sessions')
+                collect.phase('archives')
+                raise app.Deferred('fixture')
+        self.assertEqual(json.loads(output.getvalue().split(' ', 2)[2])['readBytes'],
+                         dict(cache=10, sessions=4, archives=6))

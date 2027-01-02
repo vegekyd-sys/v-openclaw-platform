@@ -10,7 +10,8 @@ import json
 import os
 import sqlite3
 
-from collect import Cache, Ledger, Recorder, boundary, claude_logs, guarded, pacing, pack, unpack
+from collect import (PROGRESS_BYTES, Cache, Ledger, Recorder, boundary, claude_logs,
+                     guarded, pacing, pack, phase, unpack)
 
 
 SCHEMA = """
@@ -110,7 +111,7 @@ class Partition(Ledger):
         super().add_claude_responses(responses, route, child)
 
 
-def generation_events(db, sid, after, last):
+def generation_events(db, sid, after, last, save=None):
     # The caller rechecks generation after the final page. Appends beyond
     # the original frontier are intentionally left for the next round.
     query = """SELECT seq,event_json FROM transcript_events
@@ -118,6 +119,7 @@ def generation_events(db, sid, after, last):
     if not pacing.get():
         yield from db.execute(query, (sid, after, last))
         return
+    size = 0
     while last is not None and after < last:
         rows = db.execute(query + " LIMIT 16", (sid, after, last)).fetchall()
         if not rows:
@@ -125,6 +127,11 @@ def generation_events(db, sid, after, last):
         after = rows[-1][0]
         boundary()
         yield from rows
+        if save and after < last:
+            size += sum(len(raw) for _, raw in rows)
+            if size >= PROGRESS_BYTES:
+                save(after)
+                size = 0
 
 
 def existing_ids(db, table):
@@ -192,7 +199,17 @@ class DeltaCache(Cache):
             recorder = Recorder()
             after, state = -2**63, None
             self.counts["sessionsRead"] += 1
-        events = generation_events(db, sid, after, last)
+        def save(seq):
+            if db.execute("SELECT generation FROM transcript_rewrite_watermarks WHERE session_id=?",
+                          (sid,)).fetchone() != (generation,):
+                raise RuntimeError("transcript generation changed during collection")
+            self.put("session", key, dict(mark=(window, seq, "incomplete"), ops=pack(recorder.ops),
+                                          resume=(seq, pack(state))), unfinished=True)
+
+        if state is None:
+            state = ({}, {})
+        events = generation_events(db, sid, after, last,
+                                   save if getattr(pacing.get(), "recover", False) else None)
         state = recorder.read_events(agent, window, events, state)
         if db.execute("SELECT generation FROM transcript_rewrite_watermarks WHERE session_id=?",
                       (sid,)).fetchone() != (generation,):
@@ -250,7 +267,7 @@ class DeltaCache(Cache):
         for user, (name, actor) in header["names"].items():
             self.names.name(user, name, actor)
 
-    def put(self, kind, key, value):
+    def put(self, kind, key, value, *, unfinished=False):
         if value is REUSED or isinstance(value, dict) and value["ops"] is REUSED:
             return
         old = self.find(kind, key)
@@ -261,8 +278,7 @@ class DeltaCache(Cache):
             header = value[0]
         else:
             archive = kind == "archive"
-            ops = unpack(value if archive else value["ops"])
-            links, names = describe(ops)
+            links, names = ([], {}) if unfinished else describe(unpack(value if archive else value["ops"]))
             header = dict(links=links, names=names, archive=archive,
                           mark=None if archive else value["mark"],
                           partial=False if archive else value.get("partial", False),
@@ -277,12 +293,24 @@ class DeltaCache(Cache):
         data = pack(value)
         self.db.execute("INSERT INTO payload VALUES(?,?)", (i, data))
         self.counts["payloadBytesWritten"] += len(data)
+        if unfinished:
+            # A longer mark can never be mistaken for a complete source by
+            # either reader. No group membership or subtotal until completion.
+            self.db.commit()
+            self.buffered = 0
+            pacing.get().committed()
+            pacing.get().progress()
+            return
+        if not old and getattr(pacing.get(), "recover", False):
+            pacing.get().pending_new += 1
         self.counts["sourcesWritten"] += 1
         # Only complete input records are checkpointed. Every replacement
         # gets a fresh id, so older subtotal signatures can never accept it.
         self.buffered += len(data)
         if not self.full and (self.buffered >= 8*1024*1024 or self.counts["sourcesWritten"] % 128 == 0):
             self.db.commit()
+            if getattr(pacing.get(), "recover", False):
+                pacing.get().committed()
             self.db.execute("BEGIN IMMEDIATE")
             self.buffered = 0
             self.counts["inputCheckpoints"] += 1
@@ -308,6 +336,7 @@ class DeltaLedger(Ledger):
             return
         for path in guarded(self.binding_sources):
             self.read_bindings(path)
+        phase("claude")
         links = {CLI}
         self.log_marks = []
         for path, children in guarded(self.logs):
