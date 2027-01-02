@@ -76,7 +76,7 @@ const reply = (id, result) => out({ jsonrpc: '2.0', id, result });
 require('node:readline').createInterface({ input: process.stdin }).on('line', async (l) => {
   const m = JSON.parse(l);
   rpcLog({ method: m.method, params: m.params });
-  if (m.method === 'initialize') return reply(m.id, { protocolVersion: 1, agentCapabilities: { loadSession: true, sessionCapabilities: { resume: {} } } });
+  if (m.method === 'initialize') return reply(m.id, { protocolVersion: 1, agentCapabilities: { ...(process.env.FAKE_IMAGE_SUPPORT === 'yes' ? { promptCapabilities: { image: true } } : {}), loadSession: true, sessionCapabilities: { resume: {} } } });
   if (m.method === 'session/new') { sid = 'conv-' + process.pid; return reply(m.id, { sessionId: sid, models: { currentModelId: 'gemini-4-neon-low' } }); }
   if (m.method === 'session/resume') {
     if (m.params.sessionId.includes('missing')) return out({ jsonrpc: '2.0', id: m.id, error: { code: -32603, message: 'conversation not found' } });
@@ -85,6 +85,7 @@ require('node:readline').createInterface({ input: process.stdin }).on('line', as
   if (m.method === 'session/set_model') return reply(m.id, {});
   if (m.method !== 'session/prompt') return;
   const text = m.params.prompt[0].text;
+  if (text.startsWith('FAIL_IMAGE') && m.params.prompt[1]) return out({ jsonrpc: '2.0', id: m.id, error: { code: -32602, message: m.params.prompt[1].data } });
   if (busy) {
     // A prompt while one runs: the running prompt returns now, the text waits for the model's next step.
     reply(current, { stopReason: 'end_turn', usage: { inputTokens: 1, outputTokens: 1 } });
@@ -176,6 +177,131 @@ function classify(records) {
   }
   return { commentary, tools, toolResults: toolResults.flat(), partials, reply: reply.trim(), toolLines };
 }
+
+// The attachment bytes are supplied by the host. Text or argv alone must
+// never turn an on-disk path into an inline attachment.
+function pictureSetup(t) {
+  const harness = setup(t);
+  t.after(async () => {
+    const handle = harness.handles.get('k');
+    if (handle) { handle.close('test'); await handle.waitForExit(); }
+  });
+  return harness;
+}
+const pngBlock = (id) => ({
+  path: '/w/' + id + '.png', mimeType: 'image/png',
+  data: Buffer.from([137, 80, 78, 71, 13, 10, 26, 10, id]).toString('base64'),
+});
+function pictureTurn(ctx, prompt = 'compare') {
+  const base = ctx(), images = [pngBlock(1), pngBlock(2)];
+  return {
+    ...base,
+    env: { ...base.env, FAKE_IMAGE_SUPPORT: 'yes' },
+    prompt: prompt + '\n\n/w/1.png\n/w/2.png',
+    args: [...base.args, '--image', '/w/1.png', '--image', '/w/2.png'],
+    inlineImages: { prompt, images },
+  };
+}
+
+test('default @ transport leaves image paths out of process argv and keeps paths available to editing tools', async (t) => {
+  const backend = buildAntigravityCliBackend();
+  assert.equal(backend.config.imageArg, '@');
+  assert.equal(backend.prepareExecution().acceptsInlineImages, true);
+  const { ctx, run, rpcs, logs } = pictureSetup(t);
+  const base = ctx();
+  const turn = (images, id) => ({
+    ...base, env: { ...base.env, FAKE_IMAGE_SUPPORT: 'yes' },
+    sessionId: id, useResume: !!id,
+    prompt: 'compare\n\n' + images.map((x) => '@'+x.path).join('\n'),
+    inlineImages: { prompt: 'compare', images },
+  });
+  const first = [pngBlock(4), pngBlock(7)];
+  const [id] = view(await run(turn(first))).sessions;
+  await run(turn(first.toReversed(), id));
+  assert.equal(logs().length, 1);
+  assert.deepEqual(rpcs().filter((v) => v.method === 'session/prompt').map((v) => v.params.prompt),
+    [first, first.toReversed()].map((images) => [
+      { type: 'text', text: 'compare\n\n' + images.map((v) => v.path).join('\n') },
+      ...images.map(({ mimeType, data }) => ({ type: 'image', mimeType, data })),
+    ]));
+});
+
+test('default @ reads only the matching host payload and leaves old or mismatched payloads alone', async (t) => {
+  const { ctx, run, rpcs } = pictureSetup(t);
+  const input = ctx();
+  input.env.FAKE_IMAGE_SUPPORT = 'yes';
+  input.prompt = 'compare\n\n@/w/1.png\n@/w/2.png';
+  const [id] = view(await run(input)).sessions;
+  await run({ ...input, useResume: true, sessionId: id, inlineImages: { prompt: 'compare', images: [pngBlock(2),pngBlock(1)] } });
+  const calls = rpcs().filter((v) => v.method === 'session/prompt');
+  assert.deepEqual(calls.map((v) => v.params.prompt), [1, 2].map(() => [{ type: 'text', text: input.prompt }]));
+});
+
+test('direct ACP image blocks keep order, context and slash protection and stay out of subsequent text turns', async (t) => {
+  const { ctx, run, rpcs, logs } = pictureSetup(t);
+  const input = pictureTurn(ctx, '/compare');
+  input.promptContext = { appendContext: 'tail' };
+  const [id] = view(await run(input)).sessions;
+  await run(ctx({ prompt: 'normal @/w/1.png', sessionId: id, useResume: true }));
+  const calls=rpcs().filter((rpc) => rpc.method === 'session/prompt');
+  assert.deepEqual(calls.map((r) => r.params.prompt), [
+    [{ type: 'text', text: '\u200b/compare\n\n/w/1.png\n/w/2.png\n\ntail' }, ...input.inlineImages.images.map(({ mimeType, data }) => ({ type: 'image', mimeType, data }))],
+    [{ type: 'text', text: 'normal @/w/1.png' }],
+  ]);
+  assert.equal(logs().length, 1);
+});
+
+test('an old ACP server gets the unchanged file transport even with an opted-in host', async (t) => {
+  const { ctx, run, rpcs } = pictureSetup(t);
+  const input = pictureTurn(ctx);
+  input.env = ctx().env;
+  await run(input);
+  assert.deepEqual(rpcs().find((r) => r.method === 'session/prompt').params.prompt, [
+    { type: 'text', text: input.prompt + '\n\n@/w/1.png\n@/w/2.png' },
+  ]);
+});
+
+test('fallback is all-or-nothing for missing, mismatched, unsupported or oversize image data', async (t) => {
+  const { ctx, run, rpcs } = pictureSetup(t);
+  let sessionId;
+  for (const change of [
+    (p) => { delete p.inlineImages; },
+    (p) => { p.inlineImages.images.reverse(); },
+    (p) => { p.inlineImages.images.pop(); },
+    (p) => { p.inlineImages.images[0].mimeType = 'image/svg+xml'; },
+    (p) => { p.inlineImages.images[1].data = 'not bytes'; },
+    (p) => { p.inlineImages.images[1].data = 'A'.repeat(13 * 1024 * 1024); },
+    (p) => { p.inlineImages.prompt = 'unrelated'; },
+  ]) {
+    const input = pictureTurn(ctx);
+    change(input);
+    [sessionId] = view(await run({ ...input, sessionId, useResume: !!sessionId })).sessions;
+    const call = rpcs().filter((r) => r.method === 'session/prompt').at(-1);
+    assert.deepEqual(call.params.prompt, [{ type: 'text', text: input.prompt + '\n\n@/w/1.png\n@/w/2.png' }]);
+  }
+});
+
+test('a steer does not repeat the current image payload', async (t) => {
+  const { ctx, run, rpcs, handles } = pictureSetup(t);
+  const pending = run(pictureTurn(ctx, 'SLOW main'));
+  await new Promise((r) => setTimeout(r, 150));
+  await handles.get('k').queueMessage('and now');
+  await pending;
+  const prompts = rpcs().filter((r) => r.method === 'session/prompt').map((r) => r.params.prompt);
+  assert.equal(prompts[0].length, 3);
+  assert.deepEqual(prompts[1], [{ type: 'text', text: 'and now' }]);
+});
+
+test('a rejected image prompt is never replayed and its bytes are not echoed in the error', async (t) => {
+  const { ctx, run, rpcs } = pictureSetup(t);
+  const input = pictureTurn(ctx, 'FAIL_IMAGE');
+  const records = await run(input);
+  const result = records.find((r) => r.type === 'result');
+  assert.equal(result.is_error, true);
+  assert.match(result.result, /session\/prompt.*-32602/);
+  assert(!JSON.stringify(records).includes(input.inlineImages.images[0].data));
+  assert.equal(rpcs().filter((r) => r.method === 'session/prompt').length, 1);
+});
 
 test('a turn runs in a live agy acp with V\'s prompt as the agent and OpenClaw tools over MCP', async (t) => {
   const { ctx, run, logs, rpcs, handles } = setup(t);

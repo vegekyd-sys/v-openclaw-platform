@@ -637,7 +637,8 @@ function onAcpMessage(session, message) {
 
 /** initialize, then resume the conversation (or start one), then the model. Returns how the conversation was opened. */
 async function openAcpSession(session, { conversation, model, runDir, mcpServers, timeoutMs = ACP_SETUP_TIMEOUT_MS }) {
-  await rpc(session, 'initialize', { protocolVersion: 1, clientCapabilities: { fs: { readTextFile: false, writeTextFile: false }, terminal: false }, clientInfo: { name: 'openclaw-v-antigravity', version: '2' } }, { timeoutMs });
+  const init = await rpc(session, 'initialize', { protocolVersion: 1, clientCapabilities: { fs: { readTextFile: false, writeTextFile: false }, terminal: false }, clientInfo: { name: 'openclaw-v-antigravity', version: '2' } }, { timeoutMs });
+  session.acceptsImages = init?.agentCapabilities?.promptCapabilities?.image === true;
   let opened; let how = 'new';
   if (conversation) {
     try {
@@ -665,11 +666,52 @@ export function guardSlashCommand(text) {
   return /^\s*\//u.test(text) ? `​${text}` : text;
 }
 
-function sendPrompt(session, turn, text) {
+// Use only bytes from the host's admitted image set. Never open files named
+// in argv or in the prompt. Fall back as a unit to preserve image order.
+const MAX_INLINE_BASE64 = 8 * 1024 * 1024;
+
+function imageBlocks(input, paths, prompt) {
+  if (typeof input?.prompt !== 'string' || !Array.isArray(input.images) ||
+      !input.images.length || input.images.length > 8) return;
+  // Current hosts deliver @path mentions in the prompt. Also support older
+  // configurations that supply explicit --image paths with a bare text suffix.
+  const hasFlags = paths.length > 0;
+  if (hasFlags && paths.length !== input.images.length) return;
+  const text = input.prompt.trimEnd();
+  const suffix = (text ? text + '\n\n' : '') +
+    input.images.map((image) => (hasFlags ? '' : '@') + image?.path).join('\n');
+  if (prompt !== suffix && !(hasFlags && prompt === input.prompt)) return;
+  const blocks = [];
+  let remaining = MAX_INLINE_BASE64;
+  for (const [i, image] of input.images.entries()) {
+    if (typeof image?.path !== 'string' || !image.path || (hasFlags && image.path !== paths[i])) return;
+    const { mimeType, data } = image;
+    if (!['image/png', 'image/jpeg', 'image/webp'].includes(mimeType) ||
+        typeof data !== 'string' || !data.length || data.length > remaining) return;
+    remaining -= data.length;
+    const raw = Buffer.from(data, 'base64');
+    if (raw.toString('base64') !== data) return;
+    if (mimeType === 'image/png' && raw.toString('hex', 0, 8) !== '89504e470d0a1a0a') return;
+    if (mimeType === 'image/jpeg' && raw.toString('hex', 0, 3) !== 'ffd8ff') return;
+    if (mimeType === 'image/webp' && (raw.toString('ascii', 0, 4) !== 'RIFF' || raw.toString('ascii', 8, 12) !== 'WEBP')) return;
+    blocks.push({ type: 'image', mimeType, data });
+  }
+  return blocks;
+}
+
+function sendPrompt(session, turn, text, images = []) {
   const entry = { at: Date.now() };
   turn.prompts.add(entry);
-  rpc(session, 'session/prompt', { sessionId: session.conversationId, prompt: [{ type: 'text', text: guardSlashCommand(text) }] })
-    .then((result) => promptDone(session, turn, entry, result), (error) => promptDone(session, turn, entry, undefined, error));
+  rpc(session, 'session/prompt', { sessionId: session.conversationId, prompt: [{ type: 'text', text: guardSlashCommand(text) }, ...images] })
+    .then((result) => promptDone(session, turn, entry, result), (error) => {
+      // A server can echo input in its RPC error. Never return attachment
+      // bytes in diagnostics or replay a possibly accepted prompt.
+      if (images.length && error?.rpcError) {
+        const code = Number.isInteger(error.rpcError.code) ? error.rpcError.code : 'unknown';
+        error = new Error(`Antigravity ACP session/prompt failed for image input (RPC ${code})`);
+      }
+      promptDone(session, turn, entry, undefined, error);
+    });
 }
 
 function addUsage(total, usage) {
@@ -940,7 +982,6 @@ export function createAntigravityExecutor(config = {}, deps = {}) {
     const capability = ctx.liveSession;
     const model = ctx.modelId ?? hostArgs.model;
     const conversation = ctx.useResume && ctx.sessionId ? ctx.sessionId : undefined;
-    const prompt = composePrompt({ prompt: ctx.prompt, promptContext: ctx.promptContext, images: hostArgs.images });
     if (!capability) throw new Error('Antigravity CLI runs only as a live session (backend liveSession is required).');
 
     let handle = capability.current();
@@ -985,7 +1026,17 @@ export function createAntigravityExecutor(config = {}, deps = {}) {
       yield* turn.translator.init(session.conversationId);
       session.lastEventAt = Date.now();
       turn.promptSent = true;
-      sendPrompt(session, turn, prompt);
+      const blocks = session.acceptsImages && imageBlocks(ctx.inlineImages, hostArgs.images, ctx.prompt);
+      const prompt = composePrompt({
+        // Keep the original attachment paths available to editing and file
+        // tools. Only drop the extra @mentions when sending the pixels.
+        prompt: blocks
+          ? [ctx.inlineImages.prompt.trimEnd(), ctx.inlineImages.images.map((x) => x.path).join('\n')].filter(Boolean).join('\n\n')
+          : ctx.prompt,
+        promptContext: ctx.promptContext,
+        images: blocks ? [] : hostArgs.images,
+      });
+      sendPrompt(session, turn, prompt, blocks || []);
       for (const text of turn.heldSteers.splice(0)) sendPrompt(session, turn, text);
       turn.timing.written = Date.now();
       stopLiveness = startLiveness(session, turn, { ...(deps.readRchar ? { readRchar: deps.readRchar } : {}), ...(config.liveness ?? {}) });
