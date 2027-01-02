@@ -3,7 +3,7 @@
 // The driver refuses to run outside a disposable candidate.
 //
 // Each function reads the same atomic turn marker before the timing starts.
-// Only the marker, call count and duration are logged.
+// Keep the invocation window separate from the delayed log emission.
 import { readFileSync, writeFileSync, mkdirSync } from "node:fs";
 import { digest } from "./build.mjs";
 import { select } from "./plan.mjs";
@@ -60,19 +60,21 @@ let lastTrial;
 function ${name}(params){
  const tag=ttftReadMode(ttftFile,'utf8');
  const f=tag.startsWith('B')?trialB:trialA;
+ if(!/^[AB][0-9]+$/.test(tag))return f(params);
+ const at=Date.now();
  const start=performance.now();
  try{return f(params)}finally{
   const elapsed=performance.now()-start;
-  const j=lastTrial;
-  if(!j||j.tag!==tag)lastTrial={tag,count:1,total:elapsed};
-  else{j.count++;j.total+=elapsed}
-  if(lastTrial.count===1){
-   const entry=lastTrial;const timer=setTimeout(()=>{
+  const end=Date.now();
+  if(lastTrial?.tag!==tag){
+   const entry=lastTrial={tag,site:${i},calls:[]};
+   const timer=setTimeout(()=>{
     if(entry===lastTrial)lastTrial=null;
-    process.stderr.write('[ttft-cross.1] '+JSON.stringify({tag:entry.tag,site:${i},n:entry.count,ms:+entry.total.toFixed(2)})+'\\n');
+    process.stderr.write('[ttft-cross.1] '+JSON.stringify(entry)+'\\n');
    },100);
    timer.unref();
   }
+  lastTrial.calls.push([at,end,+elapsed.toFixed(4)]);
  }
 }
 `;

@@ -24,7 +24,7 @@ const optionalBackend = [
   "apps/v-antigravity/plugin/openclaw.plugin.json",
 ];
 const checks = "tmp/e2e/checks.mjs";
-const checksHash = "95c7a75ed1e1924af91c4cf1a3ef793af2499aa89518bcc6cb1f0f6ce2b59d46";
+const checksHash = "3d4fd972d4a628c9cea9317d4abc923833f0dc05ff8442bb5068427248cc3707";
 
 function dist(dir, [name, before], after) {
   return { source: dir + "/" + name, target: "openclaw/dist/" + name, before, after };
@@ -52,7 +52,7 @@ const history = [
       "session-accessor-K0XuW6ln.js",
       "1e8c641dea0e3df52b5f340131ca86e9c96c3abab88af2154e2787ee604f5d87",
     ],
-    "2becc6b2a3ca03eeae1003cedbbd4715722f94af3245dba3f0a3cf5018571731",
+    "06cfb021c7845224607ee21acc4c2ebbc92ded684de74b2e33385ac3d5a512bb",
   ),
   dist(
     "tmp/ttft/threshold-build",
@@ -67,7 +67,7 @@ const card = {
   source: "tmp/e2e/changed.js",
   target: monitor,
   before: baseline,
-  after: "61ef0ff75e65f19a1d85d10d66f99f834f559db217c58e224760b7416e8a5b45",
+  after: "7c8626a1c2a2c7e64d755000a649472441b3ae4a4d8ec6d06b9b334cd0ffc822",
 };
 const providerHashes = [
   "4f5302844a8a50c2144471687bdd00a08b712f2d04abbb0eed79c3d7e2f3f951",
@@ -84,12 +84,12 @@ const crossover = [
   dist(
     "tmp/e2e/cross",
     providerInputs[1],
-    "bda952c46d527336c8aa2d03c75d13351f36710b1f1db5e10322d1323a77b904",
+    "984400f46678b76eaa695d6728e3f30c3e1de3510f8bb784011bd3011b71a624",
   ),
   dist(
     "tmp/e2e/cross",
     providerInputs[2],
-    "90b3e6904cf70e78f408ba97b9b91e86e364bfe5beca9ab1d6514c0eb44b33f9",
+    "751f682f90c8d74b50d3a743afeca74998856a5b220de472595f1b8d18e8c737",
   ),
 ];
 const maintenance = maintenanceInputs.map((v, i) => dist("tmp/e2e/ms", v, maintenanceHashes[i]));
@@ -153,6 +153,7 @@ export function select(arm, variant, n) {
       main,
       ...gatewaySupport,
       "lab/feishu-ttft/wire.mjs",
+      "lab/feishu-ttft/evidence.mjs",
       checks,
       ...(arm === "neon" ? optionalBackend : []),
       ...(load ? ["lab/feishu-ttft/fixture.mjs"] : []),
@@ -162,6 +163,11 @@ export function select(arm, variant, n) {
       ISC_FEISHU_MODE: "mock",
       N: String(count),
       QUALITY: load || cross ? "0" : "1",
+      TTFT_INPUTS: JSON.stringify({
+        checks: checksHash,
+        overlays: overlays.map(({ target, after }) => ({ target, after })),
+      }),
+      TTFT_REQUIRE_BATCH: overlays.includes(card) ? "1" : "0",
       ...(cross ? { TTFT_ORDER: order } : {}),
       ...(load ? { TTFT_LOAD: "1" } : {}),
     },

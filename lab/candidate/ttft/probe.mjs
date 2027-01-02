@@ -264,7 +264,7 @@ try {
       const snaps = c.fake.snapshots.slice(snap);
       const match = matchedCard(snaps, S.DM_CHAT, want);
       const { messages } = await c.rpc("chat.history", { sessionKey: S.dmKey(), limit: 16 });
-      const proof = checkHistory(messages, test);
+      const proof = checkHistory(messages, { ...test, messageId, at });
       const batch = proxy.calls.slice(offset);
       const calls = batch.map((x) =>
         Object.fromEntries(

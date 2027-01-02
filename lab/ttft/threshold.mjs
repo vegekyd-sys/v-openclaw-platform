@@ -32,10 +32,16 @@ function accessor(src) {
       "\tconst { window, rows } = visibleTranscriptRows(projection);",
       "\tlet bytes = window?.contextPrefixSizeBytes ?? 0;",
       "\tif (bytes >= threshold) return true;",
-      '\tconst query = rows.select(sql`OCTET_LENGTH(event.event_json) + 1`.as("serialized_bytes")).where("active.active_position", ">=", 0).orderBy("active.active_position", "desc");',
-      "\tfor (const row of iterateSqliteQuerySync(projection.database.db, query)) {",
-      "\t\tbytes += row.serialized_bytes;",
+      "\tconst first = (window?.boundaryActivePosition ?? -1) + 1;",
+      "\tlet end = projection.state.activeEventCount;",
+      "\tlet span = 32;",
+      "\twhile (end > first) {",
+      "\t\tconst start = Math.max(first, end - span);",
+      '\t\tconst row = executeSqliteQueryTakeFirstSync(projection.database.db, rows.select(sql`SUM(OCTET_LENGTH(event.event_json) + 1)`.as("size_bytes")).where("active.active_position", ">=", start).where("active.active_position", "<", end));',
+      "\t\tbytes += row?.size_bytes ?? 0;",
       "\t\tif (bytes >= threshold) return true;",
+      "\t\tend = start;",
+      "\t\tspan = Math.min(span * 2, 2048);",
       "\t}",
       "\treturn false;",
       "}",
@@ -131,14 +137,13 @@ export const thresholdPatches = [
     patch: runner,
   },
 ];
-export function buildThreshold() {
+export function buildThreshold(outputRoot = fileURLToPath(new URL("../../", import.meta.url))) {
   const dir = "tmp/ttft/threshold-build";
-  const root = fileURLToPath(new URL("../../", import.meta.url));
-  mkdirSync(join(root, dir), { recursive: true });
+  mkdirSync(join(outputRoot, dir), { recursive: true });
   return thresholdPatches.map((spec) => {
     const { output } = artifact(spec);
     const source = dir + "/" + spec.file;
-    writeFileSync(join(root, source), output);
+    writeFileSync(join(outputRoot, source), output);
     return {
       source,
       target: "openclaw/dist/" + spec.file,

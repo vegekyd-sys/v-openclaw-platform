@@ -198,21 +198,21 @@ function worker(text) {
   );
 }
 
-export function buildOwner() {
-  const root = fileURLToPath(new URL("../../", import.meta.url));
+const root = fileURLToPath(new URL("../../", import.meta.url));
+export function buildOwner(outputRoot = root) {
   const dir = "tmp/ttft/owner-build";
-  mkdirSync(join(root, dir), { recursive: true });
-  function emitFile(source, target, before, patch) {
-    const text = readFileSync(join(root, source), "utf8");
+  mkdirSync(join(outputRoot, dir), { recursive: true });
+  function emitFile(source, target, before, patch, sourceRoot = root) {
+    const text = readFileSync(join(sourceRoot, source), "utf8");
     assert.equal(sha(text), before);
     const output = patch(text);
     const next = dir + "/" + target.split("/").at(-1);
-    writeFileSync(join(root, next), output);
+    writeFileSync(join(outputRoot, next), output);
     return { source: next, target, before, after: sha(output) };
   }
-  const files = buildThreshold().map((f) =>
+  const files = buildThreshold(outputRoot).map((f) =>
     f.target.includes("/agent-runner.runtime-")
-      ? { ...emitFile(f.source, f.target, f.after, gateway), before: f.before }
+      ? { ...emitFile(f.source, f.target, f.after, gateway, outputRoot), before: f.before }
       : f,
   );
   assert.equal(files.filter((f) => f.source.startsWith(dir + "/")).length, 1);

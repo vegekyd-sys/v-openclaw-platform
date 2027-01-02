@@ -4,25 +4,26 @@ import { randomBytes } from "node:crypto";
 import fs from "node:fs";
 import path from "node:path";
 import * as S from "../candidate/inter-session-support.mjs";
-import {
-  answer,
-  displayParts,
-  checkHistory,
-  matchedCard,
-  qualityTurns,
-  shortTurn,
-} from "../../tmp/e2e/checks.mjs";
-import { watchCards, classifyTiming, firstNumericBody } from "./wire.mjs";
+import { watchCards, firstNumericBody } from "./wire.mjs";
+import { verifyArtifacts, deliveryEvidence, crossoverCoverage } from "./evidence.mjs";
 const arm = process.env.ARM;
 const count = Number(process.env.N ?? 7);
 assert(["vds", "worker", "pro", "neon"].includes(arm));
 assert.equal(process.env.ISC_FEISHU_MODE, "mock");
 assert(!process.env.ISC_ALLOW_LIVE_FEISHU);
 assert(Number.isInteger(count) && count > 0 && count <= 100);
+const helper = verifyArtifacts(process.env.VLAB_CANDIDATE_RUNTIME, process.env.TTFT_INPUTS);
+const { answer, displayParts, checkHistory, matchedCard, qualityTurns, shortTurn } = await import(
+  helper
+);
+assert(["0", "1"].includes(process.env.TTFT_REQUIRE_BATCH));
+const requireBatch = process.env.TTFT_REQUIRE_BATCH === "1";
+let batchedAnswers = 0;
 const loaded = process.env.TTFT_LOAD === "1";
 if (loaded) assert(arm === "vds" && process.env.QUALITY === "0" && count >= 2 && count <= 5);
 const harness = arm === "vds" ? "vds" : "worker";
 const order = process.env.TTFT_ORDER;
+const crossover = order ? crossoverCoverage() : undefined;
 let state;
 if (order !== undefined) {
   assert(!loaded && (arm === "worker" || arm === "vds") && process.env.QUALITY === "0");
@@ -34,6 +35,11 @@ if (order !== undefined) {
   assert.equal(fs.realpathSync(data), data);
   state = path.join(data, "provider-turn");
   fs.writeFileSync(state, "A-boot", { flag: "wx" });
+}
+function setTurnTag(tag) {
+  const tmp = state + ".staging";
+  fs.writeFileSync(tmp, tag, { flag: "wx" });
+  fs.renameSync(tmp, state);
 }
 const c = await S.prepareCandidate({ harness, plugin: "absent", workspace: false, maxWorkers: 1 });
 const emit = (x) => console.log(JSON.stringify(x));
@@ -162,11 +168,7 @@ try {
       cool(c);
     }
     const tag = order && order[i] + i;
-    if (state) {
-      const tmp = state + ".staging";
-      fs.writeFileSync(tmp, tag, { flag: "wx" });
-      fs.renameSync(tmp, state);
-    }
+    if (state) setTurnTag(tag);
     const mark = c.mark(),
       before = c.fake.snapshots.length,
       prior = countBatches();
@@ -184,6 +186,9 @@ try {
       });
     const receipt = () => tagged("firsttext-e2e.1").find((x) => x.inboundMessageId === messageId);
     const r = await S.until(receipt, { timeoutMs: 160000, intervalMs: 65, label: "answer" });
+    // Keep the chosen implementation active, but stop profiling before any
+    // verification RPC can dispatch additional work on the same Gateway.
+    if (state) setTurnTag(tag[0] + "-idle");
     const head = tagged("run-start-phases.1").find((z) => z.runId === r.runId),
       steps = Object.fromEntries(head?.steps ?? []);
     const t = Object.fromEntries(
@@ -191,7 +196,9 @@ try {
         .filter(([k, v]) => k.endsWith("AtMs") && typeof v === "number")
         .map(([k, v]) => [k.slice(0, -4), v - at]),
     );
-    const snaps = c.fake.snapshots.slice(before);
+    const end = c.fake.snapshots.length;
+    const snaps = c.fake.snapshots.slice(before, end);
+    const batches = countBatches() - prior;
     const card = matchedCard(snaps, S.DM_CHAT, item.want);
     const finalCards = c.fake
       .list(S.DM_CHAT)
@@ -201,11 +208,18 @@ try {
       S.DM_CHAT,
       item.want,
     );
+    const answerBatches = final ? countBatches(final.message.message_id, before, end) : 0;
+    let metrics;
+    if (state) {
+      // The driver buffers results for 100 ms. Its original call timestamps
+      // determine membership, even for logs flushed after the receipt.
+      await S.sleep(140);
+      metrics = crossover.record(tag, tagged("ttft-cross.1"), at, r.endAtMs);
+    }
     const { messages } = await c.rpc("chat.history", { sessionKey: S.dmKey(), limit: 24 });
-    const h = checkHistory(messages, item);
+    const h = checkHistory(messages, { ...item, messageId, at });
     const expected = arm === "neon" ? "antigravity-cli" : S.RUNTIME_OF[harness];
     const correctModel = r.model === model.split("/").at(-1) && r.agentRuntime === expected;
-    const timing = classifyTiming(t);
     const numeric = item.task === "arithmetic";
     const body = numeric
       ? firstNumericBody(snaps, final?.message, item.want, (message) =>
@@ -213,15 +227,16 @@ try {
         )
       : undefined;
     const bodyAt = Number.isFinite(body) ? body - at : undefined;
-    const clockOk =
-      !numeric ||
-      (timing === "ordered" &&
-        Number.isFinite(bodyAt) &&
-        bodyAt >= t.firstAnswerToken &&
-        bodyAt <= t.end);
-    const ok = Boolean(
-      correctModel && card && final && h.hasUser && h.right && h.toolOk && clockOk,
-    );
+    const { timing, delivered } = deliveryEvidence({
+      card,
+      final,
+      cards: finalCards.length,
+      numeric,
+      t,
+      bodyAt,
+    });
+    const ok = Boolean(correctModel && delivered && h.hasUser && h.right && h.toolOk);
+    if (numeric && ok && answerBatches > 0) batchedAnswers++;
     if (loaded) {
       await S.sleep(1500);
       const plans = tagged("feishu-load-probe.1").map(({ start, ms, mode, plans }) => ({
@@ -246,18 +261,6 @@ try {
           .some(({ line }) => line.includes("automatic session maintenance failed")),
       );
     }
-    let metrics;
-    if (state) {
-      await S.sleep(140);
-      const meter = tagged("ttft-cross.1").filter((x) => x.tag === tag);
-      metrics = [0, 1].map((site) => {
-        const seq = meter.filter((u) => u.site === site);
-        return [
-          seq.reduce((a, x) => a + x.n, 0),
-          Math.round(seq.reduce((a, x) => a + x.ms, 0) * 10) / 10,
-        ];
-      });
-    }
     emit({
       i,
       arm,
@@ -277,7 +280,8 @@ try {
       bodyAt,
       shownAt: card?.at - at,
       mismatch: h.mismatch,
-      batches: countBatches() - prior,
+      batches,
+      answerBatches,
       harnessTools: steps["codex-tools"],
       history: steps["codex-context"],
       ws: steps["reply.ensure_workspace"],
@@ -289,14 +293,20 @@ try {
     }
     await S.sleep(280);
   }
+  const comparison = crossover?.summary();
+  const exercised = (!requireBatch || batchedAnswers > 0) && comparison?.complete !== false;
   emit({
     phase: "done",
     batches: countBatches(),
+    requireBatch,
+    batchedAnswers,
+    comparison,
+    exercised,
     unimplemented: c.fake.unimplemented.length,
     passed,
     total: tasks.length,
   });
-  if (passed !== tasks.length || c.fake.unimplemented.length) process.exitCode = 1;
+  if (!exercised || passed !== tasks.length || c.fake.unimplemented.length) process.exitCode = 1;
 } catch (e) {
   emit({
     phase,
