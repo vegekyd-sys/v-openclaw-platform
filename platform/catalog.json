@@ -408,6 +408,7 @@
         "lab/feishu-firsttext-e2e.test.mjs",
         "lab/feishu-codex-early-card.test.mjs",
         "lab/feishu-card-precreate.test.mjs",
+        "lab/feishu-ttft/feishu-ttft.test.mjs",
         "lab/early-tool-status.test.mjs",
         "lab/patch-interactive-priority.test.mjs",
         "lab/patch-spawn-broker.test.mjs",
