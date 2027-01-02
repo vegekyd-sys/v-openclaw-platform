@@ -30,6 +30,15 @@ checkpoint = ContextVar("usage_checkpoint", default=None)
 pacing = ContextVar("usage_pacing", default=None)
 
 
+PROGRESS_BYTES = 32 * 1024**2
+
+
+def phase(name):
+    meter = pacing.get()
+    if getattr(meter, "recover", False):
+        meter.phase(name)
+
+
 def boundary():
     # Only call when all source SQL statements have completed, never from
     # guarded(), a SQLite progress handler, or an open cursor iterator.
@@ -241,14 +250,19 @@ def binding_id(entry):
 
 def binding_rows(db):
     match = "entry_json LIKE '%claude-cli%' OR entry_json LIKE '%claudeCliSessionId%'"
-    if pacing.get():
+    query = f"SELECT current_session_id,entry_json FROM session_nodes WHERE {match}"
+    # CASE over every row defeats an existing partial index on the exact
+    # predicate. Leave the SQL planner in charge when it can use that index.
+    indexed = getattr(pacing.get(), "recover", False) and any(
+        r[3].startswith("SCAN session_nodes USING INDEX ") for r in db.execute("EXPLAIN QUERY PLAN " + query))
+    if pacing.get() and not indexed:
         fields = f"current_session_id,CASE WHEN {match} THEN entry_json END"
         rows = paged_scan(db, "session_nodes", fields, "session_nodes w", size=8,
                           select=lambda page: ((sid, binding_id(raw)) for _, sid, raw in page if raw is not None))
         if rows is not None:
             yield from rows
             return
-    for sid, raw in db.execute(f"SELECT current_session_id,entry_json FROM session_nodes WHERE {match}"):
+    for sid, raw in db.execute(query):
         yield sid, binding_id(raw)
 
 
@@ -325,6 +339,7 @@ class Ledger:
             getattr(Ledger, op)(self, *args)
 
     def read_bindings(self, path):
+        phase("bindings")
         agent = path.parent.parent.name
         with database(path, steps=256, binding_scan=True) as db:
             if db.execute("SELECT 1 FROM sqlite_master WHERE type='table' AND name='session_nodes'").fetchone():
@@ -338,13 +353,16 @@ class Ledger:
         with database(path) as db:
             self.stats["agentDatabases"] += 1
             self.binding_sources.append(path)
+            phase("windows")
             cache.prepare_agent(db)
             rows = window_rows(db, self.start * 1000)
             windows = [row[:8] for row in rows]
             metadata = {row[0]: row for row in windows}
+            phase("sessions")
             for window, row in guarded(zip(windows, rows)):
                 boundary()
                 self.replay(cache.session(db, path, agent, window, row[8:]))
+            phase("archives")
             archive_hash = "archive_sha256" if cache.has_archive_hash else "NULL"
             for rowid, sid, key, encoding, created, size, checksum in db.execute(f"""
                     SELECT rowid,session_id,session_key,encoding,created_at,length(archive_blob),{archive_hash}
@@ -519,7 +537,7 @@ class Ledger:
             if self.start <= ts < self.end:
                 self.claude_responses.setdefault(mid, (ts, route, model, counts, child))
 
-    def read_rollout(self, path, agent, resume=None, *, prefix):
+    def read_rollout(self, path, agent, resume=None, *, prefix, save=None):
         """Read a Codex rollout from resume's offset. Returns where to continue and whether
         the file ended in a partial line."""
         offset, state, previous = resume or (0, {}, None)
@@ -528,7 +546,13 @@ class Ledger:
         # Skip large tool/output lines before JSON decoding. Only top-level type headers qualify.
         with path.open("rb") as stream:
             stream.seek(offset)
+            saved = offset
             for line in guarded(file_lines(stream)):
+                if save and offset - saved >= PROGRESS_BYTES:
+                    # The next line has been fetched but not processed. Save
+                    # only the complete lines preceding it.
+                    save((offset, state, previous))
+                    saved = offset
                 if not line.endswith(b"\n"):
                     partial = True
                     break
@@ -808,9 +832,17 @@ class Cache:
             recorder = Recorder()
             resume = None
             prefix = None
-            if entry and entry["mark"][0] == info.st_ino and info.st_size > entry["mark"][1]:
+            resumable = getattr(pacing.get(), "recover", False)
+            partial_hit = resumable and entry and entry["mark"] == mark + ("incomplete",)
+            if entry and entry.get("prefix") and entry["mark"][0] == info.st_ino and info.st_size > entry["mark"][1]:
                 prefix = self.prefix(path, entry["resume"][0])
-            if prefix is not None and prefix.digest() == entry["prefix"]:
+            if partial_hit:
+                recorder.ops, resume = unpack(entry["ops"]), entry["resume"]
+                # A hash object cannot be resumed from its digest. A future
+                # growth must re-read the source before accepting any prefix.
+                prefix = hashlib.sha256()
+                self.counts["rolloutCheckpointsResumed"] += 1
+            elif prefix is not None and prefix.digest() == entry["prefix"]:
                 recorder.ops, resume = unpack(entry["ops"]), entry["resume"]
                 self.counts["rolloutsResumed"] += 1
             else:
@@ -818,10 +850,19 @@ class Cache:
                 self.counts["rolloutsRead"] += 1
             if resume:
                 recorder.stats["malformedRolloutLines"] = entry.get("malformed", 0)
-            resume, partial = recorder.read_rollout(path, agent, resume, prefix=prefix)
+            def save(position):
+                current = path.stat()
+                if mark != (current.st_ino, current.st_size, current.st_mtime_ns, current.st_ctime_ns):
+                    return
+                self.put("rollout", ident, dict(mark=mark + ("incomplete",), ops=pack(recorder.ops),
+                         resume=position, partial=False, malformed=recorder.stats["malformedRolloutLines"],
+                         prefix=None), unfinished=True)
+
+            resume, partial = recorder.read_rollout(path, agent, resume, prefix=prefix,
+                                                   save=save if resumable else None)
             entry = {"mark": mark, "ops": pack(recorder.ops), "resume": resume, "partial": partial,
                      "malformed": recorder.stats["malformedRolloutLines"],
-                     "prefix": prefix.digest()}
+                     "prefix": None if partial_hit else prefix.digest()}
         if entry.get("malformed"):
             self.counts["malformedRolloutLines"] += entry["malformed"]
         self.put("rollout", ident, entry)
@@ -866,11 +907,14 @@ def collect(root, start, end, cache=None, *, ledger=None):
         raise RuntimeError("no OpenClaw agent databases")
     for p in sources:
         ledger.read_agent(p)
+    phase("rollouts")
     for home in sorted((root / "agents").glob("*/agent/codex-home")):
         ledger.read_home(home, home.parent.parent.name)
     if ledger.cache.counts["malformedRolloutLines"]:
         ledger.stats["malformedRolloutLines"] = ledger.cache.counts["malformedRolloutLines"]
+    phase("claude")
     ledger.read_claude(root.parent / ".claude" / "projects")
+    phase("aggregate")
     return ledger.report()
 
 

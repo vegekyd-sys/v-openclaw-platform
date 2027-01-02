@@ -63,3 +63,18 @@ class RetryClock(unittest.TestCase):
             app.reserve_attempt(path, 20000)
             self.assertEqual(app.main(), 0)
             self.assertFalse(path.exists())
+
+    def test_only_committed_disk_deferrals_return_to_normal_timer(self):
+        for progress, reason, expected in [(True, app.DiskPressure('io'), 1),
+                                            (False, app.DiskPressure('io'), 3),
+                                            (True, app.Deferred('memory'), 3)]:
+            def interrupt(*args, **kw):
+                app.checkpoint.get().saved_progress = progress
+                raise reason
+            with tempfile.TemporaryDirectory() as tmp, patch.object(app.Pressure, 'admit'), \
+                    patch.object(app, 'run', interrupt), patch.object(app.time, 'time', return_value=10000), \
+                    patch.object(sys, 'argv', ['collect', '--out', tmp, '--guarded-incremental']):
+                retry = Path(tmp)/'collect-retry.json'
+                retry.write_text(json.dumps(dict(at=5000, failures=3)))
+                self.assertEqual(app.main(), 75)
+                self.assertEqual(json.loads(retry.read_text()), dict(at=10000, failures=expected))

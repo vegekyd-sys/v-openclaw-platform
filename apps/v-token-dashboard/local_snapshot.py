@@ -37,6 +37,10 @@ class Deferred(Exception):
     pass
 
 
+class DiskPressure(Deferred):
+    pass
+
+
 RESTART_UNIT = re.compile(r"v-self-restart-[0-9]{8}-[0-9]{6}-[0-9a-f]{4}\.service")
 SYSTEM_SLICE = Path("/sys/fs/cgroup/system.slice")
 
@@ -75,6 +79,8 @@ class Pressure:
         self.next_maintenance = 0
         self.steady = steady
         self.pause_left = 2 if steady else 0
+        self.idle_left = 180
+        self.saved_progress = False
 
     def signal(self, kind, field="full"):
         try:
@@ -102,6 +108,30 @@ class Pressure:
         self.next_maintenance = self.next_check = 0
         self()
 
+    def between_reads(self, flush):
+        # Only invoked after a SQL page is exhausted. Prefer sampling
+        # here over the non-blocking progress hook inside the next query.
+        if time.monotonic() + .15 >= self.next_check:
+            self.next_check = 0
+        try:
+            self()
+            return
+        except DiskPressure:
+            flush()
+        quiet = 0
+        for _ in range(min(45, self.idle_left)):
+            self.idle_left -= 1
+            time.sleep(1)
+            try:
+                self.recheck()
+            except DiskPressure:
+                quiet = 0
+                continue
+            quiet += 1
+            if quiet == 3:
+                return
+        raise DiskPressure("I/O quiet period unavailable")
+
     def wal_step(self):
         self(allow_pause=True)
 
@@ -124,7 +154,9 @@ class Pressure:
                 self.next_check = time.monotonic() + 1
                 return
             if not allow_pause or io >= 15 or not self.pause_left:
-                raise Deferred(f"io full avg10={io}")
+                if io >= 25:
+                    raise Deferred(f"io full avg10={io}")
+                raise DiskPressure(f"io full avg10={io}")
             # At most two one-second waits across ALL binding statements.
             # Keep this short: a WAL reader can delay checkpoint completion.
             self.pause_left -= 1
@@ -340,6 +372,12 @@ def main():
             if retry:
                 retry.unlink(missing_ok=True)
         except Deferred as exc:
+            # A cold continuation made durable forward progress. Keep the
+            # normal timer delay rather than escalating to an hour for a blip.
+            if retry and check and getattr(check, "saved_progress", False) and isinstance(exc, DiskPressure):
+                record = read_json(retry, {})
+                if isinstance(record.get("at"), int):
+                    write(retry, json.dumps(dict(at=record["at"], failures=1)).encode(), 0o600)
             print(f"collection deferred: {exc}", flush=True)
             return BUSY
         finally:
