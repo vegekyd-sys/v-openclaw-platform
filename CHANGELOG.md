@@ -9,6 +9,81 @@
 
 流程见 `docs/vlab-v-sync-flow.md`。
 
+## restart-ttft-20270102-joint-v1
+
+#893 与 #894 合并上线。首条回复减少重复初始化，飞书把接收器注册提前到连接打开时。Worker 遇到另一进程正在开库，只在业务执行前对指定的锁竞争做有界等待。计划重启增加同版在线准备，保留完整性、快照一致性和回退检查。
+
+- 共享 VLab 验收包 `restart-ttft-0102-joint-v1`，集成提交 `9193401c4c6c`，与 dev `a5852b53ef60` 文件树一致。验收产物 SHA-256 为 `3d4d457710627966e3f88d9299fe317dc0b00761f3f96de425a9383f2534f807`。配套 openclaw-versa #32 与 #31。
+- 本轮首次换版关闭在线准备。生产五库同代凭证检查通过，确停至飞书默认帐号连通 451.754 秒。两槽就绪，有一槽延后预热。本次未达 30 秒目标。
+- 与 `worker-start-isolation-20270101` 对比，11 个已有组件有 51 个文件变化。新增第 12 份清单，首次纳入 antigravity 的全部 6 个文件，其中 2 个随本次发布变更。另有 2 个飞书 SDK 文件在通用清单排除的依赖目录下，按发版计划逐件核对。共 55 个安装目标，均与验收产物一致。
+- 自重启控制器和查询助手按对安装，SHA-256 前缀分别为 `e11e405880b8` 和 `f53f0c6ced88`。
+
+- `core` agent-runner-memory-7VF-zwNt.js  b1b929b0 → 8c3bb739
+- `core` agent-runner.runtime-CAdsMsQt.js  94b1522e → a78b8593
+- `core` cli-live-session-registry-Bux1JHPe.js  83fe2b9f → 6921a49c
+- `core` disk-budget-BzLS0kmH.js  aa6aaf56 → ca656127
+- `core` dispatch-from-config-DOJq_7CI.js  97e69403 → 7e48e44f
+- `core` execute.runtime-DRmvah87.js  cc425ab5 → 68459b5d
+- `core` get-reply-CqW1y05D.js  4f28a879 → aff8e7d8
+- `core` helpers-DOW8wsDw.js  ad2dc77e → bb56fbb3
+- `core` lifecycle-YRwzpo9_.js  82c249a0 → 51f392ad
+- `core` main-session-restart-recovery--2blnuu5.js  9f443c2a → 19b0f844
+- `core` managed-image-attachments-t1kT-TqO.js  0e230aec → b94dd1cd
+- `core` mcp-http-BL3X6y4w.js  715f6d64 → 3a38d276
+- `core` openclaw-agent-db-CUTe8BX6.js  046d7a82 → 7a6bcdb2
+- `core` openclaw-agent-db-maintenance-DYSkzMMg.js  b6c84c9a → 84bfcb79
+- `core` openclaw-state-db-Bh3Bq87y.js  4d3e34c5 → b83ed1df
+- `core` placement-store-CkyLHi6x.js  5bcb7a2f → 7d7a8ea5
+- `core` plugin-auto-enable-CKnydTHu.js  70f3ffcc → 8b32b30c
+- `core` prepare.runtime-D3AbdIWf.js  76aaac7c → 64d770a9
+- `core` providers.runtime-hWZm6XxB.js  3f747968 → c37bcc50
+- `core` registry-lifecycle-yJcZYGGM.js  b6defc09 → 4f530284
+- `core` server-startup-post-attach-BPE6Pv6n.js  fdd10613 → e453a998
+- `core` session-accessor-K0XuW6ln.js  1e8c641d → e53bed3a
+- `core` session-accessor.entry-B8arwR7t.js  7db8e370 → 3f2b52cd
+- `core` session-accessor.sqlite-entry-store-VfW3gyuj.js  d989625c → b1618ed3
+- `core` session-accessor.sqlite-lifecycle-state-CrB_K2kA.js  1851e8ae → 0a2595fe
+- `core` session-accessor.sqlite-transcript-state-Cz9g7S9v.js  0436dce6 → d766112c
+- `core` session-history-eviction-d5aiCsHS.js  2dce5e13 → cb353f93
+- `core` session-manager-CNTG_BAJ.js  84317e32 → 5056cf1a
+- `core` session-stable-reply-mode-B53DWmq1.js  0b962dd8 → b5150069
+- `core` session-state-events-BIoqMlY_.js  df1da89b → fb16b4a8
+- `core` session-transcript-reconcile-j5qhAafV.js  468372b5 → 936d84d7
+- `core` sqlite-wal-B8YRh3_y.js  ebb5fff5 → 9321af0d
+- `core` startup-migration-D_mLCQI1.js  1010d54a → 06a29c5c
+- `core` task-registry.store.sqlite-paxOzi9K.js  81c9d4b2 → dd2e6c6c
+- `core` update-startup-BUxaEXu_.js  6caceb1d → de7deb19
+- `core` workspace-BFk42BX6.js  e49f5b51 → 1fdb0d5a
+- `core` restart-read-ahead.mjs  — → 4a20d694
+- `core` restart-read-authority.mjs  — → e5208d66
+- `core` restart-read-client.mjs  — → d5ead467
+- `core` restart-read-contract.mjs  — → 671a1315
+- `core` restart-read-facts.mjs  — → fb0680a6
+- `core` restart-read-main.mjs  — → bd308212
+- `core` restart-read-server.mjs  — → a445379a
+- `core` restart-read-turn.mjs  — → f74a3132
+- `core` sqlite-read-witness.mjs  — → 9c012ee2
+- `core` sqlite-restart-checkpoint.mjs  — → 54dfed5c
+- `core` sqlite-startup-read.mjs  — → e172a913
+- `worker` worker.mjs  bff93f8f → aeaf624c
+- `feishu` dist/monitor.account-WFdlCDhR.js  4fbf250f → 19ee7be4
+- `codex` dist/harness-DXVZ5II5.js  dddb90ef → 0dc65f70
+- `codex` dist/run-attempt-D1hJO4fX.js  afa303d5 → 02f85a30
+
+首次纳入清单的组件
+
+- `antigravity` backend.js  630cb99e
+- `antigravity` index.js  9068d34c
+- `antigravity` mcp-proxy.js  cdd4a931
+- `antigravity` openclaw.plugin.json  51ec9fa0
+- `antigravity` package.json  57f9d18d
+- `antigravity` runtime.js  c00a6efe
+
+按计划独立校验的依赖
+
+- `feishu` node_modules/@larksuiteoapi/node-sdk/lib/index.js  `a365ecc728d6ca50c8013718148132f56aed46bbf1fe8b0882526b00cfbd72b2`
+- `feishu` node_modules/@larksuiteoapi/node-sdk/es/index.js  `f736fbac9c533407e879c7e6810472c6b374297b94daae136afed97d636fe26c`
+
 ## worker-start-isolation-20270101
 
 #882 将默认 VDS 的启动与 Worker 预热分开。一个 Worker 启动超时时，池保留已就绪的进程并退避补位。两个都未就绪时，后台启动会重试。保留 180 秒启动期限和数据库校验。显式依赖 Worker 的会话仍需等到有可用容量。
