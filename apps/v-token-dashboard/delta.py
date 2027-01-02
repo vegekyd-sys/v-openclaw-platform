@@ -10,7 +10,7 @@ import json
 import os
 import sqlite3
 
-from collect import Cache, Ledger, Recorder, claude_logs, guarded, pack, unpack
+from collect import Cache, Ledger, Recorder, boundary, claude_logs, guarded, pacing, pack, unpack
 
 
 SCHEMA = """
@@ -110,6 +110,38 @@ class Partition(Ledger):
         super().add_claude_responses(responses, route, child)
 
 
+def generation_events(db, sid, after, last):
+    # The caller rechecks generation after the final page. Appends beyond
+    # the original frontier are intentionally left for the next round.
+    query = """SELECT seq,event_json FROM transcript_events
+               WHERE session_id=? AND seq>? AND seq<=? ORDER BY seq"""
+    if not pacing.get():
+        yield from db.execute(query, (sid, after, last))
+        return
+    while last is not None and after < last:
+        rows = db.execute(query + " LIMIT 16", (sid, after, last)).fetchall()
+        if not rows:
+            raise RuntimeError("transcript frontier disappeared")
+        after = rows[-1][0]
+        boundary()
+        yield from rows
+
+
+def existing_ids(db, table):
+    if not pacing.get():
+        return {i for i, in guarded(db.execute(f"SELECT id FROM {table}"))}
+    ids = set()
+    after = None
+    while True:
+        where, params = ("", ()) if after is None else ("WHERE id>?", (after,))
+        page = db.execute(f"SELECT id FROM {table} {where} ORDER BY id LIMIT 256", params).fetchall()
+        if not page:
+            return ids
+        after = page[-1][0]
+        ids.update(i for i, in page)
+        boundary()
+
+
 class DeltaCache(Cache):
     def __init__(self, db, now, full=False):
         super().__init__(now=now)
@@ -120,8 +152,8 @@ class DeltaCache(Cache):
                                 sourcesWritten=0, groupsComputed=0, groupsReused=0))
         self.components = Components()
         self.names = Ledger(0, 0)
-        self.unseen = {i for i, in guarded(db.execute("SELECT id FROM source"))}
-        self.expired = {i for i, in guarded(db.execute("SELECT id FROM subtotal"))}
+        self.unseen = existing_ids(db, "source")
+        self.expired = existing_ids(db, "subtotal")
         # Spread verification of old marks over separate rounds. Never start
         # a scheduled all-source rebuild just because midnight passed.
         self.audit = set() if full else {i for i, in db.execute(
@@ -160,9 +192,7 @@ class DeltaCache(Cache):
             recorder = Recorder()
             after, state = -2**63, None
             self.counts["sessionsRead"] += 1
-        events = db.execute("""SELECT seq,event_json FROM transcript_events
-                               WHERE session_id=? AND seq>? AND seq<=? ORDER BY seq""",
-                            (sid, after, last))
+        events = generation_events(db, sid, after, last)
         state = recorder.read_events(agent, window, events, state)
         if db.execute("SELECT generation FROM transcript_rewrite_watermarks WHERE session_id=?",
                       (sid,)).fetchone() != (generation,):
@@ -320,6 +350,7 @@ class DeltaLedger(Ledger):
         for i in guarded(ids):
             if not i:
                 continue
+            boundary()
             value = cache.load(i)
             ops = unpack(value if isinstance(value, bytes) else value["ops"])
             for op, args in guarded(ops):
@@ -343,6 +374,7 @@ class DeltaLedger(Ledger):
         rows, reasons, workloads = [], [], {}
         self.stats["claudeReplacedSummaries"] = self.stats["attributedChildren"] = 0
         for ids in guarded(self.cache.components.groups()):
+            boundary()
             group = self.subtotal(ids)
             self.stats.update(group["stats"])
             rows.extend(group["rows"])

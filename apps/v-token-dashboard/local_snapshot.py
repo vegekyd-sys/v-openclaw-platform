@@ -201,8 +201,15 @@ def run(root, out, days=30, full=False, full_hour=4, now=None, full_window=24, *
         full = explicit
         with store(out / "usage-v2.sqlite") as db:
             first = not db.execute("SELECT 1 FROM source LIMIT 1").fetchone()
-            cache = DeltaCache(db, now, full)
-            data = collect(root, start, end, cache, ledger=DeltaLedger(start, end))
+            if not full and os.environ.get("V_USAGE_PACED_READ") == "1" and checkpoint.get():
+                from pacing import paced
+                with paced(db, checkpoint.get()) as metrics:
+                    cache = DeltaCache(db, now, full)
+                    data = collect(root, start, end, cache, ledger=DeltaLedger(start, end))
+                    cache.counts.update(metrics)
+            else:
+                cache = DeltaCache(db, now, full)
+                data = collect(root, start, end, cache, ledger=DeltaLedger(start, end))
         full = full or first
     else:
         full = full or requested or (due and in_window and not stale and not cooling)
