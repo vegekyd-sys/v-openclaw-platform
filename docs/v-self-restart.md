@@ -152,7 +152,9 @@ sudo v-self-restart --reason "同版计划重启" --requested-by "操作者" \
 ## 安装与验收
 
 - 安装：`scripts/install-v-self-restart.sh v`（装到 `/opt/v-sentinel/self-restart.py` 和 `/opt/v-sentinel/self-restart-gateway.mjs`，链接到 `/usr/local/sbin/v-self-restart`，最后跑一次 `--check`）。
-- 单元测试：`python3 tests/v-self-restart.test.py`。
+- 安装器先核对两个上传文件的 SHA-256。在受控目录内准备整对程序，保留上一对，先验证新版本，再切换 `.self-restart-current`。已有的两个入口和 CLI 均指向同一个版本目录。控制器向 systemd 提交任务时使用已经解析出的程序路径。新版本验证失败会回到上一对，首次安装失败时移除本次创建的入口。不要逐件覆盖文件。若旧文件缺一个、权限异常、别名不匹配、正在安装或 `--check` 未通过，先检查原因。
+- 安装完查看控制器与查询助手两个文件的摘要，与本次获准发行记录核对。安装器的 `--check` 无法证明 Gateway RPC 与运行包兼容。仍需在隔离实例用正式流程核对同一次启动的槽位、进程、预热、模型、工具及可见回复。不要在生产通过试重启验证。需主动回退时，在上一份已验收的控制器及助手目录里使用同一成对安装流程，并按发行流程处理运行包。保留业务库。
+- 运行 `python3 tests/v-self-restart.test.py` 和 `python3 tests/v-self-restart-install.test.py` 检查控制器及安装回滚。
 - VLab 演练：`lab/candidate/self-restart.plan.json`。私有 Gateway 以 systemd 单元运行，带一个常驻 stream cron，覆盖七个场景：A 改配置、清理 Codex 旧登记、唤醒会话；B 改动通过 dry-run 但启动失败，自动回滚；C dry-run 不通过，直接拒绝；D 有一个 cron 回合在跑，闸门等它结束再停；E `--while-stopped` 改两份配置成功；F `--while-stopped` 改了两份配置后失败，按字节恢复；G `--if-busy abort` 碰到忙碌直接放弃。每次重启后都核对 stream 回到 running。
 
 ## 演练结果（2026-10-06 16:36–16:38 CST，VLab candidate `candidate-5aae9249`）

@@ -61,7 +61,8 @@ import tempfile
 
 # realpath: on V this runs through the /usr/local/sbin/v-self-restart symlink,
 # and sentinel.py and the Gateway helper live beside the real file.
-HERE = os.path.dirname(os.path.realpath(__file__))
+PROGRAM = os.path.realpath(__file__)
+HERE = os.path.dirname(PROGRAM)
 sys.path.insert(0, HERE)
 
 TZ = datetime.timezone(datetime.timedelta(hours=8))  # Asia/Shanghai, no DST
@@ -523,7 +524,7 @@ def clear_codex_orphans(db_path):
 
 def run_orphan_cleanup():
     if os.geteuid() == 0:
-        p = sh(as_user(["python3", os.path.abspath(__file__), "--clear-codex-orphans", STATE_DB]), timeout=60)
+        p = sh(as_user(["python3", PROGRAM, "--clear-codex-orphans", STATE_DB]), timeout=60)
         try:
             return json.loads(p.stdout.strip().splitlines()[-1])
         except Exception:
@@ -1827,7 +1828,7 @@ def request(args):
     for k in sorted(os.environ):
         if k.startswith("V_SELF_RESTART_"):
             argv += ["--setenv", "%s=%s" % (k, os.environ[k])]
-    argv += ["/usr/bin/python3", os.path.abspath(__file__), "--run", run_id]
+    argv += ["/usr/bin/python3", PROGRAM, "--run", run_id]
     p = sh(argv, timeout=30)
     if p.returncode != 0:
         rec["state"], rec["error"] = "finished", "systemd-run failed: " + (p.stderr or p.stdout)[-400:]
