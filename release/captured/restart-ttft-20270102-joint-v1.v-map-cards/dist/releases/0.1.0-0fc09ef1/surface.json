@@ -1,0 +1,22 @@
+{
+  "tools": [
+    {
+      "name": "map_card",
+      "label": "Map card",
+      "description": "把 v_map 查到的地点发成卡片：place=一个地点（地图+导航按钮）；pick=2–6 个候选让用户点选，点了会发来「我选 N. 名字（id …）」。ids 用 v_map 结果里的 id。",
+      "parameters": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": ["kind", "ids"],
+        "properties": {
+          "kind": { "type": "string", "enum": ["place", "pick"] },
+          "ids": { "type": "array", "items": { "type": "string" }, "minItems": 1, "maxItems": 6, "description": "v_map 结果里的地点 id，按显示顺序" },
+          "metres": { "type": "array", "items": { "type": "number" }, "maxItems": 6, "description": "可选：与 ids 对应的距离（米），v_map 结果里有就带上" },
+          "title": { "type": "string", "description": "可选：卡片标题" }
+        }
+      }
+    }
+  ],
+  "hooks": [],
+  "methods": []
+}

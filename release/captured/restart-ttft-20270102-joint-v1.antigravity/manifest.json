@@ -1,0 +1,74 @@
+{
+  "release": "restart-ttft-20270102-joint-v1.antigravity",
+  "capturedAt": "2027-01-02T09:58:09.944Z",
+  "capturedFrom": {
+    "host": "v",
+    "runtimeDir": "/home/openclaw/.openclaw/extensions/v-antigravity",
+    "baseDir": "none"
+  },
+  "upstream": null,
+  "platformCommit": null,
+  "note": "Point-in-time capture of how the live runtime diverges from its upstream base. These bytes are the existing production state, not a reviewed source build. Entries with alsoInRepo=null had no copy anywhere except the server.",
+  "counts": {
+    "runtimeFiles": 6,
+    "baseFiles": 0,
+    "modified": 0,
+    "added": 6,
+    "removedFromBase": 0,
+    "alreadyInRepo": 2,
+    "capturedOnly": 4,
+    "residue": 0
+  },
+  "removedFromBase": [],
+  "files": [
+    {
+      "path": "./backend.js",
+      "sha256": "630cb99e6fedee6abec907f4cdd8e3a9984642365ba876d787f5403aa043d9c6",
+      "kind": "added",
+      "bytes": 3644,
+      "hostMtime": "2027-01-02T09:38:47.000Z",
+      "alsoInRepo": "lab/release-files/gateway-ttft-0102/backend.js"
+    },
+    {
+      "path": "./index.js",
+      "sha256": "9068d34c960496bfebe047a718efa2bea37b664095cf2f624e3e2235c2d146e8",
+      "kind": "added",
+      "bytes": 677,
+      "hostMtime": "2026-12-11T15:05:51.000Z",
+      "alsoInRepo": null
+    },
+    {
+      "path": "./mcp-proxy.js",
+      "sha256": "cdd4a931ec3dc75fef286ae575fd6a7aac611634dce912bc38b8fd3e3a1abe10",
+      "kind": "added",
+      "bytes": 11284,
+      "hostMtime": "2026-12-11T15:05:51.000Z",
+      "alsoInRepo": null
+    },
+    {
+      "path": "./openclaw.plugin.json",
+      "sha256": "51ec9fa0053bbf7b70d6d9952dc1344328eb29c39b65eb7672ddf26d13a7e2bf",
+      "kind": "added",
+      "bytes": 3118,
+      "hostMtime": "2026-12-11T15:05:51.000Z",
+      "alsoInRepo": null
+    },
+    {
+      "path": "./package.json",
+      "sha256": "57f9d18d5f56c550fd012dc6ffff22f0e42082b92b6ede59c4e60d0dadfe7d69",
+      "kind": "added",
+      "bytes": 442,
+      "hostMtime": "2026-12-11T15:05:51.000Z",
+      "alsoInRepo": null
+    },
+    {
+      "path": "./runtime.js",
+      "sha256": "c00a6efec906c916b3b5f99c14cd5b6f9dcf08ff3d0383f0579894cfa7ff2e58",
+      "kind": "added",
+      "bytes": 63369,
+      "hostMtime": "2027-01-02T09:38:47.000Z",
+      "alsoInRepo": "lab/release-files/gateway-ttft-0102/runtime.js"
+    }
+  ],
+  "residue": []
+}
