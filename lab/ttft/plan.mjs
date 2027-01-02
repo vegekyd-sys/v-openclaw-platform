@@ -229,7 +229,7 @@ for (const suffix of ["worker", "pro"]) {
     { ...env, TTFT_IDLE: "1", COUNT: "6", COLD_HINT: "0" },
   ];
 }
-export function plan(name, side, order) {
+export function plan(name, side, order, outputRoot) {
   assert(Object.hasOwn(presets, name), "Choose one of " + Object.keys(presets).join(", "));
   const [suite, kind, env] = presets[name];
   side ??= kind === "control" ? "baseline" : "candidate";
@@ -286,13 +286,12 @@ export function plan(name, side, order) {
     }
     if (config.env.FLUSH_FIXTURE || config.env.VERIFY_THRESHOLD) assert.equal(side, "candidate");
     if (side === "candidate") {
-      config.files = (env.TTFT_OWNER_TRIAL ? buildOwner() : buildThreshold()).map(
-        ({ source, target, before }) => ({
-          source,
-          target,
-          before,
-        }),
-      );
+      const build = env.TTFT_OWNER_TRIAL ? buildOwner : buildThreshold;
+      config.files = build(outputRoot).map(({ source, target, before }) => ({
+        source,
+        target,
+        before,
+      }));
     }
   } else if (side === "candidate") {
     config.files = patches.map((spec) => {

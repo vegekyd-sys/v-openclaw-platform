@@ -206,8 +206,8 @@ export async function runBurst({ c, proxy, native, completions, onRequest, choos
     const sizeDeferred = decisions.filter((x) => x.trigger === "transcript_bytes").length;
     const [pending] = decisions;
     const served = new Set(cases.flatMap((x) => x.batch));
-    const spread =
-      Math.max(...injections.map((x) => x.at)) - Math.min(...injections.map((x) => x.at));
+    const firstInjection = Math.min(...injections.map((x) => x.at));
+    const spread = Math.max(...injections.map((x) => x.at)) - firstInjection;
     const perSession = verifyThreeDeferrals?.(
       rooms,
       decisions,
@@ -278,7 +278,7 @@ export async function runBurst({ c, proxy, native, completions, onRequest, choos
       );
       const match = matchedCard(c.fake.snapshots.slice(snap), x.chat, x.test.want, messageId);
       const { messages } = await c.rpc("chat.history", { sessionKey: x.key, limit: 8 });
-      const proof = checkHistory(messages, x.test);
+      const proof = checkHistory(messages, { ...x.test, messageId, at });
       const streamOk = proxy.direct
         ? undefined
         : answer(completions.get(x.batch.at(-1))) === x.test.want;
@@ -322,6 +322,8 @@ export async function runBurst({ c, proxy, native, completions, onRequest, choos
       emit({
         i,
         lane: x.lane,
+        lanes,
+        injectionOffsetMs: at - firstInjection,
         variant: choose ? arm : undefined,
         task: x.test.task,
         model: r.model,
