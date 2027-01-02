@@ -27,6 +27,34 @@ def timestamp(value):
 
 
 checkpoint = ContextVar("usage_checkpoint", default=None)
+pacing = ContextVar("usage_pacing", default=None)
+
+
+def boundary():
+    # Only call when all source SQL statements have completed, never from
+    # guarded(), a SQLite progress handler, or an open cursor iterator.
+    pace = pacing.get()
+    if pace:
+        pace()
+
+
+def file_lines(stream):
+    if not pacing.get():
+        yield from stream
+        return
+    while True:
+        parts = []
+        while True:
+            chunk = stream.readline(256 * 1024)
+            if not chunk:
+                if parts:
+                    yield b"".join(parts)
+                return
+            parts.append(chunk)
+            boundary()
+            if chunk.endswith(b"\n"):
+                yield b"".join(parts)
+                break
 
 
 @contextmanager
@@ -37,7 +65,7 @@ def database(path, *, timeout=3, steps=10000, binding_scan=False):
             yield db
             return
         # Never pause inside a rollback-journal read or outside the wide scan.
-        if binding_scan and getattr(check, "pause_left", 0):
+        if binding_scan and not pacing.get() and getattr(check, "pause_left", 0):
             if db.execute("PRAGMA journal_mode").fetchone()[0].lower() == "wal":
                 check = check.wal_step
         # SQLite translates callback exceptions into "interrupted". Preserve the reason.
@@ -112,7 +140,7 @@ def claude_turns(path, cli_id):
     current = {}
     tools = set()
     with path.open("rb") as stream:
-        for line in guarded(stream):
+        for line in guarded(file_lines(stream)):
             if not line.endswith(b"\n"):
                 break
             event = json.loads(line)
@@ -155,6 +183,73 @@ def claude_logs(projects, start):
         children = sorted((path.with_suffix("") / "subagents").rglob("*.jsonl"))
         if max(p.stat().st_mtime for p in [path, *children]) >= start:
             yield path, children
+
+
+def paged_scan(db, table, fields, source, *, size, select, args=()):
+    # All-or-nothing on ONE connection. Do not persist data_version, or
+    # assume that a per-row timestamp records deletion, rebinding or rewrite.
+    if db.in_transaction:
+        return None
+    info = db.execute(f"PRAGMA table_list({table})").fetchone()
+    if not info or info[2] != "table" or info[4] or any(
+            r[1].lower() == "rowid" for r in db.execute(f"PRAGMA table_xinfo({table})")):
+        return None
+    version = db.execute("PRAGMA data_version").fetchone()
+    found = []
+    after = None
+    while True:
+        where, params = ("", args) if after is None else ("WHERE w.rowid>?", (*args, after))
+        page = db.execute(f"""SELECT w.rowid,{fields} FROM {source}
+                              {where} ORDER BY w.rowid LIMIT {size}""", params).fetchall()
+        if not page:
+            break
+        after = page[-1][0]
+        found.extend(select(page))
+        boundary()
+    if version == db.execute("PRAGMA data_version").fetchone():
+        return found
+    # Concurrent commits: discard ALL partial results. Use the original
+    # single statement on warmed pages, with no sleep and no retry loop.
+    return None
+
+
+def window_rows(db, start):
+    fields = """w.session_id,w.channel,w.account_id,w.session_key,c.channel,c.account_id,
+                c.kind,c.native_direct_user_id,w.transcript_updated_at,w.updated_at"""
+    source = """session_windows w LEFT JOIN conversations c
+                ON c.conversation_id=w.primary_conversation_id"""
+    match = "coalesce(w.transcript_updated_at,w.updated_at)>=?"
+    query = f"SELECT {fields} FROM {source} WHERE {match}"
+    if pacing.get():
+        # The original traversal order selects first-wins duplicates. Only
+        # split a rowid scan with a unique or primary-key lookup on the right.
+        plan = list(db.execute("EXPLAIN QUERY PLAN " + query, (start,)))
+        primary = [r[1] for r in db.execute("PRAGMA table_info(conversations)") if r[5]]
+        if plan and plan[0][3] == "SCAN w" and primary == ["conversation_id"]:
+            rows = paged_scan(db, "session_windows", f"{match},{fields}", source, size=64,
+                              args=(start,), select=lambda page: (row[2:] for row in page if row[1]))
+            if rows is not None:
+                return rows
+    return db.execute(query, (start,)).fetchall()
+
+
+def binding_id(entry):
+    node = json.loads(entry)
+    return ((node.get("cliSessionIds") or {}).get("claude-cli") or node.get("claudeCliSessionId")
+            or ((node.get("cliSessionBindings") or {}).get("claude-cli") or {}).get("sessionId"))
+
+
+def binding_rows(db):
+    match = "entry_json LIKE '%claude-cli%' OR entry_json LIKE '%claudeCliSessionId%'"
+    if pacing.get():
+        fields = f"current_session_id,CASE WHEN {match} THEN entry_json END"
+        rows = paged_scan(db, "session_nodes", fields, "session_nodes w", size=8,
+                          select=lambda page: ((sid, binding_id(raw)) for _, sid, raw in page if raw is not None))
+        if rows is not None:
+            yield from rows
+            return
+    for sid, raw in db.execute(f"SELECT current_session_id,entry_json FROM session_nodes WHERE {match}"):
+        yield sid, binding_id(raw)
 
 
 class Ledger:
@@ -233,11 +328,7 @@ class Ledger:
         agent = path.parent.parent.name
         with database(path, steps=256, binding_scan=True) as db:
             if db.execute("SELECT 1 FROM sqlite_master WHERE type='table' AND name='session_nodes'").fetchone():
-                for sid, entry in db.execute("""SELECT current_session_id,entry_json FROM session_nodes
-                        WHERE entry_json LIKE '%claude-cli%' OR entry_json LIKE '%claudeCliSessionId%'"""):
-                    node = json.loads(entry)
-                    cid = ((node.get("cliSessionIds") or {}).get("claude-cli") or node.get("claudeCliSessionId")
-                           or ((node.get("cliSessionBindings") or {}).get("claude-cli") or {}).get("sessionId"))
+                for sid, cid in binding_rows(db):
                     if sid and cid:
                         self.claude_bindings[cid].add(agent + "/" + sid)
 
@@ -248,16 +339,11 @@ class Ledger:
             self.stats["agentDatabases"] += 1
             self.binding_sources.append(path)
             cache.prepare_agent(db)
-            rows = db.execute("""
-                SELECT w.session_id,w.channel,w.account_id,w.session_key,c.channel,c.account_id,
-                       c.kind,c.native_direct_user_id,w.transcript_updated_at,w.updated_at
-                  FROM session_windows w LEFT JOIN conversations c
-                    ON c.conversation_id=w.primary_conversation_id
-                 WHERE coalesce(w.transcript_updated_at,w.updated_at)>=?
-            """, (self.start * 1000,)).fetchall()
+            rows = window_rows(db, self.start * 1000)
             windows = [row[:8] for row in rows]
             metadata = {row[0]: row for row in windows}
             for window, row in guarded(zip(windows, rows)):
+                boundary()
                 self.replay(cache.session(db, path, agent, window, row[8:]))
             archive_hash = "archive_sha256" if cache.has_archive_hash else "NULL"
             for rowid, sid, key, encoding, created, size, checksum in db.execute(f"""
@@ -267,6 +353,7 @@ class Ledger:
                 check = checkpoint.get()
                 if check:
                     check()
+                boundary()
                 window = metadata.get(sid, (sid, None, None, key, None, None, None, None))
                 ident = (str(path), rowid, sid, created, size, encoding, window)
                 if checksum is not None:
@@ -441,7 +528,7 @@ class Ledger:
         # Skip large tool/output lines before JSON decoding. Only top-level type headers qualify.
         with path.open("rb") as stream:
             stream.seek(offset)
-            for line in guarded(stream):
+            for line in guarded(file_lines(stream)):
                 if not line.endswith(b"\n"):
                     partial = True
                     break
@@ -516,6 +603,7 @@ class Ledger:
             paths = {p for folder in ("sessions", "archived_sessions") for p in (home / folder).rglob("*.jsonl")
                      if p.stat().st_mtime >= self.start}
         for path in sorted(paths):
+            boundary()
             if not path.is_file():
                 self.stats["missingRollouts"] += 1
                 continue
@@ -750,6 +838,7 @@ class Cache:
                 block = stream.read(min(offset, 1024 * 1024))
                 if not block:
                     return None
+                boundary()
                 result.update(block)
                 self.counts["rolloutPrefixBytesChecked"] += len(block)
                 offset -= len(block)
