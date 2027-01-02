@@ -26,12 +26,20 @@
 - 额外的状态库预读只覆盖大于 1 GiB 且不超过 2 GiB 的文件。要求原进程已经开启相应预读，操作系统与进程可用内存至少为两倍文件大小再加 1 GiB。1 MiB 缓冲，每读 64 MiB 重新检查预算。只读字节，不能代替 SQLite 的任何校验。文件大于上限、预读被禁用或余额不足时保留原检查。不要通过调大超时、长期扩大缓存、跳过检查或把延迟预热算作成功来满足指标。
 - 如果旧进程已经开启状态库预读，且符合条件的状态库仅因内存余量不足而跳过预读，显式 `required` 或 `checkpoint` 可以在确认旧服务停止后再试一次。文件须大于 1 GiB 且不超过 2 GiB。只复用相同的低优先级帮助进程。双方须事先协商，旧协议不发送新指令。停止后重查系统余量、压力与负载，要求可用内存至少等于文件大小的两倍加 1 GiB。帮助进程复查路径、所有者、权限、同一文件及进程预算，每 64 MiB 复查，超过 10 秒停止发出下一批读请求。交接确认超过 30 秒不再请求。控制器只发送一次非阻塞指令。`readPreparation.postStopReadRequested` 仅代表已发出请求，不能当成预读完成。进程启动、原生完整性与外键检查、回滚和回执都不等待预读，也不以它作为授权。
 
+## 首条消息与开库
+
+这两项保护不依赖在线交接开关。关闭交接保留它们，完全撤销需一起恢复上一批运行文件。
+
+- 飞书使用独立 npm 目录中的 `@larksuiteoapi/node-sdk@1.73.0`。在 WebSocket 的 `open` 回调里保存实例后立即安装原有监听，每个连接一次。删除等待连接成功后的第二处安装。心跳、确认、去重、重连和发送走原路径。源码差异见 [pnpm 生成的补丁](feishu-first-frame.patch)，同时覆盖 CommonJS 和 ES 模块。保留上游 MIT 许可和原始换行。平台安装由 [first-turn.mjs](first-turn.mjs) 从两个固定输入重建，其他应用和全局包不受影响。上游修复后需通过合帧、分帧和重连测试再移除补丁。
+- 只在 Worker 预热因取消或竞争推迟时，在领取模型和插件资源、执行命令之前，尝试打开实际的状态库。按原生方法解析默认或显式目录，必须与本进程启用的 DB91 根目录严格匹配。已有打开句柄、未启用或未命中时走原有命令流程。首次拿状态生命周期协调锁使用非阻塞尝试。只有这一步返回的同一个明确冲突错误可异步等待。间隔从 100 毫秒递增至 800 毫秒，最多 20 次尝试，等待预算 12 秒。预算不限制正常完整性校验。等待中不持有锁、事务或模型租约。等待后和实际拿锁后复核取消信号与文件身份，随后仍用原生所有权检查、隔离、修复、结构、完整性检查和句柄发布。连接的忙超时保持 5 秒。
+- 锁等待超时、被取消、换库和拿锁后的任何错误都不重放命令。超时仍可能令当次请求失败，保留错误并排查持锁者。成功开库可从 `[worker-state-open]` 取得进程、尝试次数和耗时。该记录不能用于判定预热就绪，也不能用于证明可见答复。
+
 ## 本地复核
 
 ``provenance.json`` 单列本地源码提交、对应源码文件与控制器、生成器和计划的摘要。检出相应源码分支，使用其锁定依赖与 TypeScript 6.0.3。``RESTART_READ_TEST_DIST`` 指向旧版原始 dist 目录，``RESTART_READ_TEST_SOURCE`` 指向源码检出目录。公开离线检查直接验证候选、删除逻辑摘要和输入漂移拒绝。发行版内未变更的 8 个模块只在隔离临时目录用合成文件模拟，以测试版本核对。正式候选还要给定两个环境变量，按真实输入逐文件重建、比对原始删除逻辑、复核运行包内置版本摘要。任一参数缺失或为空都不接受为发行复核。
 
 ```sh
-node --test lab/restart-reads.test.mjs platform/platform.test.mjs tests/v-self-restart-gateway.test.mjs
+node --test lab/restart-reads.test.mjs lab/restart-reads/first-turn.test.mjs platform/platform.test.mjs tests/v-self-restart-gateway.test.mjs
 python3 -B tests/v-self-restart.test.py
 node scripts/check-source-map.mjs
 ```
@@ -41,10 +49,12 @@ node scripts/check-source-map.mjs
 ```sh
 RESTART_READ_TEST_DIST="${RESTART_READ_TEST_DIST:?missing original dist}" \
 RESTART_READ_TEST_SOURCE="${RESTART_READ_TEST_SOURCE:?missing source checkout}" \
-node --test lab/restart-reads.test.mjs
+node --test lab/restart-reads.test.mjs lab/restart-reads/first-turn.test.mjs
 ```
 
-变更候选时，运行 ``node lab/restart-reads/build.mjs "$RESTART_READ_TEST_DIST" "$RESTART_READ_TEST_SOURCE"`` 重新生成 28 个文件和 [计划](../restart-reads.plan.json)，再人工核对并更新候选来源摘要。构建器检查 25 个原版模块、唯一替换位置和实际生成文件。只从已复核的源码生成本次改动，保留 V 发行包现有的模块名和接口。新版本有任一输入不匹配都停止。未打包的 TypeScript 源码不自授权限。``release/source-map.json`` 对应实际捕获版本，候选记录不能直接当作线上记录。
+完整复核默认使用源码目录中飞书扩展已安装的原版 SDK，也可以把 `RESTART_READ_TEST_SDK` 指向冻结的独立 npm 安装目录。重连测试仅连接本机回环。发布前确认当前生产与 VLab 的 Worker、飞书实际加载的 SDK 路径和两个入口摘要，不能依赖默认排除 `node_modules` 的组件比较。升版和回滚后按计划对这两个入口分别回读验证。
+
+变更候选时，运行 ``node lab/restart-reads/build.mjs "$RESTART_READ_TEST_DIST" "$RESTART_READ_TEST_SOURCE" "$RESTART_READ_TEST_SDK"`` 重新生成 31 个文件（28 个核心模块、一个 Worker 适配器和两个 SDK 入口）和 [计划](../restart-reads.plan.json)，再人工核对并更新候选来源摘要。构建器检查 25 个原版核心模块、Worker 适配器和原版 SDK 的两个入口、唯一替换位置和实际生成文件。只从已复核的源码生成本次改动，保留 V 发行包现有的模块名和接口。新版本有任一输入不匹配都停止。未打包的 TypeScript 源码不自授权限。``release/source-map.json`` 对应实际捕获版本，候选记录不能直接当作线上记录。
 
 ## 后续集成与回退
 

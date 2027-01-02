@@ -29,7 +29,7 @@
       "source": "lab/release-files/restart-reads/restart-read-contract.mjs",
       "target": "openclaw/dist/restart-read-contract.mjs",
       "before": null,
-      "after": "968d55c1f1a2cbd877998c1c3f6bc06f5cb806798b5b6656bf986f307f1fdc90"
+      "after": "864d8d659cd744fa7fe9946e71210b3c7dcf1b0536ac26d6f5b482e07418c132"
     },
     {
       "source": "lab/release-files/restart-reads/restart-read-facts.mjs",
@@ -143,7 +143,7 @@
       "source": "lab/release-files/restart-reads/openclaw-state-db-Bh3Bq87y.js",
       "target": "openclaw/dist/openclaw-state-db-Bh3Bq87y.js",
       "before": "4d3e34c56952d8ca8fc6d7f687fb8913f3964e1bc31c59d5573097baf9054393",
-      "after": "2a82899cc3f8f009a46e041e7eadb3eeacf0a05e9f25ebdad14b045c6d622634"
+      "after": "b83ed1df024df82049b7bf315a5b7e2bee7feb975f0f408a8a82454ddd9e1f0b"
     },
     {
       "source": "lab/release-files/restart-reads/session-stable-reply-mode-B53DWmq1.js",
@@ -168,6 +168,24 @@
       "target": "openclaw/dist/main-session-restart-recovery--2blnuu5.js",
       "before": "9f443c2aacac6aa129cd3e647fb7f76c54031e665d661ccdd1ae98d774819d7d",
       "after": "19b0f844bc2021b0f5520b9b8603035d0ca2e22831399414a90a8db361d356b6"
+    },
+    {
+      "source": "lab/release-files/restart-first-turn/worker.mjs",
+      "target": "production-worker/worker.mjs",
+      "before": "bff93f8fc76004ad4d734f820694b89924c76c4a82a2b31ff06079b9d7edabee",
+      "after": "aeaf624c25fb8e34dd4748fc925de78f8494199ad4f8ce148b8922a868cf7dc1"
+    },
+    {
+      "source": "lab/release-files/restart-first-turn/lib/index.js",
+      "target": "npm/projects/openclaw-feishu-dc69f44688__openclaw-generation__g-f7df18f5e5ab9a05/node_modules/@openclaw/feishu/node_modules/@larksuiteoapi/node-sdk/lib/index.js",
+      "before": "f44d1f5bdef82551e9a5b5d792dc2bfb6d4f588d0eb47a0eafbee29b1a5b5f17",
+      "after": "a365ecc728d6ca50c8013718148132f56aed46bbf1fe8b0882526b00cfbd72b2"
+    },
+    {
+      "source": "lab/release-files/restart-first-turn/es/index.js",
+      "target": "npm/projects/openclaw-feishu-dc69f44688__openclaw-generation__g-f7df18f5e5ab9a05/node_modules/@openclaw/feishu/node_modules/@larksuiteoapi/node-sdk/es/index.js",
+      "before": "4c62b4e66405193f1d412e3e84e0387a282260f62ecbebac4aa1b6fa0a545b27",
+      "after": "f736fbac9c533407e879c7e6810472c6b374297b94daae136afed97d636fe26c"
     }
   ]
 }

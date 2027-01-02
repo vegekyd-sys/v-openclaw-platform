@@ -1,6 +1,6 @@
 {
   "status": "local-candidate",
-  "source": "versa:ed2bd9082689715543e5f5957e2380e6d981c34f",
+  "source": "versa:011f5eeaed16b77163d02cf1da91fe940c63ffae",
   "base": "07642a10ff450b3df9d11bb7af9da9e3aa8b18c8",
   "owners": {
     "src/agents/main-session-recovery/main-session-restart-dispatch.ts": "06194231a3b538014d0f4980c5ef5fb5d63967556fc0b8772a1e8be0370c176e",
@@ -30,8 +30,11 @@
     "src/state/openclaw-agent-db-permissions.ts": "6f03bd31ca8eff9853eb82e37cb2a8f6573d730d4bdc95ab1a89b4fe66c55c29",
     "src/state/openclaw-agent-db.ts": "58c91227cade494ebf5fcca7ffca614d4b587909bb46d4891517ecb49c8cef73",
     "src/state/openclaw-state-db-integrity-once.ts": "736e43c00411308874375eababcc71ed5f5735f4159df62e34c9cf560006cd23",
+    "src/state/openclaw-state-db-open.ts": "d84389eb953e56757798f6aecfa7e1c7ce021826e5aacc84b2d91a4aa5ae633e",
     "src/state/openclaw-state-db-startup-checkpoint.ts": "d28ef17df218b64fef112b1941b12d62036e24e653a82ddcfec53897354df95a",
-    "src/state/openclaw-state-db.ts": "a8806404e589ca37dee456e551668fe546b0c56851635682c3ba67023e19c133",
+    "src/state/openclaw-state-db.ts": "ead972538da7755a7550773d5a50a272d73713a602e8d94ba959b3a46bce0cdc",
+    "src/state/openclaw-state-ownership.ts": "3b4f72013db80eb4aba0a61f3595269bbdf9e995b54cd69347f1817298a00cb6",
+    "src/state/openclaw-state-worker.ts": "aa0da6ccfcbf00aef41e09489706a2320939cf30ed9fd6f479d14321745d36cc",
     "src/state/restart-read-ahead.ts": "bc3ee26179283739a9029577c24ba46f07259e96e5c8bd73cde23ac966292336",
     "src/state/restart-read-authority.ts": "2d756d63bfde986c0408e16f250aca3e1f987f66215c2f59c8cc32449ed9cb26",
     "src/state/restart-read-client.ts": "e216c3b37bbbe7f11b47984b5c8399920693a6cf5669fa10f536e81ae6a3901f",
@@ -43,13 +46,17 @@
     "src/tasks/task-registry.store.sqlite.ts": "7a6e4ba73f9d08686a4826b34d36fc66b3d42a4d5437de86e4a7c9b90d245321"
   },
   "platform": {
-    "lab/restart-reads.plan.json": "9bb45f0526a9a0f8c1edb1698f790a5e4bb54618af3877daed68d0a88dc24455",
-    "lab/restart-reads/build.mjs": "c01e231bda53d9976992ab8fac570d1d326d8157b2626929721a86dd16371222",
+    "lab/release-files/restart-first-turn/LICENSE": "f9bfd5e309b1523a2dd3937b44f516e6018605eb05b35336485b0a34cbd9f373",
+    "lab/release-files/worker-late-ack/worker.mjs": "bff93f8fc76004ad4d734f820694b89924c76c4a82a2b31ff06079b9d7edabee",
+    "lab/restart-reads.plan.json": "7075ca0648e9f4ad3664b4205aaeaf9572a14a45797b98ebc384033287686db2",
+    "lab/restart-reads/build.mjs": "b57adce38be8f6d3e7040fd60a60bd4bacb87e94533fed8412f4becc8faefda7",
+    "lab/restart-reads/feishu-first-frame.patch": "9a5ae19971edabeb49e44556020352be689c4b0030d9c7d220c63839aded9118",
+    "lab/restart-reads/first-turn.mjs": "db84504fcba237c4b12fcfec5ef0d8d09a69e694d58c92ab5cd4186305e512d1",
     "lab/restart-reads/inputs.json": "459217b09f2904639de691e092cf98f9e9b9bc936e8f53da441a9af3bdccc760",
     "lab/restart-reads/prewarm.mjs": "9c56ac89a52d97e262c55c90637353d9b31fd1dd5036b5dea3cdbe453cf90d5c",
-    "scripts/v-self-restart-gateway.mjs": "f53f0c6ced88ad2d3437ad9dadf7b7ee84128e6c8d92d0e0a581ea4995829d7f",
-    "scripts/v-self-restart.py": "e11e405880b8f57217cda3ff3d109de2a6c2ea6da1b36618010da1ba2398b97b",
+    "scripts/install-v-self-restart-pair.py": "99a477680753cf5ce8b13d4f308ffe9d11a8d7dbcbaefdc08c02d2edd3ec43ef",
     "scripts/install-v-self-restart.sh": "7cda4b8280a771758b95c7fc224d14855bd8bcece45303ac9b76b3aeddf10d93",
-    "scripts/install-v-self-restart-pair.py": "99a477680753cf5ce8b13d4f308ffe9d11a8d7dbcbaefdc08c02d2edd3ec43ef"
+    "scripts/v-self-restart-gateway.mjs": "f53f0c6ced88ad2d3437ad9dadf7b7ee84128e6c8d92d0e0a581ea4995829d7f",
+    "scripts/v-self-restart.py": "e11e405880b8f57217cda3ff3d109de2a6c2ea6da1b36618010da1ba2398b97b"
   }
 }

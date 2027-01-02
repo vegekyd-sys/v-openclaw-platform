@@ -118,7 +118,7 @@ export function readSocket(root, epoch, target) {
 const releaseFiles = ["abort-primitives--Bw2kolT.js","db91-integrity-bootstrap.mjs","db91-integrity-gate.mjs","db91-restart-carry.mjs","db91-state-read-ahead.mjs","dispatch-from-config-DOJq_7CI.js","kysely-sync-DKYGT267.js","lifecycle-YRwzpo9_.js","main-session-restart-recovery--2blnuu5.js","node-sqlite-CL-d6drd.js","openclaw-agent-db-CUTe8BX6.js","openclaw-agent-db-maintenance-DYSkzMMg.js","openclaw-state-db-Bh3Bq87y.js","placement-store-CkyLHi6x.js","restart-read-ahead.mjs","restart-read-authority.mjs","restart-read-client.mjs","restart-read-contract.mjs","restart-read-facts.mjs","restart-read-main.mjs","restart-read-server.mjs","restart-read-turn.mjs","session-accessor-K0XuW6ln.js","session-accessor.entry-B8arwR7t.js","session-accessor.sqlite-entry-store-VfW3gyuj.js","session-accessor.sqlite-lifecycle-state-CrB_K2kA.js","session-accessor.sqlite-transcript-state-Cz9g7S9v.js","session-stable-reply-mode-B53DWmq1.js","session-transcript-index-9itOio9h.js","session-transcript-reconcile-j5qhAafV.js","sqlite-read-witness.mjs","sqlite-restart-checkpoint.mjs","sqlite-startup-read.mjs","sqlite-wal-B8YRh3_y.js","startup-migration-D_mLCQI1.js","task-registry.store.sqlite-paxOzi9K.js"];
 // Embedded at packaging. Pin the owner bytes actually loaded into the old
 // process too. A consistent but different release on disk cannot authorize it.
-const releasePin = "df70c70f785ae711fa4454d2e8f8a80e0d429b8aa26a016e7c50ab7fbf98ca7e";
+const releasePin = "4f74d770838dd4bc88c5025bd9a91589c9d59344d6f5ac7691ba0920848760db";
 export function readRelease(root) {
     if (!releaseFiles.length) {
         throw new Error("unpackaged restart reader");

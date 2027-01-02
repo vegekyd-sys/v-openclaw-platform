@@ -16,6 +16,7 @@ import { withStartupReadCache } from './release-files/restart-reads/sqlite-start
 
 const root = path.dirname(path.dirname(fileURLToPath(import.meta.url)));
 const plan = JSON.parse(fs.readFileSync(path.join(root, 'lab/restart-reads.plan.json'), 'utf8'));
+const coreFiles = plan.files.filter(file => file.target.startsWith('openclaw/dist/'));
 const destination = 'lab/release-files/restart-reads/';
 const base = process.env.RESTART_READ_TEST_DIST;
 const source = process.env.RESTART_READ_TEST_SOURCE;
@@ -47,7 +48,7 @@ test('candidate provenance binds the controller and the generated plan separatel
 
 test('restart plan names each shipped owner once, pins all old and new bytes and preserves DB91', () => {
   const targets = new Set();
-  for (const file of plan.files) {
+  for (const file of coreFiles) {
     const name = path.basename(file.target);
     assert.equal(file.source, destination + name);
     assert.equal(file.target, 'openclaw/dist/' + name);
@@ -285,7 +286,9 @@ test('incompatible release bytes are rejected before loading a source checkout',
 // additionally requires the exact dist and source together, and fails on any drift.
 if (base && source) {
   test('the pinned source reproduces every staged file byte for byte', () => {
-    const result = build(base, source);
+    const sdk = process.env.RESTART_READ_TEST_SDK ?? path.join(source,'extensions/feishu/node_modules/@larksuiteoapi/node-sdk');
+    const result = build(base, source, sdk);
+    for (const [file, bytes] of result.extra) assert.equal(bytes, fs.readFileSync(path.join(root,file),'utf8'));
     assert.deepEqual(result.files, plan.files);
     for (const file of result.paths) assert(proof.owners["src/"+file+".ts"]);
     for (const [name, code] of result.code) assert.equal(code, read(name));
@@ -296,7 +299,7 @@ test('release verification rejects drift in the runtime and in its own module', 
   const tmp=privateRoot(t);
   const file=name=>path.join(tmp,name);
   const contract='restart-read-contract.mjs';
-  for (const {source} of plan.files)fs.copyFileSync(path.join(root,source),file(path.basename(source)));
+  for (const {source} of coreFiles)fs.copyFileSync(path.join(root,source),file(path.basename(source)));
   const unchanged=Object.keys(inputs).filter(name=>!fs.existsSync(file(name)));
   assert.equal(unchanged.length,8);
   for (const name of unchanged) {

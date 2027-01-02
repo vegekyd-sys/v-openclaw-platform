@@ -1,5 +1,6 @@
 import {withStartupReadCache} from "./sqlite-startup-read.mjs";
 import {warmStateBeforeAdmission} from "./restart-read-ahead.mjs";
+import { setTimeout as sleepForStateOpening } from "node:timers/promises";
 import {preReadState} from "./db91-state-read-ahead.mjs";
 import { d as asPositiveSafeInteger, f as asSafeIntegerInRange, s as asFiniteNumber, t as MAX_DATE_TIMESTAMP_MS } from "./number-coercion-CLj0HTDM.js";
 import "./src-vebZIeLe.js";
@@ -3565,11 +3566,23 @@ function assertOwnershipAllowsWrite(status, databasePath, env) {
 	if (status && !isGatewayExternallySupervised(env)) throw new OpenClawStateExternalOwnershipError(databasePath, status.managerId);
 }
 /** Fence and hold one path-based mutation until its main-file preamble is complete. */
+function acquireWorkerStateCoordinator(databasePath, attempt) {
+    try {
+        return acquireOpenClawStateOwnershipCoordinator(databasePath, 0);
+    }
+    catch (error) {
+        if (error instanceof StateDatabaseCoordinatorContentionError) {
+            attempt.denied = error;
+        }
+        throw error;
+    }
+}
 function acquireOpenClawStateWriteAccess(options) {
 	const resolvedPath = path.resolve(options.databasePath);
 	const busyTimeoutMs = normalizeSqliteNonNegativeInteger(options.busyTimeoutMs ?? 5e3, "busyTimeoutMs");
-	const access = acquireOpenClawStateOwnershipCoordinator(resolvedPath, busyTimeoutMs);
+	const access = options.workerAttempt ? acquireWorkerStateCoordinator(resolvedPath, options.workerAttempt) : acquireOpenClawStateOwnershipCoordinator(resolvedPath, busyTimeoutMs);
 	try {
+		options.workerAttempt?.verify();
 		quarantineOrphanedSqliteSidecars(resolvedPath);
 		assertOwnershipAllowsWrite(inspectOwnershipWhileCoordinatorHeld(resolvedPath, busyTimeoutMs), resolvedPath, options.env ?? process.env);
 		return access;
@@ -4009,7 +4022,7 @@ async function openExistingOpenClawStateDatabaseReadOnly(options = {}) {
 	};
 }
 /** Open or return a cached shared state database after schema and migration checks. */
-function openOpenClawStateDatabaseWithBusyTimeout(options = {}, busyTimeoutMs = OPENCLAW_SQLITE_BUSY_TIMEOUT_MS, lockFailureReporting = "report") {
+function openOpenClawStateDatabaseWithBusyTimeout(options = {}, busyTimeoutMs = OPENCLAW_SQLITE_BUSY_TIMEOUT_MS, lockFailureReporting = "report", workerAttempt) {
 	const env = options.env ?? process.env;
 	if (options.database) {
 		assertOpenClawStateWriteAllowed({
@@ -4048,7 +4061,8 @@ function openOpenClawStateDatabaseWithBusyTimeout(options = {}, busyTimeoutMs = 
 		unpublished = runWithOpenClawStateWriteAccess({
 			databasePath: pathname,
 			busyTimeoutMs,
-			env
+			env,
+			workerAttempt
 		}, "fresh state database open", () => {
 			if (cached) openClawStateDatabaseCache.closeStaleCachedOpenClawStateDatabase(cached);
 			return unpublished = openUnpublishedStateDatabase({
@@ -4061,6 +4075,7 @@ function openOpenClawStateDatabaseWithBusyTimeout(options = {}, busyTimeoutMs = 
 			});
 		});
 	} catch (error) {
+		if (!unpublished && workerAttempt?.denied && workerAttempt.denied === error) throw error;
 		if (lockFailureReporting === "report" || !isOpenClawStateWriteContentionError(error)) openClawStateDatabaseCache.recordOpenClawStateDatabaseLifecycleOpenError(pathname, error);
 		if (!unpublished) throw error;
 		const cleanup = openClawStateDatabaseCache.closeOpenClawStateDatabaseHandle(unpublished);
@@ -4126,3 +4141,74 @@ function getOpenClawStateDatabaseIfOpen(options = {}) {
 }
 //#endregion
 export { normalizeAgentRunTerminalReplySnapshot as $, ensureSecretStoreSchema as A, cronTaskRecordToScriptRunResult as At, loadDeliveryQueueEntryInDatabase as B, normalizeExitCode as Bt, ensureConfigRevisionKeySchema as C, migrateLegacyCronRunLogsToTaskRuns as Ct, ensureGitHubPublicationSchema as D, cronRunStatusToTaskStatus as Dt, ensureDevicePairingJoinCodeSchema as E, cronRunLogEntryToTaskDetail as Et, projectDeliveryQueueTerminalEntry as F, resolveCronTaskRecordTimestamp as Ft, ANNOUNCE_SKIP_TOKEN as G, isCronTimeoutErrorText as Gt, pruneDeliveryQueueTombstones as H, CRON_JOB_EXECUTION_TIMEOUT_ERROR as Ht, bindDeliveryQueueEntry as I, formatUnknownError as It, isNonDeliverableSessionsReply as J, deferSqlitePostCommitPublication as Jt, REPLY_SKIP_TOKEN as K, resolveAdmittedCronCompletionStatus as Kt, deliveryQueueEntriesQuery as L, normalizeCronRunDiagnosticSummary as Lt, hasLiveDeliveryQueueClaim as M, isCronDeliveryStatus as Mt, inferDeliveryQueueFailureRetention as N, isCronRunStatus as Nt, ensureMcpOAuthPendingSchema as O, cronTaskRecordStoreKey as Ot, parseDeliveryQueueCompletionRetention as P, parseCronRunLogEntryObject as Pt, mergeAgentRunTerminalReplySnapshot as Q, deliveryQueueMetadata as R, normalizeCronRunDiagnosticsCore as Rt, ensureAgentDeletionJournalSchema as S, SESSION_WATCH_PROVENANCE_EXPLICIT as St, ensureDevicePairSetupCompletionSchema as T, cronQuietTriggerTaskDetail as Tt, terminalizeBoundDeliveryQueueEntry as U, CRON_PRE_EXECUTION_TIMEOUT_ERROR as Ut, pruneDeliveryQueueTombstoneAges as V, tailText as Vt, upsertBoundDeliveryQueueEntryInDatabase as W, CRON_SETUP_TIMEOUT_ERROR as Wt, selectDeliverableSessionsReply as X, repairCanonicalSqliteIndexes as Xt, isReplySkip as Y, withSqlitePostCommitPublications as Yt, buildAgentRunTerminalReplySnapshot as Z, verifyAndRepairCanonicalSqliteIndexes as Zt, isOpenClawStateWriteContentionError as _, quarantineOrphanedSqliteSidecars as _t, repairOpenClawStateDatabaseSchema as a, stripUserEnvelopeForDisplay as at, runWithOpenClawStateWriteAccess as b, detectOpenClawStateDatabaseSchemaMigrationsFromDatabase as bt, runWithOpenClawStateBusyTimeout as c, hasInboundMetadataSentinel as ct, OpenClawStateOwnershipMetadataError as d, INBOUND_CONTEXT_MARKER as dt, sanitizeAgentRunTerminalReplyText as et, STATE_SUPERVISION_KEY as f, markInboundContextLabel as ft, inspectOpenClawStateOwnershipFromDatabase as g, SQLITE_SIDECAR_SUFFIXES as gt, inspectOpenClawStateOwnershipAtPath as h, ensureOpenClawStatePermissions as ht, openOpenClawStateDatabase as i, stripInternalMetadataForDisplay as it, ensureWorkerEnvironmentNodeEnrollmentSchema as j, cronTaskRecordToTriggerEval as jt, ensurePersonalGitHubPublicationSchema as k, cronTaskRecordToRunLogEntry as kt, withOpenClawStateStartupMigrationCheckpointDatabase as l, stripInboundMetadata as lt, assertOpenClawStateWriteAllowedAtPath as m, stripMessageIdHints as mt, initializeNativeOpenClawStateDatabase as n, normalizeAgentRunRouteChange as nt, repairOpenClawStateDatabaseSchemaIfNeeded as o, INBOUND_METADATA_MARKERS as ot, assertOpenClawStateWriteAllowed as p, stripEnvelope as pt, isAnnounceSkip as q, resolveCronCompletionStatus as qt, openExistingOpenClawStateDatabaseReadOnly as r, normalizeAgentRunTerminalReceipt as rt, runOpenClawStateWriteTransaction as s, extractInboundSenderLabel as st, confirmOpenClawStateDatabaseIntegrity as t, formatAgentRunRouteChange as tt, OpenClawStateOwnershipError as u, stripLeadingInboundMetadata as ut, normalizeOpenClawStateManagerId as v, resolveSqliteDatabaseFilePaths as vt, ensureDevicePairSetupBootstrapSchema as w, normalizeSqliteNumber as wt, ensureAgentDatabaseLeaseSchema as x, SESSION_WATCH_PROVENANCE_AMBIENT_GROUP as xt, runWithOpenClawStateOwnershipCoordinator as y, detectOpenClawStateDatabaseSchemaMigrations as yt, inflateDeliveryQueueRow as z, normalizeDiagnosticToolName as zt };
+
+function workerStateFileIdentity(filename) {
+    const info = fs.lstatSync(filename, { bigint: true, throwIfNoEntry: false });
+    if (info?.isFile() && info.size > 0n && fs.realpathSync(filename) === filename) {
+        return [info.dev, info.ino, info.birthtimeNs].join("/");
+    }
+    return undefined;
+}
+function workerStatePath() {
+    const root = process.env.OPENCLAW_DB91_INTEGRITY_STATE_ROOT;
+    if (process.env.VLAB_WORKER_CHILD !== "1" ||
+        process.env.OPENCLAW_DB91_INTEGRITY_ENABLE !== "1" ||
+        !root ||
+        !path.isAbsolute(root) ||
+        path.resolve(root) !== root) {
+        return undefined;
+    }
+    // Production uses the default home, while VLab supplies OPENCLAW_STATE_DIR.
+    // Bind to the native owner's resolved path in either case.
+    const file = resolveDatabasePath();
+    return file === path.join(root, "state", "openclaw.sqlite") ? file : undefined;
+}
+async function openDeferredWorkerState(signal, open) {
+    signal.throwIfAborted();
+    const file = workerStatePath();
+    if (!file || openClawStateDatabaseCache.getOpenClawStateDatabaseIfOpenAtPath(file)) {
+        return;
+    }
+    const identity = workerStateFileIdentity(file);
+    if (identity === undefined) {
+        return;
+    }
+    const verify = () => {
+        signal.throwIfAborted();
+        if (workerStatePath() !== file || workerStateFileIdentity(file) !== identity) {
+            throw new Error("State file identity changed during Worker admission");
+        }
+    };
+    const started = performance.now();
+    const deadline = started + 12_000;
+    for (let attempts = 1;; attempts++) {
+        const attempt = { verify };
+        try {
+            open(attempt);
+        }
+        catch (error) {
+            // Only the coordinator can mark the exact error preceding all mutation.
+            if (!attempt.denied || attempt.denied !== error) {
+                throw error;
+            }
+            const remaining = deadline - performance.now();
+            if (attempts < 20 && remaining > 0) {
+                await sleepForStateOpening(Math.min(remaining, 100 * 2 ** Math.min(attempts - 1, 3)), undefined, { signal });
+                verify();
+                if (performance.now() < deadline) {
+                    continue;
+                }
+            }
+            openClawStateDatabaseCache.recordOpenClawStateDatabaseLifecycleOpenError(file, error);
+            throw error;
+        }
+        signal.throwIfAborted();
+        return { attempts, elapsedMs: Math.round(performance.now() - started) };
+    }
+}
+
+export function prepareDeferredWorkerState(signal) {
+    return openDeferredWorkerState(signal, (attempt) => {
+        openOpenClawStateDatabaseWithBusyTimeout({}, OPENCLAW_SQLITE_BUSY_TIMEOUT_MS, "report", attempt);
+    });
+}

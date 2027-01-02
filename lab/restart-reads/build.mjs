@@ -7,6 +7,7 @@ import { mkdirSync, readFileSync, writeFileSync } from 'node:fs';
 import { basename, join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { build as prewarm } from './prewarm.mjs';
+import { buildFirstTurn } from './first-turn.mjs';
 
 const root=fileURLToPath(new URL('../../',import.meta.url));
 export const inputs=JSON.parse(readFileSync(new URL('./inputs.json',import.meta.url),'utf8'));
@@ -27,7 +28,7 @@ const hooks='import {withRestartRead,compareRestartRead} from "./restart-read-cl
   'import {traceStartupRead} from "./sqlite-startup-read.mjs";\n';
 const cache='import {withStartupReadCache} from "./sqlite-startup-read.mjs";\n';
 const output='lab/release-files/restart-reads/';
-export function build(dist, source){
+export function build(dist, source, sdk){
   const code=new Map(), paths=new Set();
   const get=name=>{
     const file=join(resolve(dist),name);
@@ -195,6 +196,36 @@ export function build(dist, source){
     'const pathname = resolveDatabasePath(options);',
     'const pathname = resolveDatabasePath(options);\n\tif(env.OPENCLAW_DB91_INTEGRITY_STATE_ROOT&&pathname===path.join(env.OPENCLAW_DB91_INTEGRITY_STATE_ROOT,"state","openclaw.sqlite"))warmStateBeforeAdmission(pathname,env,preReadState);'));
   s=once(s,'preReadState(pathname, env);','warmStateBeforeAdmission(pathname,env,preReadState);');
+  // Keep acquisition inside the real open. No preflight/unlock gap and no
+  // change to the timeout of ownership, schema work, or the published handle.
+  const firstOpen=(file,names)=>emit('state/'+file,names).replace(/^"use strict";\n/,'');
+  const workerFunctions=firstOpen('openclaw-state-worker',
+    ['workerStateFileIdentity','workerStatePath','openDeferredWorkerState']);
+  const writeAccess=firstOpen('openclaw-state-ownership',['acquireWorkerStateCoordinator']);
+  const nativeOwner=read('state/openclaw-state-ownership');
+  assert(nativeOwner.includes('acquireWorkerStateCoordinator(resolvedPath, options.workerAttempt)'));
+  assert(nativeOwner.includes('options.workerAttempt?.verify();'));
+  const workerEntry=firstOpen('openclaw-state-db',['prepareDeferredWorkerState']);
+  const canonicalOpen=read('state/openclaw-state-db');
+  assert(canonicalOpen.includes('databasePath: pathname, busyTimeoutMs, env, workerAttempt'));
+  assert(canonicalOpen.includes('failStateOpen({ pathname, error, unpublished, lockFailureReporting, workerAttempt })'));
+  assert(read('state/openclaw-state-db-open').includes('!unpublished && workerAttempt?.denied && workerAttempt.denied === error'));
+  s=change(s,'function acquireOpenClawStateWriteAccess(',fn=>{
+    const acquire='acquireOpenClawStateOwnershipCoordinator(resolvedPath, busyTimeoutMs)';
+    const sidecars='quarantineOrphanedSqliteSidecars(resolvedPath);';
+    return writeAccess+once(once(fn,acquire,
+      'options.workerAttempt ? acquireWorkerStateCoordinator(resolvedPath, options.workerAttempt) : '+acquire),
+      sidecars,'options.workerAttempt?.verify();\n\t\t'+sidecars);
+  });
+  s=change(s,'function openOpenClawStateDatabaseWithBusyTimeout(',fn=>{
+    let next=once(fn,'lockFailureReporting = "report")','lockFailureReporting = "report", workerAttempt)');
+    next=once(next,'busyTimeoutMs,\n\t\t\tenv\n\t\t}, "fresh state database open"',
+      'busyTimeoutMs,\n\t\t\tenv,\n\t\t\tworkerAttempt\n\t\t}, "fresh state database open"');
+    const report='if (lockFailureReporting === "report" || !isOpenClawStateWriteContentionError(error))';
+    return once(next,report,'if (!unpublished && workerAttempt?.denied && workerAttempt.denied === error) throw error;\n\t\t'+report);
+  });
+  s='import { setTimeout as sleepForStateOpening } from "node:timers/promises";\n'+
+    s+'\n'+workerFunctions+'\nexport '+workerEntry;
   code.set(state,cache+'import {warmStateBeforeAdmission} from "./restart-read-ahead.mjs";\n'+s);
   // The optional timing hint observes only a concrete model selection. Never
   // reuse the observation for the real admission, policy or routing decisions.
@@ -263,14 +294,18 @@ export function build(dist, source){
     'const releasePin = "'+pin.digest("hex")+'";'));
   const files=[...code].map(([name,bytes])=>({source:output+name,target:'openclaw/dist/'+name,
     before:inputs[name]??null,after:sha(bytes)}));
-  return {files,code,paths:[...paths].sort()};
+  const turn=buildFirstTurn({root,sdk,state});
+  return {files:[...files,...turn.files],code,extra:turn.extra,paths:[...paths].sort()};
 }
 if(process.argv[1] && fileURLToPath(import.meta.url)===resolve(process.argv[1])){
-  const [dist,source]=process.argv.slice(2);
-  assert(dist&&source,'usage: node lab/restart-reads/build.mjs dist-dir versa-checkout');
-  const {files,code}=build(dist,source);
-  mkdirSync(join(root,output),{recursive:true});
-  for(const f of files) writeFileSync(join(root,f.source),code.get(basename(f.target)));
+  const [dist,source,sdk]=process.argv.slice(2);
+  assert(dist&&source&&sdk,'usage: node lab/restart-reads/build.mjs dist-dir versa-checkout feishu-node-sdk-1.73.0-dir');
+  const {files,code,extra}=build(dist,source,sdk);
+  for(const f of files){
+    const file=join(root,f.source);
+    mkdirSync(join(file,'..'),{recursive:true});
+    writeFileSync(file,extra.get(f.source)??code.get(basename(f.target)));
+  }
   writeFileSync(join(root,'lab/restart-reads.plan.json'),JSON.stringify({baseRelease:'REPLACE_AT_STAGE',files},null,2)+'\n');
   console.log('Restart candidate files',files.length);
 }
