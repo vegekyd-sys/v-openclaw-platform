@@ -140,7 +140,8 @@ export function admissionBusyHookSource() { return `\tif (process.env.ISC_FORCE_
 // ------------------------------------------------------------------ candidate preparation
 /**
  * opts: harness (worker|vds|vcc), envMode (v|vlab), plugin ("on" | "off" = configured with
- * enabled:false | "absent"), pluginConfig, workerGuard, workspace (default true), extraEnv, maxWorkers.
+ * enabled:false | "absent"), pluginConfig, workerGuard, workspace (default true), extraEnv, maxWorkers,
+ * productionAsyncContext (opt in to the V Gateway's Node 22 async context implementation).
  */
 export async function prepareCandidate(opts = {}) {
   const harness = opts.harness ?? "worker";
@@ -370,7 +371,7 @@ export async function prepareCandidate(opts = {}) {
   addSecret(env.DEEPSEEK_API_KEY);
   for (const [k, v] of Object.entries(opts.extraEnv ?? {})) env[k] = String(v);
 
-  return new Candidate({ runtime, configPath, stateDir, data, dist, config, port, gatewayToken, feishu, webhook, env, ledgerDir, harness, envMode, pluginMode, model, notes, allowance, workspace, shortTmp, fake, platformMode });
+  return new Candidate({ runtime, configPath, stateDir, data, dist, config, port, gatewayToken, feishu, webhook, env, ledgerDir, harness, envMode, pluginMode, model, notes, allowance, workspace, shortTmp, fake, platformMode, productionAsyncContext: opts.productionAsyncContext === true });
 }
 
 // ------------------------------------------------------------------ the private Gateway
@@ -397,7 +398,11 @@ export class Candidate {
     this.starts += 1;
     const env = { ...this.env };
     for (const [k, v] of Object.entries(extraEnv)) { if (v === null || v === undefined) delete env[k]; else env[k] = String(v); }
-    const child = spawn(process.execPath, ["--max-old-space-size=4096", path.join(this.dist, "index.js"), "gateway", "--port", String(this.port)], { env, stdio: ["ignore", "pipe", "pipe"], detached: true });
+    // Scope this to Node 22's Gateway argv. NODE_OPTIONS also reaches tools
+    // running under the system Node, which may reject the flag entirely.
+    const flags = this.productionAsyncContext && process.versions.node.startsWith("22.")
+      ? ["--experimental-async-context-frame"] : [];
+    const child = spawn(process.execPath, [...flags, "--max-old-space-size=4096", path.join(this.dist, "index.js"), "gateway", "--port", String(this.port)], { env, stdio: ["ignore", "pipe", "pipe"], detached: true });
     const boot = this.starts;
     for (const s of [child.stdout, child.stderr]) {
       s.setEncoding("utf8");
@@ -551,13 +556,16 @@ export class Candidate {
       mentions.push({ key: "@_user_1", id: { open_id: bot }, name: "V - Lab", tenant_key: TENANT_KEY });
       content = `@_user_1 ${text}`;
     }
+    // A fixture can attach a quote to a specific post without serializing its metadata.
+    const parentId = this.fake?.quotedPosts?.get(post);
+    if (parentId !== undefined) assert(this.fake.messages.has(parentId), "unknown mock parent");
     const now = Date.now();
     const envelope = {
       schema: "2.0",
       header: { event_id: crypto.randomUUID().replaceAll("-", ""), token: this.webhook.token, create_time: String(now), event_type: "im.message.receive_v1", tenant_key: TENANT_KEY, app_id: this.feishu.appId },
       event: {
         sender: { sender_id: { open_id: sender }, sender_type: "user", tenant_key: TENANT_KEY },
-        message: { message_id: id, chat_id: chatId, chat_type: chatType, message_type: post ? "post" : "text", content: JSON.stringify(post ?? { text: content }), create_time: String(now), ...(mentions.length ? { mentions } : {}) },
+        message: { message_id: id, chat_id: chatId, chat_type: chatType, ...(parentId ? { parent_id: parentId } : {}), message_type: post ? "post" : "text", content: JSON.stringify(post ?? { text: content }), create_time: String(now), ...(mentions.length ? { mentions } : {}) },
       },
     };
     const iv = crypto.randomBytes(16);

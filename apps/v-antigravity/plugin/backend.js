@@ -11,7 +11,7 @@
 //   resume: --resume {sessionId}, session_id        session/resume {sessionId} (agy's conversation id)
 //   stream-json records, parsed by core's Claude     ACP session/update events translated to the same records
 //   parser (commentary, tools, reply)                (runtime.js createClaudeStreamTranslator)
-//   images: workspace paths                         --image paths -> @path mentions (agy reads them)
+//   images: workspace paths                         ACP image blocks when available, else @path mentions
 //   thinking level -> env                           thinking level -> account tier (gemini-4-neon-high)
 //   serialize per session; native compaction        same (agy manages its own context)
 import { createAntigravityExecutor } from './runtime.js';
@@ -40,7 +40,9 @@ export function buildAntigravityCliBackend(config = {}, deps = {}) {
       input: 'stdin',
       liveSession: 'agy-acp',
       modelArg: '--model',
-      imageArg: '--image',
+      // These are per-message inputs, never agy launch options. Let the
+      // host write @mentions without changing the process argv on every turn.
+      imageArg: '@',
       imagePathScope: 'workspace',
       sessionMode: 'existing',
       sessionIdFields: ['session_id'],
@@ -55,7 +57,7 @@ export function buildAntigravityCliBackend(config = {}, deps = {}) {
       systemPromptWhen: 'always',
       serialize: true,
     },
-    prepareExecution: () => ({ execute }),
+    prepareExecution: () => ({ execute, acceptsInlineImages: true }),
     // The thinking level reaches execute() through the argv (account tier).
     resolveExecutionArgs: (ctx) => [...ctx.baseArgs, '--effort', ctx.thinkingLevel ?? config.defaultEffort ?? 'high'],
   };

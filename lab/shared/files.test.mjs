@@ -116,3 +116,58 @@ test('Control UI static assets (css, precompressed br/gz) are targets only under
  for(const p of ['openclaw/dist/control-ui/assets/view-card-DbG-78_W.css','openclaw/dist/control-ui/assets/workboard-CkuJbUHE.js.br','openclaw/dist/control-ui/assets/workboard-CkuJbUHE.js.gz','openclaw/dist/control-ui/index.html'])target(root,p);
  for(const p of ['openclaw/dist/a.css','openclaw/dist/a.js.br','extensions/x/a.gz','openclaw/dist/control-ui/a.sh','openclaw/dist/control-ui/.env','production-worker/a.css'])assert.throws(()=>target(root,p),undefined,p);
 });
+
+function dualCodex(t,chunk='harness-DXVZ5II5.js') {
+ const dir=tmp(t),root=dir+'/runtime';
+ const suffix='/node_modules/@openclaw/codex/dist/'+chunk;
+ const rel='npm/projects/openclaw-codex-8902d781d4__openclaw-generation__g-b42d646e5561ece2'+suffix;
+ const worker=root+'/'+rel,gateway=dir+'/state/npm/projects/openclaw-codex-8902d781d4'+suffix;
+ for(const p of [worker,gateway,dir+'/before/0',dir+'/after/0']){
+   fs.mkdirSync(path.dirname(p),{recursive:true});
+   fs.writeFileSync(p,p.endsWith('/after/0')?'new':'old');
+ }
+ const f={target:rel,before:sha('old'),after:sha('new'),content:Buffer.from('new').toString('base64')};
+ return {root,dir,f,worker,gateway};
+}
+
+test('verified managed Codex payload updates both runtime and Gateway, preserves modes and rolls back',t=>{
+ for(const chunk of ['harness-DXVZ5II5.js','run-attempt-D1hJO4fX.js']){
+   const {root,dir,f,worker,gateway}=dualCodex(t,chunk);
+   fs.chmodSync(gateway,0o640);
+   const old=dir+'/snapshot';fs.linkSync(gateway,old);
+   validateFiles(root,[f]);assertVersion(root,[f],'before');
+   installFiles(root,[f],dir,'after');
+   for(const p of [worker,gateway])assert.equal(fs.readFileSync(p,'utf8'),'new');
+   assert.equal(fs.readFileSync(old,'utf8'),'old');
+   assert.equal(fs.statSync(gateway).mode&0o777,0o640);
+   installFiles(root,[f],dir,'before');
+   for(const p of [worker,gateway])assert.equal(fs.readFileSync(p,'utf8'),'old');
+ }
+});
+
+test('refuse Codex drift, missing copies, additions, links and deletion before cutover',t=>{
+ const {root,dir,f,gateway,worker}=dualCodex(t);
+ fs.writeFileSync(gateway,'drift');
+ assert.throws(()=>assertVersion(root,[f],'before'),/Runtime drift/);
+ fs.unlinkSync(gateway);
+ assert.throws(()=>assertVersion(root,[f],'before'));
+ assert.throws(()=>installFiles(root,[f],dir,'after'));
+ fs.symlinkSync(worker,gateway);
+ assert.throws(()=>assertVersion(root,[f],'before'),/Symlink/);
+ fs.unlinkSync(gateway);fs.writeFileSync(gateway,'old');
+ for(const key of ['before','after']){
+   assert.throws(()=>installFiles(root,[{...f,[key]:null}],dir,'before'),/must already exist/);
+ }
+ assert.equal(fs.readFileSync(worker,'utf8'),'old');
+ fs.renameSync(dir+'/state',dir+'/moved');
+ fs.symlinkSync(dir+'/moved',dir+'/state');
+ assert.throws(()=>assertVersion(root,[f],'before'),/Symlink/);
+});
+
+test('other npm files and manifest-supplied paths cannot write into state',t=>{
+ const {root,dir,f,gateway,worker}=dualCodex(t,'any.js');
+ installFiles(root,[{...f,mirror:gateway}],dir,'after');
+ assert.equal(fs.readFileSync(worker,'utf8'),'new');
+ assert.equal(fs.readFileSync(gateway,'utf8'),'old');
+ assert.throws(()=>validateFiles(root,[{...f,target:'state/npm/projects/foo.js'}]),/Not a runtime/);
+});

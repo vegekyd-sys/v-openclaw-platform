@@ -49,8 +49,25 @@ export function validateFiles(root, files) {
   }
   assert(bytes<=64*1024**2,'Release payload exceeds 64 MiB');
 }
+// The shared Gateway loads two managed Codex chunks from a different npm
+// installation than its Workers. Keep the mirror fixed in code: a manifest
+// cannot supply a second destination, create state files, or follow a link.
+const workerCodex='npm/projects/openclaw-codex-8902d781d4__openclaw-generation__g-b42d646e5561ece2/node_modules/@openclaw/codex/dist/';
+const gatewayCodex='npm/projects/openclaw-codex-8902d781d4/node_modules/@openclaw/codex/dist/';
+const codexMirrors=new Map(['run-attempt-D1hJO4fX.js','harness-DXVZ5II5.js'].map(file=>[workerCodex+file,gatewayCodex+file]));
+function codeTargets(root,f) {
+  const main=target(root,f.target);
+  const mirror=codexMirrors.get(f.target);
+  if(!mirror)return [main];
+  assert.equal(path.basename(root),'runtime','Expected shared runtime root');
+  assert(f.before && f.after,'Managed Codex chunks must already exist');
+  const copy=target(path.join(path.dirname(root),'state'),mirror);
+  for(const p of [main,copy])assert(fs.lstatSync(p).isFile(),'Expected a regular Codex chunk');
+  return [main,copy];
+}
 export function assertVersion(root, files, side) {
-  for(const f of files) assert.equal(hashFile(target(root,f.target)),f[side],`Runtime drift: ${f.target}`);
+  for(const f of files)for(const p of codeTargets(root,f))
+    assert.equal(hashFile(p),f[side],`Runtime drift: ${p}`);
 }
 // A release may add files in directories the runtime does not have yet (a new
 // plugin, extensions/v-session-relay/). They are created like their nearest
@@ -76,16 +93,17 @@ function removeEmptyParents(root, rel) {
 // Copy-on-write per file. Never modify a hardlinked baseline inode in place.
 export function installFiles(root, files, payloadDir, side) {
   for(const [i,f] of files.entries()) {
-    const dest=target(root,f.target);
-    if(f[side]===null) { if(fs.existsSync(dest)){fs.unlinkSync(dest);removeEmptyParents(root,f.target);} continue; }
-    const src=path.join(payloadDir,side,String(i)); assert.equal(hashFile(src),f[side]);
-    makeParents(dest);
-    let st=fs.statSync(path.dirname(dest)); if(fs.existsSync(dest))st=fs.statSync(dest);
-    const tmp=dest+'.vlab-'+process.pid+'.tmp';
-    fs.copyFileSync(src,tmp,fs.constants.COPYFILE_EXCL);
-    fs.chmodSync(tmp,st.isDirectory()?0o644:st.mode&0o777);
-    if(process.getuid?.()===0)fs.chownSync(tmp,st.uid,st.gid);
-    fs.renameSync(tmp,dest);
+    for (const dest of codeTargets(root,f)) {
+      if(f[side]===null) { if(fs.existsSync(dest)){fs.unlinkSync(dest);removeEmptyParents(root,f.target);} continue; }
+      const src=path.join(payloadDir,side,String(i)); assert.equal(hashFile(src),f[side]);
+      makeParents(dest);
+      let st=fs.statSync(path.dirname(dest)); if(fs.existsSync(dest))st=fs.statSync(dest);
+      const tmp=dest+'.vlab-'+process.pid+'.tmp';
+      fs.copyFileSync(src,tmp,fs.constants.COPYFILE_EXCL);
+      fs.chmodSync(tmp,st.isDirectory()?0o644:st.mode&0o777);
+      if(process.getuid?.()===0)fs.chownSync(tmp,st.uid,st.gid);
+      fs.renameSync(tmp,dest);
+    }
   }
   assertVersion(root,files,side);
 }

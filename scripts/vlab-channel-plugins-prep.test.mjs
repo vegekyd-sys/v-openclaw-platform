@@ -5,7 +5,32 @@ import os from 'node:os';
 import path from 'node:path';
 import { createHash } from 'node:crypto';
 import { spawnSync } from 'node:child_process';
-import { planMoves, rewriteLoadPaths, diffTrees, parseSums, assertLease, REMOTE, VLAB_RUNTIME } from './vlab-channel-plugins-prep.mjs';
+import { ANTIGRAVITY, main, nextSteps, assertNeonFiles, planMoves, rewriteLoadPaths, diffTrees, parseSums, assertLease, REMOTE, VLAB_RUNTIME } from './vlab-channel-plugins-prep.mjs';
+
+test('both Neon completion paths name the baseline required by the TTFT manifest', () => {
+  const manifest = JSON.parse(fs.readFileSync(new URL('../lab/gateway-ttft-0102.plan.json', import.meta.url), 'utf8'));
+  for (const args of [{}, { owner: 'review', apply: true }]) {
+    const next = nextSteps({ ...args, antigravity: true });
+    assert.ok(next.includes('baseline --id ' + manifest.baseRelease + ' --owner ' + (args.owner ?? '<o>')));
+  }
+  assert.match(nextSteps({}), /baseline --id channel-plugins-in-runtime-<yyyymmdd>/);
+});
+
+test('undo consults the configured VLab CLI and refuses an unrelated lease before SSH', (t) => {
+  const root = fs.mkdtempSync(path.join(os.tmpdir(), 'vlab-prep-cli-'));
+  t.after(() => fs.rmSync(root, { recursive: true, force: true }));
+  const cli = path.join(root, 'lab', 'vlab.mjs');
+  fs.mkdirSync(path.dirname(cli));
+  fs.writeFileSync(cli, `
+    import assert from 'node:assert/strict';
+    import { realpathSync } from 'node:fs';
+    assert.equal(process.cwd(), realpathSync(${JSON.stringify(root)}));
+    assert.equal(process.argv[2], 'status');
+    console.log(JSON.stringify({ lease: { owner: 'other' } }));
+  `);
+  assert.throws(() => main(['--vlab-tool', cli, '--undo', 'test-only', '--owner', 'me']),
+    /Integration lease belongs to another task/);
+});
 
 const hash = (b) => createHash('sha256').update(b).digest('hex');
 const SRC = '/srv/vlab-production-mirror/labs/instances/db91-parity/capability-alignment-20260911/plugin-sources/home/openclaw/.openclaw';
@@ -120,7 +145,7 @@ case "$1" in stop) echo inactive > ${state};; start) echo active > ${state};; sh
     configs: [{ file: cfgFile, before: hash(fs.readFileSync(cfgFile)), after: hash(after) }],
   };
   fs.writeFileSync(path.join(dir, 'plan.json'), JSON.stringify(plan));
-  const remote = (mode) => spawnSync(process.execPath, ['-', mode, dir], {
+  const remote = (mode, owner = '') => spawnSync(process.execPath, ['-', mode, dir, owner], {
     input: REMOTE, encoding: 'utf8', timeout: 15000, env: { ...process.env, PATH: `${bin}:${process.env.PATH}` },
   });
   const snapshot = () => {
@@ -175,10 +200,151 @@ test('remote check refuses moved targets and changed bytes; undo refuses to over
   assert.equal(fs.readFileSync(f.cfgFile, 'utf8'), '{"someone":"else"}\n');
 });
 
+test('undo resumes when a config was already restored and skips that file', (t) => {
+  const f = hostFixture(t);
+  const original = f.snapshot();
+  const applied = f.remote('apply');
+  assert.equal(applied.status, 0, applied.stderr);
+  fs.writeFileSync(f.cfgFile, original.config);
+  const inode = fs.statSync(f.cfgFile).ino;
+  const undo = f.remote('undo');
+  assert.equal(undo.status, 0, undo.stderr);
+  assert.equal(fs.statSync(f.cfgFile).ino, inode);
+  assert.deepEqual(f.snapshot(), original);
+  assert.equal(fs.readFileSync(f.state, 'utf8').trim(), 'active');
+});
+
+test('undo verifies the config backup before interrupting a healthy service', (t) => {
+  const f = hostFixture(t);
+  assert.equal(f.remote('apply').status, 0);
+  const before = f.snapshot();
+  const calls = fs.readFileSync(f.log, 'utf8');
+  fs.writeFileSync(path.join(f.dir, 'config-0.json'), 'corrupt backup');
+  assert.match(f.remote('undo').stderr, /backup does not match/);
+  assert.equal(fs.readFileSync(f.log, 'utf8'), calls);
+  assert.deepEqual(f.snapshot(), before);
+});
+
+test('undo starts the Gateway if the post-stop state query failed before any move', (t) => {
+  const f = hostFixture(t);
+  const control = path.join(f.root, 'bin/systemctl');
+  fs.writeFileSync(control, fs.readFileSync(control, 'utf8').replace('show) cat', 'show) exit 7;; query) cat'));
+  const before = f.snapshot();
+  assert.notEqual(f.remote('apply').status, 0);
+  assert.equal(fs.readFileSync(f.state, 'utf8').trim(), 'inactive');
+  const undo = f.remote('undo');
+  assert.equal(undo.status, 0, undo.stderr);
+  assert.equal(fs.readFileSync(f.state, 'utf8').trim(), 'active');
+  assert.deepEqual(f.snapshot(), before);
+  assert.equal(fs.readFileSync(f.log, 'utf8').match(/^stop /gm).length, 1);
+});
+
 test('undo of a backup that never applied anything does not restart the Gateway', (t) => {
   const f = hostFixture(t);
   const u = f.remote('undo');
   assert.equal(u.status, 0, u.stderr);
   assert.match(u.stdout, /nothing to undo/);
   assert(!fs.existsSync(f.log));
+});
+
+test('Neon prep is explicit, moves only the approved plugin and requires an unambiguous path', () => {
+  const old = SRC + '/extensions/v-antigravity';
+  const current = VLAB_RUNTIME + '/extensions/v-antigravity';
+  const paths = [...LOAD, old];
+  const v = { ...V_DIRS, antigravity: '/home/openclaw/.openclaw/extensions/v-antigravity' };
+  const select = (p) => planMoves(p, v, VLAB_RUNTIME, [ANTIGRAVITY]);
+  assert.deepEqual(planMoves(paths, v), planMoves(LOAD, V_DIRS));
+  const [m] = select(paths);
+  assert.deepEqual([m.id, m.fromUnit, m.toUnit, m.fromPlugin, m.plugin], ['antigravity', old, current, old, current]);
+  assert.equal(select([current])[0].done, true);
+  assert.throws(() => select([...paths, current]), /exactly one/);
+  assert.throws(() => select(['/tmp/extensions/v-antigravity']), /unexpected source/);
+  assert.throws(() => select(LOAD), /exactly one/);
+});
+
+const neonFiles = ['index.js', 'backend.js', 'runtime.js', 'mcp-proxy.js', 'openclaw.plugin.json', 'package.json'];
+test('matching subsets and substituted names cannot establish Neon parity', () => {
+  assertNeonFiles(new Set(neonFiles));
+  assert.throws(() => assertNeonFiles(new Set(['backend.js'])), /six-file Neon/);
+  assert.throws(() => assertNeonFiles(new Set(neonFiles.map(f => f === 'runtime.js' ? 'extra.js' : f))), /six-file Neon/);
+});
+
+test('Neon migration verifies its lease, complete directory and each byte before stopping', (t) => {
+  const f = hostFixture(t);
+  const file = path.join(f.dir, 'plan.json');
+  const owner = 'neon-task';
+  const lease = path.join(f.root, 'integration.json');
+  const fromUnit = path.join(f.root, 'legacy/extensions/v-antigravity');
+  const toUnit = path.join(f.root, 'runtime/extensions/v-antigravity');
+  fs.mkdirSync(fromUnit, { recursive: true });
+  fs.mkdirSync(path.dirname(toUnit), { recursive: true });
+  const plugin = path.join(fromUnit, 'backend.js');
+  const checks = neonFiles.map(name => ({ file: path.join(fromUnit, name), hash: hash('old') }));
+  for (const c of checks) fs.writeFileSync(c.file, 'old');
+  const configs = ['gateway', 'worker'].map((id, i) => {
+    const cfg = path.join(f.root, id + '.json');
+    fs.writeFileSync(cfg, fromUnit);
+    fs.writeFileSync(path.join(f.dir, 'files', 'config-' + i), toUnit);
+    return { file: cfg, before: hash(fromUnit), after: hash(toUnit) };
+  });
+  const plan = { ...JSON.parse(fs.readFileSync(file)), moves: [{ id: 'antigravity', fromUnit, toUnit }],
+    files: [], configs, checks, leaseOwner: owner };
+  fs.writeFileSync(file, JSON.stringify(plan));
+  fs.writeFileSync(lease, JSON.stringify({ owner: 'other' }));
+  assert.match(f.remote('apply').stderr, /integration lease changed/);
+  fs.writeFileSync(lease, JSON.stringify({ owner }));
+  fs.writeFileSync(plugin, 'drift');
+  assert.match(f.remote('apply').stderr, /Neon bytes changed/);
+  fs.writeFileSync(plugin, 'old');
+  fs.symlinkSync(plugin, plugin + '.link');
+  assert.match(f.remote('apply').stderr, /unexpected Neon tree/);
+  fs.unlinkSync(plugin + '.link');
+  assert(!fs.existsSync(f.log));
+  const apply = f.remote('apply');
+  assert.equal(apply.status, 0, apply.stderr);
+  assert.equal(fs.readFileSync(path.join(toUnit, 'backend.js'), 'utf8'), 'old');
+  const calls = fs.readFileSync(f.log, 'utf8');
+  fs.writeFileSync(lease, JSON.stringify({ owner: 'next-task' }));
+  for (const attempt of [owner, '']) {
+    assert.match(f.remote('undo', attempt).stderr, /integration lease changed/);
+    assert.equal(fs.readFileSync(f.log, 'utf8'), calls, 'no systemctl call after handoff');
+    assert.equal(fs.readFileSync(path.join(toUnit, 'backend.js'), 'utf8'), 'old');
+  }
+  const live = path.join(toUnit, 'runtime.js');
+  fs.writeFileSync(live, 'new release');
+  assert.match(f.remote('undo', 'next-task').stderr, /Neon bytes changed/);
+  fs.writeFileSync(live, 'old');
+  fs.symlinkSync(live, live + '.link');
+  assert.match(f.remote('undo', 'next-task').stderr, /unexpected Neon tree/);
+  fs.unlinkSync(live + '.link');
+  assert.equal(fs.readFileSync(f.log, 'utf8'), calls, 'no stop with a stale backup');
+  // A previous undo restored Worker and removed its journal entry. A later
+  // change points it back at the managed tree before undo is resumed.
+  const journal = path.join(f.dir, 'undo.json');
+  const interrupted = JSON.parse(fs.readFileSync(journal));
+  assert.equal(interrupted.steps.pop().kind, 'started');
+  assert.equal(interrupted.steps.pop().file, configs[1].file);
+  fs.writeFileSync(journal, JSON.stringify(interrupted));
+  assert.match(f.remote('undo', 'next-task').stderr, /unrecorded config changed/);
+  assert.equal(fs.readFileSync(f.log, 'utf8'), calls);
+  assert.equal(fs.readFileSync(configs[0].file, 'utf8'), toUnit);
+  fs.writeFileSync(configs[1].file, fromUnit);
+  const control = path.join(f.root, 'bin/systemctl');
+  const normal = fs.readFileSync(control, 'utf8');
+  fs.writeFileSync(control, normal.replace('start) echo active', 'start) exit 8;; unused) echo active'));
+  assert.notEqual(f.remote('undo', 'next-task').status, 0);
+  assert.deepEqual(JSON.parse(fs.readFileSync(journal)).steps, [{ kind: 'stopped' }]);
+  fs.writeFileSync(control, normal);
+  const atRestart = fs.readFileSync(f.log, 'utf8');
+  fs.writeFileSync(configs[1].file, toUnit);
+  assert.match(f.remote('undo', 'next-task').stderr, /changed since the plan/);
+  fs.writeFileSync(configs[1].file, fromUnit);
+  fs.writeFileSync(plugin, 'drift');
+  assert.match(f.remote('undo', 'next-task').stderr, /Neon bytes changed/);
+  assert.equal(fs.readFileSync(f.log, 'utf8'), atRestart);
+  fs.writeFileSync(plugin, 'old');
+  const undo = f.remote('undo', 'next-task');
+  assert.equal(undo.status, 0, undo.stderr);
+  assert.equal(fs.readFileSync(plugin, 'utf8'), 'old');
+  for (const c of configs) assert.equal(fs.readFileSync(c.file, 'utf8'), fromUnit);
 });
