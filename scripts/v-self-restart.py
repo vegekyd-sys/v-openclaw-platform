@@ -202,11 +202,11 @@ def unit_active():
 ANSI_RE = re.compile(r"\x1b\[[0-9;]*m")
 
 
-def journal_since_invocation(invocation):
+def journal_since_invocation(invocation, *, timeout=60):
     if not invocation:
         return ""
     out = sh(["journalctl", "_SYSTEMD_INVOCATION_ID=" + invocation, "-o", "cat", "--no-pager"],
-             timeout=60).stdout
+             timeout=timeout).stdout
     # The Gateway colours its log when it thinks it has a terminal; on VLab the
     # journal held "[gateway]\x1b[39m \x1b[36mready", which a plain match misses.
     return ANSI_RE.sub("", out)
@@ -1044,6 +1044,10 @@ def after_start(rec):
     rec["warnings"] = warnings(rec)
 
 
+def gateway_ready_text(rec):
+    return "Gateway 已就绪，用户可见回复尚未验证" + ("；有 %d 项告警" % len(rec["warnings"]) if rec["warnings"] else "")
+
+
 def warnings(rec):
     out = []
     if rec.get("failedStopObserved"):
@@ -1060,10 +1064,16 @@ def warnings(rec):
             out.append("stream cron 没有恢复：%s（%s）" % (j.get("name") or j["id"], j.get("status")))
         for i in st.get("missing") or []:
             out.append("重启前在跑的 stream cron %s 现在不在或已停用" % i)
-    wp = rec.get("workerPool")
+    wp = rec.get("workerObserved") or rec.get("workerPool")
+    end = rec.get("workerObservationEnd")
+    if end and not rec.get("workerObserved"):
+        out.append("备用 Worker 后续状态未核实（%s）" % end)
     if wp and not wp.get("ok") and wp.get("phase") != "warming":
         label = "备用 Worker 降级" if wp.get("background") else "worker 池未就绪"
         out.append("%s：%s" % (label, wp.get("error") or "%s/%s" % (wp.get("ready"), wp.get("minWorkers"))))
+    warm = rec.get("workerPrewarm")
+    if wp and wp.get("background") and wp.get("ok") and warm and warm["verified"] < warm["active"]:
+        out.append("备用 Worker 预热未全部核实（%d/%d）" % (warm["verified"], warm["active"]))
     pc = rec.get("postChecks") or {}
     bad = ["%s %d 次" % (POST_CHECK_LABELS[k], pc[k]) for k in POST_CHECK_PATTERNS if pc.get(k)]
     if bad:
@@ -1159,12 +1169,16 @@ def summary(rec):
     if st:
         lines.append("stream cron：%s" % ("%d/%d 已恢复 running" % (st["running"], st["enabled"]) if st.get("ok")
                                          else "⚠️ 未全部恢复" if not st.get("error") else "⚠️ 状态查不到"))
-    wp = rec.get("workerPool")
+    wp = rec.get("workerObserved") or rec.get("workerPool")
     if wp and not wp.get("skipped"):
         counts = "%s/%s" % (wp.get("ready", "?"), wp.get("minWorkers", "?"))
         if wp.get("background"):
             phase = {"warming": "后台启动中", "retrying": "等待重试", "ready": "已就绪",
                      "degraded": "降级运行", "closed": "已关闭"}.get(wp.get("phase"), "状态未知")
+            if rec.get("workerObservationEnd") and not rec.get("workerObserved"):
+                phase = "后续状态未核实，初次观察"
+            elif wp.get("phase") == "ready" and not wp.get("ok"):
+                phase = "容量不足"
             lines.append("备用 Worker %s，%s 就绪" % (phase, counts))
         else:
             lines.append("worker 池：%s 就绪" % counts)
@@ -1384,7 +1398,7 @@ class RestartReader:
 
 
 def plan_reader(rec):
-    requested = rec.get("prepareReads", "auto")
+    requested = rec.get("prepareReads", "off")
     if requested == "off":
         return None
     if rec.get("sets") or rec.get("whileStopped") or (rec.get("idleGate") or {}).get("result") != "idle":
@@ -1435,11 +1449,11 @@ def prepare_cutover(rec, tracker):
     try:
         reader = plan_reader(rec)
         if reader is None:
-            if rec.get("prepareReads", "auto") not in ("off", "auto"):
+            if rec.get("prepareReads", "off") not in ("off", "auto"):
                 raise PreparationAbort("read preparation unavailable")
             return None
         rec["phase"] = "preparing-reads"
-        step(rec, "read-preparation-started", mode=rec.get("prepareReads", "auto"))
+        step(rec, "read-preparation-started", mode=rec.get("prepareReads", "off"))
         counts = reader.prepare()
         prep = {"ms": round(1000 * (time.monotonic() - started)), **counts}
         rec["readPreparation"] = prep
@@ -1524,47 +1538,78 @@ def give_worker_reads_head_start(rec, reader, cutover):
     rec["workerReadOffers"] = offers
 
 
+def observe_background(rec, reader, cutover):
+    """Resolve capacity separately from prewarm. Never attach another generation's data."""
+    expected = rec.get("readyInvocation")
+    if not expected:
+        return "invocation-unavailable"
+    end = min(reader.armed_at + 90, time.monotonic() + 30)
+    while time.monotonic() < end:
+        if reader.proc.poll() is not None:
+            return "reader-exited"
+        time.sleep(min(2, max(0, end - time.monotonic())))
+        left = end - time.monotonic()
+        if left < 1:
+            break
+        if unit_prop("InvocationID") != expected:
+            return "invocation-changed"
+        if reader.proc.poll() is not None:
+            return "reader-exited"
+        query = gateway_query(timeout=min(5, left))
+        observed = worker_state(query)
+        if unit_prop("InvocationID") != expected:
+            return "invocation-changed"
+        if observed.get("phase") == "warming":
+            continue
+        if observed.get("ready") is None or not (observed.get("ok") or observed.get("background")):
+            return "query-unavailable"
+        stamp_ms = round(1000 * (time.monotonic() - cutover))
+        live = (query.get("workers") or {}).get("workers") or []
+        remaining = end - time.monotonic()
+        if remaining <= 0:
+            break
+        text = journal_since_invocation(expected, timeout=min(5, remaining)) if any(w.get("pid") for w in live) else ""
+        counts = prewarm_counts(query, text)
+        if unit_prop("InvocationID") != expected:
+            return "invocation-changed"
+        if time.monotonic() >= end:
+            break
+        rec["workerCheckedAfterStopMs"] = stamp_ms
+        rec["workerObserved"] = observed
+        if counts is not None:
+            rec["workerPrewarm"] = counts
+        if observed["ok"]:
+            rec["workerObservedAfterStopMs"] = stamp_ms
+            return "capacity-observed"
+        phase = observed.get("phase")
+        return phase if phase in ("retrying", "degraded", "closed") else "insufficient-capacity"
+    return "timeout"
+
+
 def finish_reader(rec, reader, cutover):
-    """Keep the witness alive for background Workers without delaying the normal receipt."""
+    """Follow the initial receipt with one bounded local status update, never a second wake."""
     if reader is None:
         return
     try:
         pool = rec.get("workerPool") or {}
         if rec.get("outcome") != "ok" or pool.get("ok") or pool.get("phase") != "warming":
             return
-        expected = rec.get("readyInvocation")
-        if not expected:
-            return
-        end = min(reader.armed_at + 90, time.monotonic() + 30)
-        while time.monotonic() < end and reader.proc.poll() is None:
-            time.sleep(min(2, max(0, end - time.monotonic())))
-            left = end - time.monotonic()
-            if left < 1 or unit_prop("InvocationID") != expected or reader.proc.poll() is not None:
-                return
-            query = gateway_query(timeout=min(5, left))
-            observed = worker_state(query)
-            if unit_prop("InvocationID") != expected:
-                return
-            if observed.get("ok") and observed.get("ready") is not None:
-                stamp_ms = round(1000 * (time.monotonic() - cutover))
-                live = (query.get("workers") or {}).get("workers") or []
-                text = journal_since_invocation(expected) if any(w.get("pid") for w in live) else ""
-                counts = prewarm_counts(query, text)
-                if unit_prop("InvocationID") != expected:
-                    return
-                rec["workerObservedAfterStopMs"] = stamp_ms
-                rec["workerObserved"] = observed
-                if counts is not None:
-                    rec["workerPrewarm"] = counts
-                save(rec)
-                return
-            if observed.get("phase") != "warming":
-                return
+        # workerPool is the initial snapshot. Match subsequent proof to the new sample only.
+        if "workerPrewarm" in rec:
+            rec["workerPrewarmAtReady"] = rec.pop("workerPrewarm")
+        try:
+            reason = observe_background(rec, reader, cutover)
+        except Exception:
+            reason = "observation-error"
+        rec["workerObservationEnd"] = reason
+        rec["workerObservationEndedAfterStopMs"] = round(1000 * (time.monotonic() - cutover))
+        rec["warnings"] = warnings(rec)
+        rec["outcomeText"] = gateway_ready_text(rec)
+        save(rec)
     except Exception:
-        return
+        log("Worker follow-up status could not be saved")
     finally:
         reader.close()
-
 
 
 # --------------------------------------------------------------- the run itself
@@ -1630,7 +1675,8 @@ def execute(run_id):
                 rec["workerPool"].get("ready") is not None):
             rec["workerObservedAfterStopMs"] = round(1000 * (time.monotonic() - cutover))
         rec["outcome"] = "ok"
-        rec["outcomeText"] = "成功，Gateway 已就绪" + ("；有 %d 项告警" % len(rec["warnings"]) if rec["warnings"] else "")
+        rec["visibleReply"] = "not-verified"
+        rec["outcomeText"] = gateway_ready_text(rec)
     except PreparationAbort as e:
         rec["error"] = str(e)[:120]
         rec["outcome"] = "preparation-aborted"
@@ -1831,11 +1877,11 @@ def main(argv=None):
     ap.add_argument("--sequence-worker-turn", action="store_true",
                     help="only with required/checkpoint and two ready background workers; give both "
                          "readers up to six seconds before an eligible first direct Worker turn")
-    ap.add_argument("--prepare-reads", choices=("auto", "off", "required", "checkpoint", "scans", "shadow"), default="auto",
+    ap.add_argument("--prepare-reads", choices=("auto", "off", "required", "checkpoint", "scans", "shadow"), default="off",
                     help="auto prepares an idle, same-release --if-busy abort restart only with an empty WAL; "
                          "checkpoint explicitly permits a physical WAL checkpoint up to 64 MiB; "
                          "required/checkpoint/scans/shadow abort before stopping if unavailable; "
-                         "off runs the native path")
+                         "off (default) runs the native path")
     ap.add_argument("--while-stopped", metavar="CMD",
                     help="shell command run as root while the Gateway is stopped; both configs are "
                          "backed up first and restored if it fails, a config stops validating, or "
