@@ -44,7 +44,7 @@
   },
   "platform": {
     "lab/restart-reads.plan.json": "9bb45f0526a9a0f8c1edb1698f790a5e4bb54618af3877daed68d0a88dc24455",
-    "lab/restart-reads/build.mjs": "72ff56dbff02d080325ac4f32237b43aab679fa1a717ce6571972ea0c2e2e793",
+    "lab/restart-reads/build.mjs": "c01e231bda53d9976992ab8fac570d1d326d8157b2626929721a86dd16371222",
     "lab/restart-reads/inputs.json": "459217b09f2904639de691e092cf98f9e9b9bc936e8f53da441a9af3bdccc760",
     "lab/restart-reads/prewarm.mjs": "9c56ac89a52d97e262c55c90637353d9b31fd1dd5036b5dea3cdbe453cf90d5c",
     "scripts/v-self-restart-gateway.mjs": "f53f0c6ced88ad2d3437ad9dadf7b7ee84128e6c8d92d0e0a581ea4995829d7f",

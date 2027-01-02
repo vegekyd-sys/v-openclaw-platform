@@ -28,12 +28,20 @@
 
 ## 本地复核
 
-``provenance.json`` 单列本地源码提交、对应源码文件与控制器、生成器和计划的摘要。检出相应源码分支，使用其锁定依赖与 TypeScript 6.0.3。``RESTART_READ_TEST_DIST`` 指向旧版原始 dist 目录，``RESTART_READ_TEST_SOURCE`` 指向源码检出目录。直接运行下列命令只检查本地文件和合成数据库。两个环境变量都给定时才覆盖全部构建和漂移测试。
+``provenance.json`` 单列本地源码提交、对应源码文件与控制器、生成器和计划的摘要。检出相应源码分支，使用其锁定依赖与 TypeScript 6.0.3。``RESTART_READ_TEST_DIST`` 指向旧版原始 dist 目录，``RESTART_READ_TEST_SOURCE`` 指向源码检出目录。公开离线检查直接验证候选、删除逻辑摘要和输入漂移拒绝。发行版内未变更的 8 个模块只在隔离临时目录用合成文件模拟，以测试版本核对。正式候选还要给定两个环境变量，按真实输入逐文件重建、比对原始删除逻辑、复核运行包内置版本摘要。任一参数缺失或为空都不接受为发行复核。
 
 ```sh
 node --test lab/restart-reads.test.mjs platform/platform.test.mjs tests/v-self-restart-gateway.test.mjs
 python3 -B tests/v-self-restart.test.py
 node scripts/check-source-map.mjs
+```
+
+另在有原始发行包及维护线源码的隔离目录执行完整复核。
+
+```sh
+RESTART_READ_TEST_DIST="${RESTART_READ_TEST_DIST:?missing original dist}" \
+RESTART_READ_TEST_SOURCE="${RESTART_READ_TEST_SOURCE:?missing source checkout}" \
+node --test lab/restart-reads.test.mjs
 ```
 
 变更候选时，运行 ``node lab/restart-reads/build.mjs "$RESTART_READ_TEST_DIST" "$RESTART_READ_TEST_SOURCE"`` 重新生成 28 个文件和 [计划](../restart-reads.plan.json)，再人工核对并更新候选来源摘要。构建器检查 25 个原版模块、唯一替换位置和实际生成文件。只从已复核的源码生成本次改动，保留 V 发行包现有的模块名和接口。新版本有任一输入不匹配都停止。未打包的 TypeScript 源码不自授权限。``release/source-map.json`` 对应实际捕获版本，候选记录不能直接当作线上记录。

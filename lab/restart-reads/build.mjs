@@ -28,8 +28,6 @@ const hooks='import {withRestartRead,compareRestartRead} from "./restart-read-cl
 const cache='import {withStartupReadCache} from "./sqlite-startup-read.mjs";\n';
 const output='lab/release-files/restart-reads/';
 export function build(dist, source){
-  const ts=createRequire(join(resolve(source),'package.json'))('typescript');
-  assert.equal(ts.version,'6.0.3');
   const code=new Map(), paths=new Set();
   const get=name=>{
     const file=join(resolve(dist),name);
@@ -37,7 +35,10 @@ export function build(dist, source){
     assert.equal(sha(s),inputs[name],'release drift: '+name);
     return s;
   };
+  // Reject a stale base before loading any code from a separate checkout.
   for(const name of Object.keys(inputs))get(name);
+  const ts=createRequire(join(resolve(source),'package.json'))('typescript');
+  assert.equal(ts.version,'6.0.3');
   const read=file=>{
     paths.add(file);
     return readFileSync(join(source,'src',file+'.ts'),'utf8');

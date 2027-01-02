@@ -1,5 +1,6 @@
 // Offline. No target host, gateway credentials, saved sessions or service control.
 import test from 'node:test';
+import { createHash } from 'node:crypto';
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import os from 'node:os';
@@ -18,6 +19,9 @@ const plan = JSON.parse(fs.readFileSync(path.join(root, 'lab/restart-reads.plan.
 const destination = 'lab/release-files/restart-reads/';
 const base = process.env.RESTART_READ_TEST_DIST;
 const source = process.env.RESTART_READ_TEST_SOURCE;
+if (base !== undefined || source !== undefined) {
+  assert(base && source, 'exact release verification requires both RESTART_READ_TEST_DIST and RESTART_READ_TEST_SOURCE');
+}
 const read = name => fs.readFileSync(path.join(root, destination, name), 'utf8');
 function privateRoot(t) {
   const tmp = fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), 'restart-reads-')));
@@ -270,27 +274,54 @@ test('recovery port adds mandatory persistence at exactly five selected writes',
   }
 });
 
-test('isolated build is byte-for-byte reproducible and rejects release drift', {
-  skip: !(base && source) && 'set RESTART_READ_TEST_DIST and RESTART_READ_TEST_SOURCE for the exact release',
-}, t => {
-  const result = build(base, source);
-  assert.deepEqual(result.files, plan.files);
-  for (const file of result.paths) assert(proof.owners["src/"+file+".ts"]);
-  for (const [name, code] of result.code) assert.equal(code, read(name));
+test('incompatible release bytes are rejected before loading a source checkout', t => {
   const tmp = privateRoot(t);
   const first = Object.keys(inputs)[0];
   fs.writeFileSync(path.join(tmp, first), 'incompatible release');
-  assert.throws(() => build(tmp, source), /release drift/);
+  assert.throws(() => build(tmp, tmp), err => err.message.startsWith('release drift: '+first));
 });
 
-test('live release rejects consistent drift even if it predates the preparation', {
-  skip: !base && 'requires pinned dist fixture',
-}, async t => {
+// The public offline suite never imports a private checkout. Release qualification
+// additionally requires the exact dist and source together, and fails on any drift.
+if (base && source) {
+  test('the pinned source reproduces every staged file byte for byte', () => {
+    const result = build(base, source);
+    assert.deepEqual(result.files, plan.files);
+    for (const file of result.paths) assert(proof.owners["src/"+file+".ts"]);
+    for (const [name, code] of result.code) assert.equal(code, read(name));
+  });
+}
+
+test('release verification rejects drift in the runtime and in its own module', async t => {
   const tmp=privateRoot(t);
   const file=name=>path.join(tmp,name);
   const contract='restart-read-contract.mjs';
-  for (const name of Object.keys(inputs))fs.copyFileSync(path.join(base,name),file(name));
   for (const {source} of plan.files)fs.copyFileSync(path.join(root,source),file(path.basename(source)));
+  const unchanged=Object.keys(inputs).filter(name=>!fs.existsSync(file(name)));
+  assert.equal(unchanged.length,8);
+  for (const name of unchanged) {
+    if (base) {
+      fs.copyFileSync(path.join(base,name),file(name));
+      assert.equal(sha(fs.readFileSync(file(name))),inputs[name]);
+    } else {
+      fs.writeFileSync(file(name),'// offline fixture for '+name+'\n');
+    }
+  }
+  // The eight unchanged inputs are outside this package. Only the synthetic
+  // fixture gets a test pin. Never recompute the expected pin of a real release.
+  let contractText=read(contract);
+  if (!base) {
+    const marker=/const releasePin = "[a-f0-9]{64}";/;
+    assert.match(contractText,marker);
+    const normalized=contractText.replace(marker,'const releasePin = "unpackaged";');
+    fs.writeFileSync(file(contract),normalized);
+    const hash=createHash('sha256');
+    const names=fs.readdirSync(tmp).sort();
+    assert.equal(names.length,36);
+    for (const name of names) hash.update(name).update(fs.readFileSync(file(name)));
+    contractText=contractText.replace(marker,'const releasePin = "'+hash.digest('hex')+'";');
+    fs.writeFileSync(file(contract),contractText);
+  }
   const cfg=file('openclaw.json');
   fs.writeFileSync(cfg,'{}',{mode:0o600});
   const {readRelease:release}=await import(file(contract));
@@ -305,7 +336,7 @@ test('live release rejects consistent drift even if it predates the preparation'
     assert.throws(()=>release(tmp),/release bytes changed/);
     fs.writeFileSync(file(name),bytes);
   }
-  fs.writeFileSync(file(contract),read(contract).replace(/const releasePin = "[a-f0-9]{64}";/, 'const releasePin = "'+'e'.repeat(64)+'";'));
+  fs.writeFileSync(file(contract),contractText.replace(/const releasePin = "[a-f0-9]{64}";/, 'const releasePin = "'+'e'.repeat(64)+'";'));
   assert.throws(()=>release(tmp),/release pin mismatch/);
 });
 
@@ -396,16 +427,19 @@ test('mixed placement evidence never converts an unconfirmed probe into an absen
 });
 
 
-test('lifecycle skips irrelevant id reads but keeps ownership, age, and the original deletion planner', {
-  skip: !base && 'requires pinned dist fixture',
-}, () => {
+test('lifecycle skips irrelevant id reads but keeps ownership, age, and the original deletion planner', () => {
   const name='session-accessor.sqlite-lifecycle-state-CrB_K2kA.js';
-  const original=fs.readFileSync(path.join(base,name),'utf8');
   const candidate=read(name);
   const suffix='\tconst removedSessionIds =';
   const rest=s=>s.slice(s.indexOf(suffix,s.indexOf('function planSessionLifecycleArtifactCleanup(')));
-  assert(original.includes(suffix));
-  assert.equal(rest(candidate),rest(original));
+  // Literal digest of the unmodified deletion planner from the pinned input.
+  assert.equal(sha(rest(candidate)), '029e71ce0eeb2142ac8e4989b1a6e023b6ff7cb9a218730b6341bc881fe46308');
+  if (base) {
+    const original=fs.readFileSync(path.join(base,name),'utf8');
+    assert.equal(sha(original),inputs[name]);
+    assert(original.includes(suffix));
+    assert.equal(rest(candidate),rest(original));
+  }
   assert(candidate.includes('readLifecycleCandidateRows(database, params)'));
   assert(candidate.includes('OPENCLAW_LIFECYCLE_KEY_PREFILTER'));
   assert(candidate.includes('eb.fn("instr", ["session_key", eb.val(prefix)])'));
