@@ -1,4 +1,6 @@
 #!/usr/bin/env node
+// Use --antigravity to move only the byte-identical Neon extension. It
+// requires the exact old paths in both configs and never syncs differing code.
 // One-time: move shared VLab's DingTalk connector and WeCom plugin into its
 // runtime directory, so they become ordinary release components (stage, deploy,
 // rollback, parity, promote) like core, the Worker and the Feishu plugin.
@@ -80,13 +82,27 @@ export const CHANNEL_PLUGINS = [
   },
 ];
 
+const neonFiles = ['backend.js', 'index.js', 'mcp-proxy.js', 'openclaw.plugin.json', 'package.json', 'runtime.js'];
+export function assertNeonFiles(tree) {
+  assert.deepEqual([...tree.keys()].sort(), neonFiles, 'expected the complete six-file Neon plugin');
+}
+const neonSource = `${VLAB_INSTANCE}/capability-alignment-20260911/plugin-sources${V_HOME}/extensions/v-antigravity`;
+export const ANTIGRAVITY = {
+  id: 'antigravity',
+  vGlob: `${V_HOME}/extensions/v-antigravity`,
+  source: /^((.*)\/extensions\/v-antigravity)\/?$/,
+  pluginInUnit: '',
+  destUnit: () => `${VLAB_RUNTIME}/extensions/v-antigravity`,
+  expectedSource: neonSource,
+};
+
 const sha = (b) => createHash('sha256').update(b).digest('hex');
 const sq = (s) => `'${String(s).replaceAll("'", `'\\''`)}'`;
 const join2 = (a, b) => (b ? `${a}/${b}` : a);
 
 // Where each plugin is now on VLab, where it goes, and which load path changes.
-export function planMoves(loadPaths, vPluginDirs, runtime = VLAB_RUNTIME) {
-  return CHANNEL_PLUGINS.map((p) => {
+export function planMoves(loadPaths, vPluginDirs, runtime = VLAB_RUNTIME, plugins = CHANNEL_PLUGINS) {
+  return plugins.map((p) => {
     const vPlugin = vPluginDirs[p.id];
     assert(vPlugin, `${p.id}: V plugin directory unknown`);
     const destUnit = p.destUnit(vPlugin);
@@ -96,6 +112,7 @@ export function planMoves(loadPaths, vPluginDirs, runtime = VLAB_RUNTIME) {
     const from = hits[0].replace(/\/$/, '');
     if (from === destPlugin) return { id: p.id, done: true, vPlugin, plugin: destPlugin };
     assert(!from.startsWith(`${runtime}/`), `${p.id}: ${from} is inside runtime/ but not where V's name says (${destPlugin})`);
+    if (p.expectedSource) assert.equal(from, p.expectedSource, `${p.id}: unexpected source`);
     const unit = p.source.exec(from)[1];
     return { id: p.id, done: false, vPlugin, fromUnit: unit, toUnit: destUnit, fromPlugin: from, plugin: destPlugin };
   });
@@ -141,33 +158,75 @@ export function parseSums(out) {
 // rewrite, start; undo: reverse. Writes undo.json before every step it takes.
 export const REMOTE = String.raw`
 const fs=require('fs'),path=require('path'),crypto=require('crypto'),{execFileSync}=require('child_process');
-const [mode,dir]=process.argv.slice(2);
+const [mode,dir,undoOwner]=process.argv.slice(2);
 const plan=JSON.parse(fs.readFileSync(path.join(dir,'plan.json')));
 const hash=p=>{try{return crypto.createHash('sha256').update(fs.readFileSync(p)).digest('hex')}catch(e){if(e.code==='ENOENT')return null;throw e}};
 const run=(c,a,t=60000)=>execFileSync(c,a,{encoding:'utf8',timeout:t}).trim();
 const active=()=>run('systemctl',['show',plan.unit,'-p','ActiveState','--value']);
 const lock=plan.lock;
 const writeExact=(file,text,st)=>{const tmp=file+'.channel-prep-'+process.pid;fs.writeFileSync(tmp,text,{flag:'wx',mode:st.mode&0o777});fs.chownSync(tmp,st.uid,st.gid);fs.renameSync(tmp,file)};
-function precheck(){
+function assertRemoteOwner(owner){
+  const lease=JSON.parse(fs.readFileSync(path.join(path.dirname(lock),'integration.json')));
+  if(!owner||lease.owner!==owner)throw Error('integration lease changed');
+}
+const exists=p=>!!fs.lstatSync(p,{throwIfNoEntry:false});
+function checkNeonTree(from,to,at){
+  if(fs.realpathSync(at)!==at||[from,to].some(d=>fs.realpathSync(path.dirname(d))!==path.dirname(d)))throw Error('symlink at plugin path');
+  const entries=fs.readdirSync(at,{withFileTypes:true});
+  if(plan.checks.length!==6||entries.length!==plan.checks.length||
+     !entries.every(e=>e.isFile()&&plan.checks.some(c=>c.file===path.join(from,e.name))))throw Error('unexpected Neon tree');
+  for(const c of plan.checks)if(hash(path.join(at,path.basename(c.file)))!==c.hash)throw Error('Neon bytes changed since plan');
+}
+function checkUndoMove(s,steps){
+  if(exists(s.from)===exists(s.to))throw Error('ambiguous plugin paths: '+s.from);
+  if(!plan.leaseOwner)return;
+  checkNeonTree(s.from,s.to,exists(s.to)?s.to:s.from);
+  // Config entries disappear on successful restore. Before moving the tree,
+  // paths already restored (or never changed) must still be at their pre-image.
+  for(const c of plan.configs){
+    const pending=steps.some(step=>step.kind==='config'&&step.file===c.file);
+    if(!pending&&hash(c.file)!==c.before)throw Error('unrecorded config changed: '+c.file);
+  }
+}
+function precheck(owner=plan.leaseOwner){
+  if(plan.leaseOwner){
+    assertRemoteOwner(owner);
+    for(const m of plan.moves)checkNeonTree(m.fromUnit,m.toUnit,m.fromUnit);
+  }
   for(const m of plan.moves){
     if(!fs.statSync(m.fromUnit).isDirectory())throw Error('missing '+m.fromUnit);
-    if(fs.existsSync(m.toUnit))throw Error('already exists: '+m.toUnit);
+    if(exists(m.toUnit))throw Error('already exists: '+m.toUnit);
     if(fs.statSync(m.fromUnit).dev!==fs.statSync(plan.runtime).dev)throw Error('not on the runtime file system: '+m.fromUnit);
   }
   for(const f of plan.files)if(hash(f.preMove)!==f.before)throw Error(f.preMove+' changed since the plan: '+hash(f.preMove)+' != '+f.before);
-  for(const c of plan.configs)if(fs.existsSync(c.file)&&hash(c.file)!==c.before)throw Error(c.file+' changed since the plan');
+  for(const c of plan.configs)if(hash(c.file)!==c.before)throw Error(c.file+' changed since the plan');
 }
 if(mode==='check'){precheck();console.log('VLab matches the plan: '+plan.moves.length+' moves, '+plan.files.length+' file changes, '+plan.configs.length+' configs');process.exit(0)}
 fs.mkdirSync(lock,{mode:0o700});
-const undo=fs.existsSync(path.join(dir,'undo.json'))?JSON.parse(fs.readFileSync(path.join(dir,'undo.json'))):{steps:[]};
-const save=()=>fs.writeFileSync(path.join(dir,'undo.json'),JSON.stringify(undo,null,1));
 try{
+if(mode==='undo'&&plan.leaseOwner)assertRemoteOwner(undoOwner);
+const journal=path.join(dir,'undo.json');
+const undo=fs.existsSync(journal)?JSON.parse(fs.readFileSync(journal)):{steps:[]};
+const save=()=>{
+  const tmp=journal+'.'+process.pid;
+  fs.writeFileSync(tmp,JSON.stringify(undo,null,1),{flag:'wx',mode:0o600});fs.renameSync(tmp,journal);
+};
+function configNeedsRestore(s){
+  const c=plan.configs.find(c=>c.file===s.file);
+  if(!c||c.after!==s.after||hash(s.backup)!==c.before)throw Error('config backup does not match plan: '+s.file);
+  const now=hash(s.file);
+  if(now===c.before)return false;
+  if(now!==c.after)throw Error(s.file+' changed after the prep ('+now+'); refusing to overwrite it, restore '+s.backup+' by hand');
+  return true;
+}
   if(mode==='apply'){
-    if(undo.steps.length)throw Error('undo.json already has steps; this backup was used');
+    if(undo.steps.length||undo.undoneAt)throw Error('undo.json already has steps; this backup was used');
     precheck();
+    // Record the restart obligation before systemctl. Even the state query can fail.
+    undo.steps.push({kind:'stopped'});save();
     run('systemctl',['stop',plan.unit],300000);
     if(!['inactive','failed'].includes(active()))throw Error('shared Gateway did not stop: '+active());
-    undo.steps.push({kind:'stopped'});save();
+    if(plan.leaseOwner)precheck();
     for(const [i,c] of plan.configs.entries()){
       const st=fs.statSync(c.file),b=path.join(dir,'config-'+i+'.json');
       fs.copyFileSync(c.file,b);fs.chownSync(b,st.uid,st.gid);fs.chmodSync(b,st.mode&0o777);
@@ -178,7 +237,8 @@ try{
         const ref=fs.statSync(plan.runtime);fs.mkdirSync(parent,{recursive:true,mode:0o700});fs.chownSync(parent,ref.uid,ref.gid);
         undo.steps.push({kind:'mkdir',dir:parent});save();
       }
-      fs.renameSync(m.fromUnit,m.toUnit);undo.steps.push({kind:'move',from:m.fromUnit,to:m.toUnit});save();
+      undo.steps.push({kind:'move',from:m.fromUnit,to:m.toUnit});save();
+      fs.renameSync(m.fromUnit,m.toUnit);
     }
     for(const [i,f] of plan.files.entries()){
       if(f.before===null)fs.mkdirSync(path.dirname(f.dest),{recursive:true});
@@ -191,30 +251,47 @@ try{
       if(hash(f.dest)!==f.after)throw Error('installed bytes wrong: '+f.dest);
     }
     for(const [i,c] of plan.configs.entries()){
-      const st=fs.statSync(c.file);writeExact(c.file,fs.readFileSync(path.join(dir,'files','config-'+i),'utf8'),st);
+      const backup=path.join(dir,'config-'+i+'.json'),input=path.join(dir,'files','config-'+i);
+      if(hash(backup)!==c.before||hash(c.file)!==c.before||hash(input)!==c.after)throw Error('config changed before write: '+c.file);
+      undo.steps.push({kind:'config',file:c.file,backup,after:c.after});save();
+      writeExact(c.file,fs.readFileSync(input,'utf8'),fs.statSync(c.file));
       if(hash(c.file)!==c.after)throw Error('config bytes wrong: '+c.file);
-      undo.steps.push({kind:'config',file:c.file,backup:path.join(dir,'config-'+i+'.json'),after:c.after});save();
     }
     run('systemctl',['start',plan.unit]);undo.steps.push({kind:'started'});save();
     console.log('moved '+plan.moves.length+', installed '+plan.files.length+', rewrote '+plan.configs.length+' configs; Gateway started; undo: '+dir);
   }else if(mode==='undo'&&!undo.steps.length){
     console.log('nothing to undo: no step was taken from this backup');
   }else if(mode==='undo'){
-    run('systemctl',['stop',plan.unit],300000);
-    if(!['inactive','failed'].includes(active()))throw Error('shared Gateway did not stop: '+active());
+    for(const s of undo.steps){
+      if(s.kind==='config')configNeedsRestore(s);
+      if(s.kind==='move')checkUndoMove(s,undo.steps);
+    }
+    if(undo.steps.some(s=>s.kind!=='stopped')){
+      run('systemctl',['stop',plan.unit],300000);
+      if(!['inactive','failed'].includes(active()))throw Error('shared Gateway did not stop: '+active());
+    }
+    if(plan.leaseOwner)assertRemoteOwner(undoOwner);
     for(const s of [...undo.steps].reverse()){
       if(s.kind==='config'){
-        const now=hash(s.file);
-        if(now!==s.after)throw Error(s.file+' changed after the prep ('+now+'); refusing to overwrite it, restore '+s.backup+' by hand');
-        writeExact(s.file,fs.readFileSync(s.backup,'utf8'),fs.statSync(s.backup));
+        if(configNeedsRestore(s)){
+          writeExact(s.file,fs.readFileSync(s.backup,'utf8'),fs.statSync(s.backup));
+          if(configNeedsRestore(s))throw Error('config restore failed: '+s.file);
+        }
       }else if(s.kind==='file'){
         if(s.backup){const tmp=s.dest+'.channel-undo-'+process.pid;fs.copyFileSync(s.backup,tmp);fs.chownSync(tmp,s.uid,s.gid);fs.chmodSync(tmp,s.mode);fs.renameSync(tmp,s.dest)}
         else fs.rmSync(s.dest,{force:true});
-      }else if(s.kind==='move'){if(fs.existsSync(s.from))throw Error('both exist: '+s.from);fs.renameSync(s.to,s.from)}
+      }else if(s.kind==='move'){
+        checkUndoMove(s,undo.steps);
+        if(fs.existsSync(s.to))fs.renameSync(s.to,s.from);
+      }
       else if(s.kind==='mkdir'){try{fs.rmdirSync(s.dir)}catch(e){if(e.code!=='ENOENT'&&e.code!=='ENOTEMPTY')throw e}}
+      if(s.kind!=='stopped'){undo.steps.pop();save();}
     }
-    undo.steps=[];undo.undoneAt=new Date().toISOString();save();
+    // The last journal entry can outlive a failed start. Recheck the entire
+    // restored layout, including both configs, even on a restart-only retry.
+    if(plan.leaseOwner)precheck(undoOwner);
     run('systemctl',['start',plan.unit]);
+    undo.steps=[];undo.undoneAt=new Date().toISOString();save();
     console.log('restored; Gateway started');
   }else throw Error('mode?');
 }finally{fs.rmdirSync(lock)}
@@ -222,7 +299,6 @@ try{
 
 export function main(argv) {
   const args = parseArgs(argv);
-  const repo = resolve(dirname(fileURLToPath(import.meta.url)), '..');
   const V = args.vHost ?? 'v';
   const VLAB = args.vlabHost ?? 'vlab91';
   const VLAB_TOOL = args.vlabTool ?? '/Users/tianyicai/vlab-dev/lab/vlab.mjs';
@@ -230,7 +306,7 @@ export function main(argv) {
     { input, maxBuffer: 512 * 1024 * 1024 });
   const sshText = (host, script, input) => ssh(host, script, input).toString('utf8');
   const vlab = (...a) => JSON.parse(execFileSync('node', [VLAB_TOOL, ...a], { encoding: 'utf8', cwd: dirname(dirname(VLAB_TOOL)), maxBuffer: 64 * 1024 * 1024 }));
-  const remote = (mode, dir) => sshText(VLAB, `sudo ${VLAB_NODE} - ${mode} ${sq(dir)}`, REMOTE).trim();
+  const remote = (mode, dir) => sshText(VLAB, `sudo ${VLAB_NODE} - ${mode} ${sq(dir)} ${sq(args.owner ?? '')}`, REMOTE).trim();
   const hashTree = (host, root, gentle) => {
     const p = gentle ? 'nice -n 19 ionice -c3 ' : '';
     const script = `cd ${sq(root)} && ${p}find . -path ./node_modules -prune -o -type f -print0 | ${p}xargs -0 -r sha256sum`;
@@ -249,8 +325,10 @@ export function main(argv) {
   }
 
   // ---- 1. where things are --------------------------------------------------------
+  assert(args.antigravity === undefined || args.antigravity === true, '--antigravity takes no value');
+  const plugins = args.antigravity ? [ANTIGRAVITY] : CHANNEL_PLUGINS;
   const vPluginDirs = {};
-  for (const p of CHANNEL_PLUGINS) {
+  for (const p of plugins) {
     const dirs = sshText(V, `sudo sh -c ${sq(`ls -d ${p.vGlob}`)}`).split('\n').filter(Boolean);
     assert.equal(dirs.length, 1, `${p.id}: expected one directory on V for ${p.vGlob}, found ${dirs.length}`);
     vPluginDirs[p.id] = dirs[0];
@@ -259,14 +337,27 @@ export function main(argv) {
     const text = sshText(VLAB, `sudo cat ${sq(file)}`);
     return { file, text, json: JSON.parse(text) };
   });
-  const moves = planMoves(configs[0].json.plugins?.load?.paths ?? [], vPluginDirs);
+  const moves = planMoves(configs[0].json.plugins?.load?.paths ?? [], vPluginDirs, VLAB_RUNTIME, plugins);
+  if (args.antigravity) {
+    const workerMoves = planMoves(configs[1].json.plugins?.load?.paths ?? [], vPluginDirs, VLAB_RUNTIME, plugins);
+    assert.deepEqual(moves, workerMoves, 'Neon load paths differ between Gateway and Worker');
+  }
+  const checks = [];
 
   // ---- 2. are VLab's bytes V's bytes? -----------------------------------------------
   const files = [];
   const fetched = [];
   for (const m of moves) {
     const preMovePlugin = m.done ? m.plugin : m.fromPlugin;
-    const diff = diffTrees(hashTree(V, m.vPlugin, true), hashTree(VLAB, preMovePlugin, false));
+    const production = hashTree(V, m.vPlugin, true);
+    const lab = hashTree(VLAB, preMovePlugin, false);
+    const diff = diffTrees(production, lab);
+    if (args.antigravity) {
+      assertNeonFiles(production);
+      assertNeonFiles(lab);
+      assert.equal(diff.length, 0, 'Neon must be byte-identical to V before moving it');
+      for (const [rel, hash] of production) checks.push({ file: `${preMovePlugin}/${rel}`, hash });
+    }
     console.log(`${m.id}: V ${m.vPlugin}`);
     console.log(`  VLab ${m.done ? 'already at ' + m.plugin : m.fromPlugin + '\n    -> ' + m.plugin}`);
     console.log(`  ${diff.length ? diff.length + ' files differ from V:' : 'byte-identical to V (plugin dir, own node_modules excluded)'}`);
@@ -285,16 +376,25 @@ export function main(argv) {
     return { ...c, changed, after: JSON.stringify(config, null, 2) + '\n' };
   }).filter((c) => c.changed > 0);
   if (!todo.length && !files.length) {
-    console.log('\nNothing to do: both plugins already load from runtime/ with V\'s bytes.');
-    printNext(args.owner);
+    console.log('\nNothing to do: selected plugins already load from runtime/ with V\'s bytes.');
+    console.log(nextSteps(args));
     return;
   }
   for (const c of newConfigs) console.log(`config ${c.file}: ${c.changed} load path(s) repointed`);
 
+  if (args.antigravity && !args.apply) {
+    console.log('Neon plan only. Add --owner <o> --apply to move the extension.');
+    return;
+  }
+  if (args.apply) {
+    assert(typeof args.owner === 'string', '--owner is required with --apply');
+    assertLease(vlab('status'), args.owner, { aligned: true });
+  }
   const stamp = new Date().toISOString().replace(/[-:]/g, '').replace(/\..*/, '');
   const dir = `${VLAB_TMP}/channel-plugins-prep-${stamp}`;
   const plan = {
-    unit: VLAB_UNIT, runtime: VLAB_RUNTIME, lock: VLAB_LOCK,
+    unit: VLAB_UNIT, runtime: VLAB_RUNTIME, lock: VLAB_LOCK, checks,
+    ...(args.antigravity && { leaseOwner: args.owner }),
     moves: todo.map(({ id, fromUnit, toUnit }) => ({ id, fromUnit, toUnit })),
     files: files.map(({ id, preMove, dest, before, after }) => ({ id, preMove, dest, before, after })),
     configs: newConfigs.map((c) => ({ file: c.file, before: sha(c.text), after: sha(c.after) })),
@@ -334,7 +434,7 @@ export function main(argv) {
     process.exit(1);
   }
   console.log(`\nDone. Backup and undo: ${dir}`);
-  printNext(args.owner, repo);
+  console.log(nextSteps(args));
 }
 
 export function assertLease(status, owner, { aligned }) {
@@ -352,14 +452,15 @@ function waitHealthy(vlab) {
   return false;
 }
 
-function printNext(owner = '<o>', repo = '.') {
-  console.log(`
+export function nextSteps({ owner = '<o>', antigravity = false }) {
+  const id = antigravity ? 'neon-in-runtime-0102-v1' : 'channel-plugins-in-runtime-<yyyymmdd>';
+  return `
 Next (the runtime fingerprint and config hash changed, so stage refuses until re-based):
-  node lab/vlab.mjs baseline --id channel-plugins-in-runtime-<yyyymmdd> --owner ${owner} --sourceCommit <dev sha> --replaceCurrent true
-  node scripts/vlab-v-parity.mjs        # must print ALIGNED, with dingtalk and wecom among the pairs
+  node lab/vlab.mjs baseline --id ${id} --owner ${owner} --sourceCommit <dev sha> --replaceCurrent true
+  node scripts/vlab-v-parity.mjs        # must print ALIGNED, with the moved plugins among the pairs
   node lab/vlab.mjs align --owner ${owner}
   node lab/vlab.mjs lease --owner ${owner} --release true
-(baseline archives the whole runtime, ~1.4 GB, and needs 3 GB free on VLab.)`);
+(baseline archives the whole runtime, ~1.4 GB, and needs 3 GB free on VLab.)`;
 }
 
 function pack(plan, fetched, configTexts) {

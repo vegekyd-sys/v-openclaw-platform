@@ -28,6 +28,7 @@ test('V directories: core from ExecStart, Worker beside it, Feishu fixed, Codex 
     'node-tool-guard': '/home/openclaw/.openclaw/extensions/v-node-tool-guard',
     'v-map-cards': '/home/openclaw/.openclaw/v-map-cards',
     'v-map': '/home/openclaw/.openclaw/v-map',
+    antigravity: '/home/openclaw/.openclaw/extensions/v-antigravity',
     handoff: '/opt/v-desktop-handoff',
     'secret-entry': '/opt/v-secret-entry',
     'browser-fill': '/opt/v-browser-fill',
@@ -53,6 +54,7 @@ function legacyMapTarget(t, vCore, vFeishu, vNpm) {
 }
 
 test('promote mapping: existing targets map exactly as before; new channel plugins map to V\'s own directories', () => {
+  assert.equal(vPathForTarget('extensions/v-antigravity/runtime.js', vDirs), '/home/openclaw/.openclaw/extensions/v-antigravity/runtime.js');
   const vNpm = '/home/openclaw/.openclaw/npm/projects';
   for (const t of ['openclaw/dist/index.js', 'openclaw/dist/plugin-sdk/x.js', 'openclaw/package.json', 'production-worker/index.mjs',
     'production-worker/lib/a.mjs', `${FEISHU_T}/src/monitor.account-x.js`,
@@ -80,7 +82,7 @@ test('promote mapping: existing targets map exactly as before; new channel plugi
 
 test('captures: the three existing runs are unchanged, Codex, DingTalk, WeCom and the session relay are whole-directory captures', () => {
   const runs = captureRuns('rel', vDirs);
-  assert.deepEqual(runs.map((r) => r.suffix), ['', '.worker', '.feishu', '.codex', '.dingtalk', '.wecom', '.session-relay', '.meeting-bridge', '.node-tool-guard', '.v-map-cards', '.v-map']);
+  assert.deepEqual(runs.map((r) => r.suffix), ['', '.worker', '.feishu', '.codex', '.dingtalk', '.wecom', '.session-relay', '.meeting-bridge', '.node-tool-guard', '.v-map-cards', '.v-map', '.antigravity']);
   // Exactly the arguments promote-to-v.mjs passed before.
   assert.deepEqual(runs.slice(0, 3).map((r) => [r.release, r.runtime, r.args, r.out]), [
     ['rel', `${V_CORE}/dist`, ['--base', 'npm:openclaw@2026.9.1', '--upstream', '2026.9.1', '--sourceCheckout', '/opt/openclaw-experiments/db91-release-v2026.9.1-db91.6/source'], 'release/captured/rel'],
@@ -104,16 +106,16 @@ test('captures: the three existing runs are unchanged, Codex, DingTalk, WeCom an
       '--exclude', 'releases/*.staging-*', '--self-rev', 'v-map-cards'], true]);
   assert.deepEqual([runs[10].release, runs[10].runtime, runs[10].args.slice(-3), runs[10].args.includes('last-good')],
     ['rel.v-map', '/home/openclaw/.openclaw/v-map', ['releases/*.staging-*', '--self-rev', 'v-map'], true]);
-  assert.deepEqual(runs.filter((r) => r.optional).map((r) => r.id), ['session-relay', 'meeting-bridge', 'node-tool-guard', 'v-map-cards', 'v-map'], 'only our own plugins may be missing on V');
-  assert.deepEqual(captureSuffixes(), ['.worker', '.feishu', '.codex', '.dingtalk', '.wecom', '.session-relay', '.meeting-bridge', '.node-tool-guard', '.v-map-cards', '.v-map']);
-  assert.deepEqual(releaseNoteComponents(), [['core', ''], ['worker', '.worker'], ['feishu', '.feishu'], ['codex', '.codex'], ['dingtalk', '.dingtalk'], ['wecom', '.wecom'], ['session-relay', '.session-relay'], ['meeting-bridge', '.meeting-bridge'], ['node-tool-guard', '.node-tool-guard'], ['v-map-cards', '.v-map-cards'], ['v-map', '.v-map']]);
+  assert.deepEqual(runs.filter((r) => r.optional).map((r) => r.id), ['session-relay', 'meeting-bridge', 'node-tool-guard', 'v-map-cards', 'v-map'], 'only explicitly optional plugins may be missing on V');
+  assert.deepEqual(captureSuffixes(), ['.worker', '.feishu', '.codex', '.dingtalk', '.wecom', '.session-relay', '.meeting-bridge', '.node-tool-guard', '.v-map-cards', '.v-map', '.antigravity']);
+  assert.deepEqual(releaseNoteComponents(), [['core', ''], ['worker', '.worker'], ['feishu', '.feishu'], ['codex', '.codex'], ['dingtalk', '.dingtalk'], ['wecom', '.wecom'], ['session-relay', '.session-relay'], ['meeting-bridge', '.meeting-bridge'], ['node-tool-guard', '.node-tool-guard'], ['v-map-cards', '.v-map-cards'], ['v-map', '.v-map'], ['antigravity', '.antigravity']]);
 });
 
 test('captures: a promotion before the session relay release skips its capture; afterwards it is captured', () => {
   const runs = captureRuns('rel', vDirs);
   const asked = [];
   const before = presentCaptureRuns(runs, (dir) => { asked.push(dir); return false; });
-  assert.deepEqual(before.map((r) => r.suffix), ['', '.worker', '.feishu', '.codex', '.dingtalk', '.wecom']);
+  assert.deepEqual(before.map((r) => r.suffix), ['', '.worker', '.feishu', '.codex', '.dingtalk', '.wecom', '.antigravity']);
   assert.deepEqual(asked, ['/home/openclaw/.openclaw/extensions/v-session-relay', '/home/openclaw/.openclaw/extensions/v-meeting-bridge', '/home/openclaw/.openclaw/extensions/v-node-tool-guard',
     '/home/openclaw/.openclaw/v-map-cards', '/home/openclaw/.openclaw/v-map'], 'only optional components are looked up on V');
   assert.deepEqual(presentCaptureRuns(runs, () => true), runs);
@@ -140,7 +142,7 @@ const vlabGlob = (rel) => (rel.includes('feishu') ? [`${VLAB_RUNTIME}/${FEISHU_T
 
 test('parity pairs: existing three unchanged; DingTalk/WeCom follow VLab\'s load paths, inside or outside runtime/', () => {
   const after = parityPairs({ vDirs, vlabGlob, vlabLoadPaths: [`${VLAB_RUNTIME}/npm/projects/${DT}/node_modules/@dingtalk-real-ai/dingtalk-connector`,
-    `${VLAB_RUNTIME}/extensions/wecom-openclaw-plugin/`, `${LEGACY}/extensions/landing-chat`] });
+    `${VLAB_RUNTIME}/extensions/wecom-openclaw-plugin/`, `${VLAB_RUNTIME}/extensions/v-antigravity`, `${LEGACY}/extensions/landing-chat`] });
   assert.deepEqual(after.slice(0, 3).map((p) => [p.prefix, p.v, p.vlab]), [
     ['openclaw', V_CORE, `${VLAB_RUNTIME}/openclaw`],
     ['production-worker', vDirs.worker, `${VLAB_RUNTIME}/production-worker`],
@@ -173,7 +175,9 @@ test('parity pairs: existing three unchanged; DingTalk/WeCom follow VLab\'s load
     ['v-map-cards', 'extensions/v-map-cards', '/home/openclaw/.openclaw/v-map-cards', `${VLAB_RUNTIME}/extensions/v-map-cards`, true, true, 'v-map-cards', true],
     ['v-map', 'v-map', '/home/openclaw/.openclaw/v-map', `${VLAB_RUNTIME}/v-map`, true, true, 'v-map', true],
   ]);
-  assert.deepEqual(after.slice(12).map((p) => [p.component, p.prefix, p.v, p.vlab, p.blocking]), [
+  assert.deepEqual([after[12].component, after[12].prefix, after[12].v, after[12].vlab, after[12].blocking, after[12].optional],
+    ['antigravity', 'extensions/v-antigravity', '/home/openclaw/.openclaw/extensions/v-antigravity', `${VLAB_RUNTIME}/extensions/v-antigravity`, true, undefined]);
+  assert.deepEqual(after.slice(13).map((p) => [p.component, p.prefix, p.v, p.vlab, p.blocking]), [
     ['handoff', 'sidecar:handoff/plugin', '/opt/v-desktop-handoff/plugin', '/opt/vlab-v-desktop-handoff/plugin', true],
     ['handoff', 'sidecar:handoff/service', '/opt/v-desktop-handoff/service', '/opt/vlab-v-desktop-handoff/service', true],
     ['handoff', 'sidecar:handoff/desktop', '/opt/v-desktop-handoff/desktop', '/opt/vlab-v-desktop-handoff/desktop', true],
@@ -186,7 +190,8 @@ test('parity pairs: existing three unchanged; DingTalk/WeCom follow VLab\'s load
   ]);
 
   // Before the prep: compared where VLab loads them, under the target prefix they will have.
-  const before = parityPairs({ vDirs, vlabGlob, vlabLoadPaths: [`${LEGACY}/npm/projects/${DT}/node_modules/@dingtalk-real-ai/dingtalk-connector`, `${LEGACY}/extensions/wecom-openclaw-plugin`] });
+  const before = parityPairs({ vDirs, vlabGlob, vlabLoadPaths: [`${LEGACY}/npm/projects/${DT}/node_modules/@dingtalk-real-ai/dingtalk-connector`, `${LEGACY}/extensions/wecom-openclaw-plugin`, `${LEGACY}/extensions/v-antigravity`] });
+  assert.equal(before.find((p) => p.component === 'antigravity').vlab, `${LEGACY}/extensions/v-antigravity`);
   assert.equal(before[5].vlab, `${LEGACY}/npm/projects/${DT}/node_modules/@dingtalk-real-ai/dingtalk-connector`);
   assert.equal(before[5].prefix, `npm/projects/${DT}/node_modules/@dingtalk-real-ai/dingtalk-connector`);
   assert.match(before[5].note, /outside runtime/);
@@ -281,7 +286,7 @@ test('V Browser drift decides the state (blocking since 2026-11-04)', () => {
 const T = (o) => new Map(Object.entries(o));
 const h = (c) => c.repeat(64);
 const pairsFor = (...ids) => {
-  const all = parityPairs({ vDirs, vlabGlob, vlabLoadPaths: [`${VLAB_RUNTIME}/npm/projects/${DT}/node_modules/@dingtalk-real-ai/dingtalk-connector`, `${VLAB_RUNTIME}/extensions/wecom-openclaw-plugin`] });
+  const all = parityPairs({ vDirs, vlabGlob, vlabLoadPaths: [`${VLAB_RUNTIME}/npm/projects/${DT}/node_modules/@dingtalk-real-ai/dingtalk-connector`, `${VLAB_RUNTIME}/extensions/wecom-openclaw-plugin`, `${VLAB_RUNTIME}/extensions/v-antigravity`] });
   return all.filter((p) => ids.includes(p.component));
 };
 
@@ -349,7 +354,8 @@ test('captures of V channel plugins read as root (they live under /home/openclaw
   const vDirs = { core: '/opt/x/core', worker: '/opt/w', feishu: '/opt/f', codex: V_CODEX, dingtalk: '/home/openclaw/.openclaw/npm/projects/d/node_modules/@dingtalk-real-ai/dingtalk-connector', wecom: '/home/openclaw/.openclaw/extensions/wecom-openclaw-plugin',
     'session-relay': '/home/openclaw/.openclaw/extensions/v-session-relay', 'meeting-bridge': '/home/openclaw/.openclaw/extensions/v-meeting-bridge',
     'node-tool-guard': '/home/openclaw/.openclaw/extensions/v-node-tool-guard', 'v-map-cards': '/home/openclaw/.openclaw/v-map-cards',
-    'v-map': '/home/openclaw/.openclaw/v-map' };
+    'v-map': '/home/openclaw/.openclaw/v-map',
+    antigravity: '/home/openclaw/.openclaw/extensions/v-antigravity' };
   const runs = Object.fromEntries(captureRuns('r', vDirs).map((r) => [r.id, r.args]));
   assert(runs.codex.includes('--sudo') && runs.dingtalk.includes('--sudo') && runs.wecom.includes('--sudo') && runs['session-relay'].includes('--sudo'));
   assert(!runs.core.includes('--sudo') && !runs.feishu.includes('--sudo'));

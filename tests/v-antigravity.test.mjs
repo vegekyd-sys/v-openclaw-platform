@@ -24,7 +24,7 @@ fs.writeFileSync(process.env.FAKE_LOG, JSON.stringify({ args, cwd: process.cwd()
 const rpcLog = (o) => fs.appendFileSync(process.env.FAKE_LOG + '.rpc', JSON.stringify({ pid: process.pid, ...o }) + '\\n');
 const out = (o) => process.stdout.write(JSON.stringify(o) + '\\n');
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
-let sid; let current; let busy = false; let used = 100; let n = 0;
+let sid; let current; let lastPicture; let busy = false; let used = 100; let n = 0;
 const mailbox = [];
 const update = (u) => out({ jsonrpc: '2.0', method: 'session/update', params: { sessionId: sid, update: u } });
 const usage = () => update({ sessionUpdate: 'usage_update', used: used += 50, size: 1048576 });
@@ -76,7 +76,7 @@ const reply = (id, result) => out({ jsonrpc: '2.0', id, result });
 require('node:readline').createInterface({ input: process.stdin }).on('line', async (l) => {
   const m = JSON.parse(l);
   rpcLog({ method: m.method, params: m.params });
-  if (m.method === 'initialize') return reply(m.id, { protocolVersion: 1, agentCapabilities: { loadSession: true, sessionCapabilities: { resume: {} } } });
+  if (m.method === 'initialize') return reply(m.id, { protocolVersion: 1, agentCapabilities: { ...(process.env.FAKE_IMAGE_SUPPORT === 'yes' ? { promptCapabilities: { image: true } } : {}), loadSession: true, sessionCapabilities: { resume: {} } } });
   if (m.method === 'session/new') { sid = 'conv-' + process.pid; return reply(m.id, { sessionId: sid, models: { currentModelId: 'gemini-4-neon-low' } }); }
   if (m.method === 'session/resume') {
     if (m.params.sessionId.includes('missing')) return out({ jsonrpc: '2.0', id: m.id, error: { code: -32603, message: 'conversation not found' } });
@@ -85,6 +85,12 @@ require('node:readline').createInterface({ input: process.stdin }).on('line', as
   if (m.method === 'session/set_model') return reply(m.id, {});
   if (m.method !== 'session/prompt') return;
   const text = m.params.prompt[0].text;
+  if (text.startsWith('DIAGNOSTIC') && m.params.prompt[1]) {
+    lastPicture = m.params.prompt[1].data;
+    fs.writeSync(2, 'failed image: ' + lastPicture + '\\n');
+  }
+  if (text === 'REJECT_LATER') return out({ jsonrpc: '2.0', id: m.id, error: { code: -32603, message: lastPicture } });
+  if (text.startsWith('FAIL_IMAGE') && m.params.prompt[1]) return out({ jsonrpc: '2.0', id: m.id, error: { code: -32602, message: m.params.prompt[1].data } });
   if (busy) {
     // A prompt while one runs: the running prompt returns now, the text waits for the model's next step.
     reply(current, { stopReason: 'end_turn', usage: { inputTokens: 1, outputTokens: 1 } });
@@ -139,7 +145,7 @@ function setup(t, { config: extra = {}, deps: extraDeps = {} } = {}) {
   const read = (f) => (fs.existsSync(f) ? fs.readFileSync(f, 'utf8').trim().split('\n').filter(Boolean).map((l) => JSON.parse(l)) : []);
   const logs = () => read(log);
   const rpcs = () => read(`${log}.rpc`);
-  return { dir, ctx, run, logs, rpcs, capability, handles };
+  return { dir, ctx, run, execute, logs, rpcs, capability, handles };
 }
 
 // What OpenClaw's Claude stream-json parser reads from the yielded records.
@@ -175,6 +181,237 @@ function classify(records) {
     else if (r.type === 'result') release();
   }
   return { commentary, tools, toolResults: toolResults.flat(), partials, reply: reply.trim(), toolLines };
+}
+
+// The attachment bytes are supplied by the host. Text or argv alone must
+// never turn an on-disk path into an inline attachment.
+function pictureSetup(t) {
+  const harness = setup(t);
+  t.after(async () => {
+    const handle = harness.handles.get('k');
+    if (handle) { handle.close('test'); await handle.waitForExit(); }
+  });
+  return harness;
+}
+// Complete 2x2 frames keep the native path honest. A signature by itself is
+// insufficient when a refused prompt must never be replayed.
+const pngFrames = {
+  1: 'iVBORw0KGgoAAAANSUhEUgAAAAIAAAACCAIAAAD91JpzAAAACXBIWXMAAAAAAAAAAQCEeRdzAAAAEElEQVR4nGNgZPgPRAwQCgAYFgQBcr2XlwAAAABJRU5ErkJggg==',
+  2: 'iVBORw0KGgoAAAANSUhEUgAAAAIAAAACCAIAAAD91JpzAAAACXBIWXMAAAAAAAAAAQCEeRdzAAAAEElEQVR4nGNgYvgPRAwQCgAYNgQFoqCwjgAAAABJRU5ErkJggg==',
+  4: 'iVBORw0KGgoAAAANSUhEUgAAAAIAAAACCAIAAAD91JpzAAAACXBIWXMAAAAAAAAAAQCEeRdzAAAAEElEQVR4nGNgYfgPRAwQCgAYdgQNq39njAAAAABJRU5ErkJggg==',
+  7: 'iVBORw0KGgoAAAANSUhEUgAAAAIAAAACCAIAAAD91JpzAAAACXBIWXMAAAAAAAAAAQCEeRdzAAAAEElEQVR4nGNgZ/gPRAwQCgAY1gQZh+BLcQAAAABJRU5ErkJggg==',
+};
+const otherFrames = [
+  { mimeType: 'image/jpeg', data: '/9j//gAQTGF2YzYxLjE5LjEwMQD/2wBDAAgEBAQEBAUFBQUFBQYGBgYGBgYGBgYGBgYHBwcICAgHBwcGBgcHCAgICAkJCQgICAgJCQoKCgwMCwsODg4RERT/xABNAAEBAAAAAAAAAAAAAAAAAAAABwEBAQEAAAAAAAAAAAAAAAAAAAUHEAEAAAAAAAAAAAAAAAAAAAAAEQEAAAAAAAAAAAAAAAAAAAAA/8AAEQgAAgACAwESAAISAAMSAP/aAAwDAQACEQMRAD8Ajg38Sx//2Q==' },
+  { mimeType: 'image/webp', data: 'UklGRjgAAABXRUJQVlA4ICwAAACQAQCdASoCAAIAAgA0JaACdLoAA5gA/vmTb/+QH/+QH/+QH/8gP+IXeyAwAA==' },
+];
+const pngBlock = (id) => ({
+  path: '/w/' + id + '.png', mimeType: 'image/png',
+  data: pngFrames[id],
+});
+function pictureTurn(ctx, prompt = 'compare') {
+  const base = ctx(), images = [pngBlock(1), pngBlock(2)];
+  return {
+    ...base,
+    env: { ...base.env, FAKE_IMAGE_SUPPORT: 'yes' },
+    prompt: prompt + '\n\n/w/1.png\n/w/2.png',
+    args: [...base.args, '--image', '/w/1.png', '--image', '/w/2.png'],
+    inlineImages: { prompt, images },
+  };
+}
+
+test('default @ transport leaves image paths out of process argv and keeps paths available to editing tools', async (t) => {
+  const backend = buildAntigravityCliBackend();
+  assert.equal(backend.config.imageArg, '@');
+  assert.equal(backend.prepareExecution().acceptsInlineImages, true);
+  const { ctx, run, rpcs, logs } = pictureSetup(t);
+  const base = ctx();
+  const turn = (images, id) => ({
+    ...base, env: { ...base.env, FAKE_IMAGE_SUPPORT: 'yes' },
+    sessionId: id, useResume: !!id,
+    prompt: 'compare\n\n' + images.map((x) => '@'+x.path).join('\n'),
+    inlineImages: { prompt: 'compare', images },
+  });
+  const first = [pngBlock(4), pngBlock(7)];
+  const [id] = view(await run(turn(first))).sessions;
+  await run(turn(first.toReversed(), id));
+  assert.equal(logs().length, 1);
+  assert.deepEqual(rpcs().filter((v) => v.method === 'session/prompt').map((v) => v.params.prompt),
+    [first, first.toReversed()].map((images) => [
+      { type: 'text', text: 'compare\n\n' + images.map((v) => v.path).join('\n') },
+      ...images.map(({ mimeType, data }) => ({ type: 'image', mimeType, data })),
+    ]));
+});
+
+test('default @ reads only the matching host payload and leaves old or mismatched payloads alone', async (t) => {
+  const { ctx, run, rpcs } = pictureSetup(t);
+  const input = ctx();
+  input.env.FAKE_IMAGE_SUPPORT = 'yes';
+  input.prompt = 'compare\n\n@/w/1.png\n@/w/2.png';
+  const [id] = view(await run(input)).sessions;
+  await run({ ...input, useResume: true, sessionId: id, inlineImages: { prompt: 'compare', images: [pngBlock(2),pngBlock(1)] } });
+  const calls = rpcs().filter((v) => v.method === 'session/prompt');
+  assert.deepEqual(calls.map((v) => v.params.prompt), [1, 2].map(() => [{ type: 'text', text: input.prompt }]));
+});
+
+test('direct ACP image blocks keep order, context and slash protection and stay out of subsequent text turns', async (t) => {
+  const { ctx, run, rpcs, logs } = pictureSetup(t);
+  const input = pictureTurn(ctx, '/compare');
+  input.promptContext = { appendContext: 'tail' };
+  const [id] = view(await run(input)).sessions;
+  await run(ctx({ prompt: 'normal @/w/1.png', sessionId: id, useResume: true }));
+  const calls=rpcs().filter((rpc) => rpc.method === 'session/prompt');
+  assert.deepEqual(calls.map((r) => r.params.prompt), [
+    [{ type: 'text', text: '\u200b/compare\n\n/w/1.png\n/w/2.png\n\ntail' }, ...input.inlineImages.images.map(({ mimeType, data }) => ({ type: 'image', mimeType, data }))],
+    [{ type: 'text', text: 'normal @/w/1.png' }],
+  ]);
+  assert.equal(logs().length, 1);
+});
+
+test('an old ACP server gets the unchanged file transport even with an opted-in host', async (t) => {
+  const { ctx, run, rpcs } = pictureSetup(t);
+  const input = pictureTurn(ctx);
+  input.env = ctx().env;
+  await run(input);
+  assert.deepEqual(rpcs().find((r) => r.method === 'session/prompt').params.prompt, [
+    { type: 'text', text: input.prompt + '\n\n@/w/1.png\n@/w/2.png' },
+  ]);
+});
+
+test('complete JPEG and WebP attachments remain ordered on native ACP', async (t) => {
+  const { ctx, run, rpcs } = pictureSetup(t);
+  const p = pictureTurn(ctx);
+  for (const [i, sample] of otherFrames.entries()) Object.assign(p.inlineImages.images[i], sample);
+  await run(p);
+  const call = rpcs().find((r) => r.method === 'session/prompt');
+  assert.deepEqual(call.params.prompt.slice(1), otherFrames.map((v) => ({ type: 'image', ...v })));
+});
+
+test('a single truncated frame preserves all original mentions', async (t) => {
+  const { ctx, run, rpcs } = pictureSetup(t);
+  let sessionId;
+  for (const sample of [pngBlock(2), ...otherFrames]) {
+    const bytes = Buffer.from(sample.data, 'base64');
+    for (const end of [sample.mimeType === 'image/webp' ? 12 : 9, bytes.length - 1]) {
+      const p = pictureTurn(ctx);
+      Object.assign(p.inlineImages.images[1], { mimeType: sample.mimeType, data: bytes.subarray(0, end).toString('base64') });
+      [sessionId] = view(await run({ ...p, sessionId, useResume: !!sessionId })).sessions;
+      const call = rpcs().filter((r) => r.method === 'session/prompt').at(-1);
+      assert.deepEqual(call.params.prompt, [{ type: 'text', text: p.prompt + '\n\n@/w/1.png\n@/w/2.png' }]);
+    }
+  }
+});
+
+test('fallback is all-or-nothing for missing, mismatched, unsupported or oversize image data', async (t) => {
+  const { ctx, run, rpcs } = pictureSetup(t);
+  let sessionId;
+  for (const change of [
+    (p) => { delete p.inlineImages; },
+    (p) => { p.inlineImages.images.reverse(); },
+    (p) => { p.inlineImages.images.pop(); },
+    (p) => { p.inlineImages.images[0].mimeType = 'image/svg+xml'; },
+    (p) => { p.inlineImages.images[1].data = 'not bytes'; },
+    (p) => { p.inlineImages.images[1].data = 'A'.repeat(13 * 1024 * 1024); },
+    (p) => { p.inlineImages.prompt = 'unrelated'; },
+  ]) {
+    const input = pictureTurn(ctx);
+    change(input);
+    [sessionId] = view(await run({ ...input, sessionId, useResume: !!sessionId })).sessions;
+    const call = rpcs().filter((r) => r.method === 'session/prompt').at(-1);
+    assert.deepEqual(call.params.prompt, [{ type: 'text', text: input.prompt + '\n\n@/w/1.png\n@/w/2.png' }]);
+  }
+});
+
+test('a steer does not repeat the current image payload', async (t) => {
+  const { ctx, run, rpcs, handles } = pictureSetup(t);
+  const pending = run(pictureTurn(ctx, 'SLOW main'));
+  await new Promise((r) => setTimeout(r, 150));
+  await handles.get('k').queueMessage('and now');
+  await pending;
+  const prompts = rpcs().filter((r) => r.method === 'session/prompt').map((r) => r.params.prompt);
+  assert.equal(prompts[0].length, 3);
+  assert.deepEqual(prompts[1], [{ type: 'text', text: 'and now' }]);
+});
+
+for (const reuse of [false, true]) {
+  test('an ACP crash keeps image diagnostics out of ' + (reuse ? 'the next turn' : 'the current turn'), async (t) => {
+    const { ctx, run, logs } = pictureSetup(t);
+    const picture = pictureTurn(ctx, reuse ? 'DIAGNOSTIC' : 'DIAGNOSTIC EXIT');
+    const id = reuse ? view(await run(picture)).sessions[0] : undefined;
+    const input = reuse ? ctx({ prompt: 'EXIT', useResume: true, sessionId: id }) : picture;
+    await assert.rejects(run(input), (error) => {
+      assert.match(error.message, /exited during a turn .*code 3/);
+      assert(!error.message.includes(picture.inlineImages.images[0].data), 'attachment bytes in exit reason');
+      return true;
+    });
+    assert.equal(logs().length, 1);
+  });
+}
+
+test('RPC diagnostics on the reused process cannot echo a previous picture', async (t) => {
+  const { ctx, run, logs } = pictureSetup(t);
+  const picture = pictureTurn(ctx, 'DIAGNOSTIC');
+  const sessionId = view(await run(picture)).sessions[0];
+  const records = await run(ctx({ prompt: 'REJECT_LATER', useResume: true, sessionId }));
+  assert.equal(logs().length, 1);
+  assert(!JSON.stringify(records).includes(picture.inlineImages.images[0].data), 'image bytes in later error');
+  assert.match(records.at(-1).result, /session\/prompt.*-32603/);
+});
+
+test('a rejected image prompt is never replayed and its bytes are not echoed in the error', async (t) => {
+  const { ctx, run, rpcs } = pictureSetup(t);
+  const input = pictureTurn(ctx, 'FAIL_IMAGE');
+  const records = await run(input);
+  const result = records.find((r) => r.type === 'result');
+  assert.equal(result.is_error, true);
+  assert.match(result.result, /session\/prompt.*-32602/);
+  assert(!JSON.stringify(records).includes(input.inlineImages.images[0].data));
+  assert.equal(rpcs().filter((r) => r.method === 'session/prompt').length, 1);
+});
+
+for (const waitFor of ['discovery', 'proxy']) {
+  test('cancelling during ' + waitFor + ' cannot leave a late MCP proxy', async (t) => {
+    const entered = Promise.withResolvers();
+    const resume = Promise.withResolvers();
+    const abort = new AbortController();
+    const calls = [];
+    let opened = 0, closed = 0, discoverySignal;
+    const harness = setup(t, { deps: {
+      fetchImpl: async (_url, init) => {
+        const { method } = JSON.parse(init.body);
+        calls.push(method);
+        if (method === 'initialize') {
+          discoverySignal = init.signal;
+          if (waitFor === 'discovery') {
+            entered.resolve();
+            await resume.promise;
+          }
+        }
+        return Response.json({ result: { tools: [] } });
+      },
+      startProxy: async () => {
+        opened++;
+        if (waitFor === 'proxy') {
+          entered.resolve();
+          await resume.promise;
+        }
+        return { url: 'http://127.0.0.1:1/mcp', close: async () => { closed++; } };
+      },
+    } });
+    const operation = harness.run(harness.ctx({ abortSignal: abort.signal }));
+    await entered.promise;
+    const handle = harness.handles.get('k');
+    abort.abort();
+    resume.resolve();
+    await assert.rejects(operation, /closed|abort/i);
+    await handle.waitForExit();
+    assert.equal(discoverySignal.aborted, true);
+    if (waitFor === 'discovery') assert.deepEqual(calls, ['initialize']);
+    assert.equal(opened, waitFor === 'discovery' ? 0 : 1);
+    assert.equal(closed, opened);
+    assert.deepEqual(harness.logs(), []);
+    assert.equal(harness.handles.size, 0);
+  });
 }
 
 test('a turn runs in a live agy acp with V\'s prompt as the agent and OpenClaw tools over MCP', async (t) => {
@@ -390,6 +627,10 @@ test('agy text before a tool call becomes commentary and the reply is the text a
   const tr = createClaudeStreamTranslator();
   const records = [...tr.init('c'), ...TOOL_TURN.flatMap((e) => tr.translate(e)), ...tr.finish({ stopReason: 'end_turn', usage: { inputTokens: 7, outputTokens: 3, thoughtTokens: 2 } })];
   assert(records.every((r) => typeof r.type === 'string'));
+  const drafts = records.filter((r) => r.event?.delta?.openclawPreview);
+  assert.deepEqual(drafts.map((r) => r.event.delta.text),
+    TOOL_TURN.filter((e) => e.sessionUpdate === 'agent_message_chunk').map((e) => e.content.text));
+  assert(drafts.every((r) => r.event.delta.type === 'text_delta'));
   const c = classify(records);
   assert.deepEqual(c.commentary, ['I will run `hostname` first, then `date`.', 'I will now run `date`.'], 'the card shows the process');
   assert.deepEqual(c.tools, [['run_command', { CommandLine: 'hostname' }], ['run_command', { CommandLine: 'date' }]]);
@@ -565,10 +806,15 @@ test('a steer behind a hung background command still reaches the model, and its 
 
 test('a steer the model never got to before the runtime ended the turn is named in the reply', async (t) => {
   const s = setup(t, bgConfig({ settleMs: 300, waitMs: 60_000 }));
-  const pending = s.run(s.ctx({ prompt: 'BGDEAF deploy' }));
-  await new Promise((r) => setTimeout(r, 400));
-  await s.handles.get('k').queueMessage('STEER make it blue');
-  const records = await pending;
+  const records = [];
+  // A busy host can still be starting the child after 400 ms. Queue only
+  // after the last answer chunk, so it cannot acknowledge the new input.
+  for await (const r of s.execute(s.ctx({ prompt: 'BGDEAF deploy' }))) {
+    records.push(r);
+    if (view([r]).text[0] === 'ANS<BGDEAF deploy>') {
+      await s.handles.get('k').queueMessage('STEER make it blue');
+    }
+  }
   const [reply] = view(records).results;
   assert.match(reply, /^ANS<BGDEAF deploy>\n\n（这一轮结束时，后台命令 `node qc_render\.mjs`[^\n]*\n（你在这一轮进行中发的 「STEER make it blue」还没来得及处理，请再发一次。）$/u);
   await s.handles.get('k').waitForExit();

@@ -103,11 +103,10 @@ export const COMPONENTS = [
     // The shared VLab Gateway does not load the runtime copy: it loads its own
     // install under state/npm (projects/openclaw-codex-8902d781d4, no generation
     // suffix; seen 2026-10-14 in the Gateway's Debugger.scriptParsed list). Only
-    // the Worker uses the runtime copy, and the release channel writes only that
-    // one. `gatewayCopy` compares the Gateway's copy as well, under the same
-    // target prefix, so a release that skipped it shows up as
-    // pending-not-deployed-on-vlab and an unsynced copy blocks align. The
-    // release channel cannot write it; it is copied by hand (cp -a).
+    // the Worker uses the runtime copy. lab/shared/files.mjs mirrors the two
+    // pinned TTFT chunks during stopped cutovers and rollbacks. Other chunks
+    // still need a separate sync. gatewayCopy compares both copies and
+    // blocks alignment on any drift.
     id: 'codex', kind: 'runtime', label: 'codex', suffix: '.codex', blocking: true,
     target: /^(npm\/projects\/(openclaw-codex-[^/]+)\/node_modules\/@openclaw\/codex)\/(.+)$/,
     v: { glob: `${V_HOME}/npm/projects/openclaw-codex-*/node_modules/@openclaw/codex`, npmSameProject: true },
@@ -211,6 +210,15 @@ export const COMPONENTS = [
       state: ['history.log', 'last-good', 'current.*.tmp', 'last-good.*.tmp', '.current.*', 'releases/*.staging-*'],
       build: { script: 'apps/v-map/build.mjs', args: ['--map-root'] },
     },
+  },
+  {
+    // The Neon ACP backend ships as its own extension. Register both code
+    // and manifest files, independently of the Codex and Feishu packages.
+    id: 'antigravity', kind: 'runtime', label: 'antigravity', suffix: '.antigravity', blocking: true,
+    target: /^(extensions\/v-antigravity)\/(.+)$/,
+    v: { fixed: `${V_HOME}/extensions/v-antigravity` },
+    vlab: { loadPath: /\/extensions\/v-antigravity\/?$/, canonical: () => 'extensions/v-antigravity' },
+    capture: { base: 'none', sudo: true },
   },
   {
     // Blocking since 2026-11-04. It was advisory from 2026-10-05, when V had been
@@ -465,7 +473,7 @@ export function parityPairs({ vDirs, vlabRuntime = VLAB_RUNTIME, vlabGlob, vlabL
         assert(hits.length <= 1, `${c.id}: expected at most one ${c.vlab.gatewayCopy} beside ${vlabRuntime}, found ${hits.length}`);
         if (hits.length) {
           pairs.push({ component: c.id, kind: c.kind, blocking: c.blocking, prefix: rel, v, vlab: hits[0], copy: 'vlab-gateway',
-            note: `VLab's Gateway loads ${c.id} from ${hits[0]} (the Worker and the release channel use runtime/); both are compared under ${rel}; the release channel cannot write the Gateway's copy` });
+            note: `VLab's Gateway loads ${c.id} from ${hits[0]} (the Worker and the release channel use runtime/); both are compared under ${rel}; only the two pinned TTFT chunks are mirrored by the release channel` });
         } else {
           pairs.at(-1).note = `no ${c.vlab.gatewayCopy} on VLab: its Gateway loads ${c.id} from runtime/`;
         }
