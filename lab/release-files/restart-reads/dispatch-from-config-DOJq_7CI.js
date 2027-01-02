@@ -1120,7 +1120,11 @@ async function executeDispatch(state) {
 		onPartialReply: deferFinalTtsText ? void 0 : wrapProgressCallback(params.replyOptions?.onPartialReply, { onVisible: (payload) => {
 			if (hasOutboundReplyContent(payload, { trimText: true })) didDeliverVisiblePartialReply = true;
 		} }),
-		onReasoningStream: wrapProgressCallback(params.replyOptions?.onReasoningStream),
+		onPendingTextPreview: deferFinalTtsText || state.sendPolicyDenied || !params.replyOptions?.onPartialReply || !params.replyOptions.onItemEvent || params.replyOptions.commentaryProgressEnabled !== true ? undefined : wrapProgressCallback(params.replyOptions?.onPendingTextPreview, {
+                        requiresToolSummaryVisibility: true,
+                        waitForDirectBlockReplyDelivery: true
+                    }),
+                    onReasoningStream: wrapProgressCallback(params.replyOptions?.onReasoningStream),
 		streamReasoningInNonStreamModes: params.replyOptions?.streamReasoningInNonStreamModes,
 		onReasoningEnd: wrapProgressCallback(params.replyOptions?.onReasoningEnd),
 		onAssistantMessageStart: wrapProgressCallback(params.replyOptions?.onAssistantMessageStart),

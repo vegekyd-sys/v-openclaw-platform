@@ -7,7 +7,7 @@ import os from 'node:os';
 import path from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
 import { DatabaseSync } from 'node:sqlite';
-import { build, inputs, sha } from './restart-reads/build.mjs';
+import { build, inputs, jointRelease, sha } from './restart-reads/build.mjs';
 import { observeSqliteReads, checkpointAlreadyEmpty } from './release-files/restart-reads/sqlite-read-witness.mjs';
 import { confirmedIdentityPositions, confirmedInventory, createRestartSummary } from './release-files/restart-reads/restart-read-facts.mjs';
 import { eligibleFacts, readRelease } from './release-files/restart-reads/restart-read-contract.mjs';
@@ -44,6 +44,24 @@ test('candidate provenance binds the controller and the generated plan separatel
     assert.match(digest,/^[a-f0-9]{64}$/);
     if(source)assert.equal(sha(fs.readFileSync(path.join(source,relative))),digest,relative);
   }
+});
+
+test('joint upgrade installs the two overlapping files once from the original base',()=>{
+  const joint=JSON.parse(fs.readFileSync(path.join(root,'lab/restart-ttft-0102.plan.json'),'utf8'));
+  assert.deepEqual(jointRelease(plan.files),joint);
+  assert.equal(joint.baseRelease,'neon-in-runtime-0102-v1');
+  assert.equal(joint.files.length,55);
+  assert.equal(joint.files.filter(f=>f.before===null).length,11);
+  const expected=joint.files.map(({target,before,after,source})=>{
+    assert.equal(sha(fs.readFileSync(path.join(root,source))),after,source);
+    return [target,before,after];
+  }).sort();
+  // Independently reproduced from the two branches and three-way merge.
+  assert.equal(sha(JSON.stringify(expected)),'6c2792db0a59f432673067959cbf566ac3ebea2ebba7cf69ea60cb32c0d14256');
+  const changed=structuredClone(plan.files);
+  changed.find(f=>f.target.endsWith('/dispatch-from-config-DOJq_7CI.js')).before='0'.repeat(64);
+  assert.throws(()=>jointRelease(changed),/intermediate drift/);
+  assert.throws(()=>jointRelease([...plan.files,plan.files[0]]),/duplicate target/);
 });
 
 test('restart plan names each shipped owner once, pins all old and new bytes and preserves DB91', () => {

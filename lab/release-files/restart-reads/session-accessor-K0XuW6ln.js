@@ -2199,12 +2199,14 @@ function readTranscriptMirrorFactsInSnapshot(database, resolved, params) {
 	};
 	for (let offset = 0; offset < idempotencyKeys.length; offset += TRANSCRIPT_MIRROR_KEY_QUERY_BATCH_SIZE) {
 		const batch = idempotencyKeys.slice(offset, offset + TRANSCRIPT_MIRROR_KEY_QUERY_BATCH_SIZE);
-		const rows = executeSqliteQuerySync(database.db, db.selectFrom("transcript_event_identities as identity").innerJoin("transcript_events as event", (join) => join.onRef("event.session_id", "=", "identity.session_id").onRef("event.seq", "=", "identity.seq")).select([
-			"identity.event_id",
-			"identity.message_idempotency_key",
-			"event.event_json"
-		]).where("identity.session_id", "=", resolved.sessionId).where("identity.message_idempotency_key", "in", batch).orderBy("identity.seq", "asc")).rows;
-		for (const row of rows) {
+		const lookup = db.selectFrom("transcript_event_identities as identity").innerJoin("transcript_events as event", (join)=>join.onRef("event.session_id", "=", "identity.session_id").onRef("event.seq", "=", "identity.seq")).select([
+            "identity.event_id",
+            "identity.message_idempotency_key",
+            "event.event_json"
+        ]).where("identity.session_id", "=", resolved.sessionId).where("identity.message_idempotency_key", "in", batch);
+        const hits = executeSqliteQuerySync(database.db, lookup.select("identity.seq")).rows.toSorted((a, b)=>a.seq - b.seq);
+        const rows = hits.some((row, i)=>row.seq === hits[i - 1]?.seq) ? executeSqliteQuerySync(database.db, lookup.orderBy("identity.seq", "asc")).rows : hits;
+        for (const row of rows) {
 			const idempotencyKey = row.message_idempotency_key;
 			if (!idempotencyKey) continue;
 			facts.existingIdempotencyKeys.add(idempotencyKey);
@@ -5225,11 +5227,32 @@ function readVisibleMessageMetadata(projection, start, endExclusive) {
 	})));
 }
 /** Reads logical transcript bytes, reusing cached retained-tail facts after resets. */
-function readVisibleTranscriptStats(projection) {
+function visibleTranscriptRows(projection) {
 	const window = resolveResetMessageWindow(projection, "context");
-	const base = getActiveTranscriptKysely(projection.database).selectFrom("session_transcript_active_events as active").innerJoin("transcript_events as event", (join) => join.onRef("event.session_id", "=", "active.session_id").onRef("event.seq", "=", "active.event_seq")).select((eb) => [eb.fn.count("active.event_seq").as("event_count"), sql`COALESCE(SUM(OCTET_LENGTH(event.event_json)), 0)
-        + COUNT(*)`.as("size_bytes")]).where("active.session_id", "=", projection.resolved.sessionId).where("active.context_eligible", "=", 1);
-	const row = executeSqliteQueryTakeFirstSync(projection.database.db, window ? base.where("active.active_position", ">", window.boundaryActivePosition) : base);
+	const base = getActiveTranscriptKysely(projection.database).selectFrom("session_transcript_active_events as active").innerJoin("transcript_events as event", (join) => join.onRef("event.session_id", "=", "active.session_id").onRef("event.seq", "=", "active.event_seq")).where("active.session_id", "=", projection.resolved.sessionId).where("active.context_eligible", "=", 1);
+	return { window, rows: window ? base.where("active.active_position", ">", window.boundaryActivePosition) : base };
+}
+function visibleTranscriptBytesAtLeast(projection, threshold) {
+	const { window, rows } = visibleTranscriptRows(projection);
+	let bytes = window?.contextPrefixSizeBytes ?? 0;
+	if (bytes >= threshold) return true;
+	const first = (window?.boundaryActivePosition ?? -1) + 1;
+	let end = projection.state.activeEventCount;
+	let span = 32;
+	while (end > first) {
+		const start = Math.max(first, end - span);
+		const row = executeSqliteQueryTakeFirstSync(projection.database.db, rows.select(sql`SUM(OCTET_LENGTH(event.event_json) + 1)`.as("size_bytes")).where("active.active_position", ">=", start).where("active.active_position", "<", end));
+		bytes += row?.size_bytes ?? 0;
+		if (bytes >= threshold) return true;
+		end = start;
+		span = Math.min(span * 2, 2048);
+	}
+	return false;
+}
+function readVisibleTranscriptStats(projection) {
+	const { window, rows } = visibleTranscriptRows(projection);
+	const row = executeSqliteQueryTakeFirstSync(projection.database.db, rows.select((eb) => [eb.fn.count("active.event_seq").as("event_count"), sql`COALESCE(SUM(OCTET_LENGTH(event.event_json)), 0)
+        + COUNT(*)`.as("size_bytes")]));
 	return {
 		eventCount: (row?.event_count ?? 0) + (window?.contextPrefixEventCount ?? 0),
 		sizeBytes: (row?.size_bytes ?? 0) + (window?.contextPrefixSizeBytes ?? 0)
@@ -5311,6 +5334,9 @@ function readRecentSessionTranscriptActiveEvents(scope, maxEvents) {
 	});
 }
 /** Reads logical transcript event count and JSONL byte size. */
+export function sessionTranscriptActiveBytesAtLeast(scope, threshold) {
+	return withCurrentProjectionSnapshot(scope, (projection) => visibleTranscriptBytesAtLeast(projection, threshold));
+}
 function readSessionTranscriptActiveStats(scope) {
 	return withCurrentProjectionSnapshot(scope, readVisibleTranscriptStats);
 }

@@ -297,6 +297,32 @@ export function build(dist, source, sdk){
   const turn=buildFirstTurn({root,sdk,state});
   return {files:[...files,...turn.files],code,extra:turn.extra,paths:[...paths].sort()};
 }
+// #893 and restart have two shared targets. Stage once, directly from the
+// old Gateway to the recomposed bytes. Never install the intermediate layer.
+export function jointRelease(restart) {
+  const first=JSON.parse(readFileSync(join(root,'lab/gateway-ttft-0102.plan.json'),'utf8'));
+  const files=new Map();
+  const shared=[];
+  for(const part of [first.files,restart]){
+    const seen=new Set();
+    for(const f of part){
+      assert(!seen.has(f.target),'duplicate target: '+f.target);
+      seen.add(f.target);
+      const old=files.get(f.target);
+      if(old){
+        assert.equal(f.before,old.after,'intermediate drift: '+f.target);
+        shared.push(f.target);
+      }
+      files.set(f.target,old?{...f,before:old.before}:f);
+    }
+  }
+  assert.deepEqual(shared.sort(),[
+    'openclaw/dist/dispatch-from-config-DOJq_7CI.js',
+    'openclaw/dist/session-accessor-K0XuW6ln.js',
+  ]);
+  return {baseRelease:first.baseRelease,files:[...files.values()]};
+}
+
 if(process.argv[1] && fileURLToPath(import.meta.url)===resolve(process.argv[1])){
   const [dist,source,sdk]=process.argv.slice(2);
   assert(dist&&source&&sdk,'usage: node lab/restart-reads/build.mjs dist-dir versa-checkout feishu-node-sdk-1.73.0-dir');
@@ -307,5 +333,7 @@ if(process.argv[1] && fileURLToPath(import.meta.url)===resolve(process.argv[1]))
     writeFileSync(file,extra.get(f.source)??code.get(basename(f.target)));
   }
   writeFileSync(join(root,'lab/restart-reads.plan.json'),JSON.stringify({baseRelease:'REPLACE_AT_STAGE',files},null,2)+'\n');
-  console.log('Restart candidate files',files.length);
+  const joint=jointRelease(files);
+  writeFileSync(join(root,'lab/restart-ttft-0102.plan.json'),JSON.stringify(joint,null,2)+'\n');
+  console.log('Restart layer',files.length,'joint release',joint.files.length);
 }

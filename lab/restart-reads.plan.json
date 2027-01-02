@@ -29,7 +29,7 @@
       "source": "lab/release-files/restart-reads/restart-read-contract.mjs",
       "target": "openclaw/dist/restart-read-contract.mjs",
       "before": null,
-      "after": "864d8d659cd744fa7fe9946e71210b3c7dcf1b0536ac26d6f5b482e07418c132"
+      "after": "671a13155c626de37ff2a4c2f5ba2d1d510c90193ac4f58152e9eb689d142ee0"
     },
     {
       "source": "lab/release-files/restart-reads/restart-read-facts.mjs",
@@ -76,8 +76,8 @@
     {
       "source": "lab/release-files/restart-reads/session-accessor-K0XuW6ln.js",
       "target": "openclaw/dist/session-accessor-K0XuW6ln.js",
-      "before": "1e8c641dea0e3df52b5f340131ca86e9c96c3abab88af2154e2787ee604f5d87",
-      "after": "05597335b09b1ccda89d9ef64ac47949f74a2f25e3d9d9eed9f7bc6776048794"
+      "before": "582e14d57616816bc5d3616d3d2ead0d3fa050ddc5c3831813c991084993e924",
+      "after": "e53bed3af16725c68de8c065cc6678f56d105753a635659ff6fdfe23a1fe2b02"
     },
     {
       "source": "lab/release-files/restart-reads/session-accessor.sqlite-transcript-state-Cz9g7S9v.js",
@@ -154,8 +154,8 @@
     {
       "source": "lab/release-files/restart-reads/dispatch-from-config-DOJq_7CI.js",
       "target": "openclaw/dist/dispatch-from-config-DOJq_7CI.js",
-      "before": "97e69403f0c37f178c2fc60b57cfb15711009a4e1257ebce12e4dd0d6dba43aa",
-      "after": "7dddf52fcdf5823f45a61dcab9274fa76abdbf8a5f2e1e6bc06b89c1e429d0f0"
+      "before": "ffbf7918d98d447e8968117cb4cdd5cee3146ae5488c7304537011b2596081f3",
+      "after": "7e48e44f3d16ed22d0f0737b14179aa8764d843f4711d8e88c63e0da7c84be5e"
     },
     {
       "source": "lab/release-files/restart-reads/lifecycle-YRwzpo9_.js",
