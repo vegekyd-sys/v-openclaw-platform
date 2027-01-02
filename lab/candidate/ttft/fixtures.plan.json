@@ -1,0 +1,23 @@
+{
+  "support": [
+    "lab/candidate/inter-session-support.mjs",
+    "lab/candidate/inter-session-workspace.mjs",
+    "lab/candidate/lark-cli-shim/lark-cli",
+    "lab/candidate/feishu-fake-open-api.mjs",
+    "lab/candidate/feishu-no-live.cjs",
+    "lab/candidate/ttft/fixtures.mjs",
+    "lab/candidate/ttft/checks.mjs",
+    "lab/candidate/ttft/timing.mjs",
+    "lab/candidate/ttft/burst.mjs",
+    "lab/candidate/ttft/history.mjs",
+    "lab/candidate/fake-claude.mjs",
+    "lab/candidate/ttft/cold.mjs"
+  ],
+  "command": ["/opt/vlab/node-v22.23.1-linux-x64/bin/node", "lab/candidate/ttft/fixtures.mjs"],
+  "env": {
+    "ARM": "openai-fixture",
+    "ISC_FEISHU_MODE": "mock"
+  },
+  "timeoutSeconds": 420,
+  "user": "lab-db91-parity"
+}

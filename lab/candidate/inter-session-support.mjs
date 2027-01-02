@@ -537,7 +537,10 @@ export class Candidate {
    * chatType "p2p" | "group". Without messageId a made-up om_ id is used (fine in a DM: replies there
    * never quote the message).
    */
-  async inject({ chatId, chatType, sender = OWNER, text, messageId, mentionBot = false, post }) {
+  async inject({ chatId, chatType, sender = OWNER, text, messageId, mentionBot = false, post, freshConnection = false }) {
+    // A busy private Gateway can close an idle test-driver socket before the delayed request.
+    // Never retry an accepted message. A fresh loopback connection is opt-in and mock only.
+    if (freshConnection) assert(this.fake && this.platformMode === "mock", "fresh webhook requires the private mock");
     if (post) assert(this.fake && !mentionBot && !text, "post fixtures require the local mock");
     this.eventSeq += 1;
     const id = messageId ?? `om_isce2e_${Date.now().toString(36)}_${this.eventSeq}_${crypto.randomBytes(3).toString("hex")}`;
@@ -564,7 +567,7 @@ export class Candidate {
     const nonce = crypto.randomBytes(8).toString("hex");
     const signature = sha256(timestamp + nonce + this.webhook.key + body);
     const res = await new Promise((resolve, reject) => {
-      const req = http.request({ host: "127.0.0.1", port: this.webhook.port, path: this.webhook.path, method: "POST", headers: { "content-type": "application/json; charset=utf-8", "content-length": Buffer.byteLength(body), "x-lark-request-timestamp": timestamp, "x-lark-request-nonce": nonce, "x-lark-signature": signature } }, (r) => {
+      const req = http.request({ ...(freshConnection ? { agent: false } : {}), host: "127.0.0.1", port: this.webhook.port, path: this.webhook.path, method: "POST", headers: { "content-type": "application/json; charset=utf-8", "content-length": Buffer.byteLength(body), "x-lark-request-timestamp": timestamp, "x-lark-request-nonce": nonce, "x-lark-signature": signature } }, (r) => {
         let out = "";
         r.setEncoding("utf8");
         r.on("data", (c) => { out += c; });
