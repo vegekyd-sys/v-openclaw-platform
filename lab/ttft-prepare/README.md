@@ -45,3 +45,23 @@ node "$VLAB_DEV/lab/vlab.mjs" candidate --repo "$PWD" --owner "$THREAD_ID" \
 同题组先后或反序各跑一次。冷启动单列。热态短题只取序号大于零的 arithmetic。不要按回答正误过滤耗时。工具题、回忆题和富消息单列。检查回执的 `sharedUnchanged`、`phase=done`、用例总数、每轮 `ok` 和 `unimplemented`，失败必须保留。
 
 心算、长文、上下文及引用题按实际可见卡片快照计时。`bodyAt` 是同一最终卡片上连续保留至完整答案的首个非空前缀，排除标题、状态、元数据、被覆盖的片段或其他消息。用 `turn/start` 或 `session/prompt` 的写出时刻拆出网关准备，用原生文本事件拆出回卡耗时。原生请求区间包含网络、供应商、排队和推理。分类器确认答案可能晚于卡片实际出现正文。不要把 `firstAnswerToken` 当成观察到的用户首字。假飞书不测飞书网络、真实回执或客户端渲染。
+
+## 额外对照 G 的发卡时序
+
+V 平台在回复开始时预建隐藏卡片。若 Neon 的公开过程消息已经启动发送，正式答案可能在发送确认之前到达。这里让同一张卡片在等待确认时写入首段已确认的普通正文。未分类文本仍由原来的队列处理。旧会话、任务接管、进行中提问、独立完成卡和推理内容不走这条新路径。发送和正文写入仍各自处理失败。写入失败时原来的正文队列可以重试。没有改变首字打点和关闭流程。
+
+这是可选的 VLab 候选对照。基础 F 使用三轮组合的 23 份覆盖文件，还需使用本工作树的 Neon 插件。`card-overlap-files.json` 只列已核验的候选输入位置和摘要，构建产物在任务工作树忽略目录中。已有 C 的监控文件和其他探针不变。G 仅替换飞书监控文件，输入漂移即拒绝。两版均只接回环飞书，账号、密钥和在线数据不落入仓库。
+
+在本工作树备齐上述文件，设置前文的 `SECOND_PLATFORM`、`THREAD_ID` 和 `VLAB_DEV` 后执行。
+
+```sh
+mkdir -p tmp/overlap
+node --test lab/ttft-prepare/prepare.test.mjs lab/ttft-prepare/verify-card-overlap.mjs
+node lab/ttft-prepare/card-overlap-plan.mjs G 1 >tmp/overlap/G1.json
+node "$VLAB_DEV/lab/vlab.mjs" candidate --owner "$THREAD_ID" --repo "$PWD" \
+  --plan "$PWD/tmp/overlap/G1.json" >tmp/overlap/G1.receipt.json
+```
+
+实际对照按 F1、G1、G2、F2、F3、G3 执行。编号 1 跑短答和记忆，2 加入指令、工具和干扰项，3 测长文。预设同样的消息时序，约 500 毫秒写入模拟会话，约 620 毫秒返回。正文更新约 340 毫秒返回，第 1 组在约 220 毫秒应用更新，第 2、3 组按约 340 毫秒应用。用两组假设观察对发卡及正文生效先后的敏感性。真实服务器的更新生效点未被直接测到。
+
+核查 `cardRequests` 的开始、应用、返回和状态，单独统计已确认正文到同一张卡片首字的等待。不能将模拟延迟折算为真实飞书或客户端的收益。

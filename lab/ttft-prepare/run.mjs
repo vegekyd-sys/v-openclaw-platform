@@ -156,6 +156,14 @@ try {
   );
   const context = process.env.CONTEXT_TEST === "1" ? contextTurns(a.workspace, root) : undefined;
   const delayed = process.env.SLOW_CARD === "1" ? delayCardDelivery(c) : undefined;
+  const overlap = process.env.CARD_OVERLAP;
+  let transport;
+  if (overlap) {
+    assert(arm === "neon" && variant === "C" && !delayed && !context && !cross);
+    assert(overlap === "F" || overlap === "G");
+    const { installCardDelays } = await import("./card-overlap-fixture.mjs");
+    transport = installCardDelays(c, process.env.CARD_APPLY);
+  }
   if (arm === "astra") {
     phase = "authorize";
     emit({ phase, grant: await authorize(c) });
@@ -278,6 +286,7 @@ try {
   for (const [i, item] of tasks.entries()) {
     item.refresh?.();
     const delaysBefore = delayed?.length;
+    const networkMark = transport?.mark();
     if (i === 1 && process.env.SEED_EVENTS) {
       phase = "seed";
       const { addHistory } = await import("../../tmp/prepare/base/history.mjs");
@@ -418,7 +427,7 @@ try {
         : h.toolOk;
     const wire = events()
       .slice(initial)
-      .map(({ t, begin, ...e }) => ({ ...e, at: t - at }));
+      .map(({ t, begin: _begin, ...e }) => ({ ...e, at: t - at }));
     const starts = wire.filter((w) => w.event === "turn/start");
     const high =
       arm === "astra"
@@ -438,8 +447,12 @@ try {
               .every((w) => w.high) &&
             (i > 0 || wire.some((w) => w.high))
           : true;
+    const cardRequests = transport?.timings(networkMark, at);
     const ok = Boolean(
       high &&
+      (!cardRequests ||
+        (cardRequests.filter((q) => q.op === "post").length === 1 &&
+          cardRequests.every((q) => q.status === 200 && q.ack >= q.apply && q.apply >= q.start))) &&
       (!delayed || delayed.length === delaysBefore + 1) &&
       (!peer || peer.ok) &&
       finalCards.length === 1 &&
@@ -455,7 +468,8 @@ try {
     emit({
       i,
       arm,
-      variant,
+      variant: overlap ?? variant,
+      cardRequests,
       task: item.task,
       t,
       ok,
@@ -499,7 +513,7 @@ try {
       high,
       steps: Object.fromEntries(
         Object.entries(steps).filter(
-          ([k, v]) => !k.startsWith(">") && Number.isFinite(v) && /^[\w.\-]+$/.test(k),
+          ([k, v]) => !k.startsWith(">") && Number.isFinite(v) && /^[\w.-]+$/.test(k),
         ),
       ),
       harnessTools: steps["codex-tools"],

@@ -9,6 +9,88 @@ import { EventEmitter } from "node:events";
 import { once, part, pinned, verifyScope } from "./build.mjs";
 import { control, environment, selectFiles } from "./plan.mjs";
 import { firstStablePrefix } from "./evidence.mjs";
+import { makeFirstAnswerSlot } from "./card-overlap.mjs";
+import { installCardDelays } from "./card-overlap-fixture.mjs";
+
+test("an answer slot can neither promote a preview nor write across sessions", () => {
+  const slot = makeFirstAnswerSlot(3);
+  const owner = {};
+  const usual = { hasAnswer: true, session: owner, generation: 3, combined: "approved" };
+  const seen = [];
+  const attempt = (update) => slot.offer(update, owner, "approved");
+  attempt(usual);
+  slot.arm((s) => {
+    seen.push(s);
+    return true;
+  });
+  for (const invalid of [
+    { hasAnswer: false },
+    { session: {} },
+    { isCurrent: () => true },
+    { generation: 4 },
+    { combined: "other" },
+  ])
+    attempt({ ...usual, ...invalid });
+  for (const special of [
+    "",
+    "  ",
+    "<private>",
+    "NO_REPLY",
+    "HEARTBEAT_OK",
+    "Turn yielded.",
+    "[1]",
+    "{}",
+  ]) {
+    slot.offer({ ...usual, combined: special }, owner, special);
+  }
+  assert.deepEqual(seen, []);
+  assert(slot.stillPending());
+  attempt(usual);
+  attempt(usual);
+  assert.deepEqual(seen, ["approved"]);
+  assert(!slot.stillPending());
+  slot.disarm();
+  attempt(usual);
+  assert.deepEqual(seen, ["approved"]);
+});
+
+test("no text is written when disarmed, with or without a previous attempt", () => {
+  const session = {};
+  const update = { hasAnswer: true, generation: 1, session, combined: "answer" };
+  for (const offer of [true, false]) {
+    const slot = makeFirstAnswerSlot(1);
+    let attempts = 0;
+    slot.arm(() => {
+      attempts++;
+      return false;
+    });
+    if (offer) slot.offer(update, session, "answer");
+    slot.disarm();
+    slot.offer(update, session, "answer");
+    assert.equal(attempts, Number(offer));
+    assert(slot.stillPending());
+  }
+});
+
+test("a card delay fixture cannot attach to a real platform or non-loopback server", (t) => {
+  const fake = {
+    server: Object.assign(new EventEmitter(), { address: () => ({ address: "0.0.0.0" }) }),
+  };
+  const original = () => {};
+  fake.server.on("request", original);
+  const control = { fake, platformMode: "mock" };
+  const old = process.env.ISC_FEISHU_MODE;
+  t.after(() => {
+    if (old === undefined) delete process.env.ISC_FEISHU_MODE;
+    else process.env.ISC_FEISHU_MODE = old;
+  });
+  process.env.ISC_FEISHU_MODE = "mock";
+  assert.throws(() => installCardDelays({ ...control, platformMode: "live" }, "late"));
+  assert.throws(() => installCardDelays(control, "late"));
+  fake.server.address = () => ({ address: "127.0.0.1" });
+  assert.throws(() => installCardDelays(control, "unknown"));
+  assert.deepEqual(fake.server.listeners("request"), [original]);
+});
 
 test("the final card must contain the entire expected answer, on the same route", () => {
   const final = { message_id: "card", chat_id: "chat" };
