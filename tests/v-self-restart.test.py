@@ -111,7 +111,7 @@ class FakeHost:
         self.stream_polls = 0
         self.last_env = {}
 
-    def gateway_query(self):
+    def gateway_query(self, *, passive_ms=0):
         self.queries += 1
         if not self.active:
             return {"error": "Gateway endpoint unknown (unit inactive)"}
@@ -1095,6 +1095,901 @@ class CodexOrphans(unittest.TestCase):
             con.close()
             self.assertEqual(len(left), 2)
             self.assertTrue(any(str(os.getpid()) in v for _, v in left))
+
+
+class ObservedPrewarm(Base):
+    def pool(self):
+        return {"workers": {"minWorkers": 2, "workers": [
+            {"slot": 0, "pid": 1001, "ready": True}, {"slot": 1, "pid": 1002, "ready": True},
+            {"slot": 2, "pid": 1003, "ready": True, "retiring": True},
+            {"slot": 3, "pid": 1004, "ready": False}]}}
+
+    def log(self, slot, pid, **fields):
+        msg = {"pid": pid, "status": "ready", "sessionStorePrepared": True, "sessionKeysPrepared": True,
+               "skillSnapshotPrepared": True, "error": "sensitive", **fields}
+        return "stamp [vlab-worker:%s] [worker-runtime-prewarm.3] %s\n" % (slot, json.dumps(msg))
+
+    def test_two_ready_slots_do_not_imply_two_prewarms(self):
+        query = self.pool()
+        self.assertTrue(mod.worker_state(query)["ok"])
+        text = self.log(0, 1001) + self.log(1, 1002, status="deferred-to-normal-turn")
+        counts = mod.prewarm_counts(query, text)
+        self.assertEqual(counts, dict(active=2, verified=1, deferred=1, unknown=0))
+        self.assertNotIn("sensitive", json.dumps(counts))
+
+    def test_missing_conflicting_wrong_slot_or_wrong_pid_cannot_count(self):
+        for wrong in ("", "junk", self.log(0, 1001), self.log(0, 1002), self.log(1, 9009),
+                      self.log(1, 1002, sessionKeysPrepared=False), self.log(1, 1002, sessionStorePrepared=1),
+                      self.log(1, 1002, skillSnapshotPrepared=None), self.log(1, 1002, status="disabled"),
+                      "[vlab-worker:1] [worker-runtime-prewarm.3] {invalid}\n"):
+            text = self.log(0, 1001)
+            counts = mod.prewarm_counts(self.pool(), text + wrong)
+            self.assertGreaterEqual(counts["unknown"], 1)
+            self.assertLess(counts["verified"], 2)
+        self.assertEqual(mod.prewarm_counts(self.pool(), self.log(0, 1001) + self.log(1, 1002)),
+                         dict(active=2, verified=2, deferred=0, unknown=0))
+
+    def observe_later(self, phase, live=1, status="ready", invocation="after"):
+        query = self.pool()
+        query["workers"].update(startupMode="background-vds", startupPhase=phase)
+        query["workers"]["workers"] = query["workers"]["workers"][:live]
+        text = self.log(0, 1001) + self.log(1, 1002, status=status)
+        reader = mock.Mock(armed_at=self.clock.monotonic())
+        reader.proc.poll.return_value = None
+        rec = dict(id="test", reason="test", requestedBy="test", outcome="ok",
+                   outcomeText="initial", readyInvocation="after", warnings=[],
+                   workerPool=dict(phase="warming", background=True, ok=False, minWorkers=2, ready=0),
+                   workerPrewarm=dict(verified=1, active=1, deferred=0, unknown=0))
+        with mock.patch.object(mod, "gateway_query", return_value=query), \
+                mock.patch.object(mod, "unit_prop", side_effect=["after", "after", invocation]), \
+                mock.patch.object(mod, "journal_since_invocation", return_value=text), \
+                mock.patch.object(mod, "notify") as notify, mock.patch.object(mod, "save") as save:
+            mod.finish_reader(rec, reader, self.clock.monotonic())
+        reader.close.assert_called_once()
+        notify.assert_not_called()
+        self.assertNotIn("sensitive", json.dumps(rec))
+        self.assertEqual(rec["workerPool"]["phase"], "warming")
+        save.assert_called_once()
+        self.assertEqual(rec["workerPrewarmAtReady"]["active"], 1)
+        return rec
+
+    def test_late_degradation_cannot_look_like_capacity_or_keep_stale_prewarm(self):
+        for phase in ("retrying", "degraded", "closed", "ready"):
+            with self.subTest(phase=phase):
+                rec = self.observe_later(phase, live=0)
+                self.assertFalse(rec["workerObserved"]["ok"])
+                self.assertEqual(rec["workerObserved"]["phase"], phase)
+                self.assertEqual(rec["workerCheckedAfterStopMs"], 2000)
+                self.assertNotIn("workerObservedAfterStopMs", rec)
+                self.assertNotIn("workerPrewarm", rec)
+                self.assertIn("备用 Worker 降级", rec["warnings"][0])
+                self.assertNotIn("后台启动中", mod.summary(rec))
+
+    def test_late_capacity_with_deferred_prewarm_warns_separately(self):
+        rec = self.observe_later("ready", live=2, status="deferred-to-normal-turn")
+        self.assertTrue(rec["workerObserved"]["ok"])
+        self.assertEqual(rec["workerObservedAfterStopMs"], 2000)
+        self.assertEqual(rec["workerPrewarm"]["verified"], 1)
+        self.assertIn("预热未全部核实", rec["warnings"][0])
+        self.assertIn("推迟 1", mod.summary(rec))
+        self.assertNotIn("后台启动中", mod.summary(rec))
+
+    def test_prewarm_warning_also_applies_at_initial_capacity(self):
+        pool = self.pool()
+        pool["workers"].update(startupMode="background-vds", startupPhase="ready")
+        for status in ("disabled", "deferred-to-normal-turn"):
+            text = self.log(0, 1001) + self.log(1, 1002, status=status)
+            rec = dict(workerPool=mod.worker_state(pool), workerPrewarm=mod.prewarm_counts(pool, text))
+            self.assertIn("预热未全部核实", mod.warnings(rec)[0])
+
+    def test_late_degradation_cannot_cross_invocations(self):
+        rec = self.observe_later("degraded", invocation="changed")
+        self.assertNotIn("workerObserved", rec)
+        self.assertNotIn("workerCheckedAfterStopMs", rec)
+        self.assertNotIn("workerPrewarm", rec)
+        self.assertEqual(rec["workerObservationEnd"], "invocation-changed")
+        self.assertIn("后续状态未核实", rec["warnings"][0])
+
+    def test_unverified_followup_records_why_it_ended_without_leaking_errors(self):
+        steady = {"workers": dict(idle_workers(min_workers=2), startupMode="background-vds",
+                                   startupPhase="warming", workers=[])}
+        for reason in ("timeout", "reader-exited", "query-unavailable", "observation-error"):
+            with self.subTest(reason=reason):
+                start = self.clock.monotonic()
+                reader = mock.Mock(armed_at=start)
+                reader.proc.poll.return_value = 1 if reason == "reader-exited" else None
+                rec = dict(outcome="ok", readyInvocation="same", workerPool=dict(phase="warming", ok=False))
+                response = {"error": "sensitive"} if reason == "query-unavailable" else steady
+                with mock.patch.object(mod, "unit_prop", return_value="same"), \
+                        mock.patch.object(mod, "gateway_query", return_value=response) as rpc, \
+                        mock.patch.object(mod, "save") as save:
+                    if reason == "observation-error":
+                        rpc.side_effect = OSError("sensitive")
+                    mod.finish_reader(rec, reader, start)
+                self.assertEqual(rec["workerObservationEnd"], reason)
+                self.assertLessEqual(rec["workerObservationEndedAfterStopMs"], 30000)
+                if reason == "timeout":
+                    self.assertEqual(rec["workerObservationEndedAfterStopMs"], 30000)
+                self.assertNotIn("workerObserved", rec)
+                self.assertNotIn("workerObservedAfterStopMs", rec)
+                self.assertNotIn("sensitive", json.dumps(rec))
+                self.assertTrue(rec["warnings"])
+                save.assert_called_once()
+                reader.close.assert_called_once()
+
+    def test_late_complete_prewarm_is_not_a_warning(self):
+        rec = self.observe_later("ready", live=2)
+        self.assertEqual(rec["workerPrewarm"]["verified"], 2)
+        self.assertEqual(rec["warnings"], [])
+
+    def test_wrong_invocation_drops_prewarm_observation(self):
+        rec = {"workerPrewarm": {"verified": 2}}
+        with mock.patch.object(mod, "settle", return_value=self.pool()), \
+                mock.patch.object(mod, "journal_since_invocation", return_value=self.log(0, 1001)), \
+                mock.patch.object(mod, "unit_prop", side_effect=["old", "new"]):
+            mod.after_start(rec)
+        self.assertNotIn("workerPrewarm", rec)
+
+    def test_background_completion_rechecks_invocation_after_reading_logs(self):
+        for after in ("after", "changed"):
+            reader = mock.Mock(armed_at=self.clock.monotonic())
+            reader.proc.poll.return_value = None
+            rec = {"id": "test", "outcome": "ok", "readyInvocation": "after",
+                   "workerPool": {"phase": "warming", "ok": False}}
+            with mock.patch.object(mod, "gateway_query", return_value=self.pool()), \
+                    mock.patch.object(mod, "unit_prop", side_effect=["after", "after", after]), \
+                    mock.patch.object(mod, "journal_since_invocation", return_value=self.log(0, 1001)+self.log(1, 1002)), \
+                    mock.patch.object(mod, "save") as save:
+                mod.finish_reader(rec, reader, 0)
+            self.assertEqual("workerPrewarm" in rec, after == "after")
+            save.assert_called_once()
+            self.assertEqual(rec["workerObservationEnd"], "capacity-observed" if after == "after" else "invocation-changed")
+            if after == "after":
+                self.assertEqual(rec["workerPrewarm"]["verified"], 2)
+
+
+class PreparedReads(Base):
+    def start(self, *args):
+        self.assertEqual(self.request("--delay", "0", "--if-busy", "abort", "--idle-timeout", "18", *args), 0)
+
+    def reader(self):
+        reader = mock.Mock()
+        reader.prepare.return_value = {"sessions": 32500, "ftsRows": 390000}
+        reader.armed_at = self.clock.monotonic()
+        return reader
+
+    def test_preparation_is_online_not_counted_as_idle_or_downtime(self):
+        h = self.host()
+        self.start("--prepare-reads", "auto")
+        reader = self.reader()
+        def prepare():
+            self.assertTrue(h.active)
+            self.assertEqual(h.pid, 100)
+            self.clock.sleep(95)
+            return {"sessions": 32500, "ftsRows": 390000}
+        reader.prepare.side_effect = prepare
+        with mock.patch.object(mod, "plan_reader", return_value=reader):
+            rec = self.run_last()
+        self.assertEqual(rec["outcome"], "ok")
+        self.assertTrue(rec["readPreparation"]["armed"])
+        self.assertEqual(rec["readPreparation"]["ms"], 95000)
+        self.assertLess(rec["idleGate"]["waitedS"], 18)
+        self.assertGreaterEqual(rec["idleGate"]["checks"], 2)
+        self.assertLess(rec["gatewayAfterStopMs"], 95000)
+        self.assertIn("workerObservedAfterStopMs", rec)
+        reader.arm.assert_called_once()
+        reader.close.assert_called_once()
+
+    def test_failed_stop_revokes_the_read_handoff_before_recovery(self):
+        host = self.host()
+        self.start("--prepare-reads", "checkpoint")
+        reader = self.reader()
+        original, start = mod.unit_active, mod.start_unit
+
+        def state():
+            return original() if host.active else "failed"
+
+        def recover(rec, label):
+            reader.close.assert_called_once()
+            self.assertEqual(rec["readPreparation"]["discarded"], "unit-failed")
+            return start(rec, label)
+
+        with mock.patch.object(mod, "plan_reader", return_value=reader), \
+                mock.patch.object(mod, "unit_active", state), \
+                mock.patch.object(mod, "start_unit", recover), \
+                mock.patch.object(mod, "maybe_warm_after_stop") as warm:
+            rec = self.run_last()
+        self.assertTrue(host.active)
+        self.assertEqual(host.pid, 101)
+        self.assertEqual(rec["outcome"], "ok")
+        self.assertTrue(rec["failedStopObserved"])
+        self.assertIn("旧服务处于 failed", mod.summary(rec))
+        self.assertIn("预读结果已撤销", mod.summary(rec))
+        reader.close.assert_called_once()
+        warm.assert_not_called()
+
+    def test_signal_failure_is_visible_even_without_a_reader(self):
+        host = self.host()
+        self.start("--prepare-reads", "off")
+        original = mod.unit_active
+        with mock.patch.object(mod, "unit_active", lambda: original() if host.active else "failed"):
+            rec = self.run_last()
+        self.assertTrue(host.active)
+        self.assertEqual(rec["outcome"], "ok")
+        self.assertNotIn("readPreparation", rec)
+        self.assertTrue(any("旧服务处于 failed" in w for w in rec["warnings"]))
+        self.assertNotIn("预读结果已撤销", mod.summary(rec))
+
+    def test_recheck_busy_does_not_stop_and_never_arms(self):
+        h = self.host()
+        self.start("--prepare-reads", "auto")
+        reader = self.reader()
+        with mock.patch.object(mod, "plan_reader", return_value=reader), \
+                mock.patch.object(mod, "check_idle", side_effect=[([], {}), (["new turn"], {})]):
+            rec = self.run_last()
+        self.assertEqual(rec["outcome"], "busy-aborted")
+        self.assertEqual(h.pid, 100)
+        self.assertTrue(h.active)
+        self.assertFalse(any(c[:2] == ["systemctl", "stop"] for c in h.calls))
+        reader.arm.assert_not_called()
+        reader.close.assert_called_once()
+
+    def test_rejected_preparation_keeps_old_service_and_does_not_start_cooldown(self):
+        h = self.host()
+        self.start("--prepare-reads", "auto")
+        reader = self.reader()
+        reader.arm.side_effect = BrokenPipeError("sensitive-helper-output")
+        with mock.patch.object(mod, "plan_reader", return_value=reader):
+            rec = self.run_last()
+        self.assertEqual(rec["outcome"], "preparation-aborted")
+        self.assertTrue(h.active)
+        self.assertIsNone(mod.last_finished_ago())
+        self.assertNotIn("sensitive-helper-output", json.dumps(rec))
+        self.assertFalse(any(c[:2] == ["systemctl", "stop"] for c in h.calls))
+        reader.close.assert_called_once()
+
+    def test_fallback_can_never_use_a_reader_from_the_failed_generation(self):
+        h = self.host()
+        reader = self.reader()
+        self.start("--prepare-reads", "auto")
+        def start_unit(rec, label):
+            if label == "start":
+                h.active = False
+                return False, "failed"
+            reader.close.assert_called_once()
+            h.active = True
+            h.pid += 1
+            return True, "ready"
+        with mock.patch.object(mod, "plan_reader", return_value=reader), \
+                mock.patch.object(mod, "start_unit", side_effect=start_unit):
+            rec = self.run_last()
+        self.assertEqual(rec["outcome"], "rolled-back")
+        reader.close.assert_called_once()
+
+    def test_no_preparation_on_check_config_command_force_or_busy(self):
+        self.host()
+        with mock.patch.object(mod, "plan_reader") as plan:
+            self.assertEqual(self.request("--check", "--if-busy", "abort", "--prepare-reads", "required"), 0)
+            plan.assert_not_called()
+        rec = {"idleGate": {"result": "idle"}, "ifBusy": "abort", "prepareReads": "auto"}
+        with mock.patch.object(mod, "gateway_endpoint") as endpoint:
+            for extra in [{"sets": [1]}, {"whileStopped": "true"}, {"prepareReads": "off"},
+                          {"idleGate": {"result": "timeout"}}, {"ifBusy": "wait-then-proceed"}]:
+                self.assertIsNone(mod.plan_reader({**rec, **extra}))
+            endpoint.assert_not_called()
+        self.assertEqual(self.request("--prepare-reads", "required", "--if-busy", "abort", "--set", "plugins.x=1"), 2)
+        self.assertEqual(self.request("--prepare-reads", "scans", "--if-busy", "abort", "--idle-timeout", "0"), 2)
+        with mock.patch.object(mod, "UNIT", "openclaw-gateway.service"):
+            self.assertEqual(self.request("--prepare-reads", "shadow", "--if-busy", "abort"), 2)
+
+    def test_disabled_or_uninstalled_keeps_native_but_required_aborts(self):
+        h = self.host()
+        self.start("--prepare-reads", "required")
+        with mock.patch.object(mod, "gateway_endpoint", return_value=None):
+            rec = self.run_last()
+        self.assertEqual(rec["outcome"], "preparation-aborted")
+        self.assertEqual(h.pid, 100)
+        self.start("--prepare-reads", "off")
+        # IDs have a random suffix, so two requests in one second need not sort in submission order.
+        rid, = [r["id"] for r in mod.all_records() if r["id"] != rec["id"]]
+        self.assertEqual(mod.execute(rid), 0)
+        self.assertEqual(mod.load(rid)["outcome"], "ok")
+        self.assertGreater(h.pid, 100)
+
+    def test_passive_hint_is_limited_to_checkpoint_and_remaining_idle_budget(self):
+        self.host()
+        now = self.clock.monotonic()
+        rec = {"prepareReads": "checkpoint", "ifBusy": "abort"}
+        with mock.patch.object(mod, "read_file_generation", return_value=(7, 3, 1024)):
+            self.assertEqual(mod.passive_health_budget(rec, now + 20), 6000)
+            self.assertEqual(mod.passive_health_budget(rec, now + 1.5), 1500)
+            self.assertEqual(mod.passive_health_budget(rec, now - 1), 0)
+            for delta in ({"ifBusy": "wait-then-proceed"}, {"sets": [1]}, {"whileStopped": "cmd"},
+                          {"prepareReads": "auto"}, {"prepareReads": "required"}, {"prepareReads": "off"},
+                          {"readPreparation": {"ms": 50}}):
+                self.assertEqual(mod.passive_health_budget({**rec, **delta}, now + 20), 0)
+        for wal in (None, (7, 3, 0), (7, 3, 67108865)):
+            with mock.patch.object(mod, "read_file_generation", return_value=wal):
+                self.assertEqual(mod.passive_health_budget(rec, now + 20), 0)
+        with mock.patch.object(mod, "read_file_generation", side_effect=OSError()):
+            self.assertEqual(mod.passive_health_budget(rec, now + 20), 0)
+
+    def test_passive_hint_never_replaces_live_revalidation_or_stores_the_event(self):
+        host = self.host()
+        self.start("--prepare-reads", "checkpoint")
+        reader = self.reader()
+        asked = []
+        def poll(*, passive_ms=0):
+            asked.append(passive_ms)
+            return {**host.gateway_query(), "passiveHealth": {"result": "advanced", "ms": 113, "secret": "private-fixture-hint"}}
+        with mock.patch.object(mod, "read_file_generation", return_value=(7, 3, 4096)), \
+                mock.patch.object(mod, "gateway_query", poll), \
+                mock.patch.object(mod, "plan_reader", return_value=reader):
+            rec = self.run_last()
+        self.assertEqual(asked[:2], [6000, 0])
+        self.assertEqual(asked.count(6000), 1)
+        self.assertGreaterEqual(rec["idleGate"]["checks"], 2)
+        self.assertEqual(rec["outcome"], "ok")
+        self.assertEqual(rec["passiveHealth"], {"result": "advanced", "ms": 113})
+        self.assertNotIn("private-fixture-hint", json.dumps(rec))
+
+    def test_passive_hint_cannot_permit_a_busy_checkpoint(self):
+        host = self.host()
+        self.start("--prepare-reads", "checkpoint")
+        reader = self.reader()
+        reader.checkpoint.side_effect = mod.PreparationAbort("busy")
+        def poll(*, passive_ms=0):
+            return {**host.gateway_query(), "passiveHealth": {"result": "advanced", "ms": 21}}
+        with mock.patch.object(mod, "gateway_endpoint", return_value={"core": self.tmp.name, "pid": "100"}), \
+                mock.patch.object(mod.os.path, "isfile", return_value=True), \
+                mock.patch.object(mod, "preparation_budget_ok", return_value=True), \
+                mock.patch.object(mod, "gateway_query", poll), \
+                mock.patch.object(mod, "read_file_generation", return_value=(7, 3, 4096)), \
+                mock.patch.object(mod, "RestartReader", return_value=reader) as create:
+            rec = self.run_last()
+        self.assertEqual(create.call_count, 1)
+        self.assertEqual(rec["outcome"], "preparation-aborted")
+        self.assertEqual(host.pid, 100)
+        self.assertNotIn("stopMs", rec)
+        reader.close.assert_called_once()
+
+    def test_read_budget_refuses_extreme_host_load_even_if_memory_looks_free(self):
+        contents = "MemAvailable: 8200000 kB\n"
+        for logical, load, ok in ((15, 8.0, True), (15, 44.99, True), (15, 45.0, False),
+                                   (15, 65.51, False), (1, 3.0, False), (4, 3.0, True),
+                                   (None, 0, False), (0, 0, False), (8, float("nan"), False)):
+            with self.subTest(logical=logical, load=load), \
+                    mock.patch.object(mod.os, "cpu_count", return_value=logical), \
+                    mock.patch.object(mod.os, "getloadavg", return_value=(load, 1.0, 1.0)), \
+                    mock.patch.object(mod.os.path, "exists", return_value=False), \
+                    mock.patch("builtins.open", mock.mock_open(read_data=contents)):
+                self.assertIs(mod.preparation_budget_ok(), ok)
+
+    def test_read_budget_pressure_and_memory_gates_are_independent_of_load(self):
+        for kib, kind, avg, ok in ((1048575, "io", 0, False), (1048576, "io", 9.5, True),
+                                   (2097152, "io", 10.0, False), (2097152, "memory", 1.0, False),
+                                   (2097152, "memory", 0.5, True)):
+            def metric(name, **kwargs):
+                text = ("MemAvailable: %d kB\n" % kib if name == "/proc/meminfo" else
+                        "full avg10=%.2f avg60=0.00 avg300=0.00 total=10\n" % avg)
+                return mock.mock_open(read_data=text)()
+            with self.subTest(kind=kind, avg=avg), \
+                    mock.patch.object(mod.os, "cpu_count", return_value=2), \
+                    mock.patch.object(mod.os, "getloadavg", return_value=(0.5, 0.5, 0.5)), \
+                    mock.patch.object(mod.os.path, "exists", side_effect=lambda path: path.endswith("/"+kind)), \
+                    mock.patch("builtins.open", side_effect=metric):
+                self.assertIs(mod.preparation_budget_ok(), ok)
+
+    def test_read_budget_still_required_after_arming(self):
+        reader = mod.RestartReader.__new__(mod.RestartReader)
+        reader.pid = "100"
+        reader.generation = ("original", None, None)
+        reader.files = mock.Mock(return_value=reader.generation)
+        reader.proc = mock.Mock()
+        reader.armed_at = None
+        with mock.patch.object(mod, "unit_prop", return_value="100"), \
+                mock.patch.object(mod, "preparation_budget_ok", side_effect=[True, False]), \
+                mock.patch.object(mod.select, "select", return_value=([reader.proc.stdout], [], [])), \
+                mock.patch.object(mod.os, "read", return_value=b"ARMED\n"), \
+                self.assertRaises(mod.PreparationAbort):
+            reader.arm()
+        reader.proc.stdin.write.assert_called_once_with(b"ARM\n")
+        self.assertIsNone(reader.armed_at)
+
+    def test_read_budget_fails_closed_when_host_load_is_unreadable(self):
+        with mock.patch.object(mod.os, "cpu_count", return_value=4), \
+                mock.patch.object(mod.os, "getloadavg", side_effect=OSError("no load average")):
+            self.assertFalse(mod.preparation_budget_ok())
+
+    def test_commit_during_last_arm_read_keeps_old_service_running(self):
+        reader = mod.RestartReader.__new__(mod.RestartReader)
+        reader.pid = "100"
+        reader.generation = ("original", None, None)
+        reader.files = mock.Mock(side_effect=[reader.generation, ("original", "new WAL", None)])
+        reader.proc = mock.Mock()
+        reader.armed_at = None
+        with mock.patch.object(mod, "unit_prop", return_value="100"), \
+                mock.patch.object(mod, "preparation_budget_ok", return_value=True), \
+                mock.patch.object(mod.select, "select", return_value=([reader.proc.stdout], [], [])), \
+                mock.patch.object(mod.os, "read", return_value=b"ARMED\n"), \
+                self.assertRaisesRegex(mod.PreparationAbort, "store changed"):
+            reader.arm()
+        self.assertIsNone(reader.armed_at)
+
+    def test_existing_requests_do_not_opt_in_to_preparation(self):
+        host = self.host()
+        self.start()
+        with mock.patch.object(mod, "preparation_budget_ok", return_value=False) as budget, \
+                mock.patch.object(mod, "RestartReader") as reader:
+            rec = self.run_last()
+            self.assertEqual(rec["prepareReads"], "off")
+            self.assertEqual(rec["visibleReply"], "not-verified")
+            self.assertIn("用户可见回复尚未验证", mod.summary(rec))
+            self.assertEqual(rec["outcome"], "ok")
+            self.assertGreater(host.pid, 100)
+            self.assertIsNone(mod.plan_reader({"idleGate": {"result": "idle"}, "ifBusy": "abort"}))
+            reader.assert_not_called()
+            budget.assert_not_called()
+
+    def test_explicit_auto_under_pressure_cancels_even_with_a_nonempty_wal(self):
+        host = self.host()
+        self.start("--prepare-reads", "auto")
+        with mock.patch.object(mod, "gateway_endpoint", return_value={"core": self.tmp.name, "pid": "100"}), \
+                mock.patch.object(mod.os.path, "isfile", return_value=True), \
+                mock.patch.object(mod, "preparation_budget_ok", return_value=False), \
+                mock.patch.object(mod, "read_file_generation", return_value=(7, 3, 66536)) as wal, \
+                mock.patch.object(mod, "RestartReader") as reader:
+            rec = self.run_last()
+            reader.assert_not_called()
+            wal.assert_not_called()
+        self.assertNotIn("readPreparationSkipped", rec)
+        self.assertEqual(rec["outcome"], "preparation-aborted")
+        self.assertIn("resource pressure", rec["error"])
+        self.assertTrue(host.active)
+        self.assertEqual(host.pid, 100)
+
+    def test_pressure_aborts_before_spawning(self):
+        h = self.host()
+        self.start("--prepare-reads", "required")
+        with mock.patch.object(mod, "gateway_endpoint", return_value={"core": self.tmp.name}), \
+                mock.patch.object(mod.os.path, "isfile", return_value=True), \
+                mock.patch.object(mod, "preparation_budget_ok", return_value=False), \
+                mock.patch.object(mod, "RestartReader") as reader:
+            rec = self.run_last()
+            reader.assert_not_called()
+        self.assertEqual(rec["outcome"], "preparation-aborted")
+        self.assertTrue(h.active)
+        self.assertEqual(h.pid, 100)
+
+    def test_control_protocol_is_bounded_and_never_accepts_stale_readiness(self):
+        r = mod.RestartReader.__new__(mod.RestartReader)
+        r.pid = "100"
+        r.generation = ("a", None, None)
+        r.files = mock.Mock(return_value=r.generation)
+        r.proc = mock.Mock()
+        with mock.patch.object(mod, "preparation_budget_ok", return_value=True), \
+                mock.patch.object(mod.select, "select", return_value=([True], [], [])), \
+                mock.patch.object(mod.os, "read", side_effect=[b"PREPA", b"RED 321 5000\n", b"x"*120]):
+            self.assertEqual(r.prepare(), {"sessions": 321, "ftsRows": 5000})
+            with self.assertRaises(mod.PreparationAbort):
+                r.prepare()
+            r.files.return_value = ("a", "wal", None)
+            with self.assertRaises(mod.PreparationAbort):
+                r.prepare()
+        with mock.patch.object(mod, "unit_prop", return_value="101"), self.assertRaises(mod.PreparationAbort):
+            r.arm()
+        r.proc.stdin.write.assert_not_called()
+
+    def test_executable_only_runs_unprivileged_with_fixed_environment(self):
+        identity = mock.Mock(pw_uid=99, pw_gid=199)
+        with mock.patch("pwd.getpwnam", return_value=identity), \
+                mock.patch.object(mod, "state_warm_headroom", return_value=0), \
+                mock.patch.object(mod.RestartReader, "files", return_value=("ok", None, None)), \
+                mock.patch.object(mod.subprocess, "Popen") as launch:
+            r = mod.RestartReader({"node": "/usr/bin/node", "pid": "100"}, "/dist/reader.mjs", "full")
+            argv = launch.call_args.args[0]
+            kw = launch.call_args.kwargs
+            self.assertEqual(kw["user"], 99)
+            self.assertEqual(kw["group"], 199)
+            self.assertEqual(kw["extra_groups"], [])
+            self.assertFalse(kw.get("shell"))
+            self.assertNotIn("NODE_OPTIONS", kw["env"])
+            self.assertEqual(argv[-4:], ["/dist/reader.mjs", mod.AGENT, "100", "full"])
+            r.close()
+            identity.pw_uid = 0
+            with self.assertRaises(mod.PreparationAbort):
+                mod.RestartReader({"node": "/usr/bin/node", "pid": "100"}, "/dist/reader.mjs", "full")
+
+    def test_never_takes_checkpoint_without_explicit_request(self):
+        rec = {"idleGate": {"result": "idle"}, "ifBusy": "abort"}
+        with mock.patch.object(mod, "gateway_endpoint", return_value={"core": self.tmp.name, "pid": "100"}), \
+                mock.patch.object(mod.os.path, "isfile", return_value=True), \
+                mock.patch.object(mod, "preparation_budget_ok", return_value=True), \
+                mock.patch.object(mod, "read_file_generation", return_value=(7, 3, 66536)), \
+                mock.patch.object(mod, "RestartReader") as launch:
+            for mode in ("auto", "scans", "required", "shadow", "off"):
+                self.assertIsNone(mod.plan_reader({**rec, "prepareReads": mode}))
+            launch.assert_not_called()
+
+    def test_report_distinguishes_nonempty_wal_fallback_from_declined_preparation(self):
+        rec = dict(id="id", reason="reason", requestedBy="test", outcomeText="result",
+                   readPreparationSkipped="nonempty-wal")
+        self.assertIn("本次走常规启动检查", mod.summary({**rec, "outcome": "ok"}))
+        text = mod.summary({**rec, "outcome": "preparation-aborted"})
+        self.assertIn("原服务仍在运行", text)
+        self.assertNotIn("本次走常规启动检查", text)
+        rec.pop("readPreparationSkipped")
+        self.assertNotIn("WAL", mod.summary(rec))
+
+    def test_checkpoint_requires_success_and_new_scanner_with_an_unchanged_owner(self):
+        h = self.host()
+        self.start("--prepare-reads", "checkpoint")
+        first, second = self.reader(), self.reader()
+        with mock.patch.object(mod, "gateway_endpoint", return_value={"core": self.tmp.name, "pid": "100"}), \
+                mock.patch.object(mod.os.path, "isfile", return_value=True), \
+                mock.patch.object(mod, "preparation_budget_ok", return_value=True), \
+                mock.patch.object(mod, "read_file_generation", return_value=(7, 3, 67108864)), \
+                mock.patch.object(mod, "RestartReader", side_effect=[first, second]) as launch:
+            rec = self.run_last()
+        self.assertEqual([x.args[-1] for x in launch.call_args_list], ["checkpoint", "full"])
+        first.checkpoint.assert_called_once_with(67108864)
+        first.close.assert_called_once()
+        first.prepare.assert_not_called()
+        second.prepare.assert_called_once()
+        second.close.assert_called_once()
+        self.assertEqual(rec["outcome"], "ok")
+        self.assertEqual(rec["readCheckpoint"]["bytes"], 67108864)
+        self.assertGreater(h.pid, 100)
+
+    def test_failed_checkpoint_preserves_old_service_and_suppresses_error_details(self):
+        h = self.host()
+        self.start("--prepare-reads", "checkpoint")
+        first = self.reader()
+        first.checkpoint.side_effect = OSError("not-safe-to-print")
+        with mock.patch.object(mod, "gateway_endpoint", return_value={"core": self.tmp.name, "pid": "100"}), \
+                mock.patch.object(mod.os.path, "isfile", return_value=True), \
+                mock.patch.object(mod, "preparation_budget_ok", return_value=True), \
+                mock.patch.object(mod, "read_file_generation", return_value=(7, 3, 110)), \
+                mock.patch.object(mod, "RestartReader", return_value=first) as launch:
+            rec = self.run_last()
+        self.assertEqual(rec["outcome"], "preparation-aborted")
+        self.assertEqual(launch.call_count, 1)
+        first.close.assert_called_once()
+        first.prepare.assert_not_called()
+        self.assertEqual(h.pid, 100)
+        self.assertNotIn("not-safe-to-print", json.dumps(rec))
+
+    def test_rejects_checkpoint_replacement_or_incomplete_protocol(self):
+        r = mod.RestartReader.__new__(mod.RestartReader)
+        r.generation = ((1, 2, 3), (1, 3, 9), None)
+        r.proc = mock.Mock()
+        r.proc.wait.return_value = 0
+        r.read = mock.Mock(return_value=b"CHECKPOINTED 9\n")
+        r.files = mock.Mock(return_value=((1, 2, 6), (1, 3, 0), None))
+        r.checkpoint(9)
+        with self.assertRaises(mod.PreparationAbort):
+            r.checkpoint(8)
+        for invalid in [((1, 9), (1, 3, 0), None), ((1, 2), (1, 3, 5), None),
+                        ((1, 2), (1, 0, 0), None), ((1, 2), (1, 3, 0), (1, 5, 0))]:
+            r.files.return_value = invalid
+            with self.assertRaises(mod.PreparationAbort):
+                r.checkpoint(9)
+
+    def test_new_invocation_never_receives_capacity_credit_for_earlier_start(self):
+        for ids in (["different"], ["expected", "different"]):
+            reader = self.reader()
+            reader.proc.poll.return_value = None
+            rec = {"id": "test", "outcome": "ok", "readyInvocation": "expected",
+                   "workerPool": {"phase": "warming", "ok": False}}
+            with mock.patch.object(mod, "gateway_query", return_value={"workers": idle_workers()}), \
+                    mock.patch.object(mod, "unit_prop", side_effect=ids), \
+                    mock.patch.object(mod, "save") as save:
+                mod.finish_reader(rec, reader, 0)
+                save.assert_called_once()
+            self.assertEqual(rec["workerObservationEnd"], "invocation-changed")
+            self.assertNotIn("workerObserved", rec)
+            self.assertNotIn("workerPrewarm", rec)
+            self.assertNotIn("workerObservedAfterStopMs", rec)
+            reader.close.assert_called_once()
+
+    def hint_context(self):
+        rec = dict(sessionKey="agent:main:resume", outcome="ok", readyInvocation="after", prepareReads="checkpoint",
+                   workerPool=dict(background=True, ok=False, minWorkers=2, phase="warming"))
+        reader = self.reader()
+        reader.proc.poll.return_value = None
+        reader.files.return_value = reader.generation = ("unchanged",)
+        return rec, reader
+
+    def test_only_a_successful_background_self_wake_can_wait(self):
+        rec, reader = self.hint_context()
+        variants = [dict(sessionKey=None), dict(readyInvocation=None), dict(outcome="rolled-back"),
+                    dict(prepareReads="shadow"), dict(prepareReads="off")]
+        variants += [dict(workerPool={**rec["workerPool"], **delta}) for delta in
+                     [dict(background=False), dict(ok=True), dict(phase="retrying"), dict(phase="closed"),
+                      dict(phase="degraded"), dict(minWorkers=4), dict(minWorkers=True)]]
+        with mock.patch.object(mod.select, "select") as poll:
+            for delta in variants:
+                mod.give_worker_reads_head_start({**rec, **delta}, reader, 0)
+            mod.give_worker_reads_head_start(rec, None, 0)
+            mod.give_worker_reads_head_start(rec, reader, None)
+            mod.give_worker_reads_head_start(rec, reader, -30)
+            poll.assert_not_called()
+        self.assertEqual(self.clock.monotonic(), 0)
+
+    def test_wake_wait_finishes_at_the_first_deadline(self):
+        for elapsed, armed, budget in [(0, 0, 8), (28.75, 28.75, 1.25), (11, 89.5, .5)]:
+            rec, reader = self.hint_context()
+            now = self.clock.monotonic()
+            reader.armed_at = now - armed
+            def poll(_read, _write, _err, secs):
+                self.clock.sleep(secs)
+                return [], [], []
+            with mock.patch.object(mod.select, "select", side_effect=poll):
+                mod.give_worker_reads_head_start(rec, reader, now - elapsed)
+            self.assertEqual(rec["wakeReadWaitMs"], round(budget * 1000))
+            self.assertEqual(rec["workerReadOffers"], 0)
+            self.assertNotIn("workerPrewarm", rec)
+            reader.close.assert_not_called()
+
+    def test_wake_hints_are_bounded_and_never_become_proof(self):
+        for result, n in [(b"WW", 2), (b"W", 2), (b"", 0), (b"?", 0), (BrokenPipeError(), 0)]:
+            rec, reader = self.hint_context()
+            with mock.patch.object(mod.select, "select", return_value=([1], [], [])), \
+                    mock.patch.object(mod.os, "read", side_effect=[result, result]):
+                mod.give_worker_reads_head_start(rec, reader, self.clock.monotonic())
+            self.assertEqual(rec["workerReadOffers"], n)
+            self.assertEqual(rec["wakeReadWaitMs"], 250 if n else 0)
+            self.assertNotIn("workerPrewarm", rec)
+            self.assertNotIn("workerObservedAfterStopMs", rec)
+        for reason in ("dead", "written"):
+            rec, reader = self.hint_context()
+            if reason == "dead":
+                reader.proc.poll.return_value = 1
+            else:
+                reader.files.return_value = ("changed",)
+            with mock.patch.object(mod.select, "select") as poll:
+                mod.give_worker_reads_head_start(rec, reader, self.clock.monotonic())
+                poll.assert_not_called()
+
+    def test_self_wake_is_after_notification_and_its_only_reader_closes_once(self):
+        h = self.host()
+        self.start("--session-key", "agent:main:resume", "--prepare-reads", "auto")
+        _, reader = self.hint_context()
+        seq = []
+        def query(**_kwargs):
+            q = h.gateway_query()
+            if h.pid > 100:
+                q["workers"] = dict(idle_workers(min_workers=2), startupMode="background-vds",
+                                     startupPhase="warming", workers=[])
+            return q
+        def wake(rec, text):
+            self.assertEqual(rec["workerReadOffers"], 2)
+            reader.proc.poll.return_value = 0
+            seq.append("wake")
+        def read(*args):
+            seq.append("hints")
+            return b"WW"
+        real_read = os.read
+        def select_hint(*args):
+            return ([1], [], [])
+        with mock.patch.object(mod, "plan_reader", return_value=reader), \
+                mock.patch.object(mod, "gateway_query", query), \
+                mock.patch.object(mod, "notify", lambda *_: seq.append("notify")), \
+                mock.patch.object(mod, "wake", wake), \
+                mock.patch.object(mod.select, "select", select_hint), \
+                mock.patch.object(mod.os, "read", lambda fd, n: read() if fd == reader.proc.stdout.fileno() else real_read(fd, n)):
+            rec = self.run_last()
+        self.assertEqual(seq, ["notify", "hints", "wake"])
+        self.assertEqual(rec["outcome"], "ok")
+        self.assertEqual(rec["wakeReadWaitMs"], 250)
+        self.assertNotIn("workerPrewarm", rec)
+        reader.close.assert_called_once()
+
+    def test_notification_failure_does_not_keep_reader_alive(self):
+        self.host()
+        self.start("--prepare-reads", "auto")
+        reader = self.reader()
+        with mock.patch.object(mod, "plan_reader", return_value=reader), \
+                mock.patch.object(mod, "notify", side_effect=OSError()), self.assertRaises(OSError):
+            self.run_last()
+        reader.close.assert_called_once()
+
+    def test_warmup_requires_existing_opt_in_and_never_returns_the_environment(self):
+        import io
+        def opt_in(filename, *args, **kwargs):
+            if filename.endswith("/environ"):
+                return io.BytesIO(b"PRIVATE=test\0OPENCLAW_DB91_STATE_READ_AHEAD_ENABLE=1\0")
+            if filename == "/proc/meminfo":
+                return io.StringIO("MemAvailable: 6291456 kB\n")
+            raise AssertionError(filename)
+        with mock.patch("builtins.open", side_effect=opt_in):
+            self.assertEqual(mod.state_warm_headroom("24"), 6 * 1024 ** 3)
+            self.assertEqual(mod.state_warm_headroom("invalid"), 0)
+        with mock.patch("builtins.open", return_value=io.BytesIO(b"OPENCLAW_DB91_STATE_READ_AHEAD_ENABLE=0\0")):
+            self.assertEqual(mod.state_warm_headroom("24"), 0)
+        with mock.patch("builtins.open", side_effect=OSError()):
+            self.assertEqual(mod.state_warm_headroom("24"), 0)
+
+    def test_sequence_turn_flag_is_voluntary_and_requires_full_explicit_mode(self):
+        self.host()
+        for mode in ("auto", "off", "scans", "shadow"):
+            self.assertEqual(self.request("--check", "--sequence-worker-turn", "--if-busy", "abort",
+                                          "--prepare-reads", mode), 2)
+        for mode in ("checkpoint", "required"):
+            self.assertEqual(self.request("--check", "--sequence-worker-turn", "--prepare-reads", mode), 2)
+            self.assertEqual(self.request("--check", "--sequence-worker-turn", "--if-busy", "abort",
+                                          "--prepare-reads", mode), 0)
+        self.assertFalse(mod.all_records())
+
+    def test_sequence_needs_background_mode_and_two_ready_workers(self):
+        h = self.host()
+        self.start("--prepare-reads", "required", "--sequence-worker-turn")
+        with mock.patch.object(mod, "RestartReader") as reader:
+            rec = self.run_last()
+        self.assertEqual(rec["outcome"], "preparation-aborted")
+        self.assertTrue(rec["sequenceWorkerTurn"])
+        self.assertFalse(rec["idleGate"]["twoBackgroundWorkers"])
+        reader.assert_not_called()
+        self.assertEqual(h.pid, 100)
+        self.assertTrue(h.active)
+
+    def test_sequence_needs_distinct_worker_slots_and_processes(self):
+        for key, bad in (("slot", 0), ("slot", -1), ("pid", True), ("pid", 1001), ("pid", 1), ("pid", None)):
+            q = ObservedPrewarm.pool(self)
+            q["workers"].update(startupMode="background-vds", startupPhase="ready")
+            self.assertTrue(mod.has_two_background_workers(q))
+            q["workers"]["workers"][1][key] = bad
+            self.assertFalse(mod.has_two_background_workers(q))
+
+    def test_reruns_both_worker_checks_before_a_sequenced_switch(self):
+        h = self.host()
+        self.start("--prepare-reads", "required", "--sequence-worker-turn")
+        dual = ObservedPrewarm.pool(self)
+        # Only the two active workers count. The other two are retiring or not ready.
+        dual["workers"].update(startupMode="background-vds", startupPhase="ready")
+        h.busy_query = dict(**dual, cron={"jobs": [STREAM]})
+        r = self.reader()
+        def change():
+            dual["workers"]["startupPhase"] = "degraded"
+            return {"sessions": 10, "ftsRows": 0}
+        r.prepare.side_effect = change
+        with mock.patch.object(mod, "gateway_endpoint", return_value={"core": self.tmp.name, "pid": "100"}), \
+                mock.patch.object(mod.os.path, "isfile", return_value=True), \
+                mock.patch.object(mod, "preparation_budget_ok", return_value=True), \
+                mock.patch.object(mod, "read_file_generation", return_value=None), \
+                mock.patch.object(mod, "RestartReader", return_value=r) as launch:
+            rec = self.run_last()
+        self.assertEqual(launch.call_args.kwargs, {"sequence": True})
+        self.assertTrue(rec["idleGate"]["twoBackgroundWorkers"])
+        self.assertEqual(rec["outcome"], "preparation-aborted")
+        self.assertEqual(h.pid, 100)
+        self.assertNotIn("stopMs", rec)
+        r.arm.assert_not_called()
+        r.close.assert_called_once()
+
+    def test_sequence_harness_is_not_inherited_or_given_to_checkpoint_or_shadow(self):
+        identity = mock.Mock(pw_uid=99, pw_gid=199)
+        with mock.patch("pwd.getpwnam", return_value=identity), \
+                mock.patch.dict(mod.os.environ, {"OPENCLAW_RESTART_TURN_HARNESS": "test"}), \
+                mock.patch.object(mod, "state_warm_headroom", return_value=1), \
+                mock.patch.object(mod.RestartReader, "files", return_value=("ok", None, None)), \
+                mock.patch.object(mod.subprocess, "Popen") as launch:
+            for mode in ("full", "checkpoint", "shadow", "scans"):
+                for enabled in (True, False):
+                    r = mod.RestartReader({"node": "/usr/bin/node", "pid": "100"}, "/dist/reader.mjs",
+                                          mode, sequence=enabled)
+                    self.assertEqual(launch.call_args.kwargs["env"]["OPENCLAW_RESTART_TURN_HARNESS"],
+                                     "vlab-worker" if enabled and mode == "full" else "")
+                    r.close()
+
+    def test_negotiates_after_exit_only_with_eligible_opt_in(self):
+        r = mod.RestartReader.__new__(mod.RestartReader)
+        r.allow_after_exit = False
+        r.deferred_size = 0
+        r.read = mock.Mock(return_value=b"PREPARED 2 10 AFTER 1504043008\n")
+        with self.assertRaises(mod.PreparationAbort):
+            r.prepare()
+        r.allow_after_exit = True
+        for bad in (b" AFTER 100", b" AFTER 1073741824", b" AFTER 2147483649",
+                    b" AFTER -1504043008", b" AFTER 1504043008 55", b" 1 2 AFTER 1504043008"):
+            r.read.return_value = b"PREPARED 2 10" + bad + b"\n"
+            with self.assertRaises(mod.PreparationAbort):
+                r.prepare()
+        r.read.return_value = b"PREPARED 2 10\n"  # Previous helper.
+        self.assertEqual(r.prepare(), {"sessions": 2, "ftsRows": 10})
+        self.assertFalse(r.request_after_exit())
+        r.read.return_value = b"PREPARED 2 10 AFTER 1504043008\n"
+        self.assertEqual(r.prepare(), {"sessions": 2, "ftsRows": 10})
+        self.assertEqual(r.deferred_size, 1504043008)
+
+    def test_after_exit_is_one_nonblocking_request_no_reply_required(self):
+        r = mod.RestartReader.__new__(mod.RestartReader)
+        r.allow_after_exit = True
+        r.deferred_size = 1504043008
+        r.armed_at = self.clock.monotonic()
+        r.proc = mock.Mock()
+        r.proc.poll.return_value = None
+        incoming, outgoing = os.pipe()
+        with os.fdopen(incoming, "rb", buffering=0) as stream, os.fdopen(outgoing, "wb", buffering=0) as tx, \
+                mock.patch.object(mod, "preparation_budget_ok", return_value=True), \
+                mock.patch.object(mod, "available_memory_bytes", return_value=4081827840):
+            r.proc.stdin = tx
+            self.assertTrue(r.request_after_exit())
+            self.assertFalse(os.get_blocking(tx.fileno()))
+            self.assertFalse(r.request_after_exit())
+            tx.close()
+            self.assertEqual(stream.read(), b"WARM 4081827840\n")
+        r.proc.stdout.read.assert_not_called()
+        r.proc.wait.assert_not_called()
+
+    def test_after_exit_skips_pressure_expiry_dead_helper_and_bad_budget(self):
+        r = mod.RestartReader.__new__(mod.RestartReader)
+        r.proc = mock.Mock()
+        r.allow_after_exit = True
+        for ok, age, rc, room in ((False, 3, None, 2**33), (True, 30, None, 2**33),
+                (True, -1, None, 2**33), (True, None, None, 2**33), (True, 3, 1, 2**33),
+                (True, 3, None, 4081827839), (True, 3, None, 2**53)):
+            r.armed_at = self.clock.monotonic() - age if age is not None else None
+            r.proc.poll.return_value = rc
+            r.deferred_size = 1504043008
+            with mock.patch.object(mod, "preparation_budget_ok", return_value=ok), \
+                    mock.patch.object(mod, "available_memory_bytes", return_value=room):
+                self.assertFalse(r.request_after_exit())
+        r.proc.stdin.fileno.assert_not_called()
+
+    def test_only_an_explicit_armed_handoff_can_trigger_a_post_stop_read(self):
+        r = self.reader()
+        r.request_after_exit.return_value = True
+        for mode in ("auto", "off", "shadow", "scans", "required", "checkpoint"):
+            for armed in (False, True):
+                rec = {"prepareReads": mode, "readPreparation": {"armed": armed}}
+                r.request_after_exit.reset_mock()
+                mod.maybe_warm_after_stop(rec, r)
+                expect = armed and mode in ("required", "checkpoint")
+                self.assertEqual(r.request_after_exit.called, expect)
+                self.assertEqual(rec["readPreparation"].get("postStopReadRequested", False), expect)
+
+    def test_after_exit_failure_cannot_delay_or_prevent_restart(self):
+        h = self.host()
+        self.start("--prepare-reads", "checkpoint")
+        r = self.reader()
+        calls = []
+        def unavailable():
+            calls.append(h.active)
+            raise BrokenPipeError()
+        r.request_after_exit.side_effect = unavailable
+        with mock.patch.object(mod, "plan_reader", return_value=r):
+            rec = self.run_last()
+        self.assertEqual(calls, [False])
+        self.assertEqual(rec["outcome"], "ok")
+        self.assertTrue(h.active)
+        self.assertNotIn("postStopReadRequested", rec["readPreparation"])
+        r.close.assert_called_once()
+
+    def test_validates_optional_state_read_counts(self):
+        reader = mod.RestartReader.__new__(mod.RestartReader)
+        reader.read = mock.Mock(return_value=b"PREPARED 32500 390000 1502048256 3148\n")
+        self.assertEqual(reader.prepare(), {"sessions": 32500, "ftsRows": 390000,
+                         "stateReadBytes": 1502048256, "stateReadMs": 3148})
+        for data in (b"PREPARED 100001 390000\n", b"PREPARED 32500 390000 2147483649 131\n",
+                     b"PREPARED 32500 390000 1547136 600001\n"):
+            reader.read.return_value = data
+            with self.assertRaises(mod.PreparationAbort):
+                reader.prepare()
+
+    def test_delayed_background_capacity_is_recorded_separately(self):
+        reader = self.reader()
+        reader.proc.poll.return_value = None
+        rec = {"id": "test", "outcome": "ok", "readyInvocation": "after", "workerPool": {"phase": "warming", "ok": False}}
+        with mock.patch.object(mod, "gateway_query", return_value={"workers": idle_workers()}), \
+                mock.patch.object(mod, "unit_prop", return_value="after"), \
+                mock.patch.object(mod, "save") as save:
+            mod.finish_reader(rec, reader, 0)
+            save.assert_called_once()
+        self.assertEqual(rec["workerObservedAfterStopMs"], 2000)
+        self.assertEqual(rec["workerPool"]["phase"], "warming")
+        reader.close.assert_called_once()
+
 
 
 if __name__ == "__main__":

@@ -447,6 +447,8 @@
         "lab/mirror-facts-identity.test.mjs",
         "lab/restart-speed.test.mjs",
         "lab/restart-speed-2.test.mjs",
+        "lab/restart-reads.test.mjs",
+        "lab/restart-reads/first-turn.test.mjs",
         "lab/voice-native-turn-control.test.mjs",
         "lab/memory-search-fast.test.mjs",
         "lab/memory-search-overlap.test.mjs",

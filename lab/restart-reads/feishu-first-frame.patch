@@ -1,0 +1,40 @@
+diff --git a/es/index.js b/es/index.js
+index b80da7a80e1a85c14fc612fe91864dcee84a0169..4a77b62be1e7e887211111b68fd4c312fd47f11e 100644
+--- a/es/index.js
++++ b/es/index.js
+@@ -102284,6 +102284,7 @@ class WSClient {
+             wsInstance.on('open', () => {
+                 this.logger.debug('[ws]', 'ws connect success');
+                 this.wsConfig.setWSInstance(wsInstance);
++                this.communicate();
+                 this.pingLoop();
+                 settleOnce(true);
+             });
+@@ -102310,7 +102311,6 @@ class WSClient {
+                 const connected = yield this.connect();
+                 if (!connected)
+                     return { ok: false, retryable: true };
+-                this.communicate();
+                 return { ok: true };
+             });
+             if (this.pingInterval) {
+diff --git a/lib/index.js b/lib/index.js
+index 6d686995487cefeabb80a19ba038ba31ab3d6807..32ebc7ed4d6855d748a24f2c2afc7b9da5228044 100644
+--- a/lib/index.js
++++ b/lib/index.js
+@@ -102302,6 +102302,7 @@ class WSClient {
+             wsInstance.on('open', () => {
+                 this.logger.debug('[ws]', 'ws connect success');
+                 this.wsConfig.setWSInstance(wsInstance);
++                this.communicate();
+                 this.pingLoop();
+                 settleOnce(true);
+             });
+@@ -102328,7 +102329,6 @@ class WSClient {
+                 const connected = yield this.connect();
+                 if (!connected)
+                     return { ok: false, retryable: true };
+-                this.communicate();
+                 return { ok: true };
+             });
+             if (this.pingInterval) {

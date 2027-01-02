@@ -1,0 +1,3 @@
+# Preserve the published SDK's mixed newlines. Review the tiny source patch in lab/restart-reads.
+lib/index.js binary linguist-generated=true
+es/index.js binary linguist-generated=true

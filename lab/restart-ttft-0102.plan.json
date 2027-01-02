@@ -1,0 +1,335 @@
+{
+  "baseRelease": "neon-in-runtime-0102-v1",
+  "files": [
+    {
+      "source": "lab/release-files/gateway-ttft-0102/session-manager-CNTG_BAJ.js",
+      "target": "openclaw/dist/session-manager-CNTG_BAJ.js",
+      "before": "84317e326ad0f19575f7d6cfc5482f2a6f8c5b9f29004411a51ede68e4935edf",
+      "after": "5056cf1a4494df75aa1ed62b53f0f2b021a14e5d7e0a2d85721a856997875354"
+    },
+    {
+      "source": "lab/release-files/gateway-ttft-0102/agent-runner-memory-7VF-zwNt.js",
+      "target": "openclaw/dist/agent-runner-memory-7VF-zwNt.js",
+      "before": "b1b929b080325d6dd36e196b0249da0333942ebdad996ec65333bcfdd09abe10",
+      "after": "8c3bb7399cd626f94758d776909e5982c4e2199af5ffe5bbbb537d271f447e12"
+    },
+    {
+      "source": "lab/release-files/restart-reads/session-accessor-K0XuW6ln.js",
+      "target": "openclaw/dist/session-accessor-K0XuW6ln.js",
+      "before": "1e8c641dea0e3df52b5f340131ca86e9c96c3abab88af2154e2787ee604f5d87",
+      "after": "e53bed3af16725c68de8c065cc6678f56d105753a635659ff6fdfe23a1fe2b02"
+    },
+    {
+      "source": "lab/release-files/gateway-ttft-0102/registry-lifecycle-yJcZYGGM.js",
+      "target": "openclaw/dist/registry-lifecycle-yJcZYGGM.js",
+      "before": "b6defc0931dd56bda1b7a2aea24f9534f8be6dd9554563d3650623185874ac95",
+      "after": "4f5302844a8a50c2144471687bdd00a08b712f2d04abbb0eed79c3d7e2f3f951"
+    },
+    {
+      "source": "lab/release-files/gateway-ttft-0102/providers.runtime-hWZm6XxB.js",
+      "target": "openclaw/dist/providers.runtime-hWZm6XxB.js",
+      "before": "3f747968d3700f2bdfce5051ef3be7856d82d845e86f3c2bc65a65af26e2f091",
+      "after": "c37bcc50923c42743471f4bce2212b6ebcd2b06222cebf11de8118ffcad5681e"
+    },
+    {
+      "source": "lab/release-files/gateway-ttft-0102/plugin-auto-enable-CKnydTHu.js",
+      "target": "openclaw/dist/plugin-auto-enable-CKnydTHu.js",
+      "before": "70f3ffccd5f719fd629e324635a1405c88fdf1a427d8e9b784562dffd2204c16",
+      "after": "8b32b30cc020f67b8ba1d735e76a1118e16a21e63e0be0b83e480bc1006d2665"
+    },
+    {
+      "source": "lab/release-files/gateway-ttft-0102/session-history-eviction-d5aiCsHS.js",
+      "target": "openclaw/dist/session-history-eviction-d5aiCsHS.js",
+      "before": "2dce5e13809133fec7c135084d1167aba1a44d2cabf0f3c485bf478a7ba2cbee",
+      "after": "cb353f934689701ad082d38f3e70c1591fd909a1b33af53797c66f3d1a9f5b7c"
+    },
+    {
+      "source": "lab/release-files/gateway-ttft-0102/disk-budget-BzLS0kmH.js",
+      "target": "openclaw/dist/disk-budget-BzLS0kmH.js",
+      "before": "aa6aaf56f629b42588b905607ec5d0372a97c76c7fa58deb7186a4ebfc9665a4",
+      "after": "ca6561277cba131269c3ccc73996a8efbde0b402c35def5c90905ddf69e48f22"
+    },
+    {
+      "source": "lab/release-files/gateway-ttft-0102/server-startup-post-attach-BPE6Pv6n.js",
+      "target": "openclaw/dist/server-startup-post-attach-BPE6Pv6n.js",
+      "before": "fdd1061374a6e999bf7f80cfda0f6676ce05889c75473cd80fedd989e45a891c",
+      "after": "e453a998a0ebe3b3c11e127f27430475dc8bdfc29c56dfec0d549938cdcd58f8"
+    },
+    {
+      "source": "lab/release-files/gateway-ttft-0102/update-startup-BUxaEXu_.js",
+      "target": "openclaw/dist/update-startup-BUxaEXu_.js",
+      "before": "6caceb1dd43e2aa3d7862e7ca22319fa1d99dd814a2561d5595859c98a2ccebc",
+      "after": "de7deb19ff77409f266769f221fc0ed0c98a3cc715e2bec4960a145815b2f192"
+    },
+    {
+      "source": "lab/release-files/gateway-ttft-0102/workspace-BFk42BX6.js",
+      "target": "openclaw/dist/workspace-BFk42BX6.js",
+      "before": "e49f5b519edee3c21f6ea939192acf8848302e8ab25145317357ca020a08870b",
+      "after": "1fdb0d5a3b3a57e5628dcf21dbf6988747405c80d5fe18a451d63e7532fa12ca"
+    },
+    {
+      "source": "lab/release-files/gateway-ttft-0102/run-attempt-D1hJO4fX.js",
+      "target": "npm/projects/openclaw-codex-8902d781d4__openclaw-generation__g-b42d646e5561ece2/node_modules/@openclaw/codex/dist/run-attempt-D1hJO4fX.js",
+      "before": "afa303d5897515ee65c8a42c3c5c12bf547b95eba7c305ef9863e41443eaeb72",
+      "after": "02f85a3062d8430311e6c4b4993e70aca785302d964e16f2dfd5e4766e260ea7"
+    },
+    {
+      "source": "lab/release-files/gateway-ttft-0102/harness-DXVZ5II5.js",
+      "target": "npm/projects/openclaw-codex-8902d781d4__openclaw-generation__g-b42d646e5561ece2/node_modules/@openclaw/codex/dist/harness-DXVZ5II5.js",
+      "before": "dddb90ef9f77120611a78507669378675f7f693470644a7d77acd6fa08bbbcc0",
+      "after": "0dc65f70310d38aca3064b6affcf269a8bd2dc9ce0209f989e8b6aece25c5e12"
+    },
+    {
+      "source": "lab/release-files/gateway-ttft-0102/get-reply-CqW1y05D.js",
+      "target": "openclaw/dist/get-reply-CqW1y05D.js",
+      "before": "4f28a879f75a373e71e0d058f8a764a3d806217576bbfe3e05b64b4153d9ef4f",
+      "after": "aff8e7d8c3750b3f15be3cef684228edd3ba0b7529fc62f6c748782db2ba1dca"
+    },
+    {
+      "source": "lab/release-files/gateway-ttft-0102/cli-live-session-registry-Bux1JHPe.js",
+      "target": "openclaw/dist/cli-live-session-registry-Bux1JHPe.js",
+      "before": "83fe2b9f43ec2d5f98e95fe00db477e4f6a22e9f94e2ab5fed12cf2b301c9a98",
+      "after": "6921a49cddfb145d909cd73c9f835be9f6e3b82aece1fc62e207a4844a10a716"
+    },
+    {
+      "source": "lab/release-files/gateway-ttft-0102/execute.runtime-DRmvah87.js",
+      "target": "openclaw/dist/execute.runtime-DRmvah87.js",
+      "before": "cc425ab521d1771125cf666a13c2d1d72299a6a7a3224dafe9deb95f0c55f553",
+      "after": "68459b5dee4729368cbcb79249141f4d0363f1bba4a009f8672ef0aca02fd4f2"
+    },
+    {
+      "source": "lab/release-files/restart-reads/dispatch-from-config-DOJq_7CI.js",
+      "target": "openclaw/dist/dispatch-from-config-DOJq_7CI.js",
+      "before": "97e69403f0c37f178c2fc60b57cfb15711009a4e1257ebce12e4dd0d6dba43aa",
+      "after": "7e48e44f3d16ed22d0f0737b14179aa8764d843f4711d8e88c63e0da7c84be5e"
+    },
+    {
+      "source": "lab/release-files/gateway-ttft-0102/agent-runner.runtime-CAdsMsQt.js",
+      "target": "openclaw/dist/agent-runner.runtime-CAdsMsQt.js",
+      "before": "94b1522e19098deddd841ce1816b8ce63e45e50c38cddf5b40615aa976d2f0ab",
+      "after": "a78b8593095162ec89a10b678500f49904de3339725b83abd3c433d0213088f5"
+    },
+    {
+      "source": "lab/release-files/gateway-ttft-0102/monitor.account-WFdlCDhR.js",
+      "target": "npm/projects/openclaw-feishu-dc69f44688__openclaw-generation__g-f7df18f5e5ab9a05/node_modules/@openclaw/feishu/dist/monitor.account-WFdlCDhR.js",
+      "before": "4fbf250f73d0f11da6452ec90fc57d749f9b0cbc0f3b60897fb6822d3f149b46",
+      "after": "19ee7be469827942f92170715b8ab7c7eb55e6a836f698ce03f509ba43a83c8f"
+    },
+    {
+      "source": "lab/release-files/gateway-ttft-0102/helpers-DOW8wsDw.js",
+      "target": "openclaw/dist/helpers-DOW8wsDw.js",
+      "before": "ad2dc77ed74d00b3e0a3e29a15d930563429a59490348e6712dd020d6f300d54",
+      "after": "bb56fbb383bf452bfa0bd1b74f388fd9f6abe4d7b91ed0039e10f4b7103e08b1"
+    },
+    {
+      "source": "lab/release-files/gateway-ttft-0102/prepare.runtime-D3AbdIWf.js",
+      "target": "openclaw/dist/prepare.runtime-D3AbdIWf.js",
+      "before": "76aaac7c34f2efa46b246e2a9e6a9d3cb80b09f1fd5059905cf0e1a1e5a431ed",
+      "after": "64d770a9008dadb1ac6721a4117aeee3110e415f3c937704096407a7a2cdceee"
+    },
+    {
+      "source": "lab/release-files/gateway-ttft-0102/mcp-http-BL3X6y4w.js",
+      "target": "openclaw/dist/mcp-http-BL3X6y4w.js",
+      "before": "715f6d641298b91629fe0ca9f889e1156b0848aa8a957e0a34d4fe74754d4c00",
+      "after": "3a38d276a45457d4d357c5cf84c4552de04c5826d5e43f7fd3fea021e36c1a32"
+    },
+    {
+      "source": "lab/release-files/gateway-ttft-0102/managed-image-attachments-t1kT-TqO.js",
+      "target": "openclaw/dist/managed-image-attachments-t1kT-TqO.js",
+      "before": "0e230aeccc8269ba8f0784fce9a1667e7fa7b1783642dbc9f38e329722665e91",
+      "after": "b94dd1cd0e70a57d7ce7c209702e749471887110222f0c53207dc8609008e185"
+    },
+    {
+      "target": "openclaw/dist/session-state-events-BIoqMlY_.js",
+      "source": "lab/release-files/gateway-ttft-0102/session-state-events-BIoqMlY_.js",
+      "before": "df1da89b24adcaa86d49cb09a23b8d98772bbec297a2f38d52d6c7f39dc940e7",
+      "after": "fb16b4a8a3e8fa88ad60daa230a43f1794fe3f0751569db2b8ccd5741d49f8d6"
+    },
+    {
+      "source": "lab/release-files/gateway-ttft-0102/backend.js",
+      "target": "extensions/v-antigravity/backend.js",
+      "before": "844e3c26a3c751fcf6f077cf3e89daf956059be844f2bdd74a3c9a91f9eaaf2f",
+      "after": "630cb99e6fedee6abec907f4cdd8e3a9984642365ba876d787f5403aa043d9c6"
+    },
+    {
+      "source": "lab/release-files/gateway-ttft-0102/runtime.js",
+      "target": "extensions/v-antigravity/runtime.js",
+      "before": "86fe387de62d003ce75331fab626621f6985757987e5276058f5bc09a5a0669d",
+      "after": "c00a6efec906c916b3b5f99c14cd5b6f9dcf08ff3d0383f0579894cfa7ff2e58"
+    },
+    {
+      "source": "lab/release-files/restart-reads/sqlite-restart-checkpoint.mjs",
+      "target": "openclaw/dist/sqlite-restart-checkpoint.mjs",
+      "before": null,
+      "after": "54dfed5cb53c75adf4838ef04946c7e76bf4ab47409f98d55e148170eca5854f"
+    },
+    {
+      "source": "lab/release-files/restart-reads/sqlite-startup-read.mjs",
+      "target": "openclaw/dist/sqlite-startup-read.mjs",
+      "before": null,
+      "after": "e172a91307b50456aeba0a715681585f6a46012c6325877188bf671674493e05"
+    },
+    {
+      "source": "lab/release-files/restart-reads/sqlite-read-witness.mjs",
+      "target": "openclaw/dist/sqlite-read-witness.mjs",
+      "before": null,
+      "after": "9c012ee281f3402d229d6110778272c40cabaff27cd83b4edd4c009934c5701d"
+    },
+    {
+      "source": "lab/release-files/restart-reads/restart-read-ahead.mjs",
+      "target": "openclaw/dist/restart-read-ahead.mjs",
+      "before": null,
+      "after": "4a20d694c1f80158c0b8c9bdacedbf3ccb437a50328095b6b7f3a68c1fef320a"
+    },
+    {
+      "source": "lab/release-files/restart-reads/restart-read-contract.mjs",
+      "target": "openclaw/dist/restart-read-contract.mjs",
+      "before": null,
+      "after": "671a13155c626de37ff2a4c2f5ba2d1d510c90193ac4f58152e9eb689d142ee0"
+    },
+    {
+      "source": "lab/release-files/restart-reads/restart-read-facts.mjs",
+      "target": "openclaw/dist/restart-read-facts.mjs",
+      "before": null,
+      "after": "fb0680a6863af33fbfd7e6fdc122d1a3a6a18db025639cc27ffe83f77d7c8dd3"
+    },
+    {
+      "source": "lab/release-files/restart-reads/restart-read-client.mjs",
+      "target": "openclaw/dist/restart-read-client.mjs",
+      "before": null,
+      "after": "d5ead4677b154d98ef2d47356fdff048c06ab74de638fb440272e70d10835e39"
+    },
+    {
+      "source": "lab/release-files/restart-reads/restart-read-authority.mjs",
+      "target": "openclaw/dist/restart-read-authority.mjs",
+      "before": null,
+      "after": "e5208d667b9bc3c87e0b0b032ec6e5f0bb24dadbae354580530171416e4f307f"
+    },
+    {
+      "source": "lab/release-files/restart-reads/restart-read-server.mjs",
+      "target": "openclaw/dist/restart-read-server.mjs",
+      "before": null,
+      "after": "a445379a8d48f6b042e6e1fc1038c13c614ad1054d59f805794a92e3d5f850f6"
+    },
+    {
+      "source": "lab/release-files/restart-reads/restart-read-main.mjs",
+      "target": "openclaw/dist/restart-read-main.mjs",
+      "before": null,
+      "after": "bd3082123d662b8c65b285d961eb57e33d4ef8be24127e2978de22f622361c21"
+    },
+    {
+      "source": "lab/release-files/restart-reads/restart-read-turn.mjs",
+      "target": "openclaw/dist/restart-read-turn.mjs",
+      "before": null,
+      "after": "f74a313217d24eb2470bfcf3e03f798ab45f71b83a1cce54d20b75d8ef8bdfa4"
+    },
+    {
+      "source": "lab/release-files/restart-reads/session-accessor.sqlite-entry-store-VfW3gyuj.js",
+      "target": "openclaw/dist/session-accessor.sqlite-entry-store-VfW3gyuj.js",
+      "before": "d989625c727dedd7ab59adbb8cf1a4a54adffd4f12234259c38253e6d0a6d98a",
+      "after": "b1618ed34e34532a4d51e0ca5e8e2e538c616febab8f89d38f095df5a3b4ea1e"
+    },
+    {
+      "source": "lab/release-files/restart-reads/session-accessor.sqlite-transcript-state-Cz9g7S9v.js",
+      "target": "openclaw/dist/session-accessor.sqlite-transcript-state-Cz9g7S9v.js",
+      "before": "0436dce6d665484df4cb98118bcefd69ae1e17b83588f1f6507372aa1c0e7f5a",
+      "after": "d766112c6073546249d5482c5f994440777e07e4071d83e07b5c99e70cbdb97d"
+    },
+    {
+      "source": "lab/release-files/restart-reads/session-accessor.entry-B8arwR7t.js",
+      "target": "openclaw/dist/session-accessor.entry-B8arwR7t.js",
+      "before": "7db8e37054513a319a72830c7c5aea6d47fb855e662021333f576a636166eeb3",
+      "after": "3f2b52cd4828a5f8303d33e4e1a2da1c05e6534069e8643f31541623cb585303"
+    },
+    {
+      "source": "lab/release-files/restart-reads/startup-migration-D_mLCQI1.js",
+      "target": "openclaw/dist/startup-migration-D_mLCQI1.js",
+      "before": "1010d54a99733fc7e2c2aba4053116ae6e003b9965c674661d095722994a0e4b",
+      "after": "06a29c5c5286505642886037cbc885c6424809e099c9b7686f41c6787df7e93c"
+    },
+    {
+      "source": "lab/release-files/restart-reads/session-transcript-reconcile-j5qhAafV.js",
+      "target": "openclaw/dist/session-transcript-reconcile-j5qhAafV.js",
+      "before": "468372b598d39c38c8e08d3b154a5ea94e18d5b04a55bd5d34b307b30ab12725",
+      "after": "936d84d70b3aaf4b3db9da2824cce0c7883e6b275eda942927a4b041f296211a"
+    },
+    {
+      "source": "lab/release-files/restart-reads/session-accessor.sqlite-lifecycle-state-CrB_K2kA.js",
+      "target": "openclaw/dist/session-accessor.sqlite-lifecycle-state-CrB_K2kA.js",
+      "before": "1851e8aefcac70d04cb7688140bb2371ecc7c1b27e690fe8416e8dfa06d20428",
+      "after": "0a2595fe5b4b48ad02401328bf46ee4c818cae92619626dddfde69fe1bd1fc96"
+    },
+    {
+      "source": "lab/release-files/restart-reads/placement-store-CkyLHi6x.js",
+      "target": "openclaw/dist/placement-store-CkyLHi6x.js",
+      "before": "5bcb7a2f4a0fa7dd73922cff7920e9cd5485d58c1128c5cbae2eb5c583c6bf17",
+      "after": "7d7a8ea53b842b53a5ce82f6a9b06cc28c4d2f724b6377a331be420d53589778"
+    },
+    {
+      "source": "lab/release-files/restart-reads/openclaw-agent-db-maintenance-DYSkzMMg.js",
+      "target": "openclaw/dist/openclaw-agent-db-maintenance-DYSkzMMg.js",
+      "before": "b6c84c9a8cc7f98ca858f434c10c5c66d8fa253d11615ec90851b0729c123a9e",
+      "after": "84bfcb79f88dad66ecc58d1983a691fe96f76229a87eb85319f5c199ac709ea1"
+    },
+    {
+      "source": "lab/release-files/restart-reads/sqlite-wal-B8YRh3_y.js",
+      "target": "openclaw/dist/sqlite-wal-B8YRh3_y.js",
+      "before": "ebb5fff5bf91451b10aeb3f152e39603d8b768f85c987b905ee0590fe11a5af3",
+      "after": "9321af0dc3e917033e2a38c3fee27fe523ad6196d80b5c5ac00b60880b5439d0"
+    },
+    {
+      "source": "lab/release-files/restart-reads/openclaw-agent-db-CUTe8BX6.js",
+      "target": "openclaw/dist/openclaw-agent-db-CUTe8BX6.js",
+      "before": "046d7a8253f5a97b1887bdbe5ae5d3826b6bae53aa84d5240e2f1216f4421cc5",
+      "after": "7a6bcdb26e14d55076ee5a4618bb63a6721e58cb417d93da4ad916db0f9ef67a"
+    },
+    {
+      "source": "lab/release-files/restart-reads/task-registry.store.sqlite-paxOzi9K.js",
+      "target": "openclaw/dist/task-registry.store.sqlite-paxOzi9K.js",
+      "before": "81c9d4b22da822ee808655832fdd0d561b858ab9c03edd456753b91c4bbdf237",
+      "after": "dd2e6c6c538bee43d36a6b03f4d5f72958798d7befd52722cff04446c93861ed"
+    },
+    {
+      "source": "lab/release-files/restart-reads/openclaw-state-db-Bh3Bq87y.js",
+      "target": "openclaw/dist/openclaw-state-db-Bh3Bq87y.js",
+      "before": "4d3e34c56952d8ca8fc6d7f687fb8913f3964e1bc31c59d5573097baf9054393",
+      "after": "b83ed1df024df82049b7bf315a5b7e2bee7feb975f0f408a8a82454ddd9e1f0b"
+    },
+    {
+      "source": "lab/release-files/restart-reads/session-stable-reply-mode-B53DWmq1.js",
+      "target": "openclaw/dist/session-stable-reply-mode-B53DWmq1.js",
+      "before": "0b962dd8f2143f03d5c0e4583ac3ccf3eae259d480e5a83f56a5a943f33e7259",
+      "after": "b51500697ff12b5ac87f40013fbc661d0f281f4d513cd72aae8a76e04e8a60d6"
+    },
+    {
+      "source": "lab/release-files/restart-reads/lifecycle-YRwzpo9_.js",
+      "target": "openclaw/dist/lifecycle-YRwzpo9_.js",
+      "before": "82c249a02236215329b3b3bb747b7e58b94035d8c546e2296e1fe63372047aa4",
+      "after": "51f392ad142df24d4d9501d7c22aa39bc9bb6b0ea18f2c92dab6402f61e213a7"
+    },
+    {
+      "source": "lab/release-files/restart-reads/main-session-restart-recovery--2blnuu5.js",
+      "target": "openclaw/dist/main-session-restart-recovery--2blnuu5.js",
+      "before": "9f443c2aacac6aa129cd3e647fb7f76c54031e665d661ccdd1ae98d774819d7d",
+      "after": "19b0f844bc2021b0f5520b9b8603035d0ca2e22831399414a90a8db361d356b6"
+    },
+    {
+      "source": "lab/release-files/restart-first-turn/worker.mjs",
+      "target": "production-worker/worker.mjs",
+      "before": "bff93f8fc76004ad4d734f820694b89924c76c4a82a2b31ff06079b9d7edabee",
+      "after": "aeaf624c25fb8e34dd4748fc925de78f8494199ad4f8ce148b8922a868cf7dc1"
+    },
+    {
+      "source": "lab/release-files/restart-first-turn/lib/index.js",
+      "target": "npm/projects/openclaw-feishu-dc69f44688__openclaw-generation__g-f7df18f5e5ab9a05/node_modules/@openclaw/feishu/node_modules/@larksuiteoapi/node-sdk/lib/index.js",
+      "before": "f44d1f5bdef82551e9a5b5d792dc2bfb6d4f588d0eb47a0eafbee29b1a5b5f17",
+      "after": "a365ecc728d6ca50c8013718148132f56aed46bbf1fe8b0882526b00cfbd72b2"
+    },
+    {
+      "source": "lab/release-files/restart-first-turn/es/index.js",
+      "target": "npm/projects/openclaw-feishu-dc69f44688__openclaw-generation__g-f7df18f5e5ab9a05/node_modules/@openclaw/feishu/node_modules/@larksuiteoapi/node-sdk/es/index.js",
+      "before": "4c62b4e66405193f1d412e3e84e0387a282260f62ecbebac4aa1b6fa0a545b27",
+      "after": "f736fbac9c533407e879c7e6810472c6b374297b94daae136afed97d636fe26c"
+    }
+  ]
+}

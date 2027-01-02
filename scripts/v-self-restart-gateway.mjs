@@ -53,17 +53,52 @@ const errorText = (e) => String(e?.message ?? e).slice(0, 300);
 
 async function main() {
   const {GatewayClient} = await import(pathToFileURL(path.join(core, 'dist', 'plugin-sdk', 'gateway-runtime.js')).href);
+  // A successful WebSocket hello itself schedules a passive health refresh.
+  // Its session inventory can hold a WAL read mark past all three RPCs.
+  // Only before an opted-in checkpoint, yield briefly to the next event on
+  // this connection. Never request a refresh, retain its payload or infer
+  // idleness / checkpoint eligibility from the event. Query all live state
+  // afterwards, even on timeout. The SQLite lock checks remain authoritative.
+  const limit = Number(args['wait-health-ms']);
+  const wait = Number.isSafeInteger(limit) && limit > 0 && limit <= 6000;
+  let helloHealth;
+  let refreshed;
+  const event = wait ? new Promise(resolve => { refreshed = resolve; }) : null;
   const client = await new Promise((resolve, reject) => {
     const timer = setTimeout(() => reject(new Error('connect timeout')), 20000);
     const c = new GatewayClient({
       url: `ws://127.0.0.1:${Number(port)}`, ...credentials(), deviceIdentity: null,
       clientName: 'cli', mode: 'cli', scopes: ['operator.read'],
-      onHelloOk: () => { clearTimeout(timer); resolve(c); },
+      onHelloOk: hello => {
+        helloHealth = hello?.snapshot?.stateVersion?.health;
+        clearTimeout(timer);
+        resolve(c);
+      },
+      onEvent: evt => {
+        if (!wait || evt?.event !== 'health') return;
+        const next = evt.stateVersion?.health;
+        if (Number.isSafeInteger(next) && Number.isSafeInteger(helloHealth) && next > helloHealth) {
+          refreshed('advanced');
+        }
+      },
       onConnectError: (e) => { clearTimeout(timer); reject(e); },
     });
     c.start();
   });
   const out = {};
+  if (wait) {
+    const started = performance.now();
+    let result = 'unsupported';
+    if (Number.isSafeInteger(helloHealth) && helloHealth >= 0) {
+      const timer = setTimeout(() => refreshed('timeout'), limit);
+      try {
+        result = await event;
+      } finally {
+        clearTimeout(timer);
+      }
+    }
+    out.passiveHealth = {result, ms: Math.round(performance.now() - started)};
+  }
   try {
     const w = await client.request('vlab.workers.status', {}, {timeoutMs: 20000});
     out.workers = {
@@ -74,6 +109,8 @@ async function main() {
       minWorkers: w.minWorkers, pending: w.pending ?? 0, closing: Boolean(w.closing),
       workers: (w.workers ?? []).map((x) => ({
         slot: x.slot, ready: Boolean(x.ready), retiring: Boolean(x.retiring),
+        // Join only live process identities to this invocation's prewarm receipts.
+        ...(Number.isSafeInteger(x.pid) && x.pid>1 ? {pid:x.pid} : {}),
         activeCount: x.activeCount ?? 0, queued: x.queued ?? 0,
         active: (x.active ?? []).map((a) => ({sessionKey: a.sessionKey, kind: a.kind})),
       })),

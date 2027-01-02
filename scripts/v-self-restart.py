@@ -50,6 +50,7 @@ import datetime
 import json
 import os
 import re
+import select
 import secrets
 import shlex
 import shutil
@@ -60,7 +61,8 @@ import tempfile
 
 # realpath: on V this runs through the /usr/local/sbin/v-self-restart symlink,
 # and sentinel.py and the Gateway helper live beside the real file.
-HERE = os.path.dirname(os.path.realpath(__file__))
+PROGRAM = os.path.realpath(__file__)
+HERE = os.path.dirname(PROGRAM)
 sys.path.insert(0, HERE)
 
 TZ = datetime.timezone(datetime.timedelta(hours=8))  # Asia/Shanghai, no DST
@@ -201,11 +203,11 @@ def unit_active():
 ANSI_RE = re.compile(r"\x1b\[[0-9;]*m")
 
 
-def journal_since_invocation(invocation):
+def journal_since_invocation(invocation, *, timeout=60):
     if not invocation:
         return ""
     out = sh(["journalctl", "_SYSTEMD_INVOCATION_ID=" + invocation, "-o", "cat", "--no-pager"],
-             timeout=60).stdout
+             timeout=timeout).stdout
     # The Gateway colours its log when it thinks it has a terminal; on VLab the
     # journal held "[gateway]\x1b[39m \x1b[36mready", which a plain match misses.
     return ANSI_RE.sub("", out)
@@ -317,6 +319,10 @@ def stop_unit(rec):
         step(rec, "stop-incomplete", rc=p.returncode, state=state, mainPid=main_pid, remainingPids=remaining)
         raise StopIncomplete("Gateway has not stopped (%s, MainPID=%s); config was not changed" % (state, main_pid))
     rec["stoppedAtMs"] = int(time.time() * 1000)
+    # An empty failed unit allows recovery but cannot attest a clean shutdown.
+    # Remember this even if a subsequent rollback stops a different process.
+    if state == "failed":
+        rec["failedStopObserved"] = True
     step(rec, "stopped", rc=p.returncode, state=state, oldMainPid=rec["oldMainPid"], mainPid=main_pid)
 
 
@@ -518,7 +524,7 @@ def clear_codex_orphans(db_path):
 
 def run_orphan_cleanup():
     if os.geteuid() == 0:
-        p = sh(as_user(["python3", os.path.abspath(__file__), "--clear-codex-orphans", STATE_DB]), timeout=60)
+        p = sh(as_user(["python3", PROGRAM, "--clear-codex-orphans", STATE_DB]), timeout=60)
         try:
             return json.loads(p.stdout.strip().splitlines()[-1])
         except Exception:
@@ -562,16 +568,19 @@ def gateway_endpoint():
     return {"pid": pid, "node": node, "core": core, "port": port}
 
 
-def gateway_query():
+def gateway_query(*, timeout=90, passive_ms=0):
     """{"workers": ..., "cron": {"jobs": [...]}, "relay": ...} from the running
     Gateway, read only (self-restart-gateway.mjs). {"error": ...} when it cannot
     be asked."""
     ep = gateway_endpoint()
     if not ep:
         return {"error": "Gateway endpoint unknown (unit %s)" % unit_active()}
+    args = [ep["node"], "--no-warnings", helper_path(), "--core", ep["core"], "--port", ep["port"],
+            "--pid", ep["pid"], "--config", CONFIG]
+    if type(passive_ms) is int and 0 < passive_ms <= 6000:
+        args += ["--wait-health-ms", str(passive_ms)]
     try:
-        p = sh([ep["node"], "--no-warnings", helper_path(), "--core", ep["core"], "--port", ep["port"],
-                "--pid", ep["pid"], "--config", CONFIG], timeout=90)
+        p = sh(args, timeout=timeout)
     except subprocess.TimeoutExpired:
         return {"error": "Gateway query timed out"}
     try:
@@ -791,14 +800,35 @@ def running_streams(query):
     return [j["id"] for j in jobs if j.get("kind") == "stream" and j.get("enabled") and j.get("streamStatus") == "running"]
 
 
-def check_idle(rec, tracker):
+def passive_health_budget(rec, deadline):
+    """Order a planned WAL checkpoint behind the existing passive read when possible."""
+    if (rec.get("prepareReads") != "checkpoint" or rec.get("ifBusy") != "abort"
+            or rec.get("sets") or rec.get("whileStopped") or rec.get("readPreparation")):
+        return 0
+    left = int(1000 * (deadline - time.monotonic()))
+    if left <= 0:
+        return 0
+    try:
+        wal = read_file_generation(os.path.join(os.path.dirname(CONFIG), "agents", AGENT,
+                                                "agent", "openclaw-agent.sqlite-wal"))
+    except OSError:
+        return 0
+    return min(6000, left) if wal and 0 < wal[2] <= 64 * 1024 ** 2 else 0
+
+
+def check_idle(rec, tracker, *, passive_ms=0):
     state = unit_active()
     if state != "active":
         return [], {"unit": state}
     invocation = unit_prop("InvocationID")
     if not invocation or tracker.invocation not in (None, invocation):
         raise BusyAbort("Gateway invocation unavailable or changed while checking idle")
-    query = gateway_query()
+    query = gateway_query(passive_ms=passive_ms) if passive_ms else gateway_query()
+    if passive_ms:
+        info = query.get("passiveHealth") if isinstance(query, dict) else None
+        if (isinstance(info, dict) and info.get("result") in ("advanced", "timeout", "unsupported")
+                and type(info.get("ms")) is int and 0 <= info["ms"] <= 90000):
+            rec["passiveHealth"] = {"result": info["result"], "ms": info["ms"]}
     streams = running_streams(query)
     if streams is not None:
         rec["streamsBefore"] = streams
@@ -812,7 +842,10 @@ def check_idle(rec, tracker):
     reasons, own_active = busy_reasons(rec, query, journal, now_s, tracker, since)
     tracker.invocation = invocation
     tracker.last_poll = now_s
-    return reasons, {"ownTurnActive": own_active}
+    detail = {"ownTurnActive": own_active}
+    if rec.get("sequenceWorkerTurn"):
+        detail["twoBackgroundWorkers"] = has_two_background_workers(query)
+    return reasons, detail
 
 
 def idle_gate(rec, t0, deadline, tracker):
@@ -830,7 +863,10 @@ def idle_gate(rec, t0, deadline, tracker):
     rec["phase"] = "waiting-idle"
     checks, last = 0, None
     while True:
-        reasons, detail = check_idle(rec, tracker)
+        # This wait precedes all status/dispatch checks, never a stop
+        # authorization. A busy database still cancels with no retries.
+        ms = passive_health_budget(rec, deadline)
+        reasons, detail = check_idle(rec, tracker, passive_ms=ms) if ms else check_idle(rec, tracker)
         checks += 1
         waited = round(time.monotonic() - t0)
         if not reasons:
@@ -866,10 +902,10 @@ def gate_and_revalidate(rec):
             if not ok:
                 raise RuntimeError("dry-run no longer passes for %s: %s" % (s["path"], out))
         if not rec["sets"] or rec["idleGate"]["result"] != "idle":
-            return
+            return tracker
         reasons, _ = check_idle(rec, tracker)
         if not reasons:
-            return
+            return tracker
         step(rec, "busy-again", reasons=reasons)
 
 
@@ -889,8 +925,7 @@ POST_CHECK_LABELS = {
 }
 
 
-def post_checks(invocation):
-    text = journal_since_invocation(invocation)
+def post_checks(text):
     out = {k: text.count(v) for k, v in POST_CHECK_PATTERNS.items()}
     out["workersReady"] = text.count('"stage":"pool-ready"')
     return out
@@ -908,6 +943,48 @@ def stream_state(query, before):
     missing = [i for i in before or [] if i not in {j["id"] for j in streams}]
     return {"ok": not not_running and not missing, "enabled": len(streams),
             "running": len(streams) - len(not_running), "notRunning": not_running, "missing": missing}
+
+
+WARM_LINE = re.compile(r"\[vlab-worker:([0-9]{1,5})\]\s+\[worker-runtime-prewarm\.3\]\s+(\{.{1,4096}\})\s*$")
+
+
+def prewarm_counts(query, text):
+    """Pool-ready includes deferred-to-normal-turn. Require all three proofs,
+    matched to the unique active slot and PID. Never copy journal text."""
+    workers = query.get("workers") or {}
+    live = [w for w in workers.get("workers") or [] if w.get("ready") and not w.get("retiring")]
+    if not live:
+        return None
+    slots = [w.get("slot") for w in live]
+    pids = [w.get("pid") for w in live]
+    seen = {}
+    for line in text.splitlines():
+        if "[worker-runtime-prewarm.3]" not in line:
+            continue
+        match = WARM_LINE.search(line)
+        if not match:
+            continue
+        try:
+            result = json.loads(match[2])
+            if type(result.get("pid")) is not int:
+                continue
+            pair = (int(match[1]), result["pid"])
+            status = result.get("status")
+            complete = status == "ready" and all(
+                result.get(k) is True for k in ("sessionStorePrepared", "sessionKeysPrepared", "skillSnapshotPrepared"))
+            category = "verified" if complete else "deferred" if status == "deferred-to-normal-turn" else "unknown"
+            # Ambiguous receipts cannot be reconciled from a single poll.
+            seen[pair] = category if pair not in seen else "unknown"
+        except (AttributeError, ValueError, RecursionError):
+            continue
+    counts = dict(verified=0, deferred=0, unknown=0, active=len(live))
+    for slot, pid in zip(slots, pids):
+        if (type(slot) is int and slot >= 0 and slots.count(slot) == 1 and
+                type(pid) is int and pid > 1 and pids.count(pid) == 1):
+            counts[seen.get((slot, pid), "unknown")] += 1
+        else:
+            counts["unknown"] += 1
+    return counts
 
 
 def worker_state(query):
@@ -928,6 +1005,18 @@ def worker_state(query):
     return result
 
 
+def has_two_background_workers(query):
+    w = worker_state(query)
+    if not (w.get("ok") and w.get("background") and w.get("minWorkers") == 2 and w.get("ready") == 2):
+        return False
+    active = [x for x in query["workers"]["workers"] if x.get("ready") and not x.get("retiring")]
+    for field, lower in (("slot", 0), ("pid", 2)):
+        ids = [x.get(field) for x in active]
+        if not all(type(v) is int and v >= lower for v in ids) or len(set(ids)) != 2:
+            return False
+    return True
+
+
 def settle(rec):
     """Wait for streams and foreground pools. Record background capacity separately."""
     timeout = rec.get("settleTimeoutS") if rec.get("settleTimeoutS") is not None else DEFAULT_SETTLE_TIMEOUT_S
@@ -940,16 +1029,30 @@ def settle(rec):
         time.sleep(SETTLE_POLL_S)
     rec["streams"], rec["workerPool"] = streams, workers
     step(rec, "settled", seconds=round(time.monotonic() - t0), streams=streams, workers=workers)
+    return query
 
 
 def after_start(rec):
-    settle(rec)
-    rec["postChecks"] = post_checks(unit_prop("InvocationID"))
+    invocation = unit_prop("InvocationID")
+    query = settle(rec)
+    text = journal_since_invocation(invocation)
+    rec["postChecks"] = post_checks(text)
+    rec.pop("workerPrewarm", None)
+    if invocation and unit_prop("InvocationID") == invocation:
+        counts = prewarm_counts(query, text)
+        if counts is not None:
+            rec["workerPrewarm"] = counts
     rec["warnings"] = warnings(rec)
+
+
+def gateway_ready_text(rec):
+    return "Gateway 已就绪，用户可见回复尚未验证" + ("；有 %d 项告警" % len(rec["warnings"]) if rec["warnings"] else "")
 
 
 def warnings(rec):
     out = []
+    if rec.get("failedStopObserved"):
+        out.append("停机时检测到旧服务处于 failed 状态，不能按正常关停验收，请核对上一次退出原因")
     gate = rec.get("idleGate") or {}
     if gate.get("result") == "timeout":
         out.append("等了 %s 秒 V 仍在忙（%s），按 wait-then-proceed 照常重启" % (
@@ -962,10 +1065,16 @@ def warnings(rec):
             out.append("stream cron 没有恢复：%s（%s）" % (j.get("name") or j["id"], j.get("status")))
         for i in st.get("missing") or []:
             out.append("重启前在跑的 stream cron %s 现在不在或已停用" % i)
-    wp = rec.get("workerPool")
+    wp = rec.get("workerObserved") or rec.get("workerPool")
+    end = rec.get("workerObservationEnd")
+    if end and not rec.get("workerObserved"):
+        out.append("备用 Worker 后续状态未核实（%s）" % end)
     if wp and not wp.get("ok") and wp.get("phase") != "warming":
         label = "备用 Worker 降级" if wp.get("background") else "worker 池未就绪"
         out.append("%s：%s" % (label, wp.get("error") or "%s/%s" % (wp.get("ready"), wp.get("minWorkers"))))
+    warm = rec.get("workerPrewarm")
+    if wp and wp.get("background") and wp.get("ok") and warm and warm["verified"] < warm["active"]:
+        out.append("备用 Worker 预热未全部核实（%d/%d）" % (warm["verified"], warm["active"]))
     pc = rec.get("postChecks") or {}
     bad = ["%s %d 次" % (POST_CHECK_LABELS[k], pc[k]) for k in POST_CHECK_PATTERNS if pc.get(k)]
     if bad:
@@ -1043,21 +1152,41 @@ def summary(rec):
         bad = [v for v in rec["configValidation"] if not v["ok"]]
         lines.append("配置校验：%s" % ("通过" if not bad else "不通过 " + "；".join(
             "%s：%s" % (os.path.basename(v["path"]), v["note"][-120:]) for v in bad)))
-    if rec.get("readySeconds") is not None:
-        lines.append("停机到就绪：%s 秒" % rec["readySeconds"])
+    prep = rec.get("readPreparation")
+    if prep and prep.get("discarded") == "unit-failed":
+        lines.append("旧服务异常退出，本轮预读结果已撤销，按原生路径恢复")
+    elif prep:
+        lines.append("旧服务在线准备耗时 %.1f 秒" % (prep["ms"] / 1000))
+    if rec.get("readPreparationSkipped") == "nonempty-wal":
+        if rec.get("outcome") == "preparation-aborted":
+            lines.append("主库 WAL 非空，未获准执行检查点，原服务仍在运行")
+        else:
+            lines.append("主库 WAL 非空，未执行在线检查点，本次走常规启动检查")
+    if rec.get("gatewayAfterStopMs") is not None:
+        lines.append("发出停机请求至 Gateway 就绪 %.1f 秒" % (rec["gatewayAfterStopMs"] / 1000))
+    elif rec.get("readySeconds") is not None:
+        lines.append("请求启动至 Gateway 检查结束 %s 秒" % rec["readySeconds"])
     st = rec.get("streams")
     if st:
         lines.append("stream cron：%s" % ("%d/%d 已恢复 running" % (st["running"], st["enabled"]) if st.get("ok")
                                          else "⚠️ 未全部恢复" if not st.get("error") else "⚠️ 状态查不到"))
-    wp = rec.get("workerPool")
+    wp = rec.get("workerObserved") or rec.get("workerPool")
     if wp and not wp.get("skipped"):
         counts = "%s/%s" % (wp.get("ready", "?"), wp.get("minWorkers", "?"))
         if wp.get("background"):
             phase = {"warming": "后台启动中", "retrying": "等待重试", "ready": "已就绪",
                      "degraded": "降级运行", "closed": "已关闭"}.get(wp.get("phase"), "状态未知")
+            if rec.get("workerObservationEnd") and not rec.get("workerObserved"):
+                phase = "后续状态未核实，初次观察"
+            elif wp.get("phase") == "ready" and not wp.get("ok"):
+                phase = "容量不足"
             lines.append("备用 Worker %s，%s 就绪" % (phase, counts))
         else:
             lines.append("worker 池：%s 就绪" % counts)
+    warm = rec.get("workerPrewarm")
+    if warm:
+        lines.append("在岗 Worker 已核实完整预热 %d/%d，推迟 %d，未核实 %d" % (
+            warm["verified"], warm["active"], warm["deferred"], warm["unknown"]))
     pc = rec.get("postChecks") or {}
     if pc:
         lines.append("Codex 旧登记清理 %d 行；启动后 %s" % (
@@ -1079,6 +1208,411 @@ def wake_text(rec):
     return text
 
 
+class PreparationAbort(Exception):
+    """A planned handoff failed before the Gateway received a stop request."""
+
+
+def preparation_budget_ok():
+    # Resource checks run only while this one planned preparation is in flight.
+    # Do not start blind or compete for memory with the serving Gateway.
+    try:
+        # Load is host-wide, so compare with host logical CPUs, not this
+        # helper's affinity. Catch sustained severe contention even when
+        # PSI is absent. Never turn this into a gate on native recovery.
+        logical = os.cpu_count()
+        if not logical or not 0 <= os.getloadavg()[0] < 3 * logical:
+            return False
+        with open("/proc/meminfo", encoding="ascii") as fp:
+            available = next(int(s.split()[1]) for s in fp if s.startswith("MemAvailable:"))
+        if available < 1024 * 1024:  # KiB
+            return False
+        for resource, limit in (("memory", 1.0), ("io", 10.0)):
+            name = "/proc/pressure/" + resource
+            if os.path.exists(name):
+                with open(name, encoding="ascii") as fp:
+                    for line in fp:
+                        if line.startswith("full avg10=") and float(line.split()[1].split("=")[1]) >= limit:
+                            return False
+        return True
+    except (OSError, ValueError, IndexError, StopIteration):
+        return False
+
+
+def available_memory_bytes():
+    with open("/proc/meminfo", encoding="ascii") as fp:
+        free = next(int(s.split()[1]) for s in fp if s.startswith("MemAvailable:")) * 1024
+    return max(0, free)
+
+
+def state_warm_headroom(pid):
+    """Respect the serving process's explicit read-ahead opt-in. Export one number, no environment."""
+    if not re.fullmatch(r"[1-9][0-9]*", str(pid)):
+        return 0
+    try:
+        with open("/proc/%s/environ" % pid, "rb") as fp:
+            if b"OPENCLAW_DB91_STATE_READ_AHEAD_ENABLE=1" not in fp.read(1024 * 1024).split(b"\0"):
+                return 0
+        return available_memory_bytes()
+    except (OSError, ValueError, IndexError, StopIteration):
+        return 0
+
+
+def read_file_generation(file):
+    try:
+        st = os.stat(file, follow_symlinks=False)
+    except FileNotFoundError:
+        return None
+    return st.st_dev, st.st_ino, st.st_size, st.st_ctime_ns, st.st_mtime_ns
+
+
+class RestartReader:
+    """One disposable helper. Physical checkpoint and read-only scans never share a process."""
+    def __init__(self, endpoint, entry, mode, *, sequence=False):
+        import pwd
+        user = pwd.getpwnam(RUN_AS)
+        if user.pw_uid == 0 or not os.path.isabs(endpoint["node"]):
+            raise PreparationAbort("no unprivileged reader")
+        self.pid = endpoint["pid"]
+        self.root = os.path.dirname(CONFIG)
+        self.db = os.path.join(self.root, "agents", AGENT, "agent", "openclaw-agent.sqlite")
+        self.generation = self.files()
+        if not self.generation[0] or self.generation[2]:
+            raise PreparationAbort("store unavailable")
+        # Run only after setuid, with no inherited tokens or NODE_OPTIONS.
+        argv = ["/usr/bin/nice", "-n", "12"]
+        if os.path.isfile("/usr/bin/ionice"):
+            argv += ["/usr/bin/ionice", "-c", "3"]
+        argv += [endpoint["node"], "--max-old-space-size=384", entry, AGENT, self.pid, mode]
+        room = state_warm_headroom(self.pid) if mode != "checkpoint" else 0
+        self.allow_after_exit = mode == "full" and room > 0
+        self.deferred_size = 0
+        self.proc = subprocess.Popen(
+            argv, stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=subprocess.DEVNULL,
+            bufsize=0, start_new_session=True, cwd=RUN_AS_HOME,
+            user=user.pw_uid, group=user.pw_gid, extra_groups=[], umask=0o077,
+            env={"HOME": RUN_AS_HOME, "PATH": "/usr/bin:/bin", "NODE_NO_WARNINGS": "1",
+                 "OPENCLAW_STATE_DIR": self.root, "OPENCLAW_CONFIG_PATH": CONFIG,
+                 "OPENCLAW_DB91_INTEGRITY_STATE_ROOT": self.root,
+                 "OPENCLAW_RESTART_READ_HEADROOM": str(room),
+                 "OPENCLAW_RESTART_TURN_HARNESS": "vlab-worker" if sequence and mode == "full" else "",
+                 "OPENCLAW_RESTART_READ_AFTER_EXIT": "1" if self.allow_after_exit else "0",
+                 "OPENCLAW_DB91_STATE_READ_AHEAD_ENABLE": "1" if room else "0"})
+        self.armed_at = None
+
+    def files(self):
+        return tuple(read_file_generation(self.db + suffix) for suffix in ("", "-wal", "-journal"))
+
+    def read(self, timeout, *, checkpoint=False):
+        deadline = time.monotonic() + timeout
+        reply = bytearray()
+        while True:
+            # Bound even the native FTS worker's read transaction on the first write.
+            if not checkpoint and self.files() != self.generation:
+                raise PreparationAbort("store changed")
+            if not preparation_budget_ok():
+                raise PreparationAbort("resource pressure")
+            left = deadline - time.monotonic()
+            if left <= 0:
+                raise PreparationAbort("reader timeout")
+            if not select.select([self.proc.stdout], [], [], min(0.5, left))[0]:
+                continue
+            chunk = os.read(self.proc.stdout.fileno(), 128)
+            reply.extend(chunk)
+            if not chunk or len(reply) > 96:
+                raise PreparationAbort("reader unavailable")
+            if reply.endswith(b"\n"):
+                return bytes(reply)
+
+    def checkpoint(self, size):
+        if self.read(8, checkpoint=True) != b"CHECKPOINTED %d\n" % size or self.proc.wait(timeout=1) != 0:
+            raise PreparationAbort("checkpoint unavailable")
+        main, wal, journal = self.files()
+        if (not main or main[:2] != self.generation[0][:2] or not wal or
+                wal[:2] != self.generation[1][:2] or wal[2] != 0 or journal):
+            raise PreparationAbort("checkpoint changed identity")
+
+    def prepare(self):
+        match = re.fullmatch(rb"PREPARED ([1-9][0-9]{0,5}) ([0-9]{1,15})"
+                             rb"(?: ([0-9]{1,10}) ([0-9]{1,6})| AFTER ([1-9][0-9]{0,9}))?\n", self.read(600))
+        if not match:
+            raise PreparationAbort("no clean preparation")
+        counts = {"sessions": int(match[1]), "ftsRows": int(match[2])}
+        if counts["sessions"] > 100000:
+            raise PreparationAbort("session count out of range")
+        if match[3]:
+            if int(match[3]) > 2 * 1024 ** 3 or int(match[4]) > 600000:
+                raise PreparationAbort("invalid read-ahead counters")
+            counts.update(stateReadBytes=int(match[3]), stateReadMs=int(match[4]))
+        if match[5]:
+            if not self.allow_after_exit or not 1024 ** 3 < int(match[5]) <= 2 * 1024 ** 3:
+                raise PreparationAbort("invalid deferred read size")
+            self.deferred_size = int(match[5])
+        return counts
+
+    def request_after_exit(self):
+        # This private pipe is unbuffered. Never wait for a reply or reuse it
+        # to signal readiness. Both sides recheck the budget after shutdown.
+        size, self.deferred_size = self.deferred_size, 0
+        if (not size or not self.allow_after_exit or self.armed_at is None
+                or not 0 <= time.monotonic() - self.armed_at < 30 or self.proc.poll() is not None
+                or not preparation_budget_ok()):
+            return False
+        room = available_memory_bytes()
+        if not 2 * size + 1024 ** 3 <= room < 2 ** 53:
+            return False
+        command = b"WARM %d\n" % room
+        fd = self.proc.stdin.fileno()
+        os.set_blocking(fd, False)
+        return os.write(fd, command) == len(command)
+
+    def arm(self):
+        if unit_prop("MainPID") != self.pid:
+            raise PreparationAbort("Gateway changed")
+        self.proc.stdin.write(b"ARM\n")
+        if self.read(2) != b"ARMED\n":
+            raise PreparationAbort("reader rejected cutover")
+        # A pressure spike or a commit can race the last blocking read.
+        if not preparation_budget_ok():
+            raise PreparationAbort("resource pressure")
+        if self.files() != self.generation:
+            raise PreparationAbort("store changed")
+        self.armed_at = time.monotonic()
+
+    def close(self):
+        # No helper failure may suppress native rollback, notification or wake.
+        try:
+            self.proc.stdin.close()
+        except OSError:
+            pass
+        for action in (None, self.proc.terminate, self.proc.kill):
+            try:
+                if action is not None:
+                    action()
+                self.proc.wait(timeout=1)
+                break
+            except (OSError, subprocess.TimeoutExpired):
+                continue
+        try:
+            self.proc.stdout.close()
+        except OSError:
+            pass
+
+
+def plan_reader(rec):
+    requested = rec.get("prepareReads", "off")
+    if requested == "off":
+        return None
+    if rec.get("sets") or rec.get("whileStopped") or (rec.get("idleGate") or {}).get("result") != "idle":
+        return None
+    if rec.get("sequenceWorkerTurn") and (
+            requested not in ("required", "checkpoint") or rec.get("ifBusy") != "abort"
+            or not rec["idleGate"].get("twoBackgroundWorkers")):
+        raise PreparationAbort("requires a healthy two-worker background pool")
+    if requested == "auto" and rec.get("ifBusy") != "abort":
+        return None  # emergency and forced restarts retain the original path
+    endpoint = gateway_endpoint()
+    if not endpoint:
+        return None
+    entry = os.path.join(endpoint["core"], "dist", "restart-read-main.mjs")
+    if not os.path.isfile(entry):
+        return None
+    if not preparation_budget_ok():
+        raise PreparationAbort("resource pressure")
+    db = os.path.join(os.path.dirname(CONFIG), "agents", AGENT, "agent", "openclaw-agent.sqlite")
+    wal = read_file_generation(db + "-wal")
+    # Never turn a normal read-only request into a physical write. The
+    # separate opt-in operation reuses SQLite's native checkpoint, with no
+    # lock wait and query_only enabled. All proof work happens afterwards.
+    if wal and wal[2] > 0:
+        if requested != "checkpoint":
+            rec["readPreparationSkipped"] = "nonempty-wal"
+            return None
+        if wal[2] > 64 * 1024 * 1024 or unit_prop("MainPID") != endpoint["pid"]:
+            raise PreparationAbort("checkpoint ineligible")
+        before = time.monotonic()
+        helper = RestartReader(endpoint, entry, "checkpoint")
+        try:
+            helper.checkpoint(wal[2])
+        finally:
+            helper.close()
+        rec["readCheckpoint"] = {"ms": round(1000 * (time.monotonic() - before)), "bytes": wal[2]}
+        if unit_prop("MainPID") != endpoint["pid"] or not preparation_budget_ok():
+            raise PreparationAbort("checkpoint no longer current")
+    if rec.get("sequenceWorkerTurn"):
+        return RestartReader(endpoint, entry, "full", sequence=True)
+    return RestartReader(endpoint, entry, requested if requested in ("shadow", "scans") else "full")
+
+
+def prepare_cutover(rec, tracker):
+    """Prepare at most once. Never stop on stale idle or cross a config/migration boundary."""
+    started = time.monotonic()
+    reader = None
+    try:
+        reader = plan_reader(rec)
+        if reader is None:
+            if rec.get("prepareReads", "off") not in ("off", "auto"):
+                raise PreparationAbort("read preparation unavailable")
+            return None
+        rec["phase"] = "preparing-reads"
+        step(rec, "read-preparation-started", mode=rec.get("prepareReads", "off"))
+        counts = reader.prepare()
+        prep = {"ms": round(1000 * (time.monotonic() - started)), **counts}
+        rec["readPreparation"] = prep
+        step(rec, "reads-prepared", **prep)
+        rec.pop("phase", None)
+        # Recheck once using the same dispatch tracker. Do not reset --idle-timeout.
+        initial = rec["idleGate"]
+        reasons, detail = check_idle(rec, tracker)
+        if reasons:
+            step(rec, "busy-after-preparation", reasons=reasons)
+            if rec.get("ifBusy") == "abort":
+                raise BusyAbort("V became busy during preparation")
+            raise PreparationAbort("no quiet handoff")
+        if rec.get("sequenceWorkerTurn") and not detail.get("twoBackgroundWorkers"):
+            raise PreparationAbort("background pool changed during preparation")
+        rec["idleGate"] = {**initial, **detail, "checks": initial["checks"] + 1}
+        prep["revalidatedMs"] = round(1000 * (time.monotonic() - started)) - prep["ms"]
+        reader.arm()
+        prep["armed"] = True
+        return reader
+    except (PreparationAbort, BusyAbort):
+        if reader:
+            reader.close()
+        raise
+    except Exception as exc:
+        if reader:
+            reader.close()
+        # Never echo untrusted reader output or file paths into a receipt.
+        raise PreparationAbort("reader error: " + type(exc).__name__) from None
+    finally:
+        rec.pop("phase", None)
+
+
+def maybe_warm_after_stop(rec, reader):
+    if (reader is None or rec.get("prepareReads") not in ("required", "checkpoint")
+            or not (rec.get("readPreparation") or {}).get("armed")):
+        return
+    try:
+        if reader.request_after_exit() is True:
+            rec["readPreparation"]["postStopReadRequested"] = True
+    except Exception:
+        pass  # An optional page read must never interfere with service recovery.
+
+
+def give_worker_reads_head_start(rec, reader, cutover):
+    """Delay only the optional automatic writing turn, never the receipt or incoming requests.
+
+    A hint means the helper sent an offer. It proves nothing about consumption or Worker readiness.
+    No new Gateway queries, no journal scans, no timing dependency on a systemctl call.
+    """
+    pool = rec.get("workerPool") or {}
+    want = pool.get("minWorkers")
+    if (reader is None or cutover is None or not rec.get("sessionKey") or rec.get("outcome") != "ok"
+            or not rec.get("readyInvocation") or rec.get("prepareReads") in ("off", "shadow")
+            or not pool.get("background") or pool.get("ok") or pool.get("phase") != "warming"
+            or type(want) is not int or want not in (1, 2)):
+        return
+    start = time.monotonic()
+    offers = 0
+    try:
+        end = min(start + 8, cutover + 30, reader.armed_at + 90)
+        if start >= end:
+            return
+        while offers < want and time.monotonic() < end:
+            if reader.proc.poll() is not None or reader.files() != reader.generation:
+                break
+            left = end - time.monotonic()
+            if left <= 0:
+                break
+            if not select.select([reader.proc.stdout], [], [], min(0.5, left))[0]:
+                continue
+            data = os.read(reader.proc.stdout.fileno(), want - offers)
+            if not data or data != b"W" * len(data):
+                break
+            offers += len(data)
+        # Give the receivers a moment to recheck their own SQLite snapshots.
+        if offers == want:
+            time.sleep(min(0.25, max(0, end - time.monotonic())))
+    except Exception:
+        pass  # A failed scheduling hint must never suppress the requested wake.
+    rec["wakeReadWaitMs"] = round(1000 * (time.monotonic() - start))
+    rec["workerReadOffers"] = offers
+
+
+def observe_background(rec, reader, cutover):
+    """Resolve capacity separately from prewarm. Never attach another generation's data."""
+    expected = rec.get("readyInvocation")
+    if not expected:
+        return "invocation-unavailable"
+    end = min(reader.armed_at + 90, time.monotonic() + 30)
+    while time.monotonic() < end:
+        if reader.proc.poll() is not None:
+            return "reader-exited"
+        time.sleep(min(2, max(0, end - time.monotonic())))
+        left = end - time.monotonic()
+        if left < 1:
+            break
+        if unit_prop("InvocationID") != expected:
+            return "invocation-changed"
+        if reader.proc.poll() is not None:
+            return "reader-exited"
+        query = gateway_query(timeout=min(5, left))
+        observed = worker_state(query)
+        if unit_prop("InvocationID") != expected:
+            return "invocation-changed"
+        if observed.get("phase") == "warming":
+            continue
+        if observed.get("ready") is None or not (observed.get("ok") or observed.get("background")):
+            return "query-unavailable"
+        stamp_ms = round(1000 * (time.monotonic() - cutover))
+        live = (query.get("workers") or {}).get("workers") or []
+        remaining = end - time.monotonic()
+        if remaining <= 0:
+            break
+        text = journal_since_invocation(expected, timeout=min(5, remaining)) if any(w.get("pid") for w in live) else ""
+        counts = prewarm_counts(query, text)
+        if unit_prop("InvocationID") != expected:
+            return "invocation-changed"
+        if time.monotonic() >= end:
+            break
+        rec["workerCheckedAfterStopMs"] = stamp_ms
+        rec["workerObserved"] = observed
+        if counts is not None:
+            rec["workerPrewarm"] = counts
+        if observed["ok"]:
+            rec["workerObservedAfterStopMs"] = stamp_ms
+            return "capacity-observed"
+        phase = observed.get("phase")
+        return phase if phase in ("retrying", "degraded", "closed") else "insufficient-capacity"
+    return "timeout"
+
+
+def finish_reader(rec, reader, cutover):
+    """Follow the initial receipt with one bounded local status update, never a second wake."""
+    if reader is None:
+        return
+    try:
+        pool = rec.get("workerPool") or {}
+        if rec.get("outcome") != "ok" or pool.get("ok") or pool.get("phase") != "warming":
+            return
+        # workerPool is the initial snapshot. Match subsequent proof to the new sample only.
+        if "workerPrewarm" in rec:
+            rec["workerPrewarmAtReady"] = rec.pop("workerPrewarm")
+        try:
+            reason = observe_background(rec, reader, cutover)
+        except Exception:
+            reason = "observation-error"
+        rec["workerObservationEnd"] = reason
+        rec["workerObservationEndedAfterStopMs"] = round(1000 * (time.monotonic() - cutover))
+        rec["warnings"] = warnings(rec)
+        rec["outcomeText"] = gateway_ready_text(rec)
+        save(rec)
+    except Exception:
+        log("Worker follow-up status could not be saved")
+    finally:
+        reader.close()
+
+
 # --------------------------------------------------------------- the run itself
 
 def execute(run_id):
@@ -1088,9 +1622,21 @@ def execute(run_id):
     step(rec, "started", delay=rec["delayS"])
     time.sleep(rec["delayS"])
     applied = False
+    reader = None
+    cutover = None
     try:
-        gate_and_revalidate(rec)
+        tracker = gate_and_revalidate(rec)
+        reader = prepare_cutover(rec, tracker)
+        cutover = time.monotonic()
         stop_unit(rec)
+        rec["stopMs"] = round(1000 * (time.monotonic() - cutover))
+        if reader is not None and rec.get("failedStopObserved"):
+            rec["readPreparation"]["discarded"] = "unit-failed"
+            reader.close()
+            reader = None
+            step(rec, "reads-discarded", reason="unit-failed")
+        else:
+            maybe_warm_after_stop(rec, reader)
         if rec["sets"] or rec.get("whileStopped"):
             backup_configs(rec)
             applied = True
@@ -1121,19 +1667,38 @@ def execute(run_id):
         rec["readySeconds"] = round(time.monotonic() - t0)
         if not ok:
             raise RuntimeError("Gateway did not become ready: %s" % why)
+        rec["gatewayAfterStopMs"] = round(1000 * (time.monotonic() - cutover))
+        invocation = unit_prop("InvocationID")
         after_start(rec)
+        if invocation and unit_prop("InvocationID") == invocation:
+            rec["readyInvocation"] = invocation
+        if (rec.get("readyInvocation") and rec["workerPool"].get("ok") and
+                rec["workerPool"].get("ready") is not None):
+            rec["workerObservedAfterStopMs"] = round(1000 * (time.monotonic() - cutover))
         rec["outcome"] = "ok"
-        rec["outcomeText"] = "成功，Gateway 已就绪" + ("；有 %d 项告警" % len(rec["warnings"]) if rec["warnings"] else "")
+        rec["visibleReply"] = "not-verified"
+        rec["outcomeText"] = gateway_ready_text(rec)
+    except PreparationAbort as e:
+        rec["error"] = str(e)[:120]
+        rec["outcome"] = "preparation-aborted"
+        rec["outcomeText"] = "在线准备未通过，已取消这次重启，原服务保持运行"
+        step(rec, "preparation-aborted", error=rec["error"])
     except BusyAbort as e:
         rec["error"] = str(e)[-800:]
         rec["outcome"] = "busy-aborted"
         rec["outcomeText"] = "V 一直在忙，按 --if-busy abort 放弃；没有停服，也没有改配置"
         step(rec, "busy-aborted", error=rec["error"])
     except StopIncomplete as e:
+        if reader:
+            reader.close()
+            reader = None
         rec["error"] = str(e)[-800:]
         rec["outcome"], rec["outcomeText"] = "stop-pending", "停止未完成，未修改配置；请检查原进程，不自动重复启动"
         step(rec, "stop-pending", error=rec["error"])
     except Exception as e:
+        if reader:
+            reader.close()
+            reader = None
         rec["error"] = str(e)[-800:]
         rec["outcome"], rec["outcomeText"] = "failed", "失败"
         step(rec, "failed", error=rec["error"])
@@ -1154,19 +1719,23 @@ def execute(run_id):
             except Exception as e2:
                 rec["outcome"], rec["outcomeText"] = "down", "失败，回滚也出错，需要人工处理"
                 rec["rollbackError"] = str(e2)[-800:]
-    rec["state"] = "finished"
-    rec["finishedAt"] = stamp()
-    rec["finishedEpoch"] = time.time()
-    save(rec)
-    rec["notified"] = notify(rec, summary(rec))
-    save(rec)
-    # Wake whenever there is a Gateway to wake into, including a failure that
-    # never stopped it (e.g. a dry-run that stopped passing during the delay).
-    if unit_active() == "active":
-        rec["wake"] = wake(rec, wake_text(rec))
+    try:
+        rec["state"] = "finished"
+        rec["finishedAt"] = stamp()
+        rec["finishedEpoch"] = time.time()
         save(rec)
-    log("%s finished: %s" % (run_id, rec["outcome"]))
-    return 0 if rec["outcome"] == "ok" else 1
+        rec["notified"] = notify(rec, summary(rec))
+        save(rec)
+        # Wake whenever there is a Gateway to wake into, including a failure that
+        # never stopped it (e.g. a dry-run that stopped passing during the delay).
+        give_worker_reads_head_start(rec, reader, cutover)
+        if unit_active() == "active":
+            rec["wake"] = wake(rec, wake_text(rec))
+            save(rec)
+        log("%s finished: %s" % (run_id, rec["outcome"]))
+        return 0 if rec["outcome"] == "ok" else 1
+    finally:
+        finish_reader(rec, reader, cutover)
 
 
 # -------------------------------------------------------------------- request
@@ -1184,7 +1753,7 @@ def last_finished_ago():
     best = None
     for r in all_records():
         # A run that gave up while V was busy never stopped anything.
-        if r.get("state") == "finished" and r.get("finishedEpoch") and r.get("outcome") != "busy-aborted":
+        if r.get("state") == "finished" and r.get("finishedEpoch") and r.get("outcome") not in ("busy-aborted", "preparation-aborted"):
             ago = time.time() - r["finishedEpoch"]
             best = ago if best is None else min(best, ago)
     return best
@@ -1203,6 +1772,16 @@ def request(args):
     if args.session_key and not SESSION_KEY_RE.match(args.session_key):
         print("--session-key must look like agent:<id>:...", file=sys.stderr)
         return 2
+    if args.sequence_worker_turn and args.prepare_reads not in ("required", "checkpoint"):
+        print("--sequence-worker-turn requires --prepare-reads required or checkpoint", file=sys.stderr)
+        return 2
+    if args.prepare_reads not in ("auto", "off"):
+        if args.set or args.while_stopped or args.idle_timeout <= 0 or args.if_busy != "abort":
+            print("explicit read preparation needs a gated, abort-if-busy plain restart", file=sys.stderr)
+            return 2
+        if args.prepare_reads == "shadow" and UNIT == "openclaw-gateway.service":
+            print("shadow comparison is only for isolated candidates", file=sys.stderr)
+            return 2
     sets = []
     for spec in args.set or []:
         try:
@@ -1236,6 +1815,7 @@ def request(args):
         return 0
     run_id = now().strftime("%Y%m%d-%H%M%S-") + secrets.token_hex(2)
     rec = {"id": run_id, "state": "requested", "requestedAt": stamp(), "requestedEpoch": time.time(),
+           "prepareReads": args.prepare_reads, "sequenceWorkerTurn": args.sequence_worker_turn,
            "reason": args.reason, "requestedBy": args.requested_by, "chat": args.chat,
            "sessionKey": args.session_key, "then": args.then, "sets": sets, "delayS": args.delay,
            "readyTimeoutS": args.ready_timeout, "idleTimeoutS": args.idle_timeout, "ifBusy": args.if_busy,
@@ -1248,7 +1828,7 @@ def request(args):
     for k in sorted(os.environ):
         if k.startswith("V_SELF_RESTART_"):
             argv += ["--setenv", "%s=%s" % (k, os.environ[k])]
-    argv += ["/usr/bin/python3", os.path.abspath(__file__), "--run", run_id]
+    argv += ["/usr/bin/python3", PROGRAM, "--run", run_id]
     p = sh(argv, timeout=30)
     if p.returncode != 0:
         rec["state"], rec["error"] = "finished", "systemd-run failed: " + (p.stderr or p.stdout)[-400:]
@@ -1295,6 +1875,14 @@ def main(argv=None):
                     help="after --delay, wait up to S seconds for V to be idle; 0 skips the gate")
     ap.add_argument("--if-busy", choices=("wait-then-proceed", "abort"), default="wait-then-proceed",
                     help="still busy after --idle-timeout: restart anyway (default) or give up untouched")
+    ap.add_argument("--sequence-worker-turn", action="store_true",
+                    help="only with required/checkpoint and two ready background workers; give both "
+                         "readers up to six seconds before an eligible first direct Worker turn")
+    ap.add_argument("--prepare-reads", choices=("auto", "off", "required", "checkpoint", "scans", "shadow"), default="off",
+                    help="auto prepares an idle, same-release --if-busy abort restart only with an empty WAL; "
+                         "checkpoint explicitly permits a physical WAL checkpoint up to 64 MiB; "
+                         "required/checkpoint/scans/shadow abort before stopping if unavailable; "
+                         "off (default) runs the native path")
     ap.add_argument("--while-stopped", metavar="CMD",
                     help="shell command run as root while the Gateway is stopped; both configs are "
                          "backed up first and restored if it fails, a config stops validating, or "
