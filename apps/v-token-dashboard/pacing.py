@@ -104,4 +104,4 @@ def paced(db, guard):
         if pace.recover:
             pace.phase("done")
             print("usage phases " + json.dumps({"readBytes": pace.stages, "stats": pace.counts,
-                  "idleSeconds": 180 - getattr(guard, "idle_left", 180)}), flush=True)
+                  "idleSeconds": getattr(guard, "idle_seconds", 0)}), flush=True)

@@ -37,6 +37,10 @@ class Deferred(Exception):
     pass
 
 
+class ProgressTimeout(Deferred):
+    pass
+
+
 class DiskPressure(Deferred):
     pass
 
@@ -79,7 +83,9 @@ class Pressure:
         self.next_maintenance = 0
         self.steady = steady
         self.pause_left = 2 if steady else 0
+        self.park_io = False
         self.idle_left = 180
+        self.idle_seconds = 0
         self.saved_progress = False
 
     def signal(self, kind, field="full"):
@@ -108,6 +114,13 @@ class Pressure:
         self.next_maintenance = self.next_check = 0
         self()
 
+    def enable_parking(self):
+        # Internal budget below the 40 min systemd ceiling. Only the paced
+        # collector after quiet admission can enter this mode.
+        self.park_io = True
+        self.idle_left = 900
+        self.deadline = time.monotonic() + 37 * 60
+
     def between_reads(self, flush):
         # Only invoked after a SQL page is exhausted. Prefer sampling
         # here over the non-blocking progress hook inside the next query.
@@ -119,9 +132,16 @@ class Pressure:
         except DiskPressure:
             flush()
         quiet = 0
-        for _ in range(min(45, self.idle_left)):
+        for _ in range(min(180 if self.park_io else 45, self.idle_left)):
+            self.idle_seconds += 1
             self.idle_left -= 1
-            time.sleep(1)
+            if self.park_io and self.steady:
+                for _ in range(4):
+                    time.sleep(.25)
+                    if maintenance_active(SYSTEM_SLICE):
+                        raise Deferred("planned maintenance active")
+            else:
+                time.sleep(1)
             try:
                 self.recheck()
             except DiskPressure:
@@ -142,6 +162,8 @@ class Pressure:
                 if maintenance_active(SYSTEM_SLICE):
                     raise Deferred("planned maintenance active")
                 self.next_maintenance = now + 0.25
+            if self.park_io and now >= self.deadline:
+                raise ProgressTimeout("collection time budget exhausted")
             if now < self.next_check:
                 return
             if self.steady and self.signal("cpu", "some") >= 50:
@@ -154,7 +176,9 @@ class Pressure:
                 self.next_check = time.monotonic() + 1
                 return
             if not allow_pause or io >= 15 or not self.pause_left:
-                if io >= 25:
+                # Severe pressure always stops reading. With parking enabled,
+                # a safe boundary can wait. A SQLite callback still unwinds.
+                if io >= 25 and not self.park_io:
                     raise Deferred(f"io full avg10={io}")
                 raise DiskPressure(f"io full avg10={io}")
             # At most two one-second waits across ALL binding statements.
@@ -235,7 +259,11 @@ def run(root, out, days=30, full=False, full_hour=4, now=None, full_window=24, *
             first = not db.execute("SELECT 1 FROM source LIMIT 1").fetchone()
             if not full and os.environ.get("V_USAGE_PACED_READ") == "1" and checkpoint.get():
                 from pacing import paced
-                with paced(db, checkpoint.get()) as metrics:
+                guard = checkpoint.get()
+                if (os.environ.get("V_USAGE_RESUME_COLD") == "1" and
+                        os.environ.get("V_USAGE_PARK_IO") == "1" and isinstance(guard, Pressure)):
+                    guard.enable_parking()
+                with paced(db, guard) as metrics:
                     cache = DeltaCache(db, now, full)
                     data = collect(root, start, end, cache, ledger=DeltaLedger(start, end))
                     cache.counts.update(metrics)
@@ -374,7 +402,8 @@ def main():
         except Deferred as exc:
             # A cold continuation made durable forward progress. Keep the
             # normal timer delay rather than escalating to an hour for a blip.
-            if retry and check and getattr(check, "saved_progress", False) and isinstance(exc, DiskPressure):
+            if (retry and check and getattr(check, "saved_progress", False) and
+                    isinstance(exc, (DiskPressure, ProgressTimeout))):
                 record = read_json(retry, {})
                 if isinstance(record.get("at"), int):
                     write(retry, json.dumps(dict(at=record["at"], failures=1)).encode(), 0o600)
